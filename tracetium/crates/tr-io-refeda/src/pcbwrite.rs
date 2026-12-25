@@ -5224,6 +5224,7 @@ pub fn write_pcbdoc(
     path: &std::path::Path,
 ) -> crate::Result<PcbWriteStats> {
     let (orig, _, map) = read_pcbdoc_mapped(edited.name(), template)?;
+    let orig = crate::pcbwrite_dims::with_undrawn(orig, edited, &map.undrawn_dims);
     // writer v9 (QUEUE Q-096): components and nets the edited board no longer has are taken out of the raw streams
     // first (`pcbwrite_remove`); everything below then works on a file that never held them
     let removal = crate::pcbwrite_remove::Removal::find(&orig, edited, &map)?;

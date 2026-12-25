@@ -1,11 +1,11 @@
 //! Attached dimensions in the writer: their references name objects by record index, and what they show follows from
 //! the objects.
 
-use crate::pcbdoc::{dimension_lines, Rec};
+use crate::pcbdoc::{dimension_lines, names_an_object, Rec};
 use crate::pcbdoc_follow::detach_reference;
 use crate::pcbwrite::{mil_text, Structure};
 use crate::records::parse_props;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tr_model::sch::Props;
 use tr_model::{Board, BoardBuilder, ObjectId, Point};
 
@@ -186,8 +186,39 @@ fn with_references(
     out
 }
 
-/// What a file with the objects of `edited` and the records `written` shows for its attached dimensions: each drawn
-/// again from its record. One whose arc is gone is not drawn, its record stays in the file. `None` when nothing differs
+/// `orig`, a board as it was read, with the dimensions that `edited` still shows although their records `undrawn` make
+/// no picture any more: the lines of an angle became parallel, or an arc is gone. After such a save the window keeps the
+/// last picture, and the file keeps the record. Without them the next save would find a dimension that is not in the
+/// file.
+pub(crate) fn with_undrawn(orig: Board, edited: &Board, undrawn: &KeptRecords) -> Board {
+    let shown: Vec<_> = (0..edited.dimensions().len())
+        .filter_map(|k| Some((k, undrawn.get_key_value(&edited.dimension_source(k)?)?)))
+        .collect();
+    if shown.is_empty() {
+        return orig;
+    }
+    let mut all = BTreeMap::new();
+    for j in 0..orig.dimensions().len() {
+        if let (Some(source), Some(keys)) =
+            (orig.dimension_source(j), orig.dimension_file_record(j))
+        {
+            all.insert(source, (orig.dimensions()[j].clone(), keys));
+        }
+    }
+    for (k, (source, keys)) in shown {
+        all.insert(*source, (edited.dimensions()[k].clone(), keys.as_slice()));
+    }
+    let mut b = BoardBuilder::from_board(orig.clone());
+    while b.remove_dimension(0).is_some() {}
+    for (k, (source, (dimension, keys))) in all.into_iter().enumerate() {
+        b.push_dimension_from_file(dimension, source, names_an_object(keys));
+        b.set_dimension_file_record(k, keys.to_vec());
+    }
+    b.build()
+}
+
+/// What a file with the objects of `edited` and the records `written` shows for its dimensions: each attached one drawn
+/// again from its record. One that makes no picture is not drawn, its record stays in the file. `None` when nothing differs
 /// from `edited`.
 pub(crate) fn as_read_back(
     edited: &Board,
@@ -199,9 +230,7 @@ pub(crate) fn as_read_back(
     for k in (0..edited.dimensions().len()).rev() {
         // a radius or a diameter is never free in the file: without its arc it has no length
         let of_arc = matches!(edited.dimensions()[k].kind, 3 | 9 | 10);
-        if !of_arc && !edited.dimension_is_associative(k) {
-            continue;
-        }
+        let follows = of_arc || edited.dimension_is_associative(k);
         let kept = edited.dimension_source(k).and_then(|s| written.get(&s));
         let record = kept.map(|r| r.as_slice());
         let record = record.or_else(|| edited.dimension_record(k));
@@ -211,7 +240,7 @@ pub(crate) fn as_read_back(
         let keys = keys.to_vec();
         let d = &edited.dimensions()[k];
         match dimension_lines(&Props(keys.clone()), copper, edited, &d.measured) {
-            Some(new) if new == *d => {}
+            Some(new) if !follows || new == *d => {}
             Some(new) => {
                 b.replace_dimension(k, new, keys);
                 changed = true;
@@ -235,7 +264,7 @@ pub(crate) fn records_read(board: &Board) -> KeptRecords {
 }
 
 /// Edited file dimensions: `Dimensions6` record index → (index into `Board::dimensions`, edited record) – QUEUE Q-024.
-pub(crate) type DimEdits = std::collections::BTreeMap<usize, (usize, Vec<(String, String)>)>;
+pub(crate) type DimEdits = BTreeMap<usize, (usize, Vec<(String, String)>)>;
 
 /// Records of a `Dimensions6/Data` stream: `u16 tag | u32 len | |K=V|…\0` (tag = the kind of the dimension).
 pub(crate) fn dimension_frames(data: &[u8]) -> usize {
@@ -339,7 +368,7 @@ fn shift_dimension_body(body: &[u8], d: Point) -> Vec<u8> {
 }
 
 /// The records a written file keeps, by their index in the file before: keys and values as written.
-pub(crate) type KeptRecords = std::collections::BTreeMap<u32, Vec<(String, String)>>;
+pub(crate) type KeptRecords = BTreeMap<u32, Vec<(String, String)>>;
 
 /// A `Dimensions6/Data` stream without the records at `del` (record indices); every kept record whose
 /// `VINDEXFORSAVE` equals its old index gets its new index (RefEDA writes the record index there).
