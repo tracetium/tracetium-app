@@ -165,6 +165,9 @@ pub struct BoardClip {
     pub polygons: Vec<(tr_model::Polygon, Option<String>)>,
     /// Paste reference point (first copied object's reference point).
     pub anchor: Option<Point>,
+    /// The anchor was picked with Copy / Cut With Reference (Q-479): a paste puts it exactly on the snapped cursor
+    /// instead of moving the copy by whole grid steps.
+    pub picked: bool,
     /// The board it was copied from; `None` = the objects fit any board as they are.
     pub origin: Option<ClipOrigin>,
 }
@@ -572,11 +575,12 @@ impl BoardEditor {
     /// The same board read again from its file (after a save): it keeps the id and the revisions go on.
     pub fn read_again(&mut self, board: Board) {
         let (id, revision) = (self.id, self.revision + 1);
+        let pads_stay = self.pads_stay.take();
         *self = BoardEditor::new(board);
-        (self.id, self.revision) = (id, revision);
+        (self.id, self.revision, self.pads_stay) = (id, revision, pads_stay);
     }
 
-    /// The board continues under another file name (File › Save As, Q-362): the name changes in the model and in every
+    /// The board continues under another file name (File › Save As): the name changes in the model and in every
     /// whole-board snapshot of the undo / redo history (an undo does not bring the old name back). Not an undo step;
     /// the saved state is unchanged.
     pub fn set_name(&mut self, name: &str) {
@@ -1461,7 +1465,7 @@ impl BoardEditor {
             }),
             ..BoardClip::default()
         };
-        for id in self.deletable(ids) {
+        for id in self.free(ids) {
             match b.kind_of(id) {
                 Some(ObjKind::Track) => {
                     if let Some(t) = b.track(TrackId(id.0)) {
