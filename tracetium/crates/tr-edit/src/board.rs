@@ -22,9 +22,9 @@ pub enum BoardOp {
     Move(Point),
     /// Rotate every listed COMPONENT by degrees (CCW) about its own reference point; other objects are ignored.
     Rotate(f64),
-    /// Flip every listed COMPONENT to the other board side about its own reference point (RefEDA `L` while
-    /// dragging); its own inverse.
-    Flip,
+    /// Flip every listed COMPONENT to the other board side about this vertical line, `None` = the one through its own
+    /// reference point; its own inverse.
+    Flip(Option<Coord>),
     /// Structural step (objects added / deleted): undone / redone by swapping whole-board snapshots (since R3
     /// writer v1; boards are shared `Arc`s, so a step costs one board copy).
     Snapshot,
@@ -357,13 +357,13 @@ impl BoardEditor {
             BoardOp::Rotate(a) => {
                 self.rotate(ids, if inverse { -a } else { a });
             }
-            BoardOp::Flip => {
-                self.flip(ids);
+            BoardOp::Flip(axis) => {
+                self.flip(ids, axis);
             }
         }
     }
 
-    fn flip(&mut self, ids: &[ObjectId]) -> bool {
+    fn flip(&mut self, ids: &[ObjectId], axis: Option<Coord>) -> bool {
         let comps: Vec<tr_model::ComponentId> = ids
             .iter()
             .filter(|i| self.board.kind_of(**i) == Some(tr_model::ObjKind::Component))
@@ -375,8 +375,8 @@ impl BoardEditor {
         let empty = BoardBuilder::new(2, 0).build();
         let mut b = BoardBuilder::from_board(std::mem::replace(&mut self.board, empty));
         for c in comps {
-            let at = b.board().component(c).map(|x| x.position.x).unwrap_or(0);
-            b.flip_component(c, at);
+            let own = b.board().component(c).map(|x| x.position.x);
+            b.flip_component(c, axis.or(own).unwrap_or(0));
         }
         let changes = b.take_changes();
         self.board = b.build();
@@ -386,14 +386,24 @@ impl BoardEditor {
 
     /// Flip the selected components to the other board side (mirrored about their reference points), one step.
     pub fn flip_by(&mut self, ids: &[ObjectId], label: &str) -> bool {
+        self.flip_step(ids, None, label)
+    }
+
+    /// Flip the selected components to the other board side, all mirrored about the vertical line at `axis_x`, one
+    /// step.
+    pub fn flip_about(&mut self, ids: &[ObjectId], axis_x: Coord, label: &str) -> bool {
+        self.flip_step(ids, Some(axis_x), label)
+    }
+
+    fn flip_step(&mut self, ids: &[ObjectId], axis: Option<Coord>, label: &str) -> bool {
         let before = self.before_edit();
-        if !self.flip(ids) {
+        if !self.flip(ids, axis) {
             return false;
         }
         self.push(BoardTxn {
             label: label.into(),
             objects: ids.to_vec(),
-            op: BoardOp::Flip,
+            op: BoardOp::Flip(axis),
             snap: None,
         });
         self.follow_step(before);
