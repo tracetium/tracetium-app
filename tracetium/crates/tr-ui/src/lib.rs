@@ -6978,37 +6978,10 @@ impl TracetiumApp {
             OutputKind::Step => {
                 let models =
                     board_models::BoardModels::of(board, Some(&board_path), kicad_models.as_ref());
-                let (step_files, notes) = models.step_files();
-                extra_msgs.extend(notes.iter().map(|n| format!("[Warning] {stem}: {n}")));
-                let opts = tr_3d::from_model::ModelExportOptions::default();
-                match tr_3d::from_model::export_board_step_bodies(
-                    &models.board,
-                    &step_files,
-                    &opts,
-                    &format!("{stem}.step"),
-                    "2026-01-01T00:00:00",
-                ) {
-                    Ok((text, rep)) => {
-                        // holes left out, damaged models; a model that is not there is named below
-                        let mut said: Vec<String> = rep.warnings;
-                        said.retain(|w| !w.ends_with("' not provided"));
-                        let more = said.len().saturating_sub(20);
-                        said.truncate(20);
-                        if more > 0 {
-                            said.push(format!("{more} more about the board and its models"));
-                        }
-                        extra_msgs.extend(said.iter().map(|w| format!("[Warning] {stem}: {w}")));
-                        for m in &models.missing {
-                            extra_msgs.push(format!(
-                                "[Warning] {stem}: 3D model of {} not found: {}",
-                                m.designators.join(", "),
-                                m.why
-                            ));
-                        }
-                        let without = models.parts_without(&step_files);
-                        if let Some(t) = board_models::without_text(&without) {
-                            extra_msgs.push(format!("[Warning] {stem}: {t}"));
-                        }
+                match models.export(&stem) {
+                    Ok((text, notes)) => {
+                        self.step_live.new_notes(&board_path, &notes);
+                        extra_msgs.extend(notes);
                         vec![tr_out::OutFile {
                             name: format!("{stem}.step"),
                             bytes: text.into_bytes(),
@@ -7016,7 +6989,7 @@ impl TracetiumApp {
                         }]
                     }
                     Err(e) => {
-                        self.messages = vec![format!("[Error] STEP export: {e:?}")];
+                        self.messages = vec![format!("[Error] STEP export: {e}")];
                         return Vec::new();
                     }
                 }

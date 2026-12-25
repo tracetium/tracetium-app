@@ -22,10 +22,11 @@ use tr_3d::assembly::SystemInstance;
 use tr_3d::from_model::{export_system_step, ModelExportOptions, SystemBoardModel};
 use tr_3d::geom::{v3, Transform};
 use tr_3d::p21::StepFile;
-use tr_model::assembly::ROTATION_ONE;
+use tr_model::assembly::{Assembly, ROTATION_ONE};
+use tr_model::our_id::OurId;
 use tr_model::units::to_mm;
 
-use crate::assembly_doc::{board_file, AssemblyDoc};
+use crate::assembly_doc::{board_file, board_rows, stored_path};
 use crate::board_models::{without_text, BoardModels};
 use crate::toast::{Toast, ToastAction, ToastKind};
 
@@ -138,32 +139,34 @@ fn placement(t: &tr_model::assembly::Transform) -> Transform {
     }
 }
 
-/// Where the STEP file of an assembly goes.
-pub(crate) fn out_file(doc: &AssemblyDoc) -> PathBuf {
-    let stem = doc.path.file_stem().unwrap_or_default().to_string_lossy();
-    doc.dir()
+/// Where the STEP file of the assembly file `doc` goes.
+pub(crate) fn out_file(doc: &Path) -> PathBuf {
+    let stem = doc.file_stem().unwrap_or_default().to_string_lossy();
+    doc.parent()
+        .unwrap_or(Path::new(""))
         .join(format!("Project Outputs for {stem}"))
         .join("STEP")
         .join(format!("{stem}.step"))
 }
 
-fn plan(doc: &AssemblyDoc) -> Plan {
-    let asm = doc.assembly();
+/// The export of `asm`, the assembly of the file `path`; `not_read` says why a board is known to be unreadable.
+fn plan(path: &Path, asm: &Assembly, not_read: impl Fn(OurId) -> Option<String>) -> Plan {
     let mut p = Plan {
         assembly: asm.name.clone(),
-        file: out_file(doc),
+        file: out_file(path),
         entries: vec![],
         not_read: vec![],
     };
-    for b in doc.rows().into_iter().filter_map(|id| asm.board(id)) {
-        match doc.board_read(b.id()) {
-            Ok(_) => p.entries.push(Entry {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    for b in board_rows(asm).into_iter().filter_map(|id| asm.board(id)) {
+        match not_read(b.id()) {
+            None => p.entries.push(Entry {
                 designator: b.designator.clone(),
-                project_file: doc.project_path(&b.project),
+                project_file: stored_path(dir, &b.project),
                 board: b.board.clone(),
                 transform: placement(&b.transform),
             }),
-            Err(why) => p.not_read.push((b.designator.clone(), why)),
+            Some(why) => p.not_read.push((b.designator.clone(), why)),
         }
     }
     p
@@ -434,7 +437,7 @@ impl crate::TracetiumApp {
         if d.step_job.is_some() || d.assembly().boards().next().is_none() {
             return false;
         }
-        let p = plan(d);
+        let p = plan(&d.path, d.assembly(), |id| d.board_read(id).err());
         for e in &p.entries {
             if unsaved.contains(&board_file(&e.project_file, &e.board)) {
                 self.messages.push(format!(
@@ -447,11 +450,27 @@ impl crate::TracetiumApp {
         true
     }
 
-    /// The STEP file of the assembly `key` again, after a save.
+    /// The STEP file of the assembly `key` again, after a save: from the files, which another program may have written.
     pub(crate) fn assembly_update_step(&mut self, key: &str) {
-        if let Some(d) = self.assembly_docs.get_mut(key) {
-            if d.assembly().boards().next().is_some() {
-                d.step_job = Some(StepJob::start(plan(d), true));
+        let Some(d) = self.assembly_docs.get_mut(key) else {
+            return;
+        };
+        let read = std::fs::read(&d.path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| Assembly::from_bytes(&b).map_err(|e| e.to_string()));
+        match read {
+            Ok(asm) if asm.boards().next().is_none() => {}
+            Ok(asm) => {
+                d.step_job = Some(StepJob::start(plan(&d.path, &asm, |_| None), true));
+            }
+            Err(why) => {
+                let path = d.path.clone();
+                let line = format!("[Error] STEP export of {}: {why}", path.display());
+                let failed = StepDone {
+                    messages: vec![line],
+                    ..Default::default()
+                };
+                self.live_step_done(&path, "Assembly", failed);
             }
         }
     }
@@ -475,21 +494,19 @@ impl crate::TracetiumApp {
             let Some(job) = &d.step_job else { continue };
             match job.poll() {
                 Some(r) => {
-                    done.push((r, job.live));
+                    done.push((d.path.clone(), r, job.live));
                     d.step_job = None;
                 }
                 None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
             }
         }
-        for (mut r, live) in done {
-            let whole = r.file.is_some() && r.boards_left_out == 0;
-            if live && whole {
-                // the parts without a model were named by the export the user asked for
-                r.messages.truncate(1);
-                self.toast = Some(Toast::new("Assembly STEP updated", ToastKind::Ok));
-            } else {
-                self.toast = Some(toast(&r));
+        for (path, r, live) in done {
+            if live {
+                self.live_step_done(&path, "Assembly", r);
+                continue;
             }
+            self.step_live.new_notes(&path, &r.messages);
+            self.toast = Some(toast(&r));
             self.messages.extend(r.messages);
         }
     }

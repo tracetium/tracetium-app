@@ -220,24 +220,35 @@ fn the_step_file_of_a_board_follows_the_board() {
     app.messages = vec!["kept".into()];
     app.set_step_live(&board, true);
     let mut h = super::assembly_connect::harness(app);
-    let written = |h: &mut egui_kittest::Harness<'static, TracetiumApp>| {
+    let mut written = |ok: &dyn Fn(&str) -> bool| {
         for _ in 0..500 {
             h.run_steps(1);
-            if file.exists() {
-                return;
+            if std::fs::read_to_string(&file).is_ok_and(|t| ok(&t)) {
+                h.run_steps(5);
+                return h.state().messages.clone();
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         panic!("not written: {:?}", h.state().messages);
     };
-    written(&mut h);
-    assert_eq!(h.state().messages.len(), 2, "{:?}", h.state().messages);
-    assert_eq!(h.state().messages[0], "kept");
-    // the same file, written again later
-    std::fs::remove_file(&file).unwrap();
-    let text = std::fs::read(&board).unwrap();
-    std::fs::write(&board, text).unwrap();
-    written(&mut h);
+    // the warnings are those of the command before it: one line
+    let m = written(&|_| true);
+    assert_eq!(m.len(), 2, "{m:?}");
+    assert_eq!(m[0], "kept");
+    // another program makes the board wider and thicker; the window still shows the older one
+    let text = std::fs::read_to_string(&board).unwrap();
+    let text = text.replace("(thickness 1.6)", "(thickness 3.2)");
+    std::fs::write(&board, text.replace("(end 40 30)", "(end 60 30)")).unwrap();
+    let size = |t: &str| {
+        let m = tr_3d::mesh::tessellate(t, &Default::default()).ok()?.0;
+        let span = |i: usize| {
+            let v = m.positions.iter().map(|p| p[i]);
+            v.clone().fold(f32::MIN, f32::max) - v.fold(f32::MAX, f32::min)
+        };
+        Some((span(0), span(2)))
+    };
+    let m = written(&|t| size(t).is_some_and(|(x, z)| (x - 60.0).abs() < 0.01 && z > 3.1));
+    assert_eq!(m.len(), 3, "{m:?}");
 }
 
 /// A hole over the edge or over another hole cannot be in the board solid: Messages names each.

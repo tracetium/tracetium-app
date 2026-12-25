@@ -335,7 +335,8 @@ fn the_step_file_follows_every_save() {
     let first = text();
     assert_eq!(
         h.state().toast.as_ref().unwrap().text,
-        "Assembly STEP updated"
+        "Assembly STEP updated · 2 new warnings in Messages",
+        "nobody has seen them yet"
     );
 
     type_into(&mut h, "Placement Z", "20");
@@ -378,4 +379,62 @@ fn the_step_file_follows_every_save() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert_eq!(text(), third);
+}
+
+/// Update on Save when something is wrong: a board that is gone and new warnings are named, a file that could not be
+/// written is tried again.
+#[test]
+fn the_step_file_that_follows_says_what_is_wrong() {
+    let (mut app, k, b1, b2) = two_boards("step-live-wrong");
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    d.save().unwrap();
+    d.select_board(b2);
+    let board = d.project_path(&d.assembly().board(b1).unwrap().project);
+    let board = board.with_extension("kicad_pcb");
+    let mut h = harness(app);
+    let file = out_file(&h, &k);
+    let text = || std::fs::read_to_string(&file).unwrap_or_default();
+    let toast = |a: &TracetiumApp| a.toast.as_ref().map_or(String::new(), |t| t.text.clone());
+    h.get_by_label("Update on Save").click();
+    wait_for(&mut h, |_| file.exists());
+    wait_done(&mut h, &k);
+
+    // a hole off the board: said once
+    let pcb = std::fs::read_to_string(&board).unwrap();
+    let hole = "(footprint \"t:H\" (layer \"F.Cu\") (at 0 0) (fp_text reference \"H9\" (at 0 0) (layer \"F.SilkS\")) \
+                (pad \"1\" thru_hole circle (at 0 0) (size 3 3) (drill 2) (layers \"*.Cu\"))))\n";
+    let with_hole = pcb.trim_end().strip_suffix(')').unwrap().to_string() + hole;
+    std::fs::write(&board, &with_hole).unwrap();
+    let named = |a: &TracetiumApp| a.messages.iter().filter(|l| l.contains("pad H9-1")).count();
+    wait_for(&mut h, |a| named(a) == 1);
+    assert!(
+        toast(h.state()).contains(" in Messages"),
+        "{}",
+        toast(h.state())
+    );
+    let before = text();
+    let thinner = with_hole.replace("(thickness 1.6)", "(thickness 1.0)");
+    std::fs::write(&board, thinner).unwrap();
+    wait_for(&mut h, |_| text() != before);
+    wait_done(&mut h, &k);
+    assert_eq!(named(h.state()), 1);
+    assert_eq!(toast(h.state()), "Assembly STEP updated");
+
+    // the file cannot be written for a moment
+    let dir = file.parent().unwrap().to_path_buf();
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "x").unwrap();
+    std::fs::write(&board, &pcb).unwrap();
+    wait_for(&mut h, |a| toast(a) == "Assembly STEP not updated");
+    std::fs::remove_file(&dir).unwrap();
+    wait_for(&mut h, |_| file.exists());
+    wait_done(&mut h, &k);
+
+    // a board is gone: the others are written and it is named
+    std::fs::remove_file(&board).unwrap();
+    wait_for(&mut h, |a| toast(a).ends_with(" · 1 board left out"));
+    let named = |l: &String| l.starts_with("[Error] MB1: board left out – ");
+    assert_eq!(h.state().messages.iter().filter(|l| named(l)).count(), 1);
+    let f = tr_3d::p21::parse(&text()).unwrap();
+    assert_eq!(tr_3d::scene::bodies(&f).len(), 1);
 }

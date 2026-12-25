@@ -107,6 +107,18 @@ pub fn board_file(project_file: &Path, board: &str) -> PathBuf {
     board.split(['\\', '/']).fold(dir, |p, s| p.join(s))
 }
 
+/// The board project stored as `stored` in an assembly of the folder `dir`.
+pub(crate) fn stored_path(dir: &Path, stored: &str) -> PathBuf {
+    stored.split('/').fold(dir.to_path_buf(), |p, s| p.join(s))
+}
+
+/// Board entries in designator order (digit runs as numbers: MB2 before MB10).
+pub(crate) fn board_rows(asm: &Assembly) -> Vec<OurId> {
+    let mut v: Vec<_> = asm.boards().map(|b| (&b.designator, b.id())).collect();
+    v.sort_by(|a, b| tr_model::assembly::pin_order(a.0, b.0));
+    v.into_iter().map(|(_, id)| id).collect()
+}
+
 /// Reads the board document `board` (as the project lists it) of the board project `project_file` – only reads.
 pub fn read_board(project_file: &Path, board: &str) -> Result<BoardRead, String> {
     let path = board_file(project_file, board);
@@ -450,15 +462,9 @@ impl AssemblyDoc {
         self.ed.redo_label()
     }
 
-    /// Board entries in designator order (digit runs as numbers: MB2 before MB10).
+    /// Board entries in designator order.
     pub fn rows(&self) -> Vec<OurId> {
-        let mut v: Vec<(String, OurId)> = self
-            .assembly()
-            .boards()
-            .map(|b| (b.designator.clone(), b.id()))
-            .collect();
-        v.sort_by(|a, b| tr_model::assembly::pin_order(&a.0, &b.0));
-        v.into_iter().map(|(_, id)| id).collect()
+        board_rows(self.assembly())
     }
 
     /// The board entry with designator `d`.
@@ -476,7 +482,7 @@ impl AssemblyDoc {
     /// Where the board project stored as `stored` (relative to the assembly folder, `/` between parts) is on disk:
     /// the assembly folder joined with every part as written (the Status columns read this file).
     pub fn project_path(&self, stored: &str) -> PathBuf {
-        stored.split('/').fold(self.dir(), |p, s| p.join(s))
+        stored_path(&self.dir(), stored)
     }
 
     /// The hover text of a board's Project cell (QUEUE Q-298): the full path of the board project (lexically

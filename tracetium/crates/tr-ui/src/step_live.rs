@@ -7,19 +7,31 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::assembly_doc::board_file;
+use crate::assembly_step::StepDone;
+use crate::board_models::BoardModels;
+use crate::toast::{Toast, ToastKind};
 use crate::{recent, OutputKind, TracetiumApp};
 
 const FILE: &str = "step_live.txt";
 pub const LABEL: &str = "Update STEP on Save";
 pub const HINT: &str =
     "Write the STEP file again whenever this board or assembly, or a board in it, is saved. A mechanical CAD that is \
-     linked to the file gets the change with its own update command (SolidCraft: Insert › Update Links).";
+     linked to the file gets the change with its own update command (SolidCraft: Insert › Update Links). A changed \
+     3D model of a part counts from the next save on.";
 
 /// How often the files are looked at. A change is taken when two looks in a row see the same: nobody is writing.
 const LOOK: Duration = Duration::from_millis(500);
+
+/// A file that is not there for this many looks is taken as gone: a program may replace a file by deleting it first.
+const GONE: u32 = 10;
+
+/// After a failed export it is tried again, each time after twice as long: a CAD may be reading the file.
+const RETRY: Duration = Duration::from_secs(2);
+const RETRIES: u32 = 5;
 
 /// When a file was written, and its length; `None`: not there.
 type Stamp = Option<(SystemTime, u64)>;
@@ -33,25 +45,50 @@ fn stamp(p: &Path) -> Stamp {
 #[derive(Default)]
 struct Watch {
     seen: Vec<Stamp>,
+    /// Looks in a row that saw `seen`.
+    looks: u32,
     /// What the STEP file was written from, or was tried to.
     written: Option<Vec<Stamp>>,
+    failed: u32,
+    retry: Option<Instant>,
 }
 
 impl Watch {
-    /// Whether the STEP file has to be written now that its sources are `now`.
+    /// Whether the STEP file has to be written now that its sources are `now`; the document itself comes first.
     fn due(&mut self, now: Vec<Stamp>, step: Stamp) -> bool {
-        let settled = self.seen == now;
-        self.seen = now;
-        if !settled || self.seen.iter().any(Option::is_none) {
+        if self.seen == now {
+            self.looks = self.looks.saturating_add(1);
+        } else {
+            (self.seen, self.looks) = (now, 1);
+        }
+        let away = self.seen.iter().any(Option::is_none);
+        if self.looks < if away { GONE } else { 2 } || self.seen.first().is_none_or(Option::is_none)
+        {
             return false;
         }
-        let due = match &self.written {
+        let changed = match &self.written {
             Some(w) => *w != self.seen,
             // the first look: changes made while the document was closed
             None => step.is_none_or(|(at, _)| self.seen.iter().flatten().any(|(t, _)| *t > at)),
         };
         self.written = Some(self.seen.clone());
-        due
+        if changed {
+            self.failed = 0;
+        }
+        let again = self.retry.is_some_and(|t| t <= Instant::now());
+        if changed || again {
+            self.retry = None;
+        }
+        changed || again
+    }
+
+    /// The export went wrong: whether to say so (once for all tries).
+    fn failed(&mut self) -> bool {
+        self.failed += 1;
+        if self.failed <= RETRIES {
+            self.retry = Some(Instant::now() + RETRY * 2u32.pow(self.failed - 1));
+        }
+        self.failed == 1
     }
 }
 
@@ -61,6 +98,10 @@ pub struct StepLive {
     chosen: BTreeSet<PathBuf>,
     watched: HashMap<PathBuf, Watch>,
     next: Option<Instant>,
+    /// Running exports of single boards.
+    boards: HashMap<PathBuf, Receiver<StepDone>>,
+    /// The lines of the last export of a document, also of one started by a command.
+    said: HashMap<PathBuf, BTreeSet<String>>,
 }
 
 impl StepLive {
@@ -87,6 +128,14 @@ impl StepLive {
         }
         let lines = self.chosen.iter().map(|p| p.to_string_lossy().to_string());
         recent::write_lines(dir, FILE, lines, LABEL)
+    }
+
+    /// The lines an export of `doc` says that the one before it did not.
+    pub(crate) fn new_notes(&mut self, doc: &Path, lines: &[String]) -> Vec<String> {
+        let now = lines.iter().cloned().collect();
+        let old = self.said.insert(recent::canonical(doc), now);
+        let new = |l: &&String| old.as_ref().is_none_or(|o| !o.contains(*l));
+        lines.iter().filter(new).cloned().collect()
     }
 
     /// Whether the STEP file `step` of the chosen document `doc` has to be written from `sources`.
@@ -131,6 +180,7 @@ impl TracetiumApp {
         for d in self.assembly_docs.values_mut() {
             d.step_live = self.step_live.on(&d.path);
         }
+        self.board_steps_done();
         if self.step_live.chosen.is_empty() {
             return;
         }
@@ -152,7 +202,7 @@ impl TracetiumApp {
                 sources.push(board_file(&project, &b.board));
                 sources.push(project);
             }
-            let step = crate::assembly_step::out_file(d);
+            let step = crate::assembly_step::out_file(&d.path);
             if self.step_live.due(&d.path, &sources, &step) {
                 due.push(key.clone());
             }
@@ -161,11 +211,12 @@ impl TracetiumApp {
             self.assembly_update_step(&key);
         }
 
+        // the boards of the open project, as they are on the disk: the window may show an older state
         let Some(p) = &self.project else { return };
-        let mut due = Vec::new();
         for doc in p.boards.keys() {
             let path = p.resolve(doc);
-            if p.is_dirty(doc) || !self.step_live.on(&path) {
+            let key = recent::canonical(&path);
+            if self.step_live.boards.contains_key(&key) || !self.step_live.on(&path) {
                 continue;
             }
             let project = p.file.file_stem().unwrap_or_default().to_string_lossy();
@@ -174,29 +225,115 @@ impl TracetiumApp {
                 .join(format!("Project Outputs for {project}"))
                 .join(OutputKind::Step.folder())
                 .join(path.with_extension("step").file_name().unwrap_or_default());
-            if self
-                .step_live
-                .due(&path, std::slice::from_ref(&path), &step)
-            {
-                due.push(doc.clone());
+            let sources = std::slice::from_ref(&path);
+            if self.step_live.due(&path, sources, &step) {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (project, doc) = (p.file.clone(), doc.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send(write_board(&project, &doc, &step));
+                });
+                self.step_live.boards.insert(key, rx);
             }
-        }
-        for doc in due {
-            self.board_update_step(&doc);
         }
     }
 
-    /// The STEP file of a board again. Messages keeps what it holds and gets one line, and the errors.
-    fn board_update_step(&mut self, doc: &str) {
-        let before = std::mem::take(&mut self.messages);
-        let files = self.generate_outputs(doc, OutputKind::Step);
-        let said = std::mem::replace(&mut self.messages, before);
-        let kept = said
-            .into_iter()
-            .enumerate()
-            .filter(|(i, l)| *i == 0 || l.starts_with("[Error]"));
-        self.messages.extend(kept.map(|(_, l)| l));
-        self.toast = Some(crate::toast::files_written("STEP update", &files));
+    /// Takes the results of finished exports of single boards.
+    fn board_steps_done(&mut self) {
+        let mut done = Vec::new();
+        self.step_live.boards.retain(|doc, rx| {
+            let r = match rx.try_recv() {
+                Ok(r) => r,
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => StepDone {
+                    messages: vec![format!(
+                        "[Error] STEP export of {} stopped unexpectedly, no file written",
+                        doc.display()
+                    )],
+                    ..Default::default()
+                },
+            };
+            done.push((doc.clone(), r));
+            false
+        });
+        for (doc, r) in done {
+            self.live_step_done(&doc, "Board", r);
+        }
+    }
+
+    /// The result of an export nobody asked for: Messages gets the result line, the errors and what is new.
+    pub(crate) fn live_step_done(&mut self, doc: &Path, what: &str, mut r: StepDone) {
+        if r.cancelled {
+            self.messages.extend(r.messages);
+            return;
+        }
+        let watch = self.step_live.watched.get_mut(&recent::canonical(doc));
+        if r.file.is_none() {
+            if watch.is_none_or(Watch::failed) {
+                self.messages.extend(r.messages);
+                let text = format!("{what} STEP not updated");
+                let show = crate::toast::ToastAction::ShowMessages;
+                self.toast = Some(Toast::new(text, ToastKind::Error).with_action("Show", show));
+            }
+            return;
+        }
+        if let Some(w) = watch {
+            w.failed = 0;
+        }
+        let notes = r.messages.split_off(1.min(r.messages.len()));
+        let new = self.step_live.new_notes(doc, &notes);
+        let mut text = format!("{what} STEP updated");
+        let mut kind = ToastKind::Ok;
+        if r.boards_left_out > 0 {
+            let s = if r.boards_left_out == 1 { "" } else { "s" };
+            text += &format!(" · {} board{s} left out", r.boards_left_out);
+            kind = ToastKind::Warning;
+        } else if !new.is_empty() {
+            let s = if new.len() == 1 { "" } else { "s" };
+            text += &format!(" · {} new warning{s} in Messages", new.len());
+            kind = ToastKind::Warning;
+        }
+        self.toast = Some(Toast::new(text, kind));
+        self.messages.extend(r.messages);
+        let error = |n: &String| n.starts_with("[Error]");
+        self.messages
+            .extend(notes.into_iter().filter(|n| error(n) || new.contains(n)));
+    }
+}
+
+/// Writes the STEP file `step` of the board document `doc` of the project `project_file` as it is on the disk. Blocks;
+/// runs on a thread of its own. An older file stays as it was when this goes wrong.
+fn write_board(project_file: &Path, doc: &str, step: &Path) -> StepDone {
+    let t0 = Instant::now();
+    let stem = step.file_stem().unwrap_or_default().to_string_lossy();
+    let tmp = step.with_extension(format!("step.{}.tmp", std::process::id()));
+    let written = (|| {
+        let (text, notes) = BoardModels::read(project_file, doc)?.export(&stem)?;
+        let dir = step.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, step).map_err(|e| format!("{}: {e}", step.display()))?;
+        Ok::<_, String>(notes)
+    })();
+    match written {
+        Ok(mut notes) => {
+            let ms = t0.elapsed().as_millis();
+            let line = format!("STEP export of {stem} → {} ({ms} ms)", step.display());
+            notes.insert(0, line);
+            StepDone {
+                file: Some(step.to_path_buf()),
+                messages: notes,
+                ..Default::default()
+            }
+        }
+        Err(why) => {
+            let _ = std::fs::remove_file(&tmp);
+            StepDone {
+                messages: vec![format!(
+                    "[Error] STEP export of {stem}: {why}, no file written"
+                )],
+                ..Default::default()
+            }
+        }
     }
 }
 
@@ -221,10 +358,35 @@ mod tests {
         assert!(!w.due(vec![at(4)], at(21)));
         assert!(w.due(vec![at(4)], at(21)));
         // away for a moment
-        assert!(!w.due(vec![None], at(21)));
-        assert!(!w.due(vec![None], at(21)));
+        for _ in 0..GONE - 1 {
+            assert!(!w.due(vec![at(4), None], at(21)));
+        }
         assert!(!w.due(vec![at(4)], at(21)));
         assert!(!w.due(vec![at(4)], at(21)));
+        // gone: that is written once too, but not when it is the document itself
+        for look in 1..3 * GONE {
+            assert_eq!(w.due(vec![at(4), None], at(21)), look == GONE);
+        }
+        for _ in 0..3 * GONE {
+            assert!(!w.due(vec![None, at(4)], at(21)));
+        }
+    }
+
+    #[test]
+    fn a_failed_export_is_tried_again_and_said_once() {
+        let mut w = Watch::default();
+        assert!(!w.due(vec![at(5)], None));
+        assert!(w.due(vec![at(5)], None));
+        for n in 0..=RETRIES {
+            assert_eq!(w.failed(), n == 0);
+            assert!(!w.due(vec![at(5)], None), "not at once");
+            // as if the time had passed
+            w.retry = w.retry.map(|_| Instant::now());
+            assert_eq!(w.due(vec![at(5)], None), n < RETRIES);
+        }
+        assert!(!w.due(vec![at(6)], None));
+        assert!(w.due(vec![at(6)], None));
+        assert!(w.failed(), "a new change is a new failure");
     }
 
     #[test]
@@ -233,7 +395,6 @@ mod tests {
             let mut w = Watch::default();
             assert!(!w.due(vec![at(5), at(12)], step));
             assert!(w.due(vec![at(5), at(12)], step));
-            // it could not be written: not tried again and again
             assert!(!w.due(vec![at(5), at(12)], step));
         }
     }
