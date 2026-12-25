@@ -1996,7 +1996,7 @@ fn kind_code(k: tr_model::ComponentKind) -> u8 {
 
 #[path = "pcbwrite_source.rs"]
 mod source;
-use source::{copy_source_keys, source_link_keys};
+use source::{copy_source_keys, set_text_key, source_link_keys};
 
 /// The keys of a `Components6` record that say what the model says about added component `comp` (both a copy of a
 /// file record and a new record get them): footprint, height, lock, component type, the schematic source and the
@@ -2010,15 +2010,15 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
             .any(|x| x.component == Some(comp.id) && x.role == role && x.hidden)
     };
     let tf = |b: bool| if b { "TRUE" } else { "FALSE" };
-    set_or_add_key(t, "PATTERN", &comp.footprint);
+    set_text_key(t, "PATTERN", &comp.footprint);
     set_or_add_key(t, "HEIGHT", &mil_text(comp.height));
     set_or_add_key(t, "LOCKED", tf(comp.locked));
     set_or_add_key(t, "NAMEON", tf(shown(tr_model::TextRole::Designator)));
     set_or_add_key(t, "COMMENTON", tf(shown(tr_model::TextRole::Comment)));
     source_link_keys(t, comp);
-    set_or_add_key(t, "SOURCEFOOTPRINTLIBRARY", &comp.library);
-    set_or_add_key(t, "SOURCECOMPONENTLIBRARY", &link.component_library);
-    set_or_add_key(
+    set_text_key(t, "SOURCEFOOTPRINTLIBRARY", &comp.library);
+    set_text_key(t, "SOURCECOMPONENTLIBRARY", &link.component_library);
+    set_text_key(
         t,
         "SOURCELIBREFERENCE",
         comp.parameters
@@ -2026,7 +2026,7 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
             .map_or("", |s| s.as_str()),
     );
     match comp.parameters.get("Description") {
-        Some(d) => set_or_add_key(t, "SOURCEDESCRIPTION", d),
+        Some(d) => set_text_key(t, "SOURCEDESCRIPTION", d),
         None => remove_key_any_case(t, "SOURCEDESCRIPTION"),
     }
     let code = kind_code(comp.kind);

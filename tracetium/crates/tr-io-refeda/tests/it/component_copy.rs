@@ -397,3 +397,82 @@ fn a_copy_keeps_the_sheet_path_of_the_component_it_was_copied_from() {
         assert_eq!(link.unique_id, "", "the copy is not the part on the sheet");
     }
 }
+
+/// Text of a record is Windows-1252, what that cannot hold has a `%UTF8%` copy beside it. A copy of a component from
+/// such a sheet or library keeps the bytes; one whose twin comes from another sheet gets them in the same form.
+#[test]
+fn a_copy_from_a_sheet_or_library_with_accented_letters_is_saved() {
+    const AE: &[u8] = b"Netzger\xe4t";
+    const LIB: &[u8] = b"Bauger\xe4te.SchLib";
+    let cz: &[u8] = &[
+        b"Nap\xe1jen?|%UTF8%SOURCEHIERARCHICALPATH=".as_slice(),
+        "Napájeně".as_bytes(),
+    ]
+    .concat();
+    let bytes = sample_bytes();
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let r1 = board.component_by_designator("R1").unwrap().id;
+    let d = |y: f64| Point::new(mil(200.0), mil(y));
+    let (two, _) = paste_copy(&board, r1, "R77", d(700.0));
+    let (two, _) = saved(&two, &bytes, "accent_two");
+    let ascii: (&[u8], &[u8]) = (b"ONE", b"ONE.SchLib");
+    for (n, (one, second)) in [
+        ((AE, LIB), (AE, LIB)),
+        ((cz, LIB), (cz, LIB)),
+        (ascii, (AE, LIB)),
+        ((AE, LIB), ascii),
+        (ascii, (cz, LIB)),
+        ((cz, LIB), (AE, LIB)),
+        ((cz, LIB), ascii),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let field = |(sheet, lib): (&[u8], &[u8])| -> Vec<u8> {
+            let (a, b) = (b"|SOURCEHIERARCHICALPATH=", b"|SOURCECOMPONENTLIBRARY=");
+            [a, sheet, b, lib].concat()
+        };
+        let bytes = crate::pad_via_mask_records::with_stream(&two, "/Components6/Data", |data| {
+            let (old, mut at) = (std::mem::take(data), 0);
+            while at < old.len() {
+                let len = u32::from_le_bytes(old[at..at + 4].try_into().unwrap()) as usize;
+                let rec = old[at + 4..at + 4 + len].strip_suffix(b"\0").unwrap();
+                let is_second = rec.windows(15).any(|w| w == b"DESIGNATOR=R77|");
+                let of = field(if is_second { second } else { one });
+                data.extend(((rec.len() + of.len() + 1) as u32).to_le_bytes());
+                data.extend([rec, &of, b"\0"].concat());
+                at += 4 + len;
+            }
+        });
+        let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+        for (from, of) in [("R1", one), ("R77", second)] {
+            for comment in [None, Some("4k7")] {
+                let from = board.component_by_designator(from).unwrap();
+                let (mut edited, id) = paste_copy(&board, from.id, "R88", d(300.0));
+                if let Some(c) = comment {
+                    let mut b = BoardBuilder::from_board(edited);
+                    b.component_mut(id).unwrap().comment = c.into();
+                    let text = |t: &&tr_model::Text| {
+                        t.component == Some(id) && t.role == TextRole::Comment
+                    };
+                    if let Some(t) = b.board().texts().iter().find(text).map(|t| t.id) {
+                        b.text_mut(t).unwrap().text = c.into();
+                    }
+                    edited = b.build();
+                }
+                let tag = format!("accent_{n}_{}", from.designator);
+                let (file, back) = saved(&edited, &bytes, &tag);
+                let link = back.component_by_designator("R88").unwrap().source.clone();
+                let (link, want) = (link.unwrap(), from.source.clone().unwrap());
+                assert_eq!(link.hierarchical_path, want.hierarchical_path, "{tag}");
+                assert_eq!(link.component_library, want.component_library, "{tag}");
+                let count = |file: &[u8]| {
+                    let data = stream(file, "/Components6/Data").unwrap();
+                    let v = field(of);
+                    data.windows(v.len()).filter(|w| *w == v).count()
+                };
+                assert_eq!(count(&file), count(&bytes) + 1, "{tag}: bytes of the names");
+            }
+        }
+    }
+}
