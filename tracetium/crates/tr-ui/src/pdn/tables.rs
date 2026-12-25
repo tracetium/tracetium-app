@@ -410,8 +410,12 @@ fn pins(a: &Analysis) -> Table {
 /// The holes of component pins: the current in their wall is not known.
 fn pin_holes(a: &Analysis) -> BTreeSet<(&NetKey, &str)> {
     let nets = a.problem.nets.iter();
-    nets.flat_map(|n| n.pin_holes().into_iter().map(move |id| (&n.net, id)))
-        .collect()
+    nets.flat_map(|n| {
+        n.pin_holes(&a.result)
+            .into_iter()
+            .map(move |id| (&n.net, id))
+    })
+    .collect()
 }
 
 fn barrel_name(b: &Board, barrel: &Barrel) -> String {

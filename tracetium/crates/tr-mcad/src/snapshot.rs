@@ -2,9 +2,9 @@
 //!
 //! Placed parts carry only a lightweight [`McadModelRef`] (`model_id`,
 //! `source_path`, `sha256`, `transform_4x4`, `bbox_mm`) and never inline 3D
-//! solids or triangle meshes (`Q-237-p2-4`, `D-111`). Missing or unresolved
+//! solids or triangle meshes. Missing or unresolved
 //! external 3D models emit a visible placeholder box (`unsupported: 3d-model
-//! <path>`) and an [`McadWarning`] (`D-112`, never silent).
+//! <path>`) and an [`McadWarning`] (never silent).
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,7 +28,7 @@ pub const IDENTITY_4X4: Transform4x4 = [
 ];
 
 /// Default local bounding box `[min_x, min_y, min_z, max_x, max_y, max_z]` (mm)
-/// of a visible D-112 placeholder box when a referenced 3D model is missing.
+/// of a visible placeholder box when a referenced 3D model is missing.
 pub const DEFAULT_PLACEHOLDER_BBOX_MM: [f64; 6] = [-0.5, -0.5, 0.0, 0.5, 0.5, 1.0];
 
 /// Convert a [`tr_3d::geom::Transform`] to a row-major 4×4 matrix in mm.
@@ -348,14 +348,14 @@ pub enum McadModelKind {
     ExtrudedBody,
     /// External 3D model file on disk (e.g. KiCad `.step` / `.stp`).
     ExternalStep,
-    /// Visible placeholder box (`D-112`) for an unsupported, missing, or unresolved 3D model.
+    /// Visible placeholder box for an unsupported, missing, or unresolved 3D model.
     Placeholder {
         /// Exact visible placeholder label (`unsupported: 3d-model <path>`).
         label: String,
     },
 }
 
-/// Lightweight 3D model reference on a placed component (`Q-237-p2-4`).
+/// Lightweight 3D model reference on a placed component.
 ///
 /// Carries only metadata (`model_id`, `source_path`, `sha256`, `transform_4x4`,
 /// `bbox_mm`, `kind`) and never inlines STEP text, B-rep entities, or meshes.
@@ -371,7 +371,7 @@ pub struct McadModelRef {
     pub transform_4x4: Transform4x4,
     /// Axis-aligned bounding box `[min_x, min_y, min_z, max_x, max_y, max_z]` in the model's local frame (mm).
     pub bbox_mm: [f64; 6],
-    /// Model kind (embedded STEP, extruded body, external STEP, or visible D-112 placeholder).
+    /// Model kind (embedded STEP, extruded body, external STEP, or visible placeholder).
     pub kind: McadModelKind,
 }
 
@@ -389,17 +389,17 @@ pub struct HarnessSegment3d {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum McadWarningKind {
-    /// Referenced external or embedded 3D model is missing or unreadable (`D-112` placeholder emitted).
+    /// Referenced external or embedded 3D model is missing or unreadable (placeholder emitted).
     Missing3dModel,
-    /// 3D model format is not STEP B-rep (e.g. `.wrl` VRML mesh; `D-112` placeholder emitted).
+    /// 3D model format is not STEP B-rep (e.g. `.wrl` VRML mesh; placeholder emitted).
     Unsupported3dModelFormat,
-    /// Non-unit 3D model scale is not applied to rigid B-rep transforms (`D-112`).
+    /// Non-unit 3D model scale is not applied to rigid B-rep transforms.
     Unsupported3dModelScale,
     /// Extruded body has no valid outline or non-positive height.
     InvalidExtrudedBody,
     /// Drill/cutout geometry note from `tr_3d::from_model::board_spec`.
     BoardGeometry,
-    /// Watcher exhausted all 5 × 50 ms partial-write retries (`Q-237-p2-6`); last good snapshot kept.
+    /// Watcher exhausted all 5 × 50 ms partial-write retries; last good snapshot kept.
     ParseRetryExhausted,
 }
 
@@ -442,7 +442,7 @@ pub fn step_file_bbox_mm(step: &StepFile) -> Option<[f64; 6]> {
 }
 
 /// Export per-board STEP assemblies (and individual part/placeholder STEP files) on demand
-/// into `models_dir` using `tr_3d` (`Q-237-p2-4`). Returns the written file paths keyed by board/model id.
+/// into `models_dir` using `tr_3d`. Returns the written file paths keyed by board/model id.
 pub fn export_models_dir(
     snapshot: &McadSnapshot,
     step_cache: &BTreeMap<String, StepFile>,

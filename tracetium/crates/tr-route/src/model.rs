@@ -857,7 +857,7 @@ pub fn routed_length(board: &Board, net: NetId) -> f64 {
 
 /// Depth of the middle of every copper layer below the board's top surface, by stack index
 /// (copper + dielectric thicknesses of the stack-up, top → bottom).
-fn copper_depths(board: &Board) -> BTreeMap<u8, f64> {
+pub(crate) fn copper_depths(board: &Board) -> BTreeMap<u8, f64> {
     let mut z = 0.0;
     let mut out = BTreeMap::new();
     for e in &board.stackup().entries {

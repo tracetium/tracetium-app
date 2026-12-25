@@ -5995,6 +5995,22 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitContains(c("1 object pairs differ from the minimum clearance")),
                 ),
                 k("settle (matrix shown)", Step::Frames(20)),
+                // the pairs differ: the minimum clearance is "N/A" and a value typed there is every pair's
+                k(
+                    "Minimum Clearance › field (N/A)",
+                    Step::ClickField(c("Minimum Clearance field")),
+                ),
+                k("Minimum Clearance › select all", ctrl_a()),
+                k("Minimum Clearance › type 0.2", Step::Type(c("0.2"))),
+                k(
+                    "Minimum Clearance › Enter",
+                    Step::Key(egui::Key::Enter, egui::Modifiers::NONE),
+                ),
+                k(
+                    "no pair has a value of its own",
+                    Step::WaitContains(c("every pair of object kinds uses the minimum clearance")),
+                ),
+                k("settle (matrix shown)", Step::Frames(20)),
                 // Q-438: No Connect can be chosen for a polygon connect rule, the grid follows
                 k(
                     "tree › Polygon Connect Style",
