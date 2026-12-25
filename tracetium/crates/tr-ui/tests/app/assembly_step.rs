@@ -223,3 +223,82 @@ fn parts_of_kicad_boards_are_where_the_3d_view_draws_them() {
         assert!(m.iter().any(|l| l.starts_with(&why)), "{m:?}");
     }
 }
+
+/// A hole over the board edge or over another hole cannot be in the board solid: the file has the others, and Messages
+/// names each one that is not there, for every board entry.
+#[test]
+fn holes_that_are_not_in_the_file_are_named() {
+    let f = super::kicad_models::Folder::new("asm-step-holes");
+    super::kicad_models::write_box(&f.0.join("body.step"));
+    let project = super::kicad_models::write_project(&f.0);
+    let add_holes = |holes: &[(&str, f64, f64)]| {
+        let file = f.0.join("m.kicad_pcb");
+        let board = std::fs::read_to_string(&file).unwrap();
+        let mut board = board.trim_end().strip_suffix(')').unwrap().to_string();
+        for (name, x, y) in holes {
+            board += &format!(
+                "(footprint \"t:H\" (layer \"F.Cu\") (at {x} {y})
+                  (fp_text reference \"{name}\" (at 0 0) (layer \"F.SilkS\"))
+                  (pad \"1\" thru_hole circle (at 0 0) (size 3.4 3.4) (drill 3.2) (layers \"*.Cu\")))\n"
+            );
+        }
+        std::fs::write(&file, board + ")\n").unwrap();
+    };
+    // H1 is fine, H2 crosses the edge at y = 30, H3 lies half over H1
+    add_holes(&[("H1", 5.0, 25.0), ("H2", 20.0, 29.5), ("H3", 6.0, 25.0)]);
+    let mut app = TracetiumApp::new();
+    let k = app.new_assembly(&f.0, "Sys").unwrap();
+    app.assembly_add_board(&k, &project, None).unwrap();
+    app.assembly_add_board(&k, &project, None).unwrap();
+    let mut h = harness(app);
+    assert!(h.state_mut().assembly_export_step(&k));
+    wait_done(&mut h, &k);
+    let round = |h: &Harness<'static, TracetiumApp>| {
+        let text = std::fs::read_to_string(out_file(h, &k)).unwrap();
+        let f = tr_3d::p21::parse(&text).unwrap();
+        let radius = |id| {
+            let r = f.get(id).unwrap();
+            r.part("CYLINDRICAL_SURFACE").unwrap().params[2].clone()
+        };
+        f.ids_of("CYLINDRICAL_SURFACE")
+            .filter(|id| matches!(radius(*id), Param::Real(r) if (r - 1.6).abs() < 1e-9))
+            .count()
+    };
+    let one_hole = round(&h);
+    assert!(one_hole > 0);
+    let m = &h.state().messages;
+    for d in ["MB1", "MB2"] {
+        for (pad, why) in [
+            ("H2-1", " crosses the board edge or a cut-out – skipped"),
+            ("H3-1", " overlaps pad H1-1 at "),
+        ] {
+            let start = format!("[Warning] {d}: pad {pad} at (");
+            let n = m
+                .iter()
+                .filter(|l| l.starts_with(&start) && l.contains(why));
+            assert_eq!(n.count(), 1, "{start}…{why} in {m:?}");
+        }
+    }
+    // the hole that is there is no warning, a missing model is said once
+    assert!(!m.iter().any(|l| l.contains(": pad H1-1 at")), "{m:?}");
+    assert!(!m.iter().any(|l| l.contains("not provided")), "{m:?}");
+    let toast = &h.state().toast.as_ref().unwrap().text;
+    assert!(toast.ends_with(" · 4 warnings in Messages"), "{toast}");
+
+    // many of them: the first five by name, the others counted; the file still has the one good hole
+    add_holes(&[
+        ("H4", 24.0, 29.5),
+        ("H5", 28.0, 29.5),
+        ("H6", 32.0, 29.5),
+        ("H7", 36.0, 29.5),
+    ]);
+    h.state_mut().messages.clear();
+    assert!(h.state_mut().assembly_export_step(&k));
+    wait_done(&mut h, &k);
+    assert_eq!(round(&h), one_hole);
+    let m = &h.state().messages;
+    let named = m.iter().filter(|l| l.starts_with("[Warning] MB1: pad H"));
+    assert_eq!(named.count(), 5, "{m:?}");
+    let more = "[Warning] MB1: 1 more warning about the board and its models";
+    assert!(m.iter().any(|l| l == more), "{m:?}");
+}

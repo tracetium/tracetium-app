@@ -6,7 +6,8 @@
 //!   ([`crate::assembly_3d`]) shows it: the same board frame, the same placement.
 //! * The boards are read from the disk (as the 3D view reads them) and written on a worker thread; the tab shows the
 //!   progress and a Cancel button. The finished file replaces an older one only when it is complete.
-//! * What is not in the file is named: a board that cannot be read, the parts without a 3D model.
+//! * What is not in the file is named: a board that cannot be read, the parts without a 3D model, the
+//!   holes and cut-outs the board solid could not take.
 //!
 //! Licence: MIT OR Apache-2.0.
 
@@ -61,6 +62,8 @@ pub struct StepDone {
     pub boards_left_out: usize,
     /// Parts without a 3D model, over all board entries.
     pub parts_without_model: usize,
+    /// What else the writer left out or changed (holes, cut-outs, damaged models), over all board entries.
+    pub warnings: usize,
     pub cancelled: bool,
 }
 
@@ -299,7 +302,7 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
             return nothing(notes, &format!("{why}, no file written"));
         }
     };
-    let mut without = 0usize;
+    let (mut without, mut warnings) = (0usize, 0usize);
     for (e, i) in &entries {
         let d = &e.designator;
         match &rep.boards[*i] {
@@ -316,7 +319,15 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
                         partly.join(", ")
                     ));
                 }
-                for n in &parts[*i].notes {
+                let said = writer_notes(&r.warnings);
+                warnings += said.len();
+                let more = said.len().saturating_sub(MAX_WRITER_LINES);
+                let more = (more > 0).then(|| {
+                    let s = if more == 1 { "" } else { "s" };
+                    format!("{more} more warning{s} about the board and its models")
+                });
+                let said = said.into_iter().take(MAX_WRITER_LINES).map(String::from);
+                for n in parts[*i].notes.iter().cloned().chain(said).chain(more) {
                     notes.push(format!("[Warning] {d}: {n}"));
                 }
             }
@@ -336,12 +347,26 @@ fn run(plan: &Plan, cancel: &Arc<AtomicBool>, say: &dyn Fn(String)) -> StepDone 
         messages: notes,
         boards_left_out: left_out,
         parts_without_model: without,
+        warnings,
         cancelled: false,
     }
 }
 
 /// Most model files that are not on the computer, each named with its reason, per board.
 const MAX_MISSING_LINES: usize = 5;
+
+/// Most lines of the writer (holes left out, damaged models) per board entry; the rest is counted.
+const MAX_WRITER_LINES: usize = 5;
+
+/// The warnings of the writer that are not said otherwise: a model that was not given to it is already in
+/// [`Parts::notes`], with the reason. The board comes first (holes, cut-outs, thickness), then the models.
+fn writer_notes(warnings: &[String]) -> Vec<&str> {
+    warnings
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !w.ends_with("' not provided"))
+        .collect()
+}
 
 /// What a board has to say about its parts; the model data itself goes into the export.
 struct Parts {
@@ -474,6 +499,9 @@ fn toast(r: &StepDone) -> Toast {
             " · {} without a 3D model (see Messages)",
             count(r.parts_without_model, "part")
         ));
+    }
+    if r.warnings > 0 {
+        text.push_str(&format!(" · {} in Messages", count(r.warnings, "warning")));
     }
     let kind = if r.boards_left_out > 0 {
         ToastKind::Warning

@@ -249,7 +249,11 @@ pub fn board_spec(b: &Board, opts: &ModelExportOptions) -> (BoardSpec, Vec<Strin
         }
         let c = h.offset.rotated(Point::ORIGIN, p.rotation);
         let c = pmm(Point::new(p.position.x + c.x, p.position.y + c.y));
-        let name = format!("pad {}", p.name);
+        let part = p.component.and_then(|c| b.component(c));
+        let name = match part {
+            Some(c) => format!("pad {}-{}", c.designator, p.name),
+            None => format!("pad {}", p.name),
+        };
         let dr = match h.kind {
             HoleKind::Round => Drill::Round {
                 x: c[0],
