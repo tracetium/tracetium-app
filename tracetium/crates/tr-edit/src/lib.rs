@@ -20,6 +20,7 @@ mod font_paste;
 pub mod junctions;
 pub mod libupdate;
 pub mod paste_array;
+mod place_line;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};

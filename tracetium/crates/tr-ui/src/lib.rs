@@ -12105,18 +12105,19 @@ impl Viewer<'_> {
                                 None => pts.push(c),
                                 Some(l) => {
                                     let d = &*self.sheet_defaults;
-                                    let add = tr_edit::wiring::click_points(
-                                        d.wire_mode,
-                                        d.wire_corner_end,
+                                    let mode = (d.wire_mode, d.wire_corner_end);
+                                    let (add, ends) = tr_edit::wiring::place_click(
+                                        mode,
                                         l,
                                         c,
                                         &ed.sheet,
+                                        bus,
                                         WIRE_ROUTE_TIMEOUT,
                                     );
                                     if !add.is_empty() {
                                         marks.push(pts.len());
                                         pts.extend(add);
-                                        connected = tr_edit::wiring::ends_line(&ed.sheet, c, bus);
+                                        connected = ends;
                                     }
                                 }
                             }

@@ -22,6 +22,7 @@ mod keep_connections;
 mod library_update;
 mod ortho;
 mod paste_array;
+mod place_line;
 mod resize;
 mod rotate_any;
 mod sheet_entry;

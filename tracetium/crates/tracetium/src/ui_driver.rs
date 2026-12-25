@@ -8068,6 +8068,11 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::ClickWorld(top.clone(), 5000.0, 4000.0),
                 ),
                 k(
+                    "corner at (7000,4000) mil",
+                    Step::ClickWorld(top.clone(), 7000.0, 4000.0),
+                ),
+                k("settle", Step::Frames(3)),
+                k(
                     "sheet: click the bus end (corner inserted)",
                     Step::ClickWorld(top.clone(), 7000.0, 5000.0),
                 ),
@@ -11800,7 +11805,12 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k("settle", Step::Frames(3)),
                 k(
-                    "click (6500,6200): 45° first, then horizontal",
+                    "click (6200,6200): 45° first",
+                    Step::ClickWorld(top.clone(), 6200.0, 6200.0),
+                ),
+                k("settle", Step::Frames(3)),
+                k(
+                    "click (6500,6200): then horizontal",
                     Step::ClickWorld(top.clone(), 6500.0, 6200.0),
                 ),
                 k("settle", Step::Frames(3)),
