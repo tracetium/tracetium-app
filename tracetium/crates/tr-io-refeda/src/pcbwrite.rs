@@ -44,30 +44,11 @@
 //!   f64 start, end angle – corpus, Q-109) and the holes in the plain f64 form. A record with `ISSHAPEBASED=TRUE` keeps
 //!   true arcs there while `Regions6` holds its outline flattened. Bodies carry `MODEL.2D.X` / `.Y` / `MODEL.3D.ROTZ`.
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
+pub use crate::pcbwrite_stats::PcbWriteStats;
 use std::collections::HashMap;
 use std::io::Read;
 use tr_model::units::{from_refeda, norm_deg, to_refeda};
 use tr_model::{Angle, Board, BoardBuilder, Coord, Point};
-
-/// What the writer did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PcbWriteStats {
-    /// Records patched.
-    pub patched: usize,
-    /// Streams rebuilt (all others copied unchanged).
-    pub streams: Vec<String>,
-    /// Records added (tracks, vias) – since writer v1.
-    pub added: usize,
-    /// Records dropped (tracks, vias) – since writer v1.
-    pub deleted: usize,
-}
-
-impl PcbWriteStats {
-    /// The file got new / fewer records: object ids of a re-read differ from the editor's (reload after saving).
-    pub fn structural(&self) -> bool {
-        self.added + self.deleted > 0
-    }
-}
 
 /// PrimitiveGuids record kinds (u32 at the start of each 24-byte entry; corpus: identical on every board).
 const GUID_KIND_TRACK: u32 = 0x1004;
@@ -3998,14 +3979,7 @@ fn plan(
             o2.flags.locked = p.flags.locked;
             o2.auto_name = p.auto_name;
             o2.ignore_violations = p.ignore_violations;
-            if o.shelved != p.shelved {
-                if p.shelved && (o.layer != p.layer || o.net != p.net) {
-                    return Err(err(
-                        "a polygon pour shelved together with a new layer or net cannot be saved yet – save the change first, then shelve it",
-                    ));
-                }
-                o2.shelved = p.shelved;
-            }
+            o2.shelved = p.shelved;
             a.outline_width = b.outline_width;
             // Q-121: the fill mode is HATCHSTYLE (+ TRACKWIDTH / GRIDSIZE of a lattice, N-051 measured)
             a.fill = b.fill;
@@ -4037,10 +4011,12 @@ fn plan(
         // alone changed (name, flags, a setting not poured yet) keeps its fill records byte for byte.
         // Shelving keeps them too: RefEDA leaves the poured region of a shelved pour in the file (N-051, measured;
         // the reader gives a shelved pour no copper). Restoring rewrites them – the copper of the restored pour, or
-        // none when it is not poured again, so no kept region comes back as its fill.
+        // none when it is not poured again, so no kept region comes back as its fill. Shelved together with a new layer
+        // or net, a pour has no old copper to keep: saved like a pour that was shelved when it was new, without a region.
+        let moved = o.net != p.net || o.layer != p.layer;
         let shelving = p.shelved && !o.shelved;
         let restoring = o.shelved && !p.shelved;
-        if !shelving && (o.fill != p.fill || o.net != p.net || o.layer != p.layer || restoring) {
+        if moved || (!shelving && (o.fill != p.fill || restoring)) {
             st.fills.insert(pi, p.id);
         }
         if edited_record {
@@ -5660,6 +5636,8 @@ fn write_pcbdoc_on(
     // re-poured polygons: their old fill records (head polygon index at body 5..7) and one template per polygon
     // (its first old fill record, else a fill record on the same layer)
     let mut fill_tpl: HashMap<u16, usize> = HashMap::new();
+    // poured on a layer without any pour fill record in the file: written like the fill of an added pour (below)
+    let mut new_fills: Vec<(u16, tr_model::PolygonId)> = Vec::new();
     if !structure.fills.is_empty() {
         let poly_of = |r: &[u8]| u16::from_le_bytes([r[10], r[11]]);
         let get = |key: &str| {
@@ -5711,9 +5689,10 @@ fn write_pcbdoc_on(
                         fill_tpl.insert(*pi, t);
                     }
                     None if p.fill.as_ref().is_none_or(|f| f.is_empty()) => {}
-                    None => return Err(err(
-                        "the file has no pour fill record on this layer to copy for the new fill",
-                    )),
+                    None => {
+                        new_fills.push((*pi, *pid));
+                        continue;
+                    }
                 }
             }
             structure.add_regions += p.fill.as_ref().map_or(0, |f| f.len());
@@ -5775,9 +5754,13 @@ fn write_pcbdoc_on(
     // file (the pour block stays contiguous and ordered by polygon index – the new polygons come last; a file without
     // pour fill records gets them at the end, before added free regions) – UNVERIFIED in RefEDA (S2 round trip)
     let n_orig_polys = orig.polygons().len();
+    for (k, id) in structure.add_polys.iter().enumerate() {
+        let pi = u16::try_from(n_orig_polys + k).map_err(|_| err("too many polygons"))?;
+        new_fills.push((pi, *id));
+    }
     let mut poly_fill_at = usize::MAX;
     let mut poly_fill_tpl: HashMap<u8, Vec<u8>> = HashMap::new();
-    if !structure.add_polys.is_empty() {
+    if !new_fills.is_empty() {
         let plain = streams
             .iter()
             .find(|(n, _)| n.trim_start_matches('/') == "Regions6/Data")
@@ -5793,7 +5776,7 @@ fn write_pcbdoc_on(
             })
             .map_or(pf.len(), |k| k + 1);
         let mut n = 0;
-        for id in &structure.add_polys {
+        for (_, id) in &new_fills {
             let p = edited.polygon(*id).expect("added polygon");
             let layer = crate::pcbdoc::layer_id(p.layer, &map.copper)
                 .ok_or_else(|| err(format!("layer {:?} cannot be written", p.layer)))?;
@@ -5834,15 +5817,14 @@ fn write_pcbdoc_on(
     // the fill records of the added polygons (both region streams: plain rings / shape-based outer ring)
     let added_poly_fills = |shape_based: bool| -> crate::Result<Vec<u8>> {
         let mut out = Vec::new();
-        for (k, id) in structure.add_polys.iter().enumerate() {
+        for (pi, id) in &new_fills {
             let p = edited.polygon(*id).expect("added polygon");
             let layer = crate::pcbdoc::layer_id(p.layer, &map.copper).expect("checked");
-            let pi = u16::try_from(n_orig_polys + k).map_err(|_| err("too many polygons"))?;
             for (j, sh) in p.fill.iter().flatten().enumerate() {
                 out.extend_from_slice(&new_fill_record(
                     sh,
                     &poly_fill_tpl[&layer],
-                    pi,
+                    *pi,
                     j,
                     shape_based,
                 )?);
@@ -6393,15 +6375,16 @@ fn write_pcbdoc_on(
         }
     }
     if !structure.is_empty() {
-        stats.added = structure.add_tracks.len()
+        stats.added += structure.add_tracks.len()
             + structure.add_vias.len()
             + structure.add_arcs.len()
             + structure.add_fills.len()
             + structure.add_texts.len()
             + structure.add_regions
             + structure.add_pads.len()
+            + structure.add_polys.len()
             + structure.add_dims.len();
-        stats.deleted = structure.del_tracks.len()
+        stats.deleted += structure.del_tracks.len()
             + structure.del_vias.len()
             + structure.del_arcs.len()
             + structure.del_fills.len()
@@ -6860,6 +6843,7 @@ fn write_pcbdoc_on(
             diff.chars().take(4000).collect::<String>()
         )));
     }
+    stats.renumbered = crate::pcbwrite_stats::renumbered(&rb, edited);
     tmp.replace(path)?;
     Ok(stats)
 }
