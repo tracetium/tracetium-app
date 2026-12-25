@@ -389,3 +389,17 @@ fn a_changed_rule_names_its_values() {
     assert_eq!(d.summary(), "Design Rule Clearance GAP 10mil → 8mil");
     assert_eq!(boards(&with("10mil", "TOP"), &with("10mil", "UNKNOWN")), []);
 }
+
+/// A component outside the coordinate range (a damaged file) is a difference, not a crash.
+#[test]
+fn a_component_outside_the_range_is_compared() {
+    let a = board();
+    for v in [i64::MAX, i64::MIN, i64::MAX / 2, i64::MIN / 2] {
+        let mut b = BoardBuilder::from_board(a.clone());
+        let id = a.component_by_designator("R1").unwrap().id;
+        b.component_mut(id).unwrap().position = Point::new(v, v);
+        let b = b.build();
+        assert!(!boards(&a, &b).is_empty(), "{v}");
+        assert!(!boards(&b, &a).is_empty(), "{v}");
+    }
+}

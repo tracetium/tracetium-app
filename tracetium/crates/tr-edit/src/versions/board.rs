@@ -4,7 +4,7 @@
 //! editor. Not compared: snap grids, guides, design rule check options and the data of embedded 3D models (a body
 //! names its model).
 
-use super::{moved, sorted, Change, Detail, Difference, ObjRef};
+use super::{held, moved, sorted, Change, Detail, Difference, ObjRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tr_model::units::{to_mm, to_refeda};
 use tr_model::{
@@ -581,12 +581,11 @@ fn place_details(a: &Item, b: &Item) -> Vec<Detail> {
     if a.places.len() != b.places.len() {
         out.push(Detail::said("outline changed"));
     } else if a.place_key() != b.place_key() {
-        let d = b.at - a.at;
-        let whole = a
-            .places
-            .iter()
-            .zip(&b.places)
-            .all(|(p, q)| ((*q - *p).x - d.x).abs() <= TOL && ((*q - *p).y - d.y).abs() <= TOL);
+        let d = held(b.at) - held(a.at);
+        let whole = a.places.iter().zip(&b.places).all(|(p, q)| {
+            let q = held(*q) - held(*p);
+            (q.x - d.x).abs() <= TOL && (q.y - d.y).abs() <= TOL
+        });
         if whole {
             out.push(moved(a.at, b.at));
         } else if a.ends.len() == 2 {
@@ -818,7 +817,7 @@ fn compare_parts(
         let Some(place) = place else { return true };
         x.places.len() == y.places.len()
             && x.places.iter().zip(&y.places).all(|(p, q)| {
-                let d = place(*p) - *q;
+                let d = held(place(*p)) - held(*q);
                 d.x.abs() <= TOL && d.y.abs() <= TOL
             })
             && x.angles.len() == y.angles.len()
@@ -1244,7 +1243,8 @@ pub fn boards(a: &Board, b: &Board) -> Vec<Difference> {
         };
         let mut details = component_details(cx, cy);
         let turn = cy.rotation - cx.rotation;
-        let place = |p: Point| (p - cx.position + cy.position).rotated(cy.position, turn);
+        let (from, to) = (held(cx.position), held(cy.position));
+        let place = |p: Point| (held(p) - from + to).rotated(to, turn);
         let place: Option<&dyn Fn(Point) -> Point> = (cx.side == cy.side).then_some(&place);
         let (px, py) = (ia.remove(&Some(x)), ib.remove(&Some(y)));
         details.extend(compare_parts(

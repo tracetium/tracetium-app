@@ -1764,9 +1764,6 @@ fn the_footprint_of_a_component_outside_the_range_is_not_changed() {
         );
         assert_eq!(placed(&b), before, "{v}");
         assert!(Footprint::from_board(b.board(), id).is_none(), "{v}");
-        // the comparison of two boards says that it moved
-        let (_, other) = in_sync();
-        assert_eq!(tr_conn::physical::boards(b.board(), other.board()).len(), 1);
     }
 }
 

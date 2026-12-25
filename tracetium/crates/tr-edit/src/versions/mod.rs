@@ -151,9 +151,15 @@ pub(crate) fn sorted(mut v: Vec<Difference>) -> Vec<Difference> {
     v
 }
 
+/// `p` where sums and differences of places do not overflow: a damaged file can hold any number.
+pub(crate) fn held(p: Point) -> Point {
+    const FAR: tr_model::Coord = 1 << 60;
+    Point::new(p.x.clamp(-FAR, FAR), p.y.clamp(-FAR, FAR))
+}
+
 /// "moved 2.000 mm".
 pub(crate) fn moved(from: Point, to: Point) -> Detail {
-    let d = to - from;
+    let d = held(to) - held(from);
     let mm = tr_model::units::to_mm(d.x).hypot(tr_model::units::to_mm(d.y));
     Detail::said(format!("moved {mm:.3} mm"))
 }
