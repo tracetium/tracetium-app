@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     bin_rec, legacy_layer_table_2layer, mil4, pcbdoc_file_headers, pour_fill, prim_head,
-    sample_pad, text_rec,
+    sample_pad, text_rec, write_schdoc_records,
 };
 
 const TOP: u8 = 1;
@@ -34,6 +34,54 @@ pub fn write_power_project(dir: &Path) -> std::io::Result<PathBuf> {
     )?;
     Ok(prj)
 }
+
+/// `PowerSheets/PowerSheets.PrjPcb` with `Supply.SchDoc`, `Load.SchDoc` and `PowerSheets.PcbDoc` under `dir`: the
+/// board of [`write_power_pcbdoc`] with its schematic. J1 stands on one sheet, U1 on the other; the power ports P3V3
+/// and GND join them, and the supply pins of U1 have the electrical type Power. Returns the project path.
+pub fn write_power_sheets_project(dir: &Path) -> std::io::Result<PathBuf> {
+    let dir = &dir.join("PowerSheets");
+    std::fs::create_dir_all(dir)?;
+    write_schdoc_records(&dir.join("Supply.SchDoc"), &SUPPLY_SHEET)?;
+    write_schdoc_records(&dir.join("Load.SchDoc"), &LOAD_SHEET)?;
+    write_power_pcbdoc(&dir.join("PowerSheets.PcbDoc"))?;
+    let prj = dir.join("PowerSheets.PrjPcb");
+    std::fs::write(
+        &prj,
+        "[Design]\r\nVersion=1.0\r\n\
+         [Document1]\r\nDocumentPath=Supply.SchDoc\r\n\
+         [Document2]\r\nDocumentPath=Load.SchDoc\r\n\
+         [Document3]\r\nDocumentPath=PowerSheets.PcbDoc\r\n\
+         [Configuration1]\r\nName=\r\n",
+    )?;
+    Ok(prj)
+}
+
+const SUPPLY_SHEET: [&str; 9] = [
+    "|RECORD=1|Location.X=300|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=POWER_2|UniqueID=PWRSUPJA",
+    "|RECORD=14|OwnerIndex=1|OwnerPartId=1|Location.X=280|Location.Y=270|Corner.X=320|Corner.Y=330|Color=128|AreaColor=11599871|IsSolid=T",
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=1|Location.X=320|Location.Y=310|PinLength=20|PinConglomerate=32|Electrical=4|Designator=1|Name=1",
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=1|Location.X=320|Location.Y=290|PinLength=20|PinConglomerate=32|Electrical=4|Designator=2|Name=2",
+    "|RECORD=34|OwnerIndex=1|Location.X=280|Location.Y=335|Text=J1|Name=Designator|Color=8388608",
+    "|RECORD=27|LocationCount=2|X1=340|Y1=310|X2=340|Y2=400|Color=8388608",
+    "|RECORD=17|Location.X=340|Location.Y=400|Orientation=1|Text=P3V3|Style=2|Color=128",
+    "|RECORD=27|LocationCount=2|X1=340|Y1=290|X2=340|Y2=200|Color=8388608",
+    "|RECORD=17|Location.X=340|Location.Y=200|Orientation=3|Text=GND|Style=4|Color=128",
+];
+
+const LOAD_SHEET: [&str; 12] = [
+    "|RECORD=1|Location.X=600|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=LOAD_3|UniqueID=PWRLOADU",
+    "|RECORD=14|OwnerIndex=1|OwnerPartId=1|Location.X=600|Location.Y=270|Corner.X=660|Corner.Y=330|Color=128|AreaColor=11599871|IsSolid=T",
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=1|Location.X=600|Location.Y=320|PinLength=20|PinConglomerate=34|Electrical=7|Designator=1|Name=VDD",
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=1|Location.X=600|Location.Y=310|PinLength=20|PinConglomerate=34|Electrical=7|Designator=2|Name=VDD",
+    "|RECORD=2|OwnerIndex=1|OwnerPartId=1|Location.X=600|Location.Y=280|PinLength=20|PinConglomerate=34|Electrical=7|Designator=3|Name=GND",
+    "|RECORD=34|OwnerIndex=1|Location.X=600|Location.Y=335|Text=U1|Name=Designator|Color=8388608",
+    "|RECORD=27|LocationCount=3|X1=580|Y1=320|X2=560|Y2=320|X3=560|Y3=400|Color=8388608",
+    "|RECORD=17|Location.X=560|Location.Y=400|Orientation=1|Text=P3V3|Style=2|Color=128",
+    "|RECORD=27|LocationCount=3|X1=580|Y1=310|X2=500|Y2=310|X3=500|Y3=400|Color=8388608",
+    "|RECORD=17|Location.X=500|Location.Y=400|Orientation=1|Text=P3V3|Style=2|Color=128",
+    "|RECORD=27|LocationCount=3|X1=580|Y1=280|X2=560|Y2=280|X3=560|Y3=200|Color=8388608",
+    "|RECORD=17|Location.X=560|Location.Y=200|Orientation=3|Text=GND|Style=4|Color=128",
+];
 
 /// Synthetic 2-layer board (70 × 32 mm, 35 µm copper) with a supplied load; the same copper as `sample_board` of the
 /// crate `tr-pdn-cases`, whose case `dc-sample-board` has the voltage drops worked out by hand (2 A through U1:

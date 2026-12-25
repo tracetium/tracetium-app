@@ -40,6 +40,8 @@ fn sample_project_writes_exactly_its_documents_and_reads_back() {
         "Harness",
         // subfolder with the seventh project: a supplied load whose voltage drop is known (power analysis)
         "Power",
+        // the same board with its schematic
+        "PowerSheets",
     ]
     .iter()
     .map(|s| s.to_string())
