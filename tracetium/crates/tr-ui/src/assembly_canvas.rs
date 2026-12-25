@@ -1148,6 +1148,7 @@ impl crate::TracetiumApp {
             MenuCmd::ReloadBoards => self.assembly_reload(key),
             MenuCmd::Placement => self.assembly_show_placement(key),
             MenuCmd::PutOn => self.assembly_put_on(key),
+            MenuCmd::BrowsePart => self.assembly_browse_part(key),
             MenuCmd::OpenBoard(id) => self.assembly_open_board(key, id),
             MenuCmd::ShowFinding(i) => {
                 self.assembly_check_mark(key, i);

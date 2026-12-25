@@ -3986,6 +3986,23 @@ mbharn_ok = _mhn_file and _mhn_route and _mhn_read_only and umhn.get("ok") is Tr
 print("mbharn", mbharn_ok, umhn.get("steps_done"), "/", umhn.get("steps_total"), "harnesses", _mhn_uses, "wires", _mhn_wires, "file", _mhn_file, "route", _mhn_via, "boards unchanged", _mhn_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbharn_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbharn_ok")
+# Assembly › Add Mechanical Part…: mbpart – the script adds the box of Mechanics/Case.step twice, removes the second
+# part and gives the first one a name, a colour, 40 % opacity and the place Z 60 mm. Here: the saved assembly holds that
+# one part and still both boards; the board files and the STEP file are only read
+umpt = json.load(open(os.path.join(sys.argv[6], "ui_script_mbpart.json")))
+_mpt_dir = os.path.join(sys.argv[6], "sample_mbpart")
+try:
+    _mpt = json.loads(open(os.path.join(_mpt_dir, "Stack.TrMbd"), "rb").read().decode("utf-8", "replace"))
+except (OSError, ValueError):
+    _mpt = {}
+_mpt_parts = [[p.get("designator"), p.get("file"), p.get("transform", {}).get("origin"), p.get("colour"), p.get("opacity")] for p in _mpt.get("parts", [])]
+_mpt_file = len(_mpt.get("boards", [])) == 2 and _mpt_parts == [["Housing", "Mechanics/Case.step", [0, 0, 6000000000], "#c04020", 40]]
+_mpt_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mpt_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mpt_dir, n)) else ""
+_mpt_read_only = all(_mpt_sha(n) == v for n, v in _mq_want.items()) and _mpt_sha(os.path.join("Mechanics", "Case.step")) == "81a15af86292180577735012a2c7c9aa6b263959f28c905074c16a77546b4b6b"
+mbpart_ok = _mpt_file and _mpt_read_only and umpt.get("ok") is True and umpt.get("steps_done") == umpt.get("steps_total")
+print("mbpart", mbpart_ok, umpt.get("steps_done"), "/", umpt.get("steps_total"), "parts", _mpt_parts, "file", _mpt_file, "boards and STEP file unchanged", _mpt_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbpart_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbpart_ok")
 # QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
 # up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a

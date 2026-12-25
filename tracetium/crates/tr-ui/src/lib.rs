@@ -22,6 +22,7 @@ pub mod assembly_harness_edit;
 pub mod assembly_import;
 pub mod assembly_mate;
 mod assembly_open_board;
+pub mod assembly_parts;
 pub mod assembly_props;
 pub mod assembly_route;
 pub mod autosave;
@@ -1920,6 +1921,8 @@ pub struct TracetiumApp {
     /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
     pub image_picker: Option<FilePicker>,
     pub(crate) image_picker_unavailable: Option<String>,
+    /// Assembly › Add Mechanical Part… › Browse… (set by the binary, same contract as `was_picker`).
+    pub part_picker: Option<FilePicker>,
     /// Design › Update PCB Document / Import Changes: the open Engineering Change Order window (Q-044).
     pub eco: Option<eco::EcoDialog>,
     /// Project › Show Differences…: the open Differences window (Q-050).
@@ -2124,6 +2127,7 @@ impl TracetiumApp {
             place_image: None,
             image_picker: None,
             image_picker_unavailable: None,
+            part_picker: None,
             eco: None,
             differences: None,
             differences_choose: None,
@@ -4720,7 +4724,7 @@ impl TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        let Some(id) = d.selected else {
+        let Some(id) = d.selected_board() else {
             return false;
         };
         d.cancel_rename();

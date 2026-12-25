@@ -161,6 +161,8 @@ pub struct Part {
     pub normal: [f32; 3],
     /// Centre of the board's bounds, in the scene (the painter path draws the farther board first).
     pub center: [f32; 3],
+    /// How opaque it is drawn, 0 to 1.
+    pub alpha: f32,
 }
 
 impl Scene3d {
@@ -223,13 +225,31 @@ impl Scene3d {
 /// (sRGB), the scene computes light in linear RGB; taken as they are, a full orange came out as a pale one.
 pub(crate) fn linear_colours(mesh: &mut tr_3d::mesh::Mesh) {
     for v in mesh.colors.iter_mut().flatten() {
-        let c = v.clamp(0.0, 1.0);
-        *v = if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        };
+        *v = linear(*v);
     }
+}
+
+/// A component of an sRGB colour in linear RGB.
+pub(crate) fn linear(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The scene of one body that is no board (a mechanical part of an assembly).
+pub(crate) fn scene_of_mesh(mesh: &tr_3d::mesh::Mesh) -> Scene3d {
+    let mut s = Scene3d::default();
+    s.push_mesh(mesh, &tr_3d::geom::Transform::IDENTITY, TOP_BODY);
+    s.solids.push(SceneSolid {
+        part: None,
+        start: 0,
+        end: s.tris.len(),
+    });
+    s.finish();
+    s
 }
 
 /// Build the 3D scene of `board` (`path` = its PcbDoc, for the embedded model streams).
@@ -444,7 +464,7 @@ type Drawn = (u8, f32, [egui::Pos2; 3], [egui::Color32; 3]);
 /// The triangles [`paint`] draws, back to front. A scene of several placed boards ([`Scene3d::parts`]) is drawn
 /// board by board, the board whose centre is farther from the viewer first, each in the order of a single board
 /// about its own top-side direction (boards that run through each other are not sorted triangle by triangle –
-/// the GPU path with its depth buffer is exact).
+/// the GPU path with its depth buffer is exact). What can be seen through comes after everything else.
 fn draw_order(scene: &Scene3d, cam: &Camera, rect: egui::Rect) -> Vec<Drawn> {
     let mut order: Vec<Drawn> = Vec::with_capacity(scene.tris.len());
     if scene.parts.is_empty() {
@@ -456,11 +476,18 @@ fn draw_order(scene: &Scene3d, cam: &Camera, rect: egui::Rect) -> Vec<Drawn> {
         .iter()
         .map(|p| (cam.view(p.center)[2], p))
         .collect();
-    parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let clear = |p: &Part| p.alpha < 1.0;
+    parts.sort_by(|a, b| clear(a.1).cmp(&clear(b.1)).then(a.0.total_cmp(&b.0)));
     for (_, p) in parts {
         let end = p.end.min(scene.tris.len());
         let tris = &scene.tris[p.start.min(end)..end];
+        let from = order.len();
         part_order(tris, p.normal, cam, rect, &mut order);
+        if clear(p) {
+            for c in order[from..].iter_mut().flat_map(|d| &mut d.3) {
+                *c = c.gamma_multiply(p.alpha);
+            }
+        }
     }
     order
 }

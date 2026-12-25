@@ -286,6 +286,7 @@ impl Cables {
                 end: scene.tris.len(),
                 normal: [0.0, 0.0, 1.0],
                 center: mid.map(|v| v as f32),
+                alpha: 1.0,
             });
         }
         scene.finish();

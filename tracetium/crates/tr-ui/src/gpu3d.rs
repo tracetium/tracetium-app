@@ -70,23 +70,51 @@ struct VOut { @builtin(position) clip: vec4f, @location(0) col: vec4f };
     let n = vec3f(dot(u.r0.xyz, v.nrm.xyz), dot(u.r1.xyz, v.nrm.xyz), dot(u.r2.xyz, v.nrm.xyz));
     let l = normalize(vec3f(-0.35, 0.45, 1.0));
     let k = 0.35 + 0.65 * abs(dot(normalize(n), l));
-    o.col = vec4f(clamp(v.col.rgb * k, vec3f(0.0), vec3f(1.0)), 1.0);
+    o.col = vec4f(clamp(v.col.rgb * k, vec3f(0.0), vec3f(1.0)), v.col.a);
     return o;
 }
 @fragment fn fs(i: VOut) -> @location(0) vec4f {
     let c = clamp(i.col.rgb, vec3f(0.0), vec3f(1.0));
     let srgb = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308));
-    return vec4f(srgb, 1.0);
+    return vec4f(srgb, i.col.a);
 }
 "#;
 
-/// The scene's vertices in GPU layout, board solid first; returns (bytes, board vertex count).
-/// Degenerate triangles are dropped (no normal).
-pub fn vertices(scene: &Scene3d) -> (Vec<u8>, u32) {
+/// The scene's vertices in GPU layout: the board solids, everything else, then what can be seen through.
+pub struct Vertices {
+    pub bytes: Vec<u8>,
+    /// Vertices of the board solids.
+    pub board: u32,
+    /// Vertices before the ones that can be seen through.
+    pub opaque: u32,
+}
+
+/// [`Vertices`] of a scene. Degenerate triangles are dropped (no normal).
+pub fn vertices(scene: &Scene3d) -> Vertices {
+    #[derive(PartialEq)]
+    enum Pass {
+        Board,
+        Rest,
+        Clear,
+    }
     let mut out = Vec::with_capacity(scene.tris.len() * 3 * VERTEX_BYTES);
-    let mut board = 0u32;
-    for pass in [true, false] {
-        for t in scene.tris.iter().filter(|t| (t.group == BOARD) == pass) {
+    let (mut board, mut opaque) = (0u32, 0u32);
+    let mut alpha = vec![255u8; scene.tris.len()];
+    for p in scene.parts.iter().filter(|p| p.alpha < 1.0) {
+        let end = p.end.min(alpha.len());
+        // 255 means opaque
+        alpha[p.start.min(end)..end].fill((p.alpha.max(0.0) * 255.0).round().min(254.0) as u8);
+    }
+    for pass in [Pass::Board, Pass::Rest, Pass::Clear] {
+        for (t, &alpha) in scene.tris.iter().zip(&alpha) {
+            let of = match (alpha, t.group) {
+                (255, BOARD) => Pass::Board,
+                (255, _) => Pass::Rest,
+                _ => Pass::Clear,
+            };
+            if of != pass {
+                continue;
+            }
             let [a, b, c] = t.p;
             let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
             let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
@@ -102,7 +130,7 @@ pub fn vertices(scene: &Scene3d) -> (Vec<u8>, u32) {
             let sn = |x: f32| ((x / len) * 127.0).round().clamp(-127.0, 127.0) as i8 as u8;
             let face = [sn(n[0]), sn(n[1]), sn(n[2]), 0];
             let un = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-            let cb = [un(t.color[0]), un(t.color[1]), un(t.color[2]), 255];
+            let cb = [un(t.color[0]), un(t.color[1]), un(t.color[2]), alpha];
             for (k, p) in [a, b, c].into_iter().enumerate() {
                 for v in p {
                     out.extend_from_slice(&v.to_le_bytes());
@@ -115,12 +143,18 @@ pub fn vertices(scene: &Scene3d) -> (Vec<u8>, u32) {
                 }
                 out.extend_from_slice(&cb);
             }
-            if pass {
-                board += 3;
+            match pass {
+                Pass::Board => (board, opaque) = (board + 3, opaque + 3),
+                Pass::Rest => opaque += 3,
+                Pass::Clear => {}
             }
         }
     }
-    (out, board)
+    Vertices {
+        bytes: out,
+        board,
+        opaque,
+    }
 }
 
 /// Camera uniform (6 × vec4): clip-space rows m0..m2 (x, y, depth) and the view rotation rows r0..r2 for normals.
@@ -166,10 +200,14 @@ pub fn uniform(scene: &Scene3d, cam: &Camera, size_points: [f32; 2]) -> [f32; 24
     u
 }
 
-/// Pipelines (board solid with back faces culled, everything else two-sided) for one device.
+/// Pipelines for one device: board solids with back faces culled, everything else two-sided. What can be seen
+/// through is drawn after both, first only into the depth buffer (`depth`), then mixed with what is behind it
+/// (`mix`): so only its nearest surface shows, whatever the order of its triangles.
 pub struct Core {
     cull: wgpu::RenderPipeline,
     both: wgpu::RenderPipeline,
+    depth: wgpu::RenderPipeline,
+    mix: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     samples: u32,
 }
@@ -178,6 +216,7 @@ pub struct Core {
 pub struct GpuMesh {
     buffers: Vec<(wgpu::Buffer, u32)>,
     board: u32,
+    opaque: u32,
     pub vertices: u32,
 }
 
@@ -217,7 +256,9 @@ impl Core {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let make = |cull: Option<wgpu::Face>| {
+        let make = |cull: Option<wgpu::Face>,
+                    blend: Option<wgpu::BlendState>,
+                    write: wgpu::ColorWrites| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("tr_view3d"),
                 layout: Some(&pl),
@@ -254,8 +295,8 @@ impl Core {
                     entry_point: Some("fs"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: COLOR_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
+                        blend,
+                        write_mask: write,
                     })],
                     compilation_options: Default::default(),
                 }),
@@ -263,9 +304,25 @@ impl Core {
                 cache: None,
             })
         };
+        let all = wgpu::ColorWrites::ALL;
+        // the picture itself stays opaque
+        let over = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
         Core {
-            cull: make(Some(wgpu::Face::Back)),
-            both: make(None),
+            cull: make(Some(wgpu::Face::Back), None, all),
+            both: make(None, None, all),
+            depth: make(None, None, wgpu::ColorWrites::empty()),
+            mix: make(None, Some(over), all),
             layout,
             samples,
         }
@@ -291,7 +348,11 @@ impl Core {
     }
 
     pub fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene3d) -> GpuMesh {
-        let (bytes, board) = vertices(scene);
+        let Vertices {
+            bytes,
+            board,
+            opaque,
+        } = vertices(scene);
         let total = (bytes.len() / VERTEX_BYTES) as u32;
         let mut buffers = vec![];
         for chunk in bytes.chunks(CHUNK_VERTICES * VERTEX_BYTES) {
@@ -307,6 +368,7 @@ impl Core {
         GpuMesh {
             buffers,
             board,
+            opaque,
             vertices: total,
         }
     }
@@ -434,21 +496,28 @@ impl Core {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &target.bind, &[]);
-            // board vertices come first (vertices()): they may span the first chunks
-            let mut start = 0u32;
-            for (buf, n) in &mesh.buffers {
-                pass.set_vertex_buffer(0, buf.slice(..));
-                let end = start + n;
-                let b_end = mesh.board.clamp(start, end) - start;
-                if b_end > 0 {
-                    pass.set_pipeline(&self.cull);
-                    pass.draw(0..b_end, 0..1);
+            // each range of vertices() may span several buffers
+            let steps = [
+                (&self.cull, 0..mesh.board),
+                (&self.both, mesh.board..mesh.opaque),
+                (&self.depth, mesh.opaque..mesh.vertices),
+                (&self.mix, mesh.opaque..mesh.vertices),
+            ];
+            for (pipeline, range) in steps {
+                if range.is_empty() {
+                    continue;
                 }
-                if b_end < *n {
-                    pass.set_pipeline(&self.both);
-                    pass.draw(b_end..*n, 0..1);
+                pass.set_pipeline(pipeline);
+                let mut start = 0u32;
+                for (buf, n) in &mesh.buffers {
+                    let end = start + n;
+                    let (a, b) = (range.start.max(start), range.end.min(end));
+                    if a < b {
+                        pass.set_vertex_buffer(0, buf.slice(..));
+                        pass.draw(a - start..b - start, 0..1);
+                    }
+                    start = end;
                 }
-                start = end;
             }
         }
         queue.submit([enc.finish()])
@@ -692,13 +761,42 @@ mod tests {
             group: BOARD,
             n: crate::view3d::FLAT,
         });
-        let (b, board) = vertices(&s);
+        let Vertices {
+            bytes: b,
+            board,
+            opaque,
+        } = vertices(&s);
         assert_eq!(b.len(), 6 * VERTEX_BYTES);
-        assert_eq!(board, 3);
+        assert_eq!((board, opaque), (3, 6));
         // first vertex = the board triangle at z = 1, normal −z (clockwise seen from above)
         assert_eq!(f32::from_le_bytes(b[8..12].try_into().unwrap()), 1.0);
         assert_eq!(b[14] as i8, -127);
         assert_eq!(&b[16..20], &[0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn what_can_be_seen_through_comes_last_with_its_alpha() {
+        let mut s = scene_one_tri(crate::view3d::TOP_ART);
+        s.tris.remove(1);
+        let mut behind = s.tris[0];
+        behind.color = [0.0, 0.0, 1.0];
+        s.tris.push(behind);
+        s.parts = [(0, 0.4), (1, 1.0)]
+            .map(|(start, alpha)| crate::view3d::Part {
+                start,
+                end: start + 1,
+                normal: [0.0, 0.0, 1.0],
+                center: [0.0; 3],
+                alpha,
+            })
+            .to_vec();
+        let v = vertices(&s);
+        assert_eq!((v.board, v.opaque), (0, 3));
+        assert_eq!(&v.bytes[16..20], &[0, 0, 255, 255]);
+        assert_eq!(
+            &v.bytes[3 * VERTEX_BYTES + 16..3 * VERTEX_BYTES + 20],
+            &[255, 128, 0, 102]
+        );
     }
 
     #[test]
@@ -710,7 +808,7 @@ mod tests {
             group: crate::view3d::TOP_BODY,
             n: [[127, 0, 0], [0, 127, 0], [0, -90, 90]],
         });
-        let (b, _) = vertices(&s);
+        let b = vertices(&s).bytes;
         let nrm = |v: usize| &b[v * VERTEX_BYTES + 12..v * VERTEX_BYTES + 16];
         assert_eq!(nrm(0), &[127, 0, 0, 0]);
         assert_eq!(nrm(1), &[0, 127, 0, 0]);

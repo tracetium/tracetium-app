@@ -27,13 +27,15 @@ pub enum AsmCmd {
     ConnectHarness,
     AddHarness,
     RemoveHarness,
+    AddPart,
+    RemovePart,
     CheckAssembly,
     SystemNets,
 }
 
 impl AsmCmd {
     /// Every command, in menu order.
-    pub const ALL: [AsmCmd; 15] = [
+    pub const ALL: [AsmCmd; 17] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -47,12 +49,14 @@ impl AsmCmd {
         AsmCmd::ConnectHarness,
         AsmCmd::AddHarness,
         AsmCmd::RemoveHarness,
+        AsmCmd::AddPart,
+        AsmCmd::RemovePart,
         AsmCmd::CheckAssembly,
         AsmCmd::SystemNets,
     ];
 
     /// The items of the Assembly menu (System Nets is listed under View).
-    pub const MENU: [AsmCmd; 14] = [
+    pub const MENU: [AsmCmd; 16] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -66,6 +70,8 @@ impl AsmCmd {
         AsmCmd::ConnectHarness,
         AsmCmd::AddHarness,
         AsmCmd::RemoveHarness,
+        AsmCmd::AddPart,
+        AsmCmd::RemovePart,
         AsmCmd::CheckAssembly,
     ];
 
@@ -85,6 +91,8 @@ impl AsmCmd {
             AsmCmd::ConnectHarness => "Connect with Harness",
             AsmCmd::AddHarness => "Add Harness File…",
             AsmCmd::RemoveHarness => "Remove Harness",
+            AsmCmd::AddPart => "Add Mechanical Part…",
+            AsmCmd::RemovePart => "Remove Mechanical Part",
             AsmCmd::CheckAssembly => "Check Assembly",
             AsmCmd::SystemNets => "System Nets",
         }
@@ -96,7 +104,8 @@ impl AsmCmd {
             AsmCmd::RemoveBoard
             | AsmCmd::Disconnect
             | AsmCmd::RemoveConnector
-            | AsmCmd::RemoveHarness => Some("Del"),
+            | AsmCmd::RemoveHarness
+            | AsmCmd::RemovePart => Some("Del"),
             _ => None,
         }
     }
@@ -122,7 +131,7 @@ impl AsmCmd {
                 "Open the project of the selected board with that board in front; the assembly stays open"
             }
             AsmCmd::BoardPlacement => {
-                "Where the selected board is in the space of the assembly: X / Y / Z and rotation, in Properties"
+                "Where the selected board or part is in the space of the assembly: X / Y / Z and rotation, in Properties"
             }
             AsmCmd::PutOnConnected => {
                 "Move and turn the selected board so that its connectors plug into the ones of the board it is connected to"
@@ -145,6 +154,12 @@ impl AsmCmd {
             AsmCmd::RemoveHarness => {
                 "Remove the selected harness from the assembly (the harness file stays)"
             }
+            AsmCmd::AddPart => {
+                "Put a STEP file into the assembly: a chassis, a bracket, a battery; the file is only read"
+            }
+            AsmCmd::RemovePart => {
+                "Remove the selected mechanical part from the assembly (its file stays)"
+            }
             AsmCmd::CheckAssembly => {
                 "Check connectors, pin maps and joined nets against the boards as read last; findings go to Messages"
             }
@@ -157,10 +172,10 @@ impl AsmCmd {
     /// What to do first while the command is greyed although an assembly is the target (empty: never greyed then).
     pub fn needs(self) -> &'static str {
         match self {
-            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => "",
-            AsmCmd::RemoveBoard | AsmCmd::OpenBoard | AsmCmd::BoardPlacement => {
-                "Select a board row first"
-            }
+            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::AddPart | AsmCmd::SystemNets => "",
+            AsmCmd::RemoveBoard | AsmCmd::OpenBoard => "Select a board row first",
+            AsmCmd::BoardPlacement => "Select a board or a mechanical part first",
+            AsmCmd::RemovePart => "Select a mechanical part first",
             AsmCmd::PutOnConnected => {
                 "Select a board that a direct connection joins to another board first"
             }
@@ -180,10 +195,10 @@ impl AsmCmd {
     /// Whether the command can run on `doc` as it is now.
     pub fn enabled(self, doc: &AssemblyDoc) -> bool {
         match self {
-            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::SystemNets => true,
-            AsmCmd::RemoveBoard | AsmCmd::OpenBoard | AsmCmd::BoardPlacement => {
-                doc.selected.is_some()
-            }
+            AsmCmd::AddBoard | AsmCmd::ReloadBoards | AsmCmd::AddPart | AsmCmd::SystemNets => true,
+            AsmCmd::RemoveBoard | AsmCmd::OpenBoard => doc.selected_board().is_some(),
+            AsmCmd::BoardPlacement => doc.selected.is_some(),
+            AsmCmd::RemovePart => doc.selected_part().is_some(),
             AsmCmd::PutOnConnected => !doc.mate_targets().is_empty(),
             AsmCmd::ImportConnectors | AsmCmd::AddHarness | AsmCmd::CheckAssembly => {
                 doc.assembly().boards().next().is_some()
@@ -196,11 +211,14 @@ impl AsmCmd {
         }
     }
 
-    /// A separator goes above this item in a menu (the groups boards / connectors / harnesses / check).
+    /// A separator goes above this item in a menu (the groups boards / connectors / harnesses / parts / check).
     pub fn starts_group(self) -> bool {
         matches!(
             self,
-            AsmCmd::ImportConnectors | AsmCmd::ConnectHarness | AsmCmd::CheckAssembly
+            AsmCmd::ImportConnectors
+                | AsmCmd::ConnectHarness
+                | AsmCmd::AddPart
+                | AsmCmd::CheckAssembly
         )
     }
 }
@@ -282,7 +300,7 @@ impl crate::TracetiumApp {
                 self.assembly_remove_selected(key);
             }
             AsmCmd::OpenBoard => {
-                if let Some(id) = self.assembly_docs.get(key).and_then(|d| d.selected) {
+                if let Some(id) = self.assembly_docs.get(key).and_then(|d| d.selected_board()) {
                     self.assembly_open_board(key, id);
                 }
             }
@@ -304,6 +322,16 @@ impl crate::TracetiumApp {
             AsmCmd::AddHarness => {
                 if let Some(doc) = self.assembly_docs.get_mut(key) {
                     doc.open_add_harness();
+                }
+            }
+            AsmCmd::AddPart => {
+                if let Some(doc) = self.assembly_docs.get_mut(key) {
+                    doc.open_add_part();
+                }
+            }
+            AsmCmd::RemovePart => {
+                if let Some(doc) = self.assembly_docs.get_mut(key) {
+                    self.messages.extend(doc.remove_selected_part().err());
                 }
             }
             AsmCmd::CheckAssembly => {

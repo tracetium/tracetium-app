@@ -5239,6 +5239,32 @@ $mhnRoute = ((@($mhnVia)) -join ',') -ceq '4000000000'
 $mbharnOk = $mhnFile -and $mhnRoute -and $mhnReadOnly -and ($umhn.ok -eq $true) -and ($umhn.steps_done -eq $umhn.steps_total)
 Write-Host "mbharn $mbharnOk $($umhn.steps_done) / $($umhn.steps_total) harnesses [$mhnUsesText] wires [$mhnWiresText] file $mhnFile route [$($mhnVia -join ',')] boards unchanged $mhnReadOnly"
 $sheetsOk = $sheetsOk -and $mbharnOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbharnOk'
+# Assembly > Add Mechanical Part: mbpart - the script adds the box of Mechanics/Case.step twice, removes the second
+# part and gives the first one a name, a colour, 40 % opacity and the place Z 60 mm. Here: the saved assembly holds that
+# one part and still both boards; the board files and the STEP file are only read (CRLF fixture texts)
+$umpt = Read-Json (Join-Path $Out "ui_script_mbpart.json")
+$mptDir = Join-Path $Out "sample_mbpart"
+$mpt = $null
+$mptPath = Join-Path $mptDir "Stack.TrMbd"
+try { if (Test-Path $mptPath) { $mpt = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($mptPath)) | ConvertFrom-Json } } catch { }
+$mptParts = @(); $mptBoards = 0
+if ($mpt) {
+  $mptBoards = @($mpt.boards | Where-Object { $_ }).Count
+  foreach ($x in @($mpt.parts)) { if ($x) { $mptParts += "$($x.designator) $($x.file) $(@($x.transform.origin) -join ',') $($x.colour) $($x.opacity)" } }
+}
+$mptText = @($mptParts) -join '; '
+$mptFile = ($mptBoards -eq 2) -and ($mptText -ceq 'Housing Mechanics/Case.step 0,0,6000000000 #c04020 40')
+$mptReadOnly = $true
+$mptWant = @{ 'Mechanics/Case.step' = 'eb4f6df5fcff70dc2c0b53096256aabd853dce847877dfb75aa33d18900ca0eb' }
+foreach ($mptName in $mqWant.Keys) { $mptWant[$mptName] = $mqWant[$mptName] }
+foreach ($mptName in $mptWant.Keys) {
+  $mptFx = Join-Path $mptDir $mptName
+  $mptHex = ""; if (Test-Path $mptFx) { $mptHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mptFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
+  if ($mptHex -ne $mptWant[$mptName]) { $mptReadOnly = $false }
+}
+$mbpartOk = $mptFile -and $mptReadOnly -and ($umpt.ok -eq $true) -and ($umpt.steps_done -eq $umpt.steps_total)
+Write-Host "mbpart $mbpartOk $($umpt.steps_done) / $($umpt.steps_total) parts [$mptText] file $mptFile boards and STEP file unchanged $mptReadOnly"
+$sheetsOk = $sheetsOk -and $mbpartOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbpartOk'
 # QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
 # 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read - MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a

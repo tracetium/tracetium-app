@@ -16,6 +16,8 @@
 //!   double-click or right-click › Placement… brings its Properties › Placement to the front; hovering names it.
 //! * An empty view carries the button that fills it (`+ Add Board Project…`, `Reload Boards`).
 //! * Boards and parts that run into each other are red and named in a line under the view ([`assembly_collide`]).
+//! * A mechanical part (a STEP file, [`crate::assembly_parts`]) is placed, picked, checked and moved as a board is; it
+//!   has a colour and an opacity of its own.
 //! * Cables of harnesses run between their connectors around everything else ([`crate::assembly_cables`]); a click on
 //!   one selects its harness. The points a cable goes through are set here too ([`crate::assembly_route`]).
 //! * AccessKit: one node `Assembly 3D view` whose value is `2 boards, bounds X a..b Y c..d Z e..f mm · yaw … pitch …`
@@ -29,13 +31,14 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
 use tr_model::assembly::{Transform, ROTATION_ONE};
-use tr_model::our_id::OurId;
+use tr_model::assembly_part::OPAQUE;
+use tr_model::our_id::{IdKind, OurId};
 
 use crate::assembly_cables::{Cables, Tube};
 use crate::assembly_collide::{self, BoardSolids, Checker, Collision, Setup};
 use crate::assembly_doc::{AssemblyDoc, DocReply, MenuCmd};
 use crate::assembly_route::{self, Grip};
-use crate::board_models::{missing_details, missing_text, BoardModels};
+use crate::board_models::{missing_details, missing_text, step_scene, BoardModels};
 use crate::view3d::{self, Camera, Part, Scene3d, Tri, FLAT};
 
 /// The accessible name of the view (its value text holds the board count and the bounds).
@@ -48,7 +51,7 @@ pub const COLLIDES: [f32; 3] = [0.75, 0.02, 0.02];
 pub const FIRST_YAW: f32 = -std::f32::consts::FRAC_PI_6;
 pub const FIRST_PITCH: f32 = 55.0 * std::f32::consts::PI / 180.0;
 
-/// The scene of one board document, as read at one reading of the boards.
+/// The scene of one board document or STEP file, as read at one reading of the boards.
 #[derive(Default)]
 struct BoardScene {
     /// The reading ([`AssemblyDoc::reloads`]) `scene` was built for.
@@ -69,7 +72,11 @@ struct Shapes {
 
 impl BoardScene {
     /// Collects a finished build and starts one when the scene is not of `reading`.
-    fn update(&mut self, project_file: &Path, board: &str, reading: u64) {
+    fn update(
+        &mut self,
+        reading: u64,
+        build: impl FnOnce() -> Result<Scene3d, String> + Send + 'static,
+    ) {
         if let Some((r, rx)) = &self.pending {
             match rx.try_recv() {
                 Ok(s) => {
@@ -86,9 +93,8 @@ impl BoardScene {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        let (file, board) = (project_file.to_path_buf(), board.to_string());
         std::thread::spawn(move || {
-            let _ = tx.send(board_scene(&file, &board).map(|s| Shapes {
+            let _ = tx.send(build().map(|s| Shapes {
                 solids: Arc::new(BoardSolids::of(&s)),
                 scene: Arc::new(s),
             }));
@@ -180,6 +186,7 @@ pub fn place(boards: &[(Transform, &Scene3d)]) -> Scene3d {
             end: out.tris.len(),
             normal: placed_direction(&r, [0.0, 0.0, 1.0]),
             center: placed_point(t, mid),
+            alpha: 1.0,
         });
     }
     out.finish();
@@ -237,6 +244,17 @@ pub fn pick(
     pos: egui::Pos2,
     slack: f32,
 ) -> Option<OurId> {
+    pick_box(boxes, cam, rect, pos, slack).map(|(_, id)| id)
+}
+
+/// [`pick`] with how near to the viewer the place is.
+fn pick_box(
+    boxes: &[BoardBox],
+    cam: &Camera,
+    rect: egui::Rect,
+    pos: egui::Pos2,
+    slack: f32,
+) -> Option<(f64, OurId)> {
     let (sy, cy) = (cam.yaw.sin_cos().0 as f64, cam.yaw.sin_cos().1 as f64);
     let (sp, cp) = (cam.pitch.sin_cos().0 as f64, cam.pitch.sin_cos().1 as f64);
     // the view's axes in the assembly (the inverse of Camera::view): right, up, towards the viewer
@@ -276,15 +294,55 @@ pub fn pick(
             best = Some((t1, b.id));
         }
     }
-    best.map(|(_, id)| id)
+    best
 }
+
+/// How near to the viewer the surface of `tris` under `pos` is; `None` beside them.
+fn surface_at(tris: &[Tri], cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<f64> {
+    let near = |t: &Tri| {
+        let [(a, za), (b, zb), (c, zc)] = t.p.map(|p| cam.project(p, rect));
+        let cross = |u: egui::Vec2, v: egui::Vec2| f64::from(u.x * v.y - u.y * v.x);
+        let area = cross(b - a, c - a);
+        let [u, v, w] = [
+            cross(b - pos, c - pos),
+            cross(c - pos, a - pos),
+            cross(a - pos, b - pos),
+        ]
+        .map(|x| x / area);
+        (area != 0.0 && u >= 0.0 && v >= 0.0 && w >= 0.0)
+            .then(|| u * f64::from(za) + v * f64::from(zb) + w * f64::from(zc))
+    };
+    tris.iter().filter_map(near).max_by(f64::total_cmp)
+}
+
+/// What a drawn thing of the scene is: entry, placement, build serial, colour and opacity.
+type Stamp = (OurId, Transform, u64, Option<[u8; 3]>, u8);
 
 /// The placed scene and what it was made of.
 struct Placed {
-    /// Entry, placement and build serial of every drawn board, in drawing order.
-    key: Vec<(OurId, Transform, u64)>,
+    /// Every drawn board and mechanical part, in drawing order.
+    key: Vec<Stamp>,
     scene: Arc<Scene3d>,
     boxes: Vec<BoardBox>,
+}
+
+impl Placed {
+    /// The board or mechanical part under `pos`. A board is taken by its box, so a thin one is easy to hit; a part
+    /// by its surface, because a chassis has the boards in its box.
+    fn pick(&self, cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<OurId> {
+        let is_part = |b: &&BoardBox| b.id.kind() == IdKind::PartUse;
+        let boards: Vec<BoardBox> = self.boxes.iter().filter(|b| !is_part(b)).copied().collect();
+        let board = pick_box(&boards, cam, rect, pos, 3.0 / cam.scale);
+        let parts = self.boxes.iter().filter(is_part).filter_map(|b| {
+            pick_box(&[*b], cam, rect, pos, 0.0)?;
+            let i = self.key.iter().position(|k| k.0 == b.id)?;
+            let of = self.scene.parts.get(i)?;
+            let near = surface_at(self.scene.tris.get(of.start..of.end)?, cam, rect, pos)?;
+            Some((near, b.id))
+        });
+        let hit = parts.chain(board).max_by(|a, b| a.0.total_cmp(&b.0));
+        hit.map(|(_, id)| id)
+    }
 }
 
 /// What the 3D view of one assembly tab remembers between frames.
@@ -298,6 +356,8 @@ pub struct Assembly3d {
     /// The view the tab showed last besides the tables was this one (Show: Both then shows it, not the block view).
     pub last: bool,
     scenes: BTreeMap<(PathBuf, String), BoardScene>,
+    /// The mechanical parts by their STEP file.
+    files: BTreeMap<PathBuf, BoardScene>,
     placed: Option<Placed>,
     /// What the untouched camera was fitted to: number of the placed scene, size of the view.
     fitted: Option<(u64, [i32; 2])>,
@@ -317,8 +377,10 @@ pub struct Assembly3d {
     unchecked: Vec<String>,
     value: String,
     notes: Vec<(String, String)>,
-    /// How many of them are boards that are not read.
+    /// How many of them are boards or parts that are not read.
     unread: usize,
+    /// How many boards are drawn.
+    boards: usize,
 }
 
 impl Assembly3d {
@@ -327,7 +389,12 @@ impl Assembly3d {
         self.placed.as_ref().map(|p| p.scene.clone())
     }
 
-    /// The boards drawn last, in drawing order.
+    /// The board or mechanical part drawn under `pos`.
+    fn under(&self, cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<OurId> {
+        self.placed.as_ref()?.pick(cam, rect, pos)
+    }
+
+    /// The boards and mechanical parts drawn last, in drawing order.
     pub fn boxes(&self) -> &[BoardBox] {
         self.placed.as_ref().map_or(&[], |p| &p.boxes)
     }
@@ -344,7 +411,10 @@ impl Assembly3d {
 
     /// A build of a board scene is running.
     pub fn building(&self) -> bool {
-        self.scenes.values().any(|s| s.pending.is_some())
+        self.scenes
+            .values()
+            .chain(self.files.values())
+            .any(|s| s.pending.is_some())
     }
 
     /// The collisions found last, and whether they are of the boards as they are placed now.
@@ -375,7 +445,7 @@ impl Assembly3d {
     fn update(&mut self, doc: &AssemblyDoc) {
         let reading = doc.reloads();
         let mut used = BTreeSet::new();
-        let mut parts: Vec<(OurId, Transform, u64, Arc<Scene3d>)> = Vec::new();
+        let mut parts: Vec<(Stamp, Arc<Scene3d>)> = Vec::new();
         self.solids.clear();
         self.unchecked.clear();
         self.notes.clear();
@@ -392,7 +462,8 @@ impl Assembly3d {
             }
             let key = (doc.project_path(&b.project), b.board.clone());
             let e = self.scenes.entry(key.clone()).or_default();
-            e.update(&key.0, &key.1, reading);
+            let (file, board) = key.clone();
+            e.update(reading, move || board_scene(&file, &board));
             match &e.scene {
                 Some(Ok(Shapes { scene: s, solids })) => {
                     self.solids.push(assembly_collide::Placed {
@@ -406,7 +477,8 @@ impl Assembly3d {
                         let text = format!("{}: {text}", b.designator);
                         self.notes.push((text, missing_details(&s.missing)));
                     }
-                    parts.push((id, b.transform, e.serial, s.clone()));
+                    let stamp = (id, b.transform, e.serial, None, OPAQUE);
+                    parts.push((stamp, s.clone()));
                 }
                 Some(Err(why)) => {
                     self.unread += 1;
@@ -418,8 +490,34 @@ impl Assembly3d {
             used.insert(key);
         }
         self.scenes.retain(|k, _| used.contains(k));
-        let key: Vec<(OurId, Transform, u64)> =
-            parts.iter().map(|(id, t, n, _)| (*id, *t, *n)).collect();
+        self.boards = parts.len();
+        let mut used = BTreeSet::new();
+        for p in doc.assembly().parts() {
+            let file = doc.project_path(&p.file);
+            let e = self.files.entry(file.clone()).or_default();
+            let path = file.clone();
+            e.update(reading, move || step_scene(&path));
+            match &e.scene {
+                Some(Ok(Shapes { scene: s, solids })) => {
+                    self.solids.push(assembly_collide::Placed {
+                        id: p.id(),
+                        transform: p.transform,
+                        solids: solids.clone(),
+                    });
+                    let stamp = (p.id(), p.transform, e.serial, p.colour, p.opacity);
+                    parts.push((stamp, s.clone()));
+                }
+                Some(Err(why)) => {
+                    self.unread += 1;
+                    self.notes
+                        .push((format!("{}: part not read", p.designator), why.clone()));
+                }
+                None => {}
+            }
+            used.insert(file);
+        }
+        self.files.retain(|k, _| used.contains(k));
+        let key: Vec<Stamp> = parts.iter().map(|p| p.0).collect();
         let building = self.building();
         let red = !building && {
             let setup = self.setup(doc.assembly());
@@ -454,15 +552,24 @@ impl Assembly3d {
             return;
         }
         let placed: Vec<(Transform, &Scene3d)> =
-            parts.iter().map(|(_, t, _, s)| (*t, s.as_ref())).collect();
+            parts.iter().map(|(k, s)| (k.1, s.as_ref())).collect();
         let mut scene = place(&placed);
+        for (of, (k, _)) in scene.parts.iter_mut().zip(&parts) {
+            of.alpha = f32::from(k.4) / f32::from(OPAQUE);
+            if let Some(c) = k.3 {
+                let c = c.map(|v| view3d::linear(f32::from(v) / 255.0));
+                for t in &mut scene.tris[of.start..of.end] {
+                    t.color = c;
+                }
+            }
+        }
         for c in self.collisions.found() {
             for thing in [&c.a, &c.b] {
-                let Some(i) = parts.iter().position(|p| p.0 == thing.board) else {
+                let Some(i) = parts.iter().position(|p| p.0 .0 == thing.board) else {
                     continue;
                 };
                 let start = scene.parts[i].start;
-                for s in parts[i].3.solids.iter().filter(|s| s.part == thing.part) {
+                for s in parts[i].1.solids.iter().filter(|s| s.part == thing.part) {
                     for t in &mut scene.tris[start + s.start..start + s.end] {
                         t.color = COLLIDES;
                     }
@@ -478,10 +585,10 @@ impl Assembly3d {
             scene: Arc::new(scene),
             boxes: parts
                 .iter()
-                .filter(|(_, _, _, s)| !s.tris.is_empty())
-                .map(|(id, t, _, s)| BoardBox {
-                    id: *id,
-                    transform: *t,
+                .filter(|(_, s)| !s.tris.is_empty())
+                .map(|(k, s)| BoardBox {
+                    id: k.0,
+                    transform: k.1,
                     min: s.min,
                     max: s.max,
                 })
@@ -491,10 +598,16 @@ impl Assembly3d {
 
     /// The value text: how many boards are drawn, the bounds, what is missing, the direction of the view.
     fn value_text(&self, scene: &Scene3d, cam: Option<&Camera>) -> String {
-        let n = scene.parts.len() - self.cables.tubes().len().min(scene.parts.len());
+        let n = self.boards;
         let mut v = format!("{n} board{}", if n == 1 { "" } else { "s" });
-        if n > 0 {
+        if !scene.tris.is_empty() {
             v.push_str(&format!(", bounds {}", bounds_text(scene)));
+        }
+        let parts = self.placed.as_ref().map_or(0, |p| p.key.len());
+        let parts = parts.saturating_sub(self.boards);
+        if parts > 0 {
+            let s = if parts == 1 { "" } else { "s" };
+            v.push_str(&format!(", {parts} mechanical part{s}"));
         }
         let cables = self.cables.tubes().len();
         if cables > 0 {
@@ -526,7 +639,7 @@ impl Assembly3d {
         ui.horizontal(|ui| {
             fit = ui
                 .add_enabled(drawn, egui::Button::new("Fit"))
-                .on_hover_text("Show every board, looking the same way")
+                .on_hover_text("Show everything, looking the same way")
                 .on_disabled_hover_text("No board is drawn")
                 .clicked();
             top = ui
@@ -553,7 +666,9 @@ impl Assembly3d {
             // an empty view carries the button that fills it (desktop-ux-review D2)
             let (text, button) = if self.building() {
                 ("Building the 3D view…", None)
-            } else if doc.assembly().boards().next().is_none() {
+            } else if doc.assembly().boards().next().is_none()
+                && doc.assembly().parts().next().is_none()
+            {
                 (
                     "No boards yet",
                     Some((
@@ -705,7 +820,7 @@ impl Assembly3d {
             });
             if let Some((tube, ..)) = &self.menu_at {
                 doc.select_harness(tube.id.harness);
-            } else if let Some(id) = at.and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale)) {
+            } else if let Some(id) = at.and_then(|p| self.under(&cam, rect, p)) {
                 if doc.selected != Some(id) {
                     doc.select_board(id);
                 }
@@ -736,9 +851,9 @@ impl Assembly3d {
             if ui
                 .add_enabled(selected.is_some(), egui::Button::new("Placement…"))
                 .on_hover_text(
-                    "Position and rotation of the selected board, in the Properties panel",
+                    "Position and rotation of the selected board or part, in the Properties panel",
                 )
-                .on_disabled_hover_text("Right-click a board")
+                .on_disabled_hover_text("Right-click a board or a part")
                 .clicked()
             {
                 out.push(DocReply::Menu(MenuCmd::Placement));
@@ -760,6 +875,11 @@ impl Assembly3d {
                 .clicked()
             {
                 out.push(DocReply::Menu(MenuCmd::AddBoard));
+                ui.close();
+            }
+            let add = crate::assembly_cmds::AsmCmd::AddPart;
+            if ui.button(add.label()).on_hover_text(add.hover()).clicked() {
+                doc.open_add_part();
                 ui.close();
             }
             if ui
@@ -804,7 +924,7 @@ impl Assembly3d {
         if resp.clicked() {
             let at = resp.interact_pointer_pos();
             let cable = at.and_then(|p| self.cables.pick(&cam, rect, p));
-            match at.and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale)) {
+            match at.and_then(|p| self.under(&cam, rect, p)) {
                 _ if cable.is_some() => {
                     if let Some(t) = cable {
                         doc.select_harness(t.id.harness);
@@ -859,9 +979,8 @@ impl Assembly3d {
                 2.0 * t.radius
             ));
         } else if let Some(name) = over
-            .and_then(|p| pick(boxes, &cam, rect, p, 3.0 / cam.scale))
-            .and_then(|id| doc.assembly().board(id))
-            .map(|b| b.designator.clone())
+            .and_then(|p| self.under(&cam, rect, p))
+            .and_then(|id| Some(doc.assembly().placed(id)?.0.to_string()))
         {
             resp.clone().on_hover_text_at_pointer(format!(
                 "{name} – click selects it, double-click or right-click › Placement… places it"
