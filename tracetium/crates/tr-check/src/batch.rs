@@ -538,6 +538,33 @@ impl Ctx<'_> {
             .collect()
     }
 
+    /// A Short-Circuit rule allows these two objects to touch.
+    fn may_touch(&self, a: u64, b: u64) -> bool {
+        let row = |id| self.facts.index_of(self.object(id)?);
+        let (Some(a), Some(b)) = (row(a), row(b)) else {
+            return false;
+        };
+        self.rules
+            .rule_for_pair(&RuleType::ShortCircuit, a, b)
+            .rule
+            .and_then(|r| self.board.rules().get(r.id))
+            .is_some_and(|r| matches!(r.kind, RuleKind::ShortCircuit { allowed: true }))
+    }
+
+    /// A Clearance finding. Copper that touches where a Short-Circuit rule allows it is no violation (measured: the
+    /// allowed short takes the pair out of the Clearance rows too); copper that only comes close stays one.
+    pub(crate) fn clearance_pair(&self, v: &tr_geom::drc::Violation) -> Option<Violation> {
+        let touches = v.actual <= 0.0;
+        (!touches || !self.may_touch(v.a, v.b)).then(|| {
+            self.pair(
+                RuleType::Clearance,
+                ViolationKind::Clearance,
+                "Clearance",
+                v,
+            )
+        })
+    }
+
     /// A pair finding of the geometry (clearance, keep-out, board edge, hole to hole).
     pub(crate) fn pair(
         &self,
@@ -654,8 +681,12 @@ impl Ctx<'_> {
                 )
             }
             FindingKind::Short => {
-                let second = f.objs.get(1).map(|id| self.text(*id)).unwrap_or_default();
-                let v = self.violation(
+                let other = f.objs.get(1).copied();
+                if other.is_some_and(|o| self.may_touch(f.objs[0], o)) {
+                    return None;
+                }
+                let second = other.map(|id| self.text(id)).unwrap_or_default();
+                self.violation(
                     Some(RuleType::ShortCircuit),
                     ViolationKind::Short,
                     layer,
@@ -665,16 +696,7 @@ impl Ctx<'_> {
                     at,
                     nets,
                     format!("Short-Circuit: {first} touches {second}{on}"),
-                );
-                // a Short-Circuit rule that allows the pair
-                let allowed = v
-                    .rule
-                    .and_then(|id| self.board.rules().get(id))
-                    .is_some_and(|r| matches!(r.kind, RuleKind::ShortCircuit { allowed: true }));
-                if allowed {
-                    return None;
-                }
-                v
+                )
             }
             FindingKind::Open => {
                 let name = nets.first().cloned().unwrap_or_default();
@@ -1203,14 +1225,7 @@ pub fn run_batch(
     let (clr, edge) = geometry.as_ref().map_or_else(Default::default, |g| {
         clearance_and_edge(board, &poured, g, clearance, outline, opts.parallel)
     });
-    all.extend(clr.iter().map(|v| {
-        ctx.pair(
-            RuleType::Clearance,
-            ViolationKind::Clearance,
-            "Clearance",
-            v,
-        )
-    }));
+    all.extend(clr.iter().filter_map(|v| ctx.clearance_pair(v)));
     all.extend(edge.iter().map(|v| {
         ctx.pair(
             RuleType::BoardOutlineClearance,

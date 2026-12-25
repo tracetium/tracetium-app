@@ -583,14 +583,8 @@ impl OnlineState {
                 );
                 let need = kind_table_need(&self.rule, &x, need);
                 clearance_violates(b, &x, is_region(x.a) || is_region(x.b), need, self.arc_tol)
-                    .then(|| {
-                        ctx.pair(
-                            RuleType::Clearance,
-                            ViolationKind::Clearance,
-                            "Clearance",
-                            &x,
-                        )
-                    })
+                    .then(|| ctx.clearance_pair(&x))
+                    .flatten()
             }
             FindingKind::BoardEdge => Some(ctx.pair(
                 RuleType::BoardOutlineClearance,

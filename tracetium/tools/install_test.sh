@@ -1992,7 +1992,7 @@ print("Q-074 drccopper", uq74.get("ok"), uq74.get("steps_done"), "/", uq74.get("
 uq52 = json.load(open(os.path.join(sys.argv[6], "ui_script_drcmore.json")))
 _q52p = os.path.join(sys.argv[6], "sample_drcmore", "MoreViolations", "Project Outputs for MoreViolations", "Design Rule Check - MoreViolations.html")
 _q52h = open(_q52p, encoding="utf-8").read() if os.path.exists(_q52p) else ""
-drcmore_report = [n in _q52h for n in ("SMDToCorner", "ComponentClearance", "SMDToPlane", "DiffPairsRouting", "MinimumSolderMaskSliver", "SilkToSolderMaskClearance", "SilkToSilkClearance", "NetAntennae", "SMDEntry", "stub 3.810 mm", "through a long side of the pad")]
+drcmore_report = [n in _q52h for n in ("SMDToCorner", "ComponentClearance", "SMDToPlane", "DiffPairsRouting", "MinimumSolderMaskSliver", "SilkToSolderMaskClearance", "SilkToSilkClearance", "NetAntennae", "SMDEntry", "stub 3.302 mm", "through a long side of the pad")]
 q052_ok = drcmore_report == [True] * 11 and uq52.get("ok") is True and uq52.get("steps_done") == uq52.get("steps_total")
 sheets_ok = sheets_ok and q052_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q052_ok")

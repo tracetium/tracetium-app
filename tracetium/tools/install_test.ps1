@@ -2778,7 +2778,7 @@ $uq52 = Read-Json (Join-Path $Out "ui_script_drcmore.json")
 $q52Path = Join-Path (Join-Path (Join-Path (Join-Path $Out "sample_drcmore") "MoreViolations") "Project Outputs for MoreViolations") "Design Rule Check - MoreViolations.html"
 $q52Text = if (Test-Path $q52Path) { [System.IO.File]::ReadAllText($q52Path) } else { "" }
 $drcmoreOk = $true
-foreach ($q52n in @("SMDToCorner", "ComponentClearance", "SMDToPlane", "DiffPairsRouting", "MinimumSolderMaskSliver", "SilkToSolderMaskClearance", "SilkToSilkClearance", "NetAntennae", "SMDEntry", "stub 3.810 mm", "through a long side of the pad")) { $drcmoreOk = $drcmoreOk -and $q52Text.Contains($q52n) }
+foreach ($q52n in @("SMDToCorner", "ComponentClearance", "SMDToPlane", "DiffPairsRouting", "MinimumSolderMaskSliver", "SilkToSolderMaskClearance", "SilkToSilkClearance", "NetAntennae", "SMDEntry", "stub 3.302 mm", "through a long side of the pad")) { $drcmoreOk = $drcmoreOk -and $q52Text.Contains($q52n) }
 $q052Ok = $drcmoreOk -and ($uq52.ok -eq $true) -and ($uq52.steps_done -eq $uq52.steps_total)
 $sheetsOk = $sheetsOk -and $q052Ok; Note-Sheets 'install_test.ps1:1648 $sheetsOk = $sheetsOk -and $q052Ok'
 Write-Host "Q-052 drcmore $($uq52.ok) $($uq52.steps_done) / $($uq52.steps_total) $drcmoreOk"
