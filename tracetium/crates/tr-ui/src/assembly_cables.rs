@@ -175,8 +175,13 @@ pub struct Cables {
     tubes: Vec<Tube>,
     /// What the cables without a free way run into.
     found: Vec<Collision>,
-    running: Option<(Setup, Receiver<(Vec<Tube>, Vec<Collision>)>)>,
+    /// The search broke off.
+    failed: bool,
+    running: Option<(Setup, Receiver<Laid>)>,
 }
+
+/// The cables and what those without a free way run into.
+type Laid = (Vec<Tube>, Vec<Collision>);
 
 impl Cables {
     /// Takes the ways found and starts looking when something has changed. `true`: [`Self::tubes`] are others.
@@ -196,11 +201,14 @@ impl Cables {
                 Ok((tubes, found)) => {
                     news = true;
                     (self.of, self.tubes, self.found) = (Some(setup), tubes, found);
+                    self.failed = false;
                 }
                 Err(TryRecvError::Empty) => self.running = Some((setup, rx)),
                 // the search broke off: not again until something changes
                 Err(TryRecvError::Disconnected) => {
                     self.tubes.clear();
+                    self.found.clear();
+                    self.failed = true;
                     self.of = Some(setup);
                     news = true;
                 }
@@ -224,6 +232,7 @@ impl Cables {
         }
         if now.runs.is_empty() {
             (self.of, self.running) = (Some(now), None);
+            self.failed = false;
         } else if self.running.is_none() {
             let (tx, rx) = std::sync::mpsc::channel();
             let setup = now.clone();
@@ -241,9 +250,14 @@ impl Cables {
         &self.tubes
     }
 
-    /// What the cables without a free way run into; empty while the ways are looked for.
+    /// What the cables without a free way run into; of the ways found last.
     pub fn found(&self) -> &[Collision] {
         &self.found
+    }
+
+    /// The search for the ways broke off: the cables are not looked at.
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     pub fn running(&self) -> bool {

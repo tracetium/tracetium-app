@@ -479,7 +479,7 @@ pub fn line(
             ui.weak("Looking for collisions…");
             return;
         }
-        if checker.failed {
+        if checker.failed || cables.failed() {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
                 "The search for collisions failed",

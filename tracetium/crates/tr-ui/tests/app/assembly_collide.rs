@@ -186,21 +186,25 @@ fn a_cable_that_has_no_way_is_a_collision() {
     let d = &h.state().assembly_docs[&k];
     assert_eq!(d.sel_harness.as_ref().unwrap().harness, tube.id.harness);
 
-    // right under the end of the cable on MB1, inside the board; and with less room over the board than it needs
+    // right under the end of the cable on MB1, inside the board; and out of MB2 with less room over it than it needs
     let ends = [tube.points[0], tube.points[tube.points.len() - 1]];
-    let start = if ends[0][2] < ends[1][2] {
-        ends[0]
-    } else {
-        ends[1]
-    };
-    let low = [start[0], start[1], start[2] - 1.0];
-    let near = [150.0, -70.0, 1.6 + tube.radius + 0.2];
+    let up_first = ends[0][2] > ends[1][2];
+    let low = if up_first { ends[1] } else { ends[0] };
+    let low = vec![[low[0], low[1], low[2] - 1.0]];
+    let mut near = vec![
+        [150.0, -70.0, 41.6 + tube.radius + 0.2],
+        [200.0, -70.0, 50.0],
+    ];
+    if !up_first {
+        near.reverse();
+    }
     let texts = ["cable W1 – MB1 board", "cable W1 – no free way"];
-    for (p, text) in [low, near].into_iter().zip(texts) {
-        let point = p.map(|v| (v * tr_model::units::UNITS_PER_MM as f64) as i64);
+    for (way, text) in [low, near].into_iter().zip(texts) {
+        let units = |v: f64| (v * tr_model::units::UNITS_PER_MM as f64) as i64;
+        let via = way.iter().map(|p| p.map(units)).collect();
         let d = h.state_mut().assembly_docs.get_mut(&k).unwrap();
         d.undo();
-        let route = (tube.id.harness, tube.id.connectors, Some(vec![point]));
+        let route = (tube.id.harness, tube.id.connectors, Some(via));
         d.ed.set_routes("Route Cables", vec![route]).unwrap();
         wait_checked(&mut h, &k);
         assert!(h.query_by_label(text).is_some(), "{text}");
