@@ -656,12 +656,22 @@ fn mesh_shell(
         .collect();
     retry.extend((0..faces).filter(|&i| own[i]));
     let failed_idx = retry;
+    // vertices of the merged polygon come face by face: first vertex → step face
+    let mut first_vertex: Vec<(usize, usize)> = vec![];
+    let mut count = 0;
+    for (k, face) in meshed.faces.iter().enumerate() {
+        if let Some(s) = &face.surface {
+            first_vertex.push((count, truck_idx[k]));
+            count += s.positions().len();
+        }
+    }
     let poly = meshed.to_polygon();
     let t = body.transform;
     let mut m = Mesh::default();
     let mut map: HashMap<(usize, Option<usize>), u32> = HashMap::new();
     let pos = poly.positions();
     let nor = poly.normals();
+    let face_known = aligned && count == pos.len();
     for tri in poly.faces().triangle_iter() {
         let ps: Vec<[f64; 3]> = tri
             .iter()
@@ -699,6 +709,12 @@ fn mesh_shell(
                 };
                 m.positions.push(ps[k].map(|x| x as f32));
                 m.normals.push(n.arr().map(|x| x as f32));
+                m.colors.push(if face_known {
+                    let k = first_vertex.partition_point(|&(p, _)| p <= v.pos);
+                    face_mark(k.checked_sub(1).map(|k| first_vertex[k].1))
+                } else {
+                    face_mark(None)
+                });
                 (m.positions.len() - 1) as u32
             });
             m.indices.push(idx);
@@ -731,6 +747,7 @@ fn mesh_shell(
                     let q = t.apply_vec(crate::geom::v3(n[0] as f64, n[1] as f64, n[2] as f64));
                     *n = [q.x as f32, q.y as f32, q.z as f32];
                 }
+                fm.paint(face_mark(Some(i)));
                 m.append(&fm);
                 failed -= 1;
                 rescued += 1;
@@ -738,6 +755,53 @@ fn mesh_shell(
         }
     }
     Ok((m, faces, failed, rescued, paths))
+}
+
+/// While a body is meshed its vertex colours carry the position of the face
+/// in the shell's face list, so that bodies sharing one mesh still get the
+/// colours of their own faces. [`paint_faces`] turns the marks into colours.
+/// `f32` holds the position exactly up to 2^24 faces, later ones stay unmarked.
+pub(crate) fn face_mark(face: Option<usize>) -> [f32; 3] {
+    match face {
+        Some(i) if i < (1 << 24) => [i as f32, 0.0, 0.0],
+        _ => [-1.0, 0.0, 0.0],
+    }
+}
+
+/// The own style of every face of a shell, in the order of its face list
+/// (empty when no face has one).
+fn face_colours(
+    f: &StepFile,
+    shell: u64,
+    colours: &HashMap<u64, [f32; 3]>,
+) -> Vec<Option<[f32; 3]>> {
+    if colours.is_empty() {
+        return vec![];
+    }
+    let of_face = |id: u64| {
+        colours.get(&id).copied().or_else(|| {
+            let r = f.get(id).filter(|r| r.is("ORIENTED_FACE"))?;
+            let element = r.params().get(1).and_then(|x| x.as_ref_id())?;
+            colours.get(&element).copied()
+        })
+    };
+    let all: Vec<_> = shell_faces(f, shell).into_iter().map(of_face).collect();
+    if all.iter().all(Option::is_none) {
+        return vec![];
+    }
+    all
+}
+
+/// Colour a body: a face with its own style keeps it, everything else takes
+/// the colour of the body.
+fn paint_faces(m: &mut Mesh, faces: &[Option<[f32; 3]>], body: [f32; 3]) {
+    if faces.is_empty() || m.colors.len() != m.positions.len() {
+        return m.paint(body);
+    }
+    for c in &mut m.colors {
+        let own = (c[0] >= 0.0).then(|| faces.get(c[0] as usize)).flatten();
+        *c = own.copied().flatten().unwrap_or(body);
+    }
 }
 
 /// Sharing key of a shell: plain CLOSED_SHELL / OPEN_SHELL records by their
@@ -815,7 +879,7 @@ pub fn mesh_shell_own(f: &StepFile, body: &Body, opts: &MeshOptions, scale: f64)
         Option<(Mesh, crate::facemesh::FacePath, usize)>,
     > = std::collections::HashMap::new();
     let mut shared_faces = 0usize;
-    for &fid in &faces {
+    for (i, &fid) in faces.iter().enumerate() {
         // ORIENTED_FACE(name, face_element, orientation)
         let (face, flip) = match f.get(fid) {
             Some(r) if r.is("ORIENTED_FACE") => (
@@ -873,6 +937,7 @@ pub fn mesh_shell_own(f: &StepFile, body: &Body, opts: &MeshOptions, scale: f64)
             let q = t.apply_vec(crate::geom::v3(n[0] as f64, n[1] as f64, n[2] as f64));
             *n = [q.x as f32, q.y as f32, q.z as f32];
         }
+        fm.paint(face_mark(Some(i)));
         m.append(&fm);
     }
     paths[3] = shared_faces;
@@ -1589,7 +1654,7 @@ pub fn tessellate_parsed(
                     .or_else(|| colours.get(&b.shell))
                     .copied()
                     .unwrap_or(DEFAULT_COLOR);
-                m.paint(c);
+                paint_faces(&mut m, &face_colours(f, b.shell, &colours), c);
                 mesh.append(&m);
             }
             Err(e) => {

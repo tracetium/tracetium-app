@@ -1,8 +1,17 @@
 //! The light bulb of the menu bar and Help › Quick Guides…: one window with short "where is what" guides, grouped by the
-//! stage of the work. It is part of the program (no network) and stays beside the document while a guide is followed.
+//! stage of the work. It stays beside the document while a guide is followed.
+//!
+//! The texts are data: `assets/guides.json` is part of the program, and the same file on the web site ([`WEB_ADDRESS`])
+//! can be newer. The window asks the web once when it opens ([`Guides::load_from_web`]) and shows the web's guides if
+//! this version can read them; without the web it shows its own. A text from the web is only shown: a guide names one of
+//! the commands of [`GuideAction`], anything else gets no button.
+//!
 //! Every menu path is data ([`Step::menu`]) and `tests/app/guides.rs` looks each of them up in the real menus, so a
-//! renamed command cannot leave a wrong guide behind.
+//! renamed command cannot leave a wrong guide behind. The format and how to change a guide: `docs/guides.md`.
 use crate::{icons, theme};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// Window title (also the accessible name the tests look for).
 pub const TITLE: &str = "Quick Guides";
@@ -16,9 +25,39 @@ pub const START_LABEL: &str = "Show Me Where Things Are…";
 /// Accessible name of the light bulb in the menu bar.
 pub const BULB_LABEL: &str = "Light bulb: quick guides";
 
-/// The guides on the web: the ONE place that holds the address. `None` until the site is public; an address here adds
-/// a button that copies it (the program opens no web pages itself).
-pub const WEB_ADDRESS: Option<&str> = None;
+/// The page of the guides on the web: the button in the window copies it (the program opens no web pages itself).
+pub const WEB_ADDRESS: &str = "https://tracetium.com/docs/guides";
+
+/// The guides as data on the web, the file the window reads.
+pub const WEB_DATA: &str = "https://tracetium.com/docs/guides.json";
+
+/// A larger file from the web is not read.
+pub const MAX_BYTES: usize = 256 * 1024;
+
+/// A file with more guides, steps of a guide, menu items of a step or characters of a text is not used: the window lays
+/// out every text in every frame.
+const MAX_GUIDES: usize = 200;
+const MAX_STEPS: usize = 30;
+const MAX_MENU: usize = 8;
+const MAX_CHARS: usize = 600;
+
+/// The guides that are part of the program.
+pub const BUILT_IN: &str = include_str!("../assets/guides.json");
+
+/// The format this version reads. New optional fields do not change it; a file with another number is not used.
+const FORMAT: u32 = 1;
+
+/// Marker file in the per-user config folder: the user switched off reading the guides from the web.
+const WEB_OFF_FILE: &str = "guides_web_off.txt";
+
+/// Check box that switches reading from the web on and off.
+pub const WEB_LABEL: &str = "Read new guides from tracetium.com";
+
+/// Shown when the web did not answer.
+pub const NOT_READ: &str = "The web was not reached. These are the guides of this version.";
+
+/// Reads [`WEB_DATA`]; it runs on its own thread. The binary provides it, so tests and scripts make no connection.
+pub type Fetcher = fn() -> Result<String, String>;
 
 /// What has to be in front for the menu items of a guide to be enabled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,11 +66,22 @@ pub enum Needs {
     Project,
     Sheet,
     Board,
-    /// A guide that begins with an empty window and makes an assembly: its later steps work on that assembly.
+    /// The menus of the guide work on an assembly. Its first step makes one or says to open one, so there is no note.
     Assembly,
 }
 
 impl Needs {
+    fn from_name(name: &str) -> Option<Needs> {
+        Some(match name {
+            "" => Needs::Nothing,
+            "project" => Needs::Project,
+            "sheet" => Needs::Sheet,
+            "board" => Needs::Board,
+            "assembly" => Needs::Assembly,
+            _ => return None,
+        })
+    }
+
     fn note(self) -> Option<&'static str> {
         match self {
             Needs::Nothing | Needs::Assembly => None,
@@ -52,6 +102,16 @@ pub enum GuideAction {
 }
 
 impl GuideAction {
+    fn from_name(name: &str) -> Option<GuideAction> {
+        Some(match name {
+            "open_project" => GuideAction::OpenProject,
+            "new_project" => GuideAction::NewProject,
+            "new_assembly" => GuideAction::NewAssembly,
+            "assistant_guide" => GuideAction::AssistantGuide,
+            _ => return None,
+        })
+    }
+
     /// Button text (no menu item and no Start page button has the same one).
     pub fn label(self) -> &'static str {
         match self {
@@ -66,314 +126,327 @@ impl GuideAction {
 /// One step: a sentence and the menu path it talks about (empty: no menu). The path holds the labels of the real menu
 /// items; after two spaces such a label names its shortcut. The last label may be the beginning of the real one
 /// (Update PCB Document is followed by the file name).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
-    pub text: &'static str,
-    pub menu: &'static [&'static str],
+    pub text: String,
+    pub menu: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guide {
-    pub title: &'static str,
+    pub title: String,
     pub needs: Needs,
-    pub steps: &'static [Step],
+    pub steps: Vec<Step>,
     pub action: Option<GuideAction>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
-    pub title: &'static str,
-    pub guides: &'static [Guide],
+    pub title: String,
+    pub guides: Vec<Guide>,
 }
 
-const fn s(text: &'static str, menu: &'static [&'static str]) -> Step {
-    Step { text, menu }
+/// The guides of one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Set {
+    /// Grows with every change of the texts: the web's file is used unless it is older than the program's own.
+    pub revision: u32,
+    pub groups: Vec<Group>,
 }
 
-const fn g(title: &'static str, needs: Needs, steps: &'static [Step]) -> Guide {
-    Guide {
-        title,
-        needs,
-        steps,
-        action: None,
+#[derive(Deserialize)]
+struct FileData {
+    revision: u32,
+    groups: Vec<GroupData>,
+}
+
+#[derive(Deserialize)]
+struct GroupData {
+    title: String,
+    guides: Vec<GuideData>,
+}
+
+/// `from` / `until`: the first and the last version of the program the guide or the step is for.
+#[derive(Deserialize)]
+struct GuideData {
+    title: String,
+    #[serde(default)]
+    needs: String,
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    until: Option<String>,
+    steps: Vec<StepData>,
+}
+
+#[derive(Deserialize)]
+struct StepData {
+    text: String,
+    #[serde(default)]
+    menu: Vec<String>,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    until: Option<String>,
+}
+
+type Version = [u32; 3];
+
+/// `major.minor.build`.
+fn version(text: &str) -> Option<Version> {
+    let mut parts = text.split('.').map(|p| p.parse().ok());
+    let v = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(v)
+}
+
+/// The version of this program for `from` and `until`. A local build has no build number (0) and counts as the newest.
+fn own_version() -> Version {
+    match version(crate::VERSION) {
+        Some(v) if v[2] != 0 => v,
+        _ => [u32::MAX; 3],
     }
 }
 
-const fn with(guide: Guide, action: GuideAction) -> Guide {
-    Guide {
-        action: Some(action),
-        ..guide
-    }
+/// Is `own` within the two limits? A limit that cannot be read excludes: it was written for another version.
+fn fits(own: Version, from: Option<&str>, until: Option<&str>) -> bool {
+    from.is_none_or(|t| version(t).is_some_and(|v| own >= v))
+        && until.is_none_or(|t| version(t).is_some_and(|v| own <= v))
 }
 
-pub const GROUPS: &[Group] = &[
-    Group {
-        title: "First steps",
-        guides: &[
-            with(
-                g(
-                    "Open a project",
-                    Needs::Nothing,
-                    &[
-                        s(
-                            "Choose a project file (.PrjPcb or .kicad_pro).",
-                            &["File", "Open Project…"],
-                        ),
-                        s(
-                            "Double-click a sheet or a board in the Projects panel to open it.",
-                            &[],
-                        ),
-                        s("The Start page lists the projects you used last.", &["View", "Home"]),
-                    ],
-                ),
-                GuideAction::OpenProject,
-            ),
-            with(
-                g(
-                    "Create a project",
-                    Needs::Nothing,
-                    &[
-                        s("Name the project and choose its folder.", &["File", "New", "Project…"]),
-                        s(
-                            "Add a schematic sheet, a board or a library: right-click the project in the Projects \
-                             panel and choose Add New to Project.",
-                            &[],
-                        ),
-                    ],
-                ),
-                GuideAction::NewProject,
-            ),
-            g(
-                "Find a command, a part or a net",
-                Needs::Nothing,
-                &[s(
-                    "Press Ctrl+Shift+P, or click the search field at the top right, and type a part of the name.",
-                    &[],
-                )],
-            ),
-            g(
-                "Bring back a closed panel",
-                Needs::Nothing,
-                &[
-                    s("The project tree:", &["View", "Panels › Projects"]),
-                    s("The values of the selected object:", &["View", "Panels › Properties"]),
-                    s("Results, warnings and errors:", &["View", "Panels › Messages"]),
-                    s("Everything back in its first place:", &["View", "Reset Layout"]),
-                ],
-            ),
-        ],
-    },
-    Group {
-        title: "Schematic",
-        guides: &[
-            g(
-                "Place parts and connect them",
-                Needs::Sheet,
-                &[
-                    s("Pick a part from a library and click where it goes.", &["Place", "Part…  P, P"]),
-                    s("Draw wires from pin to pin.", &["Place", "Wire  P, W"]),
-                    s("Give a wire a net name.", &["Place", "Net Label  P, N"]),
-                    s("Place a supply or ground symbol.", &["Place", "Power Port  P, O"]),
-                    s("Esc ends a command.", &[]),
-                ],
-            ),
-            g(
-                "Number the parts",
-                Needs::Sheet,
-                &[s(
-                    "Gives R?, C? and the others their numbers.",
-                    &["Tools", "Annotation", "Annotate Schematics…"],
-                )],
-            ),
-            g(
-                "Check the schematic",
-                Needs::Sheet,
-                &[s(
-                    "The findings are listed in the Messages panel.",
-                    &["Project", "Validate PCB Project"],
-                )],
-            ),
-        ],
-    },
-    Group {
-        title: "Board",
-        guides: &[
-            g(
-                "Bring the schematic to the board",
-                Needs::Board,
-                &[
-                    s(
-                        "Lists what differs between the schematics and the board.",
-                        &["Design", "Update PCB Document"],
-                    ),
-                    s("In that window press Validate Changes, then Execute Changes.", &[]),
-                ],
-            ),
-            g(
-                "Set the board shape, layers and rules",
-                Needs::Board,
-                &[
-                    s(
-                        "Click the corners of the board outline.",
-                        &["Design", "Board Shape", "Redefine Board Shape  D, S, R"],
-                    ),
-                    s("Copper and insulation layers:", &["Design", "Layer Stack Manager…"]),
-                    s("Clearances, widths and the other design rules:", &["Design", "Rules…"]),
-                ],
-            ),
-            g(
-                "Route tracks and pour copper",
-                Needs::Board,
-                &[
-                    s("Click a pad and lead the track.", &["Place", "Interactive Routing  Ctrl+W"]),
-                    s(
-                        "Click the corners of a copper area.",
-                        &["Place", "Polygon Pour  P, G"],
-                    ),
-                    s(
-                        "Pour all copper areas again after a change.",
-                        &["Tools", "Polygon Pours", "Repour All"],
-                    ),
-                ],
-            ),
-            g(
-                "Look at the board and measure",
-                Needs::Board,
-                &[
-                    s("The board in 3D:", &["View", "3D Layout Mode  3"]),
-                    s("Back to the flat view:", &["View", "2D Layout Mode  2"]),
-                    s("Which layers are shown and in which colours:", &["View", "View Configuration…  L"]),
-                    s("The distance between two points:", &["Reports", "Measure Distance  Ctrl+M"]),
-                ],
-            ),
-        ],
-    },
-    Group {
-        title: "Check and produce",
-        guides: &[
-            g(
-                "Check the board",
-                Needs::Board,
-                &[
-                    s(
-                        "Checks the design rules. Violations are marked on the board and listed in Messages.",
-                        &["Tools", "Design Rule Check…"],
-                    ),
-                    s(
-                        "Checks whether a PCB maker's process can build the board.",
-                        &["Tools", "DFM Check…"],
-                    ),
-                ],
-            ),
-            g(
-                "Make the production files",
-                Needs::Board,
-                &[
-                    s(
-                        "Gerber and drill files:",
-                        &["File", "Fabrication Outputs", "Gerber Files + NC Drill"],
-                    ),
-                    s(
-                        "Positions of the parts:",
-                        &["File", "Assembly Outputs", "Pick and Place File"],
-                    ),
-                    s("The list of parts to buy:", &["Reports", "Bill of Materials"]),
-                    s(
-                        "All of it in one package for a PCB maker:",
-                        &["File", "Fabrication Outputs", "Order PCB…"],
-                    ),
-                ],
-            ),
-            g(
-                "Print the design to PDF",
-                Needs::Project,
-                &[s("Every sheet and the board in one PDF file.", &["File", "Smart PDF…"])],
-            ),
-        ],
-    },
-    Group {
-        title: "More",
-        guides: &[
-            with(
-                g(
-                    "Connect several boards",
-                    Needs::Assembly,
-                    &[
-                        s(
-                            "Create an assembly. It holds the boards of several projects and the connections between \
-                             them.",
-                            &["File", "New", "Multi-board Assembly…"],
-                        ),
-                        s(
-                            "Add the project of each board, one after another. Board projects are only read.",
-                            &["Assembly", "Add Board Project…"],
-                        ),
-                        s(
-                            "Choose the connectors of the boards. The likely ones are ticked and each says why; \
-                             correct the ticks and press Import. Show all components also \
-                             offers a motor or a battery.",
-                            &["Assembly", "Import Connectors…"],
-                        ),
-                        s(
-                            "Join the connectors: in the block view drag one onto the other. Or select both in the \
-                             Connectors table (Ctrl+click the second one).",
-                            &["Assembly", "Connect Direct"],
-                        ),
-                        s(
-                            "Click the connection to see its pin map. Pins with the same number are joined at first; \
-                             a list in the column Pin B changes a pair.",
-                            &[],
-                        ),
-                        s(
-                            "Check the connectors, the pins and the joined nets. A double-click on a line in Messages \
-                             shows the place.",
-                            &["Assembly", "Check Assembly"],
-                        ),
-                        s(
-                            "Choose Show: 3D above the document to see the boards in space. Select a board and set \
-                             where it stands.",
-                            &["Assembly", "Board Placement…"],
-                        ),
-                        s(
-                            "To change a board, select it and open its project; after saving it, Reload Boards \
-                             brings the change into the assembly.",
-                            &["Assembly", "Open Board Project"],
-                        ),
-                    ],
-                ),
-                GuideAction::NewAssembly,
-            ),
-            with(
-                g(
-                    "Let an AI assistant work in Tracetium",
-                    Needs::Nothing,
-                    &[s(
-                        "Shows the setup texts, ready to copy.",
-                        &["Help", crate::mcp_guide::MENU_LABEL],
-                    )],
-                ),
-                GuideAction::AssistantGuide,
-            ),
-        ],
-    },
-];
+/// Is the file small enough to be drawn?
+fn within_limits(file: &FileData) -> bool {
+    let short = |t: &String| t.chars().count() <= MAX_CHARS;
+    let step =
+        |s: &StepData| short(&s.text) && s.menu.len() <= MAX_MENU && s.menu.iter().all(short);
+    let guide =
+        |g: &GuideData| short(&g.title) && g.steps.len() <= MAX_STEPS && g.steps.iter().all(step);
+    file.groups.len() <= MAX_GUIDES
+        && file.groups.iter().map(|g| g.guides.len()).sum::<usize>() <= MAX_GUIDES
+        && file
+            .groups
+            .iter()
+            .all(|g| short(&g.title) && g.guides.iter().all(guide))
+}
+
+/// Read a guides file for this version of the program.
+pub fn parse(text: &str) -> Result<Set, String> {
+    parse_for(text, own_version())
+}
+
+/// What this version does not know is left out: a guide with an unknown `needs`, the button of an unknown `action`, a
+/// guide or a step for other versions, and a second guide with the same title (the window tells them apart by it).
+fn parse_for(text: &str, own: Version) -> Result<Set, String> {
+    if text.len() > MAX_BYTES {
+        return Err(format!("the file has more than {MAX_BYTES} bytes"));
+    }
+    #[derive(Deserialize)]
+    struct Head {
+        format: u32,
+    }
+    // the number first: a file of another format need not have the fields of this one
+    let head: Head = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if head.format != FORMAT {
+        return Err(format!("format {} is for another version", head.format));
+    }
+    let file: FileData = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if !within_limits(&file) {
+        return Err("too many guides or too long a text".into());
+    }
+    let mut titles = std::collections::HashSet::new();
+    let mut groups = Vec::new();
+    for group in file.groups {
+        let mut guides = Vec::new();
+        for g in group.guides {
+            let Some(needs) = Needs::from_name(&g.needs) else {
+                continue;
+            };
+            if !fits(own, g.from.as_deref(), g.until.as_deref()) {
+                continue;
+            }
+            let steps: Vec<Step> = g
+                .steps
+                .into_iter()
+                .filter(|s| fits(own, s.from.as_deref(), s.until.as_deref()))
+                .map(|s| Step {
+                    text: s.text,
+                    menu: s.menu,
+                })
+                .collect();
+            if steps.is_empty() || !titles.insert(g.title.clone()) {
+                continue;
+            }
+            guides.push(Guide {
+                title: g.title,
+                needs,
+                steps,
+                action: GuideAction::from_name(&g.action),
+            });
+        }
+        if !guides.is_empty() {
+            groups.push(Group {
+                title: group.title,
+                guides,
+            });
+        }
+    }
+    if groups.is_empty() {
+        return Err("no guide in the file is for this version".into());
+    }
+    Ok(Set {
+        revision: file.revision,
+        groups,
+    })
+}
+
+/// The guides that are part of the program.
+pub fn built_in() -> Set {
+    // a test reads the file; an empty window is still better than none if it ever failed
+    parse(BUILT_IN).unwrap_or(Set {
+        revision: 0,
+        groups: Vec::new(),
+    })
+}
+
+/// Where the shown guides come from.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Web {
+    /// The web was not asked yet.
+    #[default]
+    NotAsked,
+    Loading,
+    /// The web's guides are shown, or the program's own are as new.
+    Current,
+    /// The reason is the hover text of the notice.
+    Failed(String),
+}
 
 /// The window's state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Guides {
     pub open: bool,
     search: String,
+    set: Set,
+    web: Web,
+    fetcher: Option<Fetcher>,
+    answer: Option<Receiver<Result<String, String>>>,
+    web_off: bool,
+    /// The web was asked since the window was opened.
+    asked: bool,
+    config_dir: Option<PathBuf>,
+}
+
+impl Default for Guides {
+    fn default() -> Self {
+        Guides {
+            open: false,
+            search: String::new(),
+            set: built_in(),
+            web: Web::NotAsked,
+            fetcher: None,
+            answer: None,
+            web_off: false,
+            asked: false,
+            config_dir: None,
+        }
+    }
+}
+
+impl Guides {
+    /// Let the window read the guides from the web, unless the user has switched it off (remembered in `config_dir`).
+    pub fn load_from_web(&mut self, fetcher: Fetcher, config_dir: Option<&Path>) {
+        self.fetcher = Some(fetcher);
+        self.config_dir = config_dir.map(Path::to_path_buf);
+        self.web_off = config_dir.is_some_and(|d| d.join(WEB_OFF_FILE).exists());
+    }
+
+    /// Ask the web: once per run of the program, and again at the next opening of the window after a failure.
+    fn ask_web(&mut self, ctx: &egui::Context) {
+        let Some(fetcher) = self.fetcher.filter(|_| !self.web_off) else {
+            return;
+        };
+        if matches!(self.web, Web::Loading | Web::Current) {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        let thread = std::thread::Builder::new().name("guides".into());
+        let started = thread.spawn(move || {
+            // the window may be gone: nobody waits for the answer then
+            let _ = tx.send(fetcher());
+            ctx.request_repaint();
+        });
+        match started {
+            Ok(_) => {
+                self.answer = Some(rx);
+                self.web = Web::Loading;
+            }
+            Err(e) => self.web = Web::Failed(e.to_string()),
+        }
+    }
+
+    fn take_answer(&mut self) {
+        let Some(rx) = &self.answer else {
+            return;
+        };
+        let answer = match rx.try_recv() {
+            Ok(a) => a,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("the reading stopped".into()),
+        };
+        self.answer = None;
+        if self.web_off {
+            self.web = Web::NotAsked;
+            return;
+        }
+        self.web = match answer.and_then(|text| parse(&text)) {
+            Ok(set) => {
+                // an older file on the web (a new program, the web not updated yet) may name commands that moved
+                if set.revision >= self.set.revision {
+                    self.set = set;
+                }
+                Web::Current
+            }
+            Err(e) => Web::Failed(e),
+        };
+    }
+
+    /// The check box: remember the choice; switched off, the program's own guides come back.
+    fn set_web_off(&mut self, off: bool, ctx: &egui::Context) -> Result<(), String> {
+        self.web_off = off;
+        if off {
+            self.set = built_in();
+            self.web = Web::NotAsked;
+        } else {
+            self.ask_web(ctx);
+        }
+        let Some(dir) = &self.config_dir else {
+            return Ok(());
+        };
+        let file = dir.join(WEB_OFF_FILE);
+        let done = if off {
+            std::fs::create_dir_all(dir)
+                .and_then(|()| std::fs::write(&file, "Quick Guides: do not read the web.\n"))
+        } else if file.exists() {
+            std::fs::remove_file(&file)
+        } else {
+            Ok(())
+        };
+        done.map_err(|e| format!("{}: {e}", file.display()))
+    }
 }
 
 /// A menu path as it is shown: `Place › Wire (P, W)`.
-pub fn shown_path(menu: &[&str]) -> String {
+pub fn shown_path<S: AsRef<str>>(menu: &[S]) -> String {
     let mut out = String::new();
     for (i, item) in menu.iter().enumerate() {
         if i > 0 {
             out.push_str(" › ");
         }
-        match item.split_once("  ") {
+        match item.as_ref().split_once("  ") {
             Some((name, key)) => out.push_str(&format!("{name} ({key})")),
-            None => out.push_str(item),
+            None => out.push_str(item.as_ref()),
         }
     }
     out
@@ -383,11 +456,11 @@ impl Guide {
     /// Every word of `query` (lower case) is in the title, a sentence or a menu path.
     fn matches(&self, query: &str) -> bool {
         let mut text = self.title.to_lowercase();
-        for st in self.steps {
+        for st in &self.steps {
             text.push(' ');
             text.push_str(&st.text.to_lowercase());
             text.push(' ');
-            text.push_str(&shown_path(st.menu).to_lowercase());
+            text.push_str(&shown_path(&st.menu).to_lowercase());
         }
         query.split_whitespace().all(|w| text.contains(w))
     }
@@ -414,12 +487,12 @@ fn guide_body(ui: &mut egui::Ui, guide: &Guide) -> Option<GuideAction> {
         if guide.steps.len() > 1 {
             ui.label(format!("{}. {}", i + 1, st.text));
         } else {
-            ui.label(st.text);
+            ui.label(&st.text);
         }
         if !st.menu.is_empty() {
             ui.horizontal(|ui| {
                 ui.add_space(14.0);
-                ui.strong(shown_path(st.menu));
+                ui.strong(shown_path(&st.menu));
             });
         }
     }
@@ -428,14 +501,32 @@ fn guide_body(ui: &mut egui::Ui, guide: &Guide) -> Option<GuideAction> {
     ui.button(action.label()).clicked().then_some(action)
 }
 
-/// The guides window; × or Esc closes it. Returns the command of a pressed button.
-pub(crate) fn window(ctx: &egui::Context, st: &mut Guides) -> Option<GuideAction> {
+/// What the window asks of the program.
+#[derive(Debug, Default)]
+pub(crate) struct Outcome {
+    /// The command of a pressed button.
+    pub action: Option<GuideAction>,
+    /// For the Messages panel.
+    pub error: Option<String>,
+}
+
+/// The guides window; × or Esc closes it.
+pub(crate) fn window(ctx: &egui::Context, st: &mut Guides) -> Outcome {
+    let mut out = Outcome::default();
+    st.take_answer();
     if !st.open {
-        return None;
+        st.asked = false;
+        return out;
+    }
+    if !st.asked {
+        st.asked = true;
+        st.ask_web(ctx);
     }
     let mut open = true;
-    let mut action = None;
+    let mut web_on = !st.web_off;
     let search = &mut st.search;
+    let groups = &st.set.groups;
+    let web = st.fetcher.is_some().then_some(&st.web);
     let dlg = crate::dialog_window(ctx, TITLE)
         .open(&mut open)
         .collapsible(false)
@@ -454,7 +545,7 @@ pub(crate) fn window(ctx: &egui::Context, st: &mut Guides) -> Option<GuideAction
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     let mut any = false;
-                    for group in GROUPS {
+                    for group in groups {
                         let hits: Vec<&Guide> =
                             group.guides.iter().filter(|g| g.matches(&query)).collect();
                         if hits.is_empty() {
@@ -462,15 +553,15 @@ pub(crate) fn window(ctx: &egui::Context, st: &mut Guides) -> Option<GuideAction
                         }
                         any = true;
                         ui.add_space(8.0);
-                        ui.strong(group.title);
+                        ui.strong(&group.title);
                         for guide in hits {
                             // a search shows what it found; without one the user folds and unfolds
                             let force = (!query.is_empty()).then_some(true);
-                            let body = egui::CollapsingHeader::new(guide.title)
+                            let body = egui::CollapsingHeader::new(&guide.title)
                                 .open(force)
                                 .show(ui, |ui| guide_body(ui, guide))
                                 .body_returned;
-                            action = action.or(body.flatten());
+                            out.action = out.action.or(body.flatten());
                         }
                     }
                     if !any {
@@ -480,22 +571,33 @@ pub(crate) fn window(ctx: &egui::Context, st: &mut Guides) -> Option<GuideAction
                             search.clear();
                         }
                     }
-                    if let Some(address) = WEB_ADDRESS {
-                        ui.add_space(8.0);
-                        ui.separator();
-                        if ui
-                            .button("Copy the Web Address")
-                            .on_hover_text(address)
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(address.to_string());
+                    ui.add_space(8.0);
+                    ui.separator();
+                    if let Some(web) = web {
+                        ui.checkbox(&mut web_on, WEB_LABEL).on_hover_text(
+                            "When this window opens, the program downloads the texts of the guides. It sends nothing \
+                             about you or your designs.",
+                        );
+                        if let Web::Failed(reason) = web {
+                            let weak = ui.visuals().weak_text_color();
+                            ui.colored_label(weak, NOT_READ).on_hover_text(reason);
                         }
+                    }
+                    if ui
+                        .button("Copy the Web Address")
+                        .on_hover_text(WEB_ADDRESS)
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(WEB_ADDRESS.to_string());
                     }
                 });
         });
     crate::esc_closes(ctx, &dlg, &mut open);
     st.open = open;
-    action
+    if web_on == st.web_off {
+        out.error = st.set_web_off(!web_on, ctx).err();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -513,23 +615,112 @@ mod tests {
 
     #[test]
     fn the_search_takes_every_word_from_titles_sentences_and_paths() {
+        let set = parse(BUILT_IN).unwrap();
         let found = |q: &str| -> Vec<&str> {
-            let all = GROUPS.iter().flat_map(|g| g.guides);
-            all.filter(|g| g.matches(q)).map(|g| g.title).collect()
+            let all = set.groups.iter().flat_map(|g| &g.guides);
+            all.filter(|g| g.matches(q))
+                .map(|g| g.title.as_str())
+                .collect()
         };
         assert_eq!(found("gerber"), ["Make the production files"]);
         assert_eq!(found("wire net"), ["Place parts and connect them"]);
         assert!(found("gerber wire").is_empty());
     }
 
+    /// Nothing of the program's own file is left out by the reader (a misspelt name would be), and no two are alike.
     #[test]
-    fn titles_and_button_texts_are_unique() {
-        let all: Vec<&Guide> = GROUPS.iter().flat_map(|g| g.guides).collect();
+    fn the_built_in_file_is_read_completely() {
+        let set = parse(BUILT_IN).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(BUILT_IN).unwrap();
+        let raw: Vec<&serde_json::Value> = raw["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["guides"].as_array().unwrap())
+            .collect();
+        let all: Vec<&Guide> = set.groups.iter().flat_map(|g| &g.guides).collect();
+        assert_eq!(all.len(), raw.len());
+        for (g, r) in all.iter().zip(raw) {
+            assert_eq!(g.title, r["title"].as_str().unwrap());
+            assert_eq!(g.steps.len(), r["steps"].as_array().unwrap().len());
+            assert_eq!(g.action.is_some(), r.get("action").is_some());
+        }
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
-                assert_ne!(a.title, b.title);
                 assert!(a.action.is_none() || a.action != b.action);
             }
         }
+    }
+
+    fn titles(text: &str, own: &str) -> Vec<String> {
+        let set = parse_for(text, version(own).unwrap()).unwrap();
+        let all = set.groups.into_iter().flat_map(|g| g.guides);
+        all.map(|g| g.title).collect()
+    }
+
+    #[test]
+    fn what_this_version_does_not_know_is_left_out() {
+        let text = r#"{"format": 1, "revision": 7, "new field": [1], "groups": [
+            {"title": "A", "guides": [
+                {"title": "plain", "steps": [{"text": "t", "video": "x"}]},
+                {"title": "plain", "steps": [{"text": "a second one"}]},
+                {"title": "unknown place", "needs": "simulation", "steps": [{"text": "t"}]},
+                {"title": "unknown button", "action": "format_disk", "steps": [{"text": "t"}]},
+                {"title": "newer", "from": "0.8.400", "steps": [{"text": "t"}]},
+                {"title": "older", "until": "0.8.399", "steps": [{"text": "t"}]},
+                {"title": "bad limit", "from": "next", "steps": [{"text": "t"}]},
+                {"title": "steps", "steps": [{"text": "old", "until": "0.8.399"}, {"text": "new", "from": "0.8.400"}]},
+                {"title": "no steps", "steps": []}]},
+            {"title": "empty", "guides": []}]}"#;
+        assert_eq!(
+            titles(text, "0.8.399"),
+            ["plain", "unknown button", "older", "steps"]
+        );
+        assert_eq!(
+            titles(text, "0.8.400"),
+            ["plain", "unknown button", "newer", "steps"]
+        );
+        let set = parse_for(text, [0, 8, 400]).unwrap();
+        assert_eq!((set.revision, set.groups.len()), (7, 1));
+        let g = &set.groups[0].guides;
+        assert_eq!(g[0].steps[0].text, "t", "the first of two equal titles");
+        assert_eq!(g[1].action, None, "an unknown command has no button");
+        assert_eq!(g[3].steps.len(), 1);
+        assert_eq!(g[3].steps[0].text, "new");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_used_is_an_error() {
+        for text in [
+            "",
+            "<!DOCTYPE html><title>Tracetium</title>",
+            r#"{"format": 2, "revision": 9, "chapters": []}"#,
+            r#"{"format": 1, "revision": 9, "groups": []}"#,
+            r#"{"format": 1, "revision": -1, "groups": []}"#,
+            r#"{"format": 1, "revision": 9, "groups": [{"title": "A", "guides": [{"title": "t", "steps": "x"}]}]}"#,
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+        assert!(parse(&" ".repeat(MAX_BYTES + 1)).is_err());
+        assert!(parse(&"[".repeat(100_000)).is_err(), "deep nesting");
+    }
+
+    #[test]
+    fn a_file_too_large_to_draw_is_an_error() {
+        let file = |guides: usize, steps: usize, menu: usize, chars: usize| {
+            let menu = vec!["m"; menu];
+            let step = serde_json::json!({"text": "é".repeat(chars), "menu": menu});
+            let guides: Vec<_> = (0..guides)
+                .map(|i| serde_json::json!({"title": i.to_string(), "steps": vec![step.clone(); steps]}))
+                .collect();
+            let groups = [serde_json::json!({"title": "A", "guides": guides})];
+            serde_json::json!({"format": 1, "revision": 1, "groups": groups}).to_string()
+        };
+        assert!(parse(&file(200, 1, 8, 9)).is_ok());
+        assert!(parse(&file(1, 30, 1, 600)).is_ok());
+        assert!(parse(&file(201, 1, 1, 9)).is_err());
+        assert!(parse(&file(1, 31, 1, 9)).is_err());
+        assert!(parse(&file(1, 1, 9, 9)).is_err());
+        assert!(parse(&file(1, 1, 1, 601)).is_err());
     }
 }

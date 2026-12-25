@@ -3910,7 +3910,8 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and mbblock_ok")
 # Assembly… Stack, the boards main / psu added, Show: 3D reads out two boards and the bounds of the files, Properties ›
 # Placement Z = 20 and Rotate +90° about X twice move the bounds as computed, Ctrl+Z takes the last quarter turn back
 # and the button makes it again, screenshot, File › Save, the tab closed and the file opened again by path shows the
-# same bounds – all asserted by the script). Here: Stack/Stack.TrMbd read – MB1 not placed (origin 0, the unit
+# same bounds, the keys 2 and 3 and View › Block View / 3D switch the views (Q-525) – all asserted by the script).
+# Here: Stack/Stack.TrMbd read – MB1 not placed (origin 0, the unit
 # rotation, top side up), MB2 at [0, 0, 20 mm] (10 pm units) turned half a turn about X (rotation rows in 1e-9:
 # X kept, Y and Z negated) with the bottom side up; the screenshot mb3d.png is a PNG file; the four board project
 # files are only read (the fixture texts of mbblock)
@@ -3942,6 +3943,50 @@ mb3d_ok = (_m3_file and _m3_shot and _m3_step and _m3_read_only and um3.get("ok"
 print("Q-215 mb3d", mb3d_ok, um3.get("steps_done"), "/", um3.get("steps_total"), "placements", [[b[0], b[3], b[4], b[5]] for b in _m3_boards], "file", _m3_file, "screenshot", _m3_shot, len(_m3_png), "STEP", _m3_step, "boards unchanged", _m3_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mb3d_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mb3d_ok")
+# QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
+# up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
+# Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
+# PNG file; the four board project files are only read (the fixture texts of mbblock)
+umcl = json.load(open(os.path.join(sys.argv[6], "ui_script_mbcollide.json")))
+_mcl_dir = os.path.join(sys.argv[6], "sample_mbcollide")
+_mcl_path = os.path.join(_mcl_dir, "Stack", "Stack.TrMbd")
+_mcl_text = open(_mcl_path, "rb").read().decode("utf-8", "replace") if os.path.exists(_mcl_path) else ""
+try:
+    _mcl = json.loads(_mcl_text)
+except ValueError:
+    _mcl = {}
+_mcl_boards = sorted([b.get("designator"), (b.get("transform") or {}).get("origin"), (b.get("transform") or {}).get("rotation")] for b in _mcl.get("boards", []))
+_mcl_unit = [[1000000000, 0, 0], [0, 1000000000, 0], [0, 0, 1000000000]]
+_mcl_file = _mcl_boards == [["MB1", [0, 0, 0], _mcl_unit], ["MB2", [0, 0, 151000000], _mcl_unit]]
+_mcl_png_path = os.path.join(_mcl_dir, "mbcollide.png")
+_mcl_png = open(_mcl_png_path, "rb").read() if os.path.exists(_mcl_png_path) else b""
+_mcl_shot = _mcl_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_mcl_png) > 5000
+_mcl_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mcl_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mcl_dir, n)) else ""
+_mcl_read_only = all(_mcl_sha(n) == v for n, v in _mq_want.items())
+mbcollide_ok = (_mcl_file and _mcl_shot and _mcl_read_only and umcl.get("ok") is True and umcl.get("steps_done") == umcl.get("steps_total"))
+print("Q-237 mbcollide", mbcollide_ok, umcl.get("steps_done"), "/", umcl.get("steps_total"), "placements", [b[:2] for b in _mcl_boards], "file", _mcl_file, "screenshot", _mcl_shot, len(_mcl_png), "boards unchanged", _mcl_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbcollide_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbcollide_ok")
+# Assembly › Put on Connected Board: mbmate – the script opens Stack.TrMbd (a direct connection joins J1 of both
+# boards), selects MB2 and puts it on MB1, checks the bounds of the 3D view, takes it back and does it again with the
+# button in Properties. Here: the saved placement, worked out by hand – pins 1 to 3 of both J1 at (105, -60),
+# (105, -62.54), (105, -65.08) mm, both on the top side, so MB2 is turned half a turn about Y (x -> 210 - x, y kept);
+# its top face at 1.6 + 10 mm faces down: Z = 1.6 + 10 + 1.6; the board files are only read
+ummt = json.load(open(os.path.join(sys.argv[6], "ui_script_mbmate.json")))
+_mmt_dir = os.path.join(sys.argv[6], "sample_mbmate")
+try:
+    _mmt = json.loads(open(os.path.join(_mmt_dir, "Stack.TrMbd"), "rb").read().decode("utf-8", "replace"))
+except (OSError, ValueError):
+    _mmt = {}
+_mmt_boards = {b.get("designator"): [(b.get("transform") or {}).get("origin"), (b.get("transform") or {}).get("rotation"), b.get("side_up")] for b in _mmt.get("boards", [])}
+_mmt_file = _mmt_boards == {"MB1": [[0, 0, 0], [[_m3_one, 0, 0], [0, _m3_one, 0], [0, 0, _m3_one]], "top"],
+                            "MB2": [[21000000000, 0, 1320000000], [[-_m3_one, 0, 0], [0, _m3_one, 0], [0, 0, -_m3_one]], "bottom"]}
+_mmt_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mmt_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mmt_dir, n)) else ""
+_mmt_read_only = all(_mmt_sha(n) == v for n, v in _mq_want.items())
+mbmate_ok = _mmt_file and _mmt_read_only and ummt.get("ok") is True and ummt.get("steps_done") == ummt.get("steps_total")
+print("mbmate", mbmate_ok, ummt.get("steps_done"), "/", ummt.get("steps_total"), "placements", _mmt_boards, "file", _mmt_file, "boards unchanged", _mmt_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbmate_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbmate_ok")
 # QUEUE R-Q-115 (review S1-1): rq115 – the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 urq115 = json.load(open(os.path.join(sys.argv[6], "ui_script_rq115.json")))

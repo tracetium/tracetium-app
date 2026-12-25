@@ -18,8 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assembly::{pin_order, Assembly, ConnectionKind};
 use crate::assembly_link::{board_components, resolve, BoardComponent};
+use crate::assembly_mate::{seats, Seat};
 use crate::board::Board;
 use crate::our_id::OurId;
+use crate::units::Coord;
 
 /// What the check needs from one board document, as read now.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -28,6 +30,9 @@ pub struct BoardFacts {
     pub components: Vec<BoardComponent>,
     /// (designator, pin) → the names of the nets of that pin's pads, each once, sorted.
     pin_nets: BTreeMap<(String, String), Vec<String>>,
+    /// Where the components are, by designator, and how thick the board is ([`crate::assembly_mate`]).
+    seats: BTreeMap<String, Seat>,
+    thickness: Coord,
 }
 
 impl BoardFacts {
@@ -55,6 +60,7 @@ impl BoardFacts {
         BoardFacts {
             components,
             pin_nets,
+            ..BoardFacts::default()
         }
     }
 
@@ -74,7 +80,28 @@ impl BoardFacts {
                 nets.push((designator, pad.name.as_str(), net));
             }
         }
-        BoardFacts::new(board_components(board), nets)
+        let (thickness, seats) = seats(board);
+        BoardFacts {
+            thickness,
+            seats,
+            ..BoardFacts::new(board_components(board), nets)
+        }
+    }
+
+    /// The same facts with the places of the components (a board that is not read from a file: tests).
+    pub fn with_seats(mut self, thickness: Coord, seats: BTreeMap<String, Seat>) -> BoardFacts {
+        (self.thickness, self.seats) = (thickness, seats);
+        self
+    }
+
+    /// Where the component `designator` is; `None` when it is not there or its designator is used twice.
+    pub fn seat(&self, designator: &str) -> Option<&Seat> {
+        self.seats.get(designator)
+    }
+
+    /// The thickness of the board.
+    pub fn thickness(&self) -> Coord {
+        self.thickness
     }
 
     /// The nets of pin `pin` of the component `designator`; empty when the pin has no net or is not there.
