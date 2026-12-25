@@ -1,5 +1,5 @@
-//! Q-203 / Q-204: the checked entry points reject dimensions that give negative, infinite or NaN pads (the reported
-//! vectors from reviews/Q-187.execution.md) and accept every package the existing tests generate, unchanged.
+//! The checked entry points reject dimensions that give negative, infinite or NaN pads (the reported vectors) and
+//! accept every package the existing tests generate, unchanged.
 
 use tr_libgen::{
     generate, land, try_generate, try_land, validate_package, ChipKind, Density, DimError,

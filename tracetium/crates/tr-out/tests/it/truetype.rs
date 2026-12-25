@@ -1,9 +1,9 @@
-//! TrueType text on a layer image (R20261105T0709, `tr_out::ttfont`): with the font installed the text becomes
+//! TrueType text on a layer image (`tr_out::ttfont`): with the font installed the text becomes
 //! filled regions (no stroke lines) on copper and silk; with an unknown family it keeps the stroke-font fallback.
-//! Inverted TrueType text (R20261105T0907): a dark knock-out box (outline extent + margins) with the glyph regions
+//! Inverted TrueType text: a dark knock-out box (outline extent + margins) with the glyph regions
 //! in clear polarity, the counters dark again; box = plain ink bbox + border, first glyph's ink at the anchor
-//! (RefEDA probe R20261106T2109 TTINV, exact numbers checked when Consolas / the measured Arial version are installed;
-//! glyph grid of N-072: outline hinted at a fixed 1200-unit cell, one unit = round(height_coords / 1200) coords).
+//! (RefEDA probe TTINV, exact numbers checked when Consolas / the measured Arial version are installed;
+//! glyph grid: outline hinted at a fixed 1200-unit cell, one unit = round(height_coords / 1200) coords).
 //! Uses whichever of DejaVu Sans / Liberation Sans is installed (CI Linux images have DejaVu); skipped when none.
 
 use tr_model::{units::mm, BoardBuilder, Contour, Font, Layer, Point, Rect, Side};
@@ -180,7 +180,7 @@ fn inverted_truetype_text_is_a_dark_box_with_clear_glyphs() {
     }
 }
 
-/// RefEDA probe R20261105T1708: the first glyph's ink starts exactly at the anchor (left side bearing dropped),
+/// RefEDA probe: the first glyph's ink starts exactly at the anchor (left side bearing dropped),
 /// the baseline is the anchor's y ("H" has its ink bottom on the baseline).
 #[test]
 fn first_glyph_ink_starts_at_the_anchor() {
@@ -260,7 +260,7 @@ fn plain_and_inverted(
     (extent(&plain.prims), extent(&inv.prims[..1]))
 }
 
-/// RefEDA probe R20261106T2109 (TTINV), font independent: the plain text's ink starts at the anchor (no left side
+/// RefEDA probe TTINV, font independent: the plain text's ink starts at the anchor (no left side
 /// bearing), also rotated 90° and mirrored on the bottom; the inverted box = plain ink bbox + border on every side,
 /// so its left edge = anchor − border (not anchor + lsb − border).
 #[test]
@@ -314,11 +314,11 @@ fn face_version(family: &str) -> Option<String> {
         .find_map(|n| n.to_string())
 }
 
-/// Arial versions the TTINV cases are checked against (owner decision N-067 option 2: on any other version they
+/// Arial versions the TTINV cases are checked against (maintainers' decision: on any other version they
 /// print a visible skip; the tolerance is unchanged). The numbers were measured in the reference tool on the
-/// Windows build PC, whose Arial is "Version 7.07" (arial.ttf, 1 045 956 bytes); with the N-072 grid model
+/// Windows build PC, whose Arial is "Version 7.07" (arial.ttf, 1 045 956 bytes); with the grid model
 /// (glyphs hinted at a fixed 1200-unit cell, unit = round(height_coords / 1200) coords) "Version 7.06" (1 045 720
-/// bytes) reproduces all three Arial boxes within 0.01 µm (R20261120T1110, container). 7.07 is proven by the
+/// bytes) reproduces all three Arial boxes within 0.01 µm (in a container). 7.07 is proven by the
 /// Windows build (desktop.yml), where it is the installed Arial.
 const TTINV_ARIAL_VERSIONS: &[&str] = &["Version 7.07", "Version 7.06"];
 

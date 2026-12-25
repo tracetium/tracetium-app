@@ -1,4 +1,4 @@
-//! Phase 16 (spec R3 §11, after Q-054 phases 4–5): `place_directive` = Place › Directives › Parameter Set /
+//! `place_directive` = Place › Directives › Parameter Set /
 //! Differential Pair. The tool makes the objects the menu command makes (one undo step), names the net the directive
 //! stands on, and the classes and pairs it defines are read back before the transfer (list_nets) and after it
 //! (get_board).

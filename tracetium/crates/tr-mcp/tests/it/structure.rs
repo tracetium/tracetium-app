@@ -1,4 +1,4 @@
-//! Phase 24 tools (spec R3 §11): bus, bus entry, text string, text frame and sheet symbol on a sheet. Each tool
+//! The tools for bus, bus entry, text string, text frame and sheet symbol on a sheet. Each tool
 //! gives the object the canvas handler's own entry point builds (tr-ui place.rs), as one undo step with the menu
 //! command's label; what is placed is saved and read back.
 
@@ -425,7 +425,7 @@ fn the_structure_tools_wait_for_the_user_too() {
     }
 }
 
-/// Q-376: set_text_frame = the Properties of a text frame (Border, Border Colour / Width, Fill, Fill Colour, Text
+/// set_text_frame = the Properties of a text frame (Border, Border Colour / Width, Fill, Fill Colour, Text
 /// Colour, Alignment, Word Wrap, Clip to Area) – one undo step for all frames, listed by get_sheet, saved, read back.
 #[test]
 fn set_text_frame_changes_the_border_colour_and_the_other_frame_properties() {

@@ -33,7 +33,7 @@ pub struct Pump {
     line_until: f64,
 }
 
-/// Seconds the status bar shows the last tool call (spec R3 §5.10).
+/// Seconds the status bar shows the last tool call.
 pub const STATUS_LINE_SECONDS: f64 = 5.0;
 
 /// The last tool call as one status-bar line: first line only, at most 160 characters.
@@ -146,7 +146,7 @@ impl Pump {
         let mut job = match pending {
             crate::server::Pending::Image(job) => job,
             crate::server::Pending::Dfm(doc) => {
-                // Q-151: the DFM check answers when its worker is done (the window keeps drawing meanwhile)
+                // the DFM check answers when its worker is done (the window keeps drawing meanwhile)
                 app.dfm_poll_now();
                 if app.dfm_run.is_some() {
                     self.server.pending = Some((id, crate::server::Pending::Dfm(doc)));
@@ -206,7 +206,7 @@ impl Pump {
         ppp: f32,
     ) -> usize {
         let n = self.answer(app, shot, ppp);
-        // Q-363: while a picture waits the window draws no bar, notice or toast over the canvas
+        // while a picture waits the window draws no bar, notice or toast over the canvas
         app.capture_canvas = matches!(
             self.server.pending,
             Some((_, crate::server::Pending::Image(_)))

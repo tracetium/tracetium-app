@@ -1,4 +1,4 @@
-//! Phase 5 part 2 (spec R3 §3 "grows with the heavy-block items"): the interactive router driven by two points,
+//! The interactive router driven by two points,
 //! one rule changed through the Rules editor's working copy, the global snap grid, a component turned by any angle.
 //! Every write is ONE undo step with the label the window's command makes; a refused call changes nothing.
 
@@ -476,7 +476,7 @@ fn the_new_board_tools_wait_for_the_user_and_smart_pdf_needs_the_window() {
     assert_eq!(e["code"], "not_available", "{e}");
 }
 
-/// Q-029: a board made by Add New (no via record of its own in the file) takes a via and a routed track that ends in a via
+/// A board made by Add New (no via record of its own in the file) takes a via and a routed track that ends in a via
 /// through the tools, saves them and a second application reads them back.
 #[test]
 fn a_board_made_by_add_document_keeps_its_vias_in_the_file() {
@@ -488,7 +488,7 @@ fn a_board_made_by_add_document_keeps_its_vias_in_the_file() {
         server: Server::new(),
         id: 0,
     };
-    // D-079: the test folder is allowed as if started with --mcp-root
+    // the test folder is allowed as if started with --mcp-root
     c.app.mcp_project_roots.push(root.clone());
     let p = c.ok(
         "create_project",

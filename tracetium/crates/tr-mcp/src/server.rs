@@ -268,7 +268,7 @@ fn guarded<T>(
 mod tests {
     use super::*;
 
-    /// Q-359: every answer carries `structuredContent` and the same JSON in a text block after the summary; the
+    /// Every answer carries `structuredContent` and the same JSON in a text block after the summary; the
     /// picture of `get_image` stays the first block.
     #[test]
     fn every_answer_has_the_structured_content_also_as_json_text_after_the_summary() {

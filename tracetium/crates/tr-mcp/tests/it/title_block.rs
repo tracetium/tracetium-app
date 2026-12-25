@@ -260,7 +260,7 @@ fn a_sheet_without_the_measured_block_is_refused_unchanged() {
     assert_eq!(r["structuredContent"]["code"], "wrong_document_kind");
 }
 
-/// Q-306: the block has one size on every sheet, so the texts stand at the same place from the frame corner; the ANSI
+/// The block has one size on every sheet, so the texts stand at the same place from the frame corner; the ANSI
 /// block has other fields and is refused.
 #[test]
 fn an_a3_sheet_is_filled_at_its_own_corner_and_the_ansi_block_is_refused() {

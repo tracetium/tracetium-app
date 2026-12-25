@@ -1,4 +1,4 @@
-//! `place_off_sheet_connector` (QUEUE Q-400): Place › Off Sheet Connector.
+//! `place_off_sheet_connector`: Place › Off Sheet Connector.
 
 use super::*;
 

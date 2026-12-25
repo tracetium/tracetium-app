@@ -1,4 +1,4 @@
-//! Phase 21 (spec R3 §11): `set_polygon_pour` = the Properties form of the selected polygon pours. Every given field
+//! `set_polygon_pour` = the Properties form of the selected polygon pours. Every given field
 //! is the form's own change (`tr_ui::pour_edit::PourProp`) – one undo step with the form's label, in the form's
 //! order; a refused call changes nothing; `get_board` reads the settings back.
 
@@ -111,7 +111,7 @@ fn fields(r: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Acceptance 1: a solid pour becomes a hatched one in one call – four undo steps with the form's labels, less
+/// A solid pour becomes a hatched one in one call – four undo steps with the form's labels, less
 /// copper, the values read back; four undos restore the solid pour.
 #[test]
 fn a_solid_pour_is_hatched_in_one_call_and_every_field_is_one_undo_step() {
@@ -211,7 +211,7 @@ fn a_solid_pour_is_hatched_in_one_call_and_every_field_is_one_undo_step() {
     assert_eq!(c.polygon(id)["copper_area_mm2"], solid);
 }
 
-/// Acceptance 2: the tick boxes and widths of section FILL are read back; the same call again makes no step.
+/// The tick boxes and widths of section FILL are read back; the same call again makes no step.
 #[test]
 fn the_fill_settings_are_read_back_and_an_unchanged_value_makes_no_step() {
     let mut c = Client::open("fill");
@@ -293,7 +293,7 @@ fn the_fill_settings_are_read_back_and_an_unchanged_value_makes_no_step() {
     assert_eq!(s["necks_obey_rules"], false);
 }
 
-/// Acceptance 3: net, layer, Auto Naming and the name.
+/// Net, layer, Auto Naming and the name.
 #[test]
 fn net_layer_and_name_follow_the_form() {
     let mut c = Client::open("net");
@@ -369,7 +369,7 @@ fn net_layer_and_name_follow_the_form() {
     );
 }
 
-/// Acceptance 4: Shelve takes the copper away, Restore pours the same copper again.
+/// Shelve takes the copper away, Restore pours the same copper again.
 #[test]
 fn a_pour_is_shelved_and_restored() {
     let mut c = Client::open("shelve");
@@ -392,7 +392,7 @@ fn a_pour_is_shelved_and_restored() {
     assert_eq!(g["copper_area_mm2"], area);
 }
 
-/// Acceptance 5: what the form does not offer is refused before anything is written.
+/// What the form does not offer is refused before anything is written.
 #[test]
 fn a_refused_call_changes_nothing() {
     let mut c = Client::open("refuse");
@@ -494,8 +494,8 @@ fn a_refused_call_changes_nothing() {
     assert_eq!(c.polygon(id2)["settings"]["remove_dead_copper"], false);
 }
 
-/// Acceptance 6: what the board file holds survives save and reopen; what it cannot hold yet makes File › Save
-/// refuse with the reason, and the value set back saves again. Q-121 part 2: a hatched pour is saved; Q-440: so
+/// What the board file holds survives save and reopen; what it cannot hold yet makes File › Save
+/// refuse with the reason, and the value set back saves again. A hatched pour is saved; so
 /// is a shelved pour with a net.
 #[test]
 fn solid_hatched_and_shelved_pours_are_saved() {
@@ -538,7 +538,7 @@ fn solid_hatched_and_shelved_pours_are_saved() {
         .unwrap()["id"]
         .as_u64()
         .unwrap();
-    // Q-121 part 2: a hatched pour is saved (as its tracks, N-051) and reopens hatched
+    // a hatched pour is saved (as its tracks) and reopens hatched
     c.ok(
         "set_polygon_pour",
         json!({"ids": [id], "fill_mode": "hatched"}),
@@ -559,7 +559,7 @@ fn solid_hatched_and_shelved_pours_are_saved() {
         })
         .clone();
     assert_eq!(back["settings"]["fill_mode"], json!("hatched"), "{back}");
-    // Q-440: a shelved pour with a net is saved and reopens shelved, on the same net
+    // a shelved pour with a net is saved and reopens shelved, on the same net
     let id = c.ok("get_board", json!({"document": PCB, "part": "polygons"}))["items"]
         .as_array()
         .unwrap()
