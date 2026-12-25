@@ -157,6 +157,7 @@ fn initialize_and_tool_list() {
         "place_sheet_symbol",
         "list_footprints",
         "set_footprint",
+        "set_footprint_model",
         "import_library_items",
         "add_existing_document",
         "add_rule",

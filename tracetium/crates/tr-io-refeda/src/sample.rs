@@ -725,6 +725,7 @@ pub fn write_sample_body_pcblib(path: &Path) -> std::io::Result<()> {
     let mut b = pads_and_silk();
     b.extend(new_step_body(
         (mil(-32.0), mil(-16.0), mil(32.0), mil(16.0)),
+        None,
         SAMPLE_MODEL_ID,
         checksum,
         SAMPLE_MODEL_NAME,

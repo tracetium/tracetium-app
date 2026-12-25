@@ -628,6 +628,29 @@ pub fn all() -> Vec<ToolDef> {
             edits: true,
         },
         ToolDef {
+            name: "set_footprint_model",
+            title: "Attach a STEP model to a library footprint",
+            description: "PCB Library › 3D Model… › Save to Library: the STEP file path becomes the 3D model of the \
+                footprint in a footprint library of the project; the 3D bodies the footprint had are replaced. path = \
+                a .step or .stp file (anywhere, read only; a relative path is taken from the project folder; at most \
+                64 MB). rotation = turns about X, then Y, then Z in degrees, offset = the move after them in mm; Z 0 \
+                is the top face of the board. remove = true takes the 3D bodies of the footprint away instead. \
+                library = a .PcbLib document of the project (path or file name), default the first. Written at once \
+                and read back before the file is replaced, no undo step. Parts already on a board keep the footprint \
+                they were placed with.",
+            input: obj(json!({"footprint": {"type": "string", "maxLength": 255},
+                "library": {"type": "string", "maxLength": 1024, "description": "A .PcbLib document of the project"},
+                "path": {"type": "string", "maxLength": 4096, "description": "The STEP file"},
+                "offset": obj(json!({"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}), &[]),
+                "rotation": obj(json!({"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}), &[]),
+                "remove": {"type": "boolean"}}), &["footprint"]),
+            output: out(json!({"library": {"type": "string"}, "footprint": {"type": "string"},
+                "size_mm": {"type": ["array", "null"], "items": {"type": "number"},
+                    "description": "Size of the model as it stands: X, Y, Z"}})),
+            read_only: false,
+            edits: true,
+        },
+        ToolDef {
             name: "set_footprint",
             title: "Change the footprint of a part",
             description: "Properties › Footprint of a part on a schematic sheet: the name of the footprint the part \

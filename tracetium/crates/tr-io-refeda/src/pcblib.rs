@@ -298,7 +298,7 @@ fn listed_stream(
     stream(c, name).ok_or_else(|| err(format!("{name}: cannot be read")))
 }
 
-fn u32_at(b: &[u8], o: usize) -> Option<usize> {
+pub(crate) fn u32_at(b: &[u8], o: usize) -> Option<usize> {
     b.get(o..o + 4)
         .map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize)
 }
@@ -490,9 +490,9 @@ impl LibModels {
 
 /// Records of a footprint `Data` stream in file order: (start, end, kind) after the name header.
 /// (end of the name header, records as (start, end, kind)).
-type Spans = (usize, Vec<(usize, usize, u8)>);
+pub(crate) type Spans = (usize, Vec<(usize, usize, u8)>);
 
-fn record_spans(d: &[u8]) -> crate::Result<Spans> {
+pub(crate) fn record_spans(d: &[u8]) -> crate::Result<Spans> {
     let (head, _) = name_end(d)?;
     let mut i = head;
     let mut out = Vec::new();
@@ -856,7 +856,7 @@ pub fn empty_pcblib_bytes() -> crate::Result<Vec<u8>> {
     Ok(crate::sample::lib_bytes_of(&[], b"TRNEWLIB", &[])?)
 }
 
-fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
+pub(crate) fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(template))
         .map_err(|e| err(format!("not a compound file: {e}")))?;
     let names: Vec<String> = c
@@ -1486,10 +1486,12 @@ fn new_body(b: &LibBody) -> Vec<u8> {
 
 /// A component-body record that names an embedded STEP model (the synthetic sample library, QUEUE Q-096 phase 5):
 /// the keys of the corpus form – [`new_body`]'s record with `MODELID` / `MODEL.CHECKSUM` / `MODEL.NAME` of the
-/// model, `MODEL.EMBED=TRUE`, `MODEL.MODELTYPE=1` and `MODEL.MODELSOURCE` in the place of the extrusion keys; the
-/// model origin is the centre of `rect`, which is also the stored outline.
+/// model, `MODEL.EMBED=TRUE`, `MODEL.MODELTYPE=1` and `MODEL.MODELSOURCE` in the place of the extrusion keys;
+/// `rect` is the stored outline and `place` the model origin (X, Y, Z) with its turns about X, Y and Z in degrees
+/// (`None`: unturned at the centre of `rect`).
 pub(crate) fn new_step_body(
     rect: (Coord, Coord, Coord, Coord),
+    place: Option<([Coord; 3], [f64; 3])>,
     model_id: &str,
     checksum: i32,
     name: &str,
@@ -1506,6 +1508,8 @@ pub(crate) fn new_step_body(
     let mut out: Vec<String> = Vec::new();
     for kv in text.trim_end_matches('\0').split('|') {
         let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+        let coord = |i: usize| place.map(|(at, _)| crate::pcbwrite::mil_text(at[i]));
+        let turn = |i: usize| place.map(|(_, r)| format!("{:.3}", r[i]));
         let v = match k {
             "MODELID" => model_id.to_string(),
             "MODEL.CHECKSUM" => checksum.to_string(),
@@ -1517,6 +1521,12 @@ pub(crate) fn new_step_body(
                 out.push("MODEL.MODELSOURCE=Undefined".into());
                 continue;
             }
+            "MODEL.2D.X" => coord(0).unwrap_or_else(|| v.to_string()),
+            "MODEL.2D.Y" => coord(1).unwrap_or_else(|| v.to_string()),
+            "MODEL.3D.DZ" => coord(2).unwrap_or_else(|| v.to_string()),
+            "MODEL.3D.ROTX" => turn(0).unwrap_or_else(|| v.to_string()),
+            "MODEL.3D.ROTY" => turn(1).unwrap_or_else(|| v.to_string()),
+            "MODEL.3D.ROTZ" => turn(2).unwrap_or_else(|| v.to_string()),
             _ => v.to_string(),
         };
         out.push(format!("{k}={v}"));

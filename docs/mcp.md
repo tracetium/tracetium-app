@@ -93,6 +93,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `set_footprint` | changes the footprint a part goes to the board with; `update_pcb` then exchanges it on the board | Properties › Footprint of a part |
 | `create_symbol` | a new part in a schematic library of the project: body rectangle, pins (number, name, type, side), designator prefix, footprint link; a project without a .SchLib gets `<project>.SchLib` | SCH Library › Add, then drawing the part |
 | `import_library_items` | a footprint file (`.kicad_mod`) becomes a footprint of the project's footprint library, or the symbols of a symbol library file (`.kicad_sym`) become parts of its schematic library; the file can lie anywhere and is only read; a project without the library gets `<project>.PcbLib` / `<project>.SchLib`; what could not be taken over is listed in the answer | – (no menu yet) |
+| `set_footprint_model` | a STEP file becomes the 3D model of a footprint of the project's footprint library, with its offset and turns; or the 3D bodies of the footprint are taken away; written at once | PCB Library › 3D Model… |
 | `place_part` | places a library component: position, rotation, mirror, designator, comment; returns its pin points | Place › Part |
 | `place_wire` | one wire through the given vertices | Place › Wire |
 | `place_net_label` | a net label on a wire | Place › Net Label |
@@ -220,7 +221,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   name in the project folder. No tool deletes or renames a file, and an existing file is never overwritten by a first
   save or by creating a project. Creating a project is the one write elsewhere: a new project file in the folder you
   name. Libraries are only read, from wherever they are – except that `create_symbol` and `import_library_items` add parts to a .SchLib and
-  `footprint_wizard` and `import_library_items` add footprints to a library inside the project folder.
+  `footprint_wizard` and `import_library_items` add footprints to a library inside the project folder, and
+  `set_footprint_model` changes the 3D model of one.
 - **New library parts are simple.** `create_symbol` writes a part into a .SchLib inside the project folder at once
   (undo does not take it back): one body rectangle and its pins on the 100-mil grid, the designator, the comment and the
   footprint link – only records known from original library files. A footprint

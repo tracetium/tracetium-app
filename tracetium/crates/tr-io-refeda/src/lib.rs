@@ -13,6 +13,7 @@ pub mod outjob;
 pub mod pcbdoc;
 pub mod pcbgrid;
 pub mod pcblib;
+pub mod pcblib_model;
 pub mod pcbwrite;
 mod pcbwrite_nets;
 mod pcbwrite_origin;

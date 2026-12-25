@@ -64,6 +64,7 @@ mod entry_sync;
 mod filter_query_q124;
 mod find_similar;
 mod find_text;
+mod footprint_model;
 mod footprint_new_pad_designator;
 mod fpwizard;
 mod free_documents;

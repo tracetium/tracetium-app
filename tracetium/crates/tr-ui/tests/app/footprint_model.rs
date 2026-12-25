@@ -1,0 +1,77 @@
+//! PCB Library › 3D Model…: a STEP file becomes the 3D model of a library footprint.
+use std::path::PathBuf;
+use tr_model::units::mm;
+use tr_ui::footprint_model::{Model, ModelPlace};
+use tr_ui::TracetiumApp;
+
+/// The sample project with a STEP box of 1.6 × 0.8 × 0.45 mm beside it.
+fn sample(tag: &str) -> (PathBuf, TracetiumApp, Model) {
+    let base = std::env::temp_dir().join(format!(
+        "tr-ui-footprint-model-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let prj = tr_io_refeda::sample::write_sample_project(&base).unwrap();
+    let step = base.join("box.step");
+    std::fs::write(&step, tr_io_refeda::sample::SAMPLE_MODEL_STEP).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    let model = Model::open(&step).unwrap();
+    (base, app, model)
+}
+
+const LIB: &str = "Sample.PcbLib";
+
+#[test]
+fn the_footprint_has_the_model_where_the_window_put_it() {
+    let (base, mut app, model) = sample("place");
+    let p = app.project.as_mut().unwrap();
+    let place = ModelPlace {
+        offset: [mm(1.0), mm(-2.0), mm(0.1)],
+        rotation: [0.0, 0.0, 90.0],
+    };
+    let m = p
+        .set_footprint_model(LIB, "R0603", Some((&model, place)))
+        .unwrap();
+    assert!(
+        m.contains("3D model box.step (0.80 × 1.60 × 0.45 mm) attached (saved)"),
+        "{m}"
+    );
+    let fp = p.load_fplib(LIB).as_ref().unwrap()[0].clone();
+    let bodies: Vec<_> = fp.board.bodies().iter().collect();
+    assert_eq!(bodies.len(), 1);
+    // the outline is what is seen from above
+    let b = bodies[0].outline.bbox();
+    let near = |a: i64, b: f64| (a - mm(b)).abs() <= mm(0.001);
+    assert!(near(b.min.x, 0.6) && near(b.max.x, 1.4), "{b:?}");
+    assert!(near(b.min.y, -2.8) && near(b.max.y, -1.2), "{b:?}");
+    let m = p.set_footprint_model(LIB, "R0603", None).unwrap();
+    assert!(m.contains("1 3D body removed (saved)"), "{m}");
+    assert!(p.set_footprint_model(LIB, "R0603", None).is_err());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_model_that_cannot_be_used_leaves_the_library_as_it_was() {
+    let (base, mut app, model) = sample("refused");
+    let stl = base.join("part.step");
+    std::fs::write(&stl, "solid part\nendsolid part\n").unwrap();
+    let e = Model::open(&stl).err().unwrap();
+    assert!(e.contains("part.step"), "{e}");
+    assert!(Model::open(&base.join("none.step")).is_err());
+    let p = app.project.as_mut().unwrap();
+    let path = p.resolve(LIB);
+    let before = std::fs::read(&path).unwrap();
+    let far = ModelPlace {
+        offset: [mm(900.0), 0, 0],
+        rotation: [0.0; 3],
+    };
+    let mut refused = |name: &str, place| {
+        p.set_footprint_model(LIB, name, Some((&model, place)))
+            .unwrap_err()
+    };
+    assert!(refused("R0603", far).contains("at most 500 mm"));
+    assert!(refused("NONE", ModelPlace::default()).contains("no footprint NONE"));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let _ = std::fs::remove_dir_all(&base);
+}
