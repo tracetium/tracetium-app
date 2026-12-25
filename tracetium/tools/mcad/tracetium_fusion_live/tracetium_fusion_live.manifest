@@ -1,0 +1,13 @@
+{
+	"autodeskProduct": "Fusion",
+	"type": "addin",
+	"id": "27aa39c5-8dd6-44e8-87bf-94bc23cc1ccd",
+	"author": "Tracetium Project",
+	"description": {
+		"": "Shows the boards of a Tracetium project or multi-board assembly in the open design and follows every save."
+	},
+	"version": "0.1.0",
+	"runOnStartup": false,
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}
