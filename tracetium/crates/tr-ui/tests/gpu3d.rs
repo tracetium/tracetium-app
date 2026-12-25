@@ -182,6 +182,30 @@ fn a_scene_larger_than_one_vertex_buffer_draws_only_its_triangles() {
     assert!(c[0] > 100 && c[1] < 30, "the red quad at the centre: {c:?}");
 }
 
+/// The bytes of the view are sRGB-encoded, as egui shows them: a mid grey in linear light is 188 of 255, not 128.
+#[test]
+fn a_colour_comes_out_encoded_for_the_screen() {
+    let _serial = serial();
+    let Some((adapter, dev, q)) = device() else {
+        eprintln!("no wgpu adapter – skipped");
+        return;
+    };
+    let mut s = Scene3d::default();
+    // seen from above the light falls on it with k = 0.35 + 0.65 / |(-0.35, 0.45, 1)|
+    let k = 0.35 + 0.65 / (0.35f32 * 0.35 + 0.45 * 0.45 + 1.0).sqrt();
+    s.tris.extend(quad(0.0, [0.5 / k, 0.0, 0.0], TOP_ART));
+    s.min = [0.0; 3];
+    s.max = [10.0, 10.0, 0.0];
+    let core = Core::new(&dev, Core::samples_for(&adapter));
+    let mesh = core.upload(&dev, &q, &s);
+    let t = core.target(&dev, [32, 32]);
+    let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(32.0, 32.0));
+    let top = Camera::fit(&s, rect);
+    core.render(&dev, &q, &t, &mesh, &s, &top, [32.0, 32.0], BG);
+    let c = pixel(&read_rgba(&dev, &q, &t), 32, 16, 16);
+    assert!((186..=190).contains(&c[0]) && c[1] == 0, "{c:?}");
+}
+
 #[test]
 fn board_solid_back_faces_are_culled() {
     let _serial = serial();
