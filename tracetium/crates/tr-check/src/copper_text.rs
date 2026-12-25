@@ -26,8 +26,10 @@ pub struct BoardTexts {
 
 impl BoardTexts {
     pub fn of(b: &Board) -> BoardTexts {
-        // only records of RefEDA carry this key, those made from a KiCad project do not
-        let from_file = b.rules().iter().any(|r| r.param("UNIQUEID").is_some());
+        // every record of RefEDA carries this key, those made from a KiCad project do not (a rule added to such a
+        // board later does)
+        let mut records = b.rules().iter().filter(|r| !r.raw.is_empty()).peekable();
+        let from_file = records.peek().is_some() && records.all(|r| r.param("UNIQUEID").is_some());
         let copper = if from_file {
             TextCopper::Box
         } else {

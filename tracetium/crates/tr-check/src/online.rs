@@ -255,6 +255,10 @@ impl More {
     }
 }
 
+fn named(c: &tr_model::Component) -> [&str; 3] {
+    [&c.designator, &c.footprint, &c.comment]
+}
+
 /// What does not come with the edit journal: compared after every edit, a difference rebuilds the state.
 #[derive(Clone, PartialEq)]
 struct Tag {
@@ -333,8 +337,8 @@ pub struct OnlineState {
     keepout_prims: BTreeSet<u64>,
     /// Net and component of every pad (a change moves rule scopes of other objects: rebuild).
     pads: HashMap<u64, (Option<NetId>, Option<ComponentId>)>,
-    /// Designator and footprint of every component.
-    components: HashMap<u64, (String, String)>,
+    /// Designator, footprint and comment of every component: rule scopes and the texts that show them.
+    components: HashMap<u64, [String; 3]>,
     vias_span_all: bool,
     /// End points of every track and arc (Un-Connected Pin: which pads an edited track end touched before).
     ends: HashMap<u64, [Point; 2]>,
@@ -480,7 +484,7 @@ impl OnlineState {
             components: board
                 .components()
                 .iter()
-                .map(|c| (c.id.0, (c.designator.clone(), c.footprint.clone())))
+                .map(|c| (c.id.0, named(c).map(str::to_string)))
                 .collect(),
             ends: HashMap::new(),
             more: More::default(),
@@ -640,13 +644,11 @@ impl OnlineState {
                     }
                 }
                 ObjKind::Component => {
-                    let now = board
-                        .component(ComponentId(id.0))
-                        .map(|c| (c.designator.as_str(), c.footprint.as_str()));
+                    let now = board.component(ComponentId(id.0)).map(named);
                     let seen = self.components.get(&id.0);
-                    if now != seen.map(|(d, f)| (d.as_str(), f.as_str())) {
+                    if now != seen.map(|s| s.each_ref().map(String::as_str)) {
                         return Some(
-                            "a component was added, removed, renamed or got another footprint",
+                            "a component was added, removed, renamed or got another footprint or comment",
                         );
                     }
                 }

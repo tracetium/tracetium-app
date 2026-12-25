@@ -2,7 +2,9 @@
 //! text (measured), which reaches one full line width beyond the centre lines.
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
+use tr_check::copper_text::BoardTexts;
 use tr_check::{run_batch, BatchOptions, OnlineState, Violation, ViolationKind};
+use tr_geom::model::TextCopper;
 use tr_model::units::mil;
 use tr_model::{
     Board, BoardBuilder, Contour, Layer, Point, Rect, RuleKind, RuleType, Scope, TextId,
@@ -152,6 +154,46 @@ fn a_text_across_a_track_is_a_short_and_follows_edits() {
         assert_eq!(v.len(), n);
         assert_eq!(rows(online.violations()), v);
     }
+}
+
+/// The text of a part shows its comment and designator: a new one is as wide as it is written.
+#[test]
+fn a_text_that_shows_the_comment_of_its_part_follows_it() {
+    let mut b = board();
+    track(&mut b, 540.0);
+    let part = b.add_component("I", "0603", at(500.0, 1000.0), 0.0, tr_model::Side::Top);
+    b.component_mut(part).unwrap().comment = "I".into();
+    let t = text(&mut b, TOP, "I", 500.0);
+    b.text_mut(t).unwrap().component = Some(part);
+    for shown in [".Comment", ".Designator"] {
+        b.text_mut(t).unwrap().text = shown.into();
+        b.take_changes();
+        let mut online = OnlineState::new(b.board(), &types());
+        assert_eq!(batch(b.board(), types()), [], "{shown}");
+        for (value, n) in [("LONG TEXT", 2), ("I", 0)] {
+            let part = b.component_mut(part).unwrap();
+            match shown {
+                ".Comment" => part.comment = value.into(),
+                _ => part.designator = value.into(),
+            }
+            let changes = b.take_changes();
+            online.update(b.board(), Some(&changes), &types());
+            let v = batch(b.board(), types());
+            assert_eq!(v.len(), n, "{shown} {value}");
+            assert_eq!(rows(online.violations()), v, "{shown} {value}");
+        }
+    }
+}
+
+/// A rule added in the program to a board of another format does not turn its texts into boxes.
+#[test]
+fn a_rule_added_to_a_board_of_another_format_changes_no_text() {
+    let mut b = board();
+    assert_eq!(BoardTexts::of(b.board()).copper, TextCopper::Box);
+    let raw = [("RULEKIND", "Width"), ("NAME", "Width")];
+    let raw = raw.map(|(k, v)| (k.to_string(), v.to_string()));
+    b.add_rule_record(None, raw.to_vec());
+    assert_eq!(BoardTexts::of(b.board()).copper, TextCopper::Glyphs);
 }
 
 /// The box is wider than the ink, so it is no proof that the pieces of a net are joined.
