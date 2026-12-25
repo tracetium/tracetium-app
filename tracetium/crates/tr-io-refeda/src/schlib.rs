@@ -766,7 +766,8 @@ pub fn write_schlib_component_with(
             *d = records::write_text_record(&h);
         }
     }
-    crate::schdoc::put_pictures(&mut streams, extras.pictures.iter())?;
+    let pictures = name_pictures(&streams, &target, extras.pictures, &mut objects)?;
+    crate::schdoc::put_pictures(&mut streams, pictures.iter())?;
     let Encoded {
         objects,
         data,
@@ -801,6 +802,56 @@ pub fn write_schlib_component_with(
         .and_then(|f| check_written(&f, &comp.storage, &comp.name, objects, &owners))?;
     tmp.replace(path)?;
     Ok(())
+}
+
+/// The `pictures` of the symbol in the stream `target`, renamed (in its records `objects` too) where another symbol of
+/// the library shows a different picture under that name: all symbols share one image stream.
+fn name_pictures(
+    streams: &[(String, Vec<u8>)],
+    target: &str,
+    pictures: &[SchObject],
+    objects: &mut [LibEdit],
+) -> crate::Result<Vec<SchObject>> {
+    let mut pictures: Vec<SchObject> = (pictures.iter())
+        .filter(|o| o.picture.is_some())
+        .cloned()
+        .collect();
+    if pictures.is_empty() {
+        return Ok(pictures);
+    }
+    let storage = streams.iter();
+    let mut storage = storage.filter(|(n, _)| n.eq_ignore_ascii_case("/Storage"));
+    let storage = storage.next().map_or(&[][..], |(_, d)| d);
+    let mut others = std::collections::BTreeSet::new();
+    for (n, d) in streams {
+        if n != target && n.ends_with("/Data") && n.matches('/').count() == 2 {
+            let Ok(list) = records::split_raw(d) else {
+                // a damaged symbol may show any of the pictures
+                others.extend(crate::storage::picture_keys(storage));
+                continue;
+            };
+            for (_, r) in list.iter().filter(|(kind, _)| *kind == 0) {
+                others.extend(crate::storage::picture_key(&records::parse_props(&r[4..])));
+            }
+        }
+    }
+    let new = crate::storage::names_beside(storage, &others, &pictures);
+    if new.is_empty() {
+        return Ok(pictures);
+    }
+    let rename = |p: &mut Props| {
+        let name = crate::storage::picture_key(p).and_then(|k| new.get(&k));
+        name.map(|n| p.set("FileName", n.clone())).is_some()
+    };
+    for o in &mut pictures {
+        rename(&mut o.props);
+    }
+    for o in objects {
+        if rename(&mut o.props) {
+            o.untouched = false;
+        }
+    }
+    Ok(pictures)
 }
 
 /// Give the edited `objects` the rows of the library's font table (in its file header `h`) for their font numbers,

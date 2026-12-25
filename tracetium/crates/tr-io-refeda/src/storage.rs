@@ -10,8 +10,9 @@
 //! alpha. [`EmbeddedImage::picture`] returns that PNG when it is there, else the bitmap (opaque).
 
 use crate::records::{cp1252, cp1252_encode, parse_props, write_text_record};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
-use tr_model::sch::{SchKind, SchObject};
+use tr_model::sch::{numbered_name, Props, SchKind, SchObject};
 
 /// One embedded image: the `FileName` it is keyed by and the decompressed file bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +253,64 @@ pub fn picture(file_name: &str, data: &[u8]) -> Result<EmbeddedImage, String> {
         }),
         Err(e) => Err(format!("{file_name}: {e}")),
     }
+}
+
+/// The key a picture is found by: its [`stored_name`] without upper case.
+fn name_key(file_name: &str) -> Vec<u8> {
+    stored_name(file_name).to_ascii_lowercase()
+}
+
+/// The [`name_key`] of the picture that the image record `p` shows.
+pub(crate) fn picture_key(p: &Props) -> Option<Vec<u8>> {
+    let image = p.get("RECORD") == Some("30") && p.flag("EmbedImage");
+    image.then(|| name_key(p.get("FileName").unwrap_or("")))
+}
+
+/// The [`picture_key`]s of every picture in the image stream `st`.
+pub(crate) fn picture_keys(st: &[u8]) -> Vec<Vec<u8>> {
+    let records = walk(st).map_or_else(Vec::new, |r| r.list);
+    let names = records.iter().map(|(_, name, _)| name.to_ascii_lowercase());
+    names.collect()
+}
+
+/// The new names for those of `pictures` whose name shows another picture in `others` (the [`picture_key`]s of the
+/// other symbols of the library with the image stream `st`): key → name.
+pub(crate) fn names_beside(
+    st: &[u8],
+    others: &BTreeSet<Vec<u8>>,
+    pictures: &[SchObject],
+) -> BTreeMap<Vec<u8>, String> {
+    let records = walk(st).map_or_else(Vec::new, |r| r.list);
+    // of two pictures with one name the last one is shown
+    let held: BTreeMap<Vec<u8>, &[u8]> = (records.iter())
+        .map(|(_, name, data)| (name.to_ascii_lowercase(), *data))
+        .collect();
+    let carried = pictures.iter().filter(|o| !o.deleted && embedded(o));
+    let carried = carried.filter_map(|o| {
+        let name = o.props.get("FileName").unwrap_or("");
+        Some((name_key(name), name, o.picture.as_deref()?))
+    });
+    let carried: Vec<_> = carried.collect();
+    let mut taken: BTreeSet<Vec<u8>> = carried.iter().map(|c| c.0.clone()).collect();
+    taken.extend(others.iter().cloned());
+    let mut new = BTreeMap::new();
+    for (key, name, picture) in &carried {
+        let shown = held.get(key);
+        if !others.contains(key) || shown == Some(picture) || new.contains_key(key) {
+            continue;
+        }
+        // an earlier save may have put this picture there already
+        let fits = |n: &String| {
+            let k = name_key(n);
+            held.get(&k)
+                .map_or(!taken.contains(&k), |data| data == picture)
+        };
+        let free = (2..).map(|n| numbered_name(name, n)).find(fits);
+        let free = free.unwrap_or_default();
+        taken.insert(name_key(&free));
+        new.insert(key.clone(), free);
+    }
+    new
 }
 
 /// The `Storage` stream `st` (empty = the file has none) with the pictures that the embedded images among `objects`

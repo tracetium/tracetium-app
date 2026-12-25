@@ -203,3 +203,46 @@ fn a_library_symbol_keeps_its_font_and_brings_it_to_a_sheet() {
     assert_eq!(back.font(des.font_id), Some(&big()));
     assert_eq!(images(&back)[0].1.picture, image[0].picture);
 }
+
+/// Two symbols of one library get different pictures with one file name, each saved on its own: both keep theirs.
+#[test]
+fn two_symbols_keep_pictures_of_one_name() {
+    use tr_io_refeda::schlib;
+    let (mut h, d) = harness("symbols");
+    let path = d.join("Sample.SchLib");
+    let parts = schlib::read_schlib_bytes(&std::fs::read(&path).unwrap()).unwrap();
+    let mut copy = Vec::new();
+    for o in &parts.iter().find(|p| p.name == "RES").unwrap().objects {
+        let mut props = o.props.clone();
+        if o.kind == SchKind::Component {
+            props.set("LibReference", "RES2");
+        }
+        copy.push(schlib::LibEdit {
+            props,
+            record: None,
+            untouched: false,
+        });
+    }
+    schlib::add_schlib_component_with_objects(Some(&path), &path, "RES2", "", &copy).unwrap();
+    let from = &editor(&mut h, FROM).sheet;
+    let logo = from.get(first(from, SchKind::Image)).unwrap().clone();
+    let mut other = logo.clone();
+    // its length, then the packed data, which nothing unpacks here
+    other.picture = Some([3, 0, 0, 0, 7, 8, 9].into());
+    let wanted = [(SYMBOL, logo), ("Sample.SchLib|RES2", other)];
+    for (doc, image) in &wanted {
+        show(&mut h, doc);
+        editor(&mut h, doc).paste(std::slice::from_ref(image), Point::ORIGIN, "Paste");
+        let p = h.state_mut().project.as_mut().unwrap();
+        p.save(doc).unwrap();
+    }
+    let parts = schlib::read_schlib_bytes(&std::fs::read(&path).unwrap()).unwrap();
+    for (doc, image) in &wanted {
+        let part = parts
+            .iter()
+            .find(|p| doc.ends_with(&format!("|{}", p.name)));
+        let mut objects = part.unwrap().objects.iter();
+        let kept = objects.find(|o| o.kind == SchKind::Image).unwrap();
+        assert_eq!(kept.picture, image.picture, "{doc}");
+    }
+}

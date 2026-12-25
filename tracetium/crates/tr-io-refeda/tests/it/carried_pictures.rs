@@ -344,3 +344,81 @@ fn extras_of(fonts: &[SchFont]) -> LibExtras<'_> {
         pictures: &[],
     }
 }
+
+/// All symbols of a library share one image stream: a picture whose name another symbol shows a different picture
+/// under gets a name of its own, the same one at every save.
+#[test]
+fn symbols_with_one_picture_name_keep_their_pictures() {
+    let d = folder("twosymbols");
+    tr_io_refeda::sample::write_sample_project(&d).unwrap();
+    let path = d.join("Sample.SchLib");
+    let read = || schlib::read_schlib_bytes(&std::fs::read(&path).unwrap()).unwrap();
+    let part = |name: &str| read().into_iter().find(|p| p.name == name).unwrap();
+    let copy: Vec<LibEdit> = (part("RES").objects.iter())
+        .map(|o| {
+            let mut props = o.props.clone();
+            if o.kind == SchKind::Component {
+                props.set("LibReference", "RES2");
+            }
+            LibEdit {
+                props,
+                record: None,
+                untouched: false,
+            }
+        })
+        .collect();
+    schlib::add_schlib_component_with_objects(Some(&path), &path, "RES2", "", &copy).unwrap();
+    // a save of the symbol with `logo` added
+    let save = |name: &str, logo: Option<SchObject>| {
+        let part = part(name);
+        let mut edits: Vec<LibEdit> = (part.objects.iter().enumerate())
+            .map(|(k, o)| LibEdit {
+                props: o.props.clone(),
+                record: Some(k),
+                untouched: true,
+            })
+            .collect();
+        let mut pictures = part.objects.clone();
+        if let Some(o) = logo {
+            edits.push(LibEdit {
+                props: o.props.clone(),
+                record: None,
+                untouched: false,
+            });
+            pictures.push(o);
+        }
+        let extras = LibExtras {
+            fonts: &[],
+            pictures: &pictures,
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        schlib::write_schlib_component_with(&bytes, &part, &edits, &extras, &path).unwrap();
+    };
+    let shown = |name: &str| -> Vec<(String, Option<Arc<[u8]>>)> {
+        let images = part(name).objects.into_iter();
+        let images = images.filter(|o| o.kind == SchKind::Image);
+        images
+            .map(|o| (o.props.get("FileName").unwrap().to_string(), o.picture))
+            .collect()
+    };
+    let is = |name: &str, bytes: &[u8]| (name.to_string(), Some(picture(bytes)));
+    save("RES", Some(image("logo.png", b"first")));
+    save("RES2", Some(image("LOGO.png", b"second")));
+    assert_eq!(shown("RES"), [is("logo.png", b"first")]);
+    assert_eq!(shown("RES2"), [is("LOGO (2).png", b"second")]);
+    // the same picture again finds its place, an unchanged symbol changes nothing, one picture is shared
+    save("RES2", Some(image("logo.png", b"second")));
+    save("RES2", Some(image("logo.png", b"first")));
+    let file = std::fs::read(&path).unwrap();
+    save("RES", None);
+    assert_eq!(storage(&std::fs::read(&path).unwrap()), storage(&file));
+    let two = [
+        is("LOGO (2).png", b"second"),
+        is("logo (2).png", b"second"),
+        is("logo.png", b"first"),
+    ];
+    assert_eq!(shown("RES2"), two);
+    assert_eq!(shown("RES"), [is("logo.png", b"first")]);
+    let names: Vec<String> = storage(&file).1.into_iter().map(|r| r.0).collect();
+    assert_eq!(names, ["logo.png", "LOGO (2).png"]);
+}

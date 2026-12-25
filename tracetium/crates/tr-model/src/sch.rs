@@ -443,6 +443,17 @@ pub struct SchFont {
     pub rotation: u16,
 }
 
+/// `logo.png` → `logo (2).png` for `n` = 2, at most the 255 characters that an image record holds: the name of an
+/// embedded picture beside another one of the same name.
+pub fn numbered_name(name: &str, n: usize) -> String {
+    let cut = name.rfind(['\\', '/']).map_or(0, |i| i + 1);
+    let dot = name[cut..].rfind('.').filter(|i| *i > 0);
+    let (stem, end) = name.split_at(dot.map_or(name.len(), |i| cut + i));
+    let tail = format!(" ({n}){end}");
+    let room = 255usize.saturating_sub(tail.chars().count());
+    stem.chars().take(room).chain(tail.chars()).collect()
+}
+
 /// Is `key` a record key that holds a font number (`FontID`, `TextFontID`, `Name_CustomFontID` …)?
 pub fn is_font_key(key: &str) -> bool {
     let k = key.as_bytes();

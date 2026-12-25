@@ -2,10 +2,7 @@
 //! that comes to a sheet with another one of the same name needs a name of its own.
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use tr_model::sch::{SchKind, SchObject, Sheet};
-
-/// The longest file name an image record holds.
-const MAX_NAME: usize = 255;
+use tr_model::sch::{numbered_name, SchKind, SchObject, Sheet};
 
 /// The file name for comparing: the file knows neither upper case nor every letter outside ASCII.
 fn key(name: &str) -> String {
@@ -20,21 +17,11 @@ fn name(o: &SchObject) -> &str {
 /// The images of a sheet by [`key`]: the name as written and the picture.
 type Taken = BTreeMap<String, (String, Option<Arc<[u8]>>)>;
 
-/// `logo.png` → `logo (2).png`, the first one that `taken` does not hold.
+/// The first [`numbered_name`] of `name` that `taken` does not hold.
 fn free_name(name: &str, taken: &Taken) -> String {
-    let cut = name.rfind(['\\', '/']).map_or(0, |i| i + 1);
-    let dot = name[cut..].rfind('.').filter(|i| *i > 0);
-    let (stem, end) = name.split_at(dot.map_or(name.len(), |i| cut + i));
-    let mut n = 2;
-    loop {
-        let tail = format!(" ({n}){end}");
-        let room = MAX_NAME.saturating_sub(tail.chars().count());
-        let new: String = stem.chars().take(room).chain(tail.chars()).collect();
-        if !taken.contains_key(&key(&new)) {
-            return new;
-        }
-        n += 1;
-    }
+    let mut names = (2..).map(|n| numbered_name(name, n));
+    let free = names.find(|n| !taken.contains_key(&key(n)));
+    free.unwrap_or_default()
 }
 
 /// The new file names of the images in `clip` whose name belongs to another picture on `sheet` (or earlier in the
