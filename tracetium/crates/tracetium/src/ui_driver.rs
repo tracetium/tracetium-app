@@ -243,6 +243,8 @@ pub enum Step {
     /// Wait until the sheet painter of this document drew exactly .1 Input, .2 I/O and .3 Output pins with their
     /// direction symbols (paint stats `pin_direction_symbols`, QUEUE Q-228).
     WaitPinSyms(String, usize, usize, usize),
+    /// Wait until the document drew exactly this many IEEE pin symbols (paint stats `pin_ieee_symbols`, QUEUE Q-228).
+    WaitPinIeee(String, usize),
     /// Wait until the document's last paint drew at least `m` object mentions as names and left out at least `c`
     /// text-frame rows below a Clip to Area frame (tester issue #3: text overflowed its box).
     WaitMentions(String, usize, usize),
@@ -2453,6 +2455,18 @@ impl DriverState {
                     st.pin_direction_symbols, st.objects
                 );
                 if st.pin_direction_symbols == [i, io, out] && st.objects > 0 {
+                    self.finish_step(true, d);
+                } else if timeout {
+                    self.finish_step(false, d);
+                }
+            }
+            Step::WaitPinIeee(doc, n) => {
+                let st = self.paint.get(&doc).copied().unwrap_or_default();
+                let d = format!(
+                    "pin_ieee_symbols {} objects {}",
+                    st.pin_ieee_symbols, st.objects
+                );
+                if st.pin_ieee_symbols == n && st.objects > 0 {
                     self.finish_step(true, d);
                 } else if timeout {
                     self.finish_step(false, d);

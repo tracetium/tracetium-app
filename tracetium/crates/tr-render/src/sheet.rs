@@ -41,6 +41,8 @@ pub struct PaintStats {
     /// Pins drawn with a direction symbol per electrical type (Input, I/O, Output) – the measured triangles of QUEUE
     /// Q-228 ([`crate::pinsym`]).
     pub pin_direction_symbols: [usize; 3],
+    /// IEEE symbols drawn on pins (QUEUE Q-228, [`crate::pin_ieee`]).
+    pub pin_ieee_symbols: usize,
     /// Ports drawn in the measured look (QUEUE Q-228; single-point ports of imports are not counted) and the arrow
     /// tips on them (0, 1 or 2 per port).
     pub ports: usize,
@@ -1380,6 +1382,9 @@ fn cull_box(sheet: &Sheet, o: &SchObject) -> WRect {
         r.include(o.location + Point::new(reach, reach));
         r.include(o.location - Point::new(reach, reach));
     }
+    if let Some(symbols) = crate::pin_ieee::extent(o) {
+        r = r.union(symbols);
+    }
     if kind_class(o.kind) == KindClass::Unsupported {
         // the placeholder text (font 1) starts beside the anchor
         r.include(unsupported_anchor(o));
@@ -1732,16 +1737,23 @@ fn shapes_of(
                 };
                 let s = Stroke::new(view.len(mil(10.0)).max(1.0), line_col);
                 cx.poly(&[o.location, o.pin_end()], false, s, None);
+                let (fill, edge) = if brand {
+                    (crate::palette::SCH_FILL, comp_color)
+                } else {
+                    (Color32::from_rgb(0xF8, 0xFC, 0xFF), Color32::BLACK)
+                };
+                let hairline = Stroke::new(1.0, edge);
+                // IEEE symbols on top of the pin line (QUEUE Q-228, crate::pin_ieee)
+                for m in crate::pin_ieee::marks(o) {
+                    cx.poly(&m.points, m.closed, hairline, m.filled.then_some(fill));
+                }
+                cx.stats.pin_ieee_symbols += crate::pin_ieee::count(o);
                 // direction symbol of Input / I/O / Output on top of the pin line (QUEUE Q-228, crate::pinsym)
-                if let Some(d) = crate::pinsym::PinDirection::of(o) {
-                    let (fill, edge) = if brand {
-                        (crate::palette::SCH_FILL, comp_color)
-                    } else {
-                        (Color32::from_rgb(0xF8, 0xFC, 0xFF), Color32::BLACK)
-                    };
-                    for t in crate::pinsym::triangles(o) {
-                        cx.poly(&t, true, Stroke::new(1.0, edge), Some(fill));
-                    }
+                let arrows = crate::pinsym::triangles(o);
+                for t in &arrows {
+                    cx.poly(t, true, hairline, Some(fill));
+                }
+                if let Some(d) = crate::pinsym::PinDirection::of(o).filter(|_| !arrows.is_empty()) {
                     cx.stats.pin_direction_symbols[d.index()] += 1;
                 }
                 // designator outside / name inside the body, each placed on its measured baseline point

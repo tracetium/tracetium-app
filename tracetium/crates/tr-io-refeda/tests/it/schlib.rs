@@ -322,3 +322,64 @@ fn schlib_add_and_remove_components() {
     assert_eq!(tr_io_refeda::schlib::read_schlib(&path).unwrap().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// QUEUE Q-228: the four IEEE symbols of a library pin are read as the properties a sheet's pin has, so a part placed
+/// from the library keeps them; a changed pin writes them back into their bytes (inner edge, outer edge, inside,
+/// outside), and an untouched pin stays byte for byte.
+#[test]
+fn ieee_symbols_of_a_library_pin_are_read_and_written() {
+    let dir = std::env::temp_dir().join(format!("tr_schlib_ieee_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("Sample.SchLib");
+    tr_io_refeda::sample::write_sample_schlib(&p).unwrap();
+    let bytes = std::fs::read(&p).unwrap();
+    let lib = tr_io_refeda::schlib::read_schlib_bytes(&bytes).unwrap();
+    let keys = [
+        ("Symbol_InnerEdge", "3"),
+        ("Symbol_OuterEdge", "1"),
+        ("Symbol_Inner", "13"),
+        ("Symbol_Outer", "33"),
+    ];
+    let pin = |c: &tr_io_refeda::schlib::LibComponent| {
+        let is_pin = |o: &tr_model::sch::SchObject| o.kind == SchKind::Pin;
+        c.objects.iter().position(is_pin).unwrap()
+    };
+    let at = pin(&lib[0]);
+    let read = |c: &tr_io_refeda::schlib::LibComponent| {
+        keys.map(|(k, _)| c.objects[at].props.get(k).map(str::to_string))
+    };
+    assert_eq!(read(&lib[0]), [None, None, None, None]);
+    let mut ed = edits(&lib[0], true);
+    for (k, v) in keys {
+        ed[at].props.set(k, v);
+    }
+    ed[at].untouched = false;
+    let out = dir.join("ieee.SchLib");
+    tr_io_refeda::schlib::write_schlib_component(&bytes, &lib[0], &ed, &out).unwrap();
+    let marked = std::fs::read(&out).unwrap();
+    let back = tr_io_refeda::schlib::read_schlib_bytes(&marked).unwrap();
+    assert_eq!(read(&back[0]), keys.map(|(_, v)| Some(v.to_string())));
+    let raw = |c: &tr_io_refeda::schlib::LibComponent| c.records[at].clone();
+    assert_eq!(raw(&back[0])[12..16], [3, 1, 13, 33]);
+
+    // another field of the pin changed: the symbols stay; one set to 0 goes; an untouched pin keeps its bytes
+    let mut ed = edits(&back[0], true);
+    ed[at].props.set("Name", "RENAMED");
+    ed[at].props.set("Symbol_Outer", "0");
+    ed[at].untouched = false;
+    tr_io_refeda::schlib::write_schlib_component(&marked, &back[0], &ed, &out).unwrap();
+    let again = tr_io_refeda::schlib::read_schlib(&out).unwrap();
+    assert_eq!(raw(&again[0])[12..16], [3, 1, 13, 0]);
+    let ed = edits(&back[0], true);
+    tr_io_refeda::schlib::write_schlib_component(&marked, &back[0], &ed, &out).unwrap();
+    let same = tr_io_refeda::schlib::read_schlib(&out).unwrap();
+    assert_eq!(raw(&same[0]), raw(&back[0]));
+
+    // a value that does not fit the byte is refused, nothing is written over
+    let mut ed = edits(&back[0], true);
+    ed[at].props.set("Symbol_Outer", "256");
+    ed[at].untouched = false;
+    let refused = tr_io_refeda::schlib::write_schlib_component(&marked, &back[0], &ed, &out);
+    assert!(refused.unwrap_err().to_string().contains("Symbol_Outer"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

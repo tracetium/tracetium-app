@@ -19,6 +19,7 @@ pub mod noerc;
 pub mod off_sheet;
 pub mod palette;
 pub mod pick;
+pub mod pin_ieee;
 pub mod pinsym;
 pub mod port;
 pub mod power;

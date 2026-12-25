@@ -229,3 +229,65 @@ fn pin_line_is_black_and_the_texts_sit_on_the_measured_baselines() {
     assert!(close(n[4], mm(3031.0)), "{n:?}");
     assert!(n[5] < mm(2930.5) && n[5] > mm(2700.0), "{n:?}");
 }
+
+/// The IEEE symbols (`tr_render::pin_ieee`) on left pins, on screen and on the PDF page: an Input pin with the dot on
+/// the outer edge has its arrow behind the dot, one with an outer symbol has no arrow, and the name of a pin with the
+/// Schmitt trigger inside starts 228 mil from the body edge.
+#[test]
+fn ieee_symbols_are_drawn_on_the_screen_and_on_the_pdf_page() {
+    let mut s = sheet();
+    let set = |s: &mut Sheet, id: u32, key: &str, v: &str| {
+        let pin = s.objects.iter_mut().find(|o| o.id == SchId(id)).unwrap();
+        pin.props.set(key, v);
+    };
+    set(&mut s, 2, "Symbol_OuterEdge", "1"); // P0, Input, y 2400
+    set(&mut s, 3, "Symbol_Outer", "33"); // P1, I/O, y 2200
+    set(&mut s, 6, "Symbol_Inner", "13"); // P4, Passive, y 1600
+    let (shapes, stats, v) = painted(&s);
+    assert_eq!(stats.pin_ieee_symbols, 3);
+    assert_eq!(stats.pin_direction_symbols, [1, 0, 1]);
+    let tris = filled_triangles(&shapes, &v);
+    let arrow = [(1940, 2400), (1880, 2380), (1880, 2420)];
+    let flow = [(1940, 2200), (2000, 2180), (2000, 2220)];
+    assert_eq!(tris.len(), 3, "{tris:?}"); // with the arrow of the Output pin
+    assert!(has(&tris, arrow) && has(&tris, flow), "{tris:?}");
+
+    let ctx = Context::default();
+    let mut page = None;
+    let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let painter = ui.ctx().layer_painter(LayerId::background());
+        page = Some(tr_render::sheet_pdf::sheet_page(&painter, &s));
+    });
+    full.textures_delta.clear();
+    let page = page.unwrap();
+    assert_eq!(page.stats.pin_ieee_symbols, 3);
+    let numbers = |l: &str| -> Vec<f64> {
+        let n = l.split_whitespace().filter_map(|t| t.parse().ok());
+        n.collect()
+    };
+    let mm = |v: f64| v * 0.0254;
+    // the dot: a filled path all around (1970, 2400), 30 mil from it
+    let dot = page.content.lines().any(|l| {
+        let n = numbers(l);
+        l.ends_with(" h f")
+            && n.len() > 16
+            && n.chunks(2).all(|p| {
+                let r = (p[0] - mm(1970.0)).hypot(p[1] - mm(2400.0));
+                (r - mm(30.0)).abs() < 0.03
+            })
+    });
+    assert!(dot, "{}", page.content);
+    // the Schmitt trigger: an outline of six corners, the innermost 180 mil in the body
+    let schmitt = page.content.lines().any(|l| {
+        let n = numbers(l);
+        l.ends_with(" h S")
+            && n.len() == 12
+            && (n[0] - mm(2180.0)).abs() < 0.01
+            && (n[1] - mm(1560.0)).abs() < 0.01
+    });
+    assert!(schmitt, "{}", page.content);
+    let name = page.content.lines().find(|l| l.contains("(P4) Tj"));
+    let head = name.unwrap().split(" Tm (").next().unwrap();
+    let n = numbers(head);
+    assert!((n[n.len() - 2] - mm(2228.0)).abs() < 0.02, "{n:?}");
+}

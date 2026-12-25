@@ -4305,6 +4305,51 @@ if (Test-Path $q228yPdf) {
 $q228yOk = ($q228yHits -eq "1") -and $q228yFound[0] -and $q228yFound[1] -and ($uq228y.ok -eq $true) -and ($uq228y.steps_done -eq $uq228y.steps_total)
 Write-Host "Q-228 pinsymlook $q228yOk $($uq228y.steps_done) / $($uq228y.steps_total) patch hits $q228yHits paths $q228yPaths inner=$($q228yFound[0]) outer=$($q228yFound[1])"
 $sheetsOk = $sheetsOk -and $q228yOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q228yOk'
+# QUEUE Q-228: pinieee - the sample with pin 1 of R1 on Child.SchDoc turned into an Input pin with the negation dot on
+# its outer edge (the patch hits once): the sheet draws the dot and the direction arrow behind it (ui-script); the Smart
+# PDF page has the dot as a filled path 0.762 mm around (76.2, 82.042) mm and the arrow 60 mil further out than without
+# the dot; after moving R1 1000 mil down and File > Save the record of the pin still has the symbol key
+$uq228ie = Read-Json (Join-Path $Out "ui_script_pinieee.json")
+$q228ieHitsF = Join-Path $Out "patch_pinieee.txt"
+$q228ieHits = ""
+if (Test-Path $q228ieHitsF) { $q228ieHits = (Get-Content $q228ieHitsF -Raw).Trim() }
+$q228ieDir = Join-Path $Out "sample_pinieee"
+$q228iePdf = Join-Path (Join-Path (Join-Path $q228ieDir "Project Outputs for Demo") "PDF") "Demo.pdf"
+$q228ieLatin = [System.Text.Encoding]::GetEncoding(28591)
+$q228ieDot = $false; $q228ieArrow = $false
+if (Test-Path $q228iePdf) {
+    $q228ieInv = [System.Globalization.CultureInfo]::InvariantCulture
+    foreach ($q228ieLn in ($q228ieLatin.GetString([System.IO.File]::ReadAllBytes($q228iePdf)) -split "\n")) {
+        if (-not $q228ieLn.EndsWith(" h f")) { continue }
+        $q228ieN = @()
+        foreach ($q228ieTok in $q228ieLn.Split(" ")) {
+            $q228ieV = 0.0
+            if ([double]::TryParse($q228ieTok, [System.Globalization.NumberStyles]::Float, $q228ieInv, [ref]$q228ieV)) { $q228ieN += $q228ieV }
+        }
+        if (($q228ieN.Count -gt 16) -and ($q228ieN.Count % 2 -eq 0)) {
+            $q228ieAll = $true
+            for ($q228ieK = 0; $q228ieK -lt $q228ieN.Count; $q228ieK += 2) {
+                $q228ieR = [Math]::Sqrt([Math]::Pow($q228ieN[$q228ieK] - 76.2, 2) + [Math]::Pow($q228ieN[$q228ieK + 1] - 82.042, 2))
+                if ([Math]::Abs($q228ieR - 0.762) -ge 0.03) { $q228ieAll = $false; break }
+            }
+            if ($q228ieAll) { $q228ieDot = $true }
+        }
+        if ($q228ieN.Count -eq 6) {
+            $q228ieHit = 0
+            foreach ($q228ieW in @(@(76.2, 82.804), @(75.692, 84.328), @(76.708, 84.328))) {
+                for ($q228ieK = 0; $q228ieK -lt 6; $q228ieK += 2) {
+                    if (([Math]::Abs($q228ieN[$q228ieK] - $q228ieW[0]) -lt 0.01) -and ([Math]::Abs($q228ieN[$q228ieK + 1] - $q228ieW[1]) -lt 0.01)) { $q228ieHit++; break }
+                }
+            }
+            if ($q228ieHit -eq 3) { $q228ieArrow = $true }
+        }
+    }
+}
+$q228ieRecs = @($q228ieLatin.GetString([System.IO.File]::ReadAllBytes((Join-Path $q228ieDir "Child.SchDoc"))).Split([char]0) | Where-Object { $_.StartsWith("|RECORD=2|") })
+$q228ieSaved = @($q228ieRecs | Where-Object { $q228ieX = "$_|"; $q228ieX.Contains("|Location.Y=220|") -and $q228ieX.Contains("|Designator=1|") -and $q228ieX.Contains("|Symbol_OuterEdge=01|") }).Count -eq 1
+$q228ieOk = ($q228ieHits -eq "1") -and $q228ieDot -and $q228ieArrow -and $q228ieSaved -and ($uq228ie.ok -eq $true) -and ($uq228ie.steps_done -eq $uq228ie.steps_total)
+Write-Host "Q-228 pinieee $q228ieOk dot=$q228ieDot arrow=$q228ieArrow saved=$q228ieSaved $($uq228ie.steps_done) / $($uq228ie.steps_total) patch hits $q228ieHits"
+$sheetsOk = $sheetsOk -and $q228ieOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q228ieOk'
 # QUEUE Q-228: imagelook - Top.SchDoc of the sample draws its embedded logo (64 x 64 PNG, transparent corners), no
 # placeholder (ui-script); the Smart PDF holds it as one image XObject at source resolution with an /SMask whose
 # samples keep the transparency, drawn in the Location / Corner box 9800..10400 x 600..1200 mil (reference export:

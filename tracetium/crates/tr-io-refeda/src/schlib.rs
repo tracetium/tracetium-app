@@ -371,6 +371,11 @@ pub fn pin_props(b: &[u8]) -> Option<Props> {
     if mode != 0 {
         p.set("OwnerPartDisplayMode", mode.to_string());
     }
+    for (key, symbol) in PIN_SYMBOL_KEYS.iter().zip(&b[8..12]) {
+        if *symbol != 0 {
+            p.set(key, symbol.to_string());
+        }
+    }
     if !desc.is_empty() {
         p.set("Description", desc);
     }
@@ -393,6 +398,14 @@ pub fn pin_props(b: &[u8]) -> Option<Props> {
     p.set("Designator", des);
     Some(p)
 }
+
+/// The IEEE symbol bytes of a binary pin record (8..12) in their order, by the property of a sheet's pin.
+const PIN_SYMBOL_KEYS: [&str; 4] = [
+    "Symbol_InnerEdge",
+    "Symbol_OuterEdge",
+    "Symbol_Inner",
+    "Symbol_Outer",
+];
 
 /// Read every component of a SchLib.
 pub fn read_schlib(path: &std::path::Path) -> crate::Result<Vec<LibComponent>> {
@@ -579,7 +592,7 @@ fn put_pascal(out: &mut Vec<u8>, s: &str) -> crate::Result<()> {
 }
 
 /// Binary pin record (u32 header with kind 1 in the top byte + payload) from SchDoc pin properties; the bytes the
-/// properties do not describe (pin symbols at 8..12, everything after the designator) come from `template` (the
+/// properties do not describe (a pin symbol without its property, everything after the designator) come from `template` (the
 /// pin's original record) or are zero for a new pin.
 fn pin_record(p: &Props, template: Option<&[u8]>) -> crate::Result<Vec<u8>> {
     let int = |k: &str| p.get_i64(k).unwrap_or(0);
@@ -594,7 +607,7 @@ fn pin_record(p: &Props, template: Option<&[u8]>) -> crate::Result<Vec<u8>> {
             .map(|x| x.to_le_bytes())
             .map_err(|_| crate::Error::Format(format!("pin {k} out of range")))
     };
-    let (symbols, tail) = match template.and_then(|t| t.get(4..)) {
+    let (mut symbols, tail) = match template.and_then(|t| t.get(4..)) {
         Some(b) if b.len() >= 13 => {
             let mut o = 12;
             let _ = pascal(b, &mut o);
@@ -605,6 +618,12 @@ fn pin_record(p: &Props, template: Option<&[u8]>) -> crate::Result<Vec<u8>> {
         }
         _ => (vec![0; 4], vec![0, 0, 0]),
     };
+    for (key, symbol) in PIN_SYMBOL_KEYS.iter().zip(symbols.iter_mut()) {
+        if let Some(v) = p.get_i64(key) {
+            *symbol = u8::try_from(v)
+                .map_err(|_| crate::Error::Format(format!("pin {key} out of range")))?;
+        }
+    }
     let mut b = 2u32.to_le_bytes().to_vec();
     b.push(0);
     b.extend((int("OwnerPartId") as i16).to_le_bytes());
@@ -903,7 +922,10 @@ fn check_written(
                     "Location.X",
                     "Location.Y",
                     "Color",
-                ] {
+                ]
+                .into_iter()
+                .chain(PIN_SYMBOL_KEYS)
+                {
                     if matches!(p.get(k), Some("0") | Some("")) {
                         p.remove(k);
                     }

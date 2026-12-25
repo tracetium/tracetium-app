@@ -106,6 +106,39 @@ fn reference_zones_key_survives_a_save_unchanged() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// QUEUE Q-228: a sheet pin keeps its IEEE symbol keys through a save, also when the pin itself was moved, and an
+/// untouched pin keeps its record byte for byte.
+#[test]
+fn ieee_symbol_keys_of_a_pin_survive_a_save() {
+    let dir = tmp("sch_ieee");
+    let p = dir.join("Pins.SchDoc");
+    let part = "|RECORD=1|LibReference=X|PartCount=2|CurrentPartId=1|Location.X=100|Location.Y=100";
+    let pin = "|RECORD=2|OwnerIndex=0|OwnerPartId=1|Location.X=100|Location.Y=100|PinLength=20\
+        |PinConglomerate=0|Electrical=4|Symbol_Inner=9|Symbol_InnerEdge=3|Symbol_OuterEdge=1|Symbol_Outer=33|Name=A\
+        |Designator=1";
+    tr_io_refeda::sample::write_schdoc_records(&p, &[part, pin]).unwrap();
+    let original = std::fs::read(&p).unwrap();
+    let is_pin = |o: &&mut tr_model::sch::SchObject| o.kind == tr_model::sch::SchKind::Pin;
+    for moved in [false, true] {
+        let mut s = tr_io_refeda::schdoc::read_schdoc_bytes("Pins.SchDoc", &original).unwrap();
+        let o = s.objects.iter_mut().find(is_pin).unwrap();
+        let record = o.raw.clone();
+        assert!(record.is_some());
+        if moved {
+            o.location.x += mil(100.0);
+            o.touch();
+        }
+        tr_io_refeda::schdoc::write_schdoc(&s, Some(&original), &p).unwrap();
+        let mut back = tr_io_refeda::schdoc::read_schdoc(&p).unwrap();
+        let o = back.objects.iter_mut().find(is_pin).unwrap();
+        let keys = ["Inner", "InnerEdge", "OuterEdge", "Outer"];
+        let values = keys.map(|k| o.props.get_i64(&format!("Symbol_{k}")));
+        assert_eq!(values, [Some(9), Some(3), Some(1), Some(33)]);
+        assert_eq!(o.raw == record, !moved);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// QUEUE Q-029: a via and a free string on a blank board (no via / text record to copy) save with the writer's own
 /// fresh records and read back with their values; a second save of the written file copies them as templates.
 #[test]

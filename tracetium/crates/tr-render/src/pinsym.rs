@@ -19,9 +19,10 @@
 //! mil below the line. Pins on the top / bottom side turn both texts by 90° (read bottom → top): designator 19 mil
 //! left of the line, name 31 mil right of it ([`labels`]).
 //!
-//! UNVERIFIED (not measured; listed for the RefEDA lane): the preference that switches the symbols off, the IEEE pin
-//! symbols (Inside / Inside Edge / Outside Edge / Outside – all "No Symbol" on the measured sheet), glyphs of the other
-//! types in other contexts (the library editor), pin colours other than the default, custom name / designator
+//! The IEEE symbols of a pin (Inside / Inside Edge / Outside Edge / Outside) are in [`crate::pin_ieee`]; they move or
+//! replace the direction symbol and move the name.
+//!
+//! UNVERIFIED (not measured): the preference that switches the symbols off, glyphs of the other types in other contexts (the library editor), pin colours other than the default, custom name / designator
 //! positions, the text offsets for a system font other than Times New Roman 10.
 use tr_model::sch::{PinElectrical, SchObject};
 use tr_model::units::{mil, Point};
@@ -59,9 +60,12 @@ impl PinDirection {
 /// One triangle as (tip, base corner, base corner) in sheet coordinates.
 pub type Triangle = [Point; 3];
 
-/// The direction triangles of a pin (none for the types without a symbol).
+/// The direction triangles of a pin (none for the types without a symbol, and none beside an outer IEEE symbol).
 pub fn triangles(o: &SchObject) -> Vec<Triangle> {
     let Some(d) = PinDirection::of(o) else {
+        return Vec::new();
+    };
+    let Some(shift) = crate::pin_ieee::arrow_shift(o) else {
         return Vec::new();
     };
     // outward unit along the pin and the normal across it
@@ -79,6 +83,7 @@ pub fn triangles(o: &SchObject) -> Vec<Triangle> {
     };
     // a triangle with its tip at `tip` and its base at `base` (mil along the pin)
     let tri = |tip: f64, base: f64| {
+        let (tip, base) = (tip + shift, base + shift);
         [
             at(tip, 0.0),
             at(base, HALF_BASE_MIL),
@@ -99,7 +104,7 @@ pub fn triangles(o: &SchObject) -> Vec<Triangle> {
 pub const DESIGNATOR_ALONG_MIL: f64 = 80.0;
 /// Designator baseline: mil above the pin line (in the text's own up direction).
 pub const DESIGNATOR_ABOVE_MIL: f64 = 19.0;
-/// Name start: mil from the body edge, into the body.
+/// Name start: mil from the body edge, into the body (further in behind an inner IEEE symbol).
 pub const NAME_ALONG_MIL: f64 = 69.5;
 /// Name baseline: mil below the pin line (against the text's own up direction).
 pub const NAME_BELOW_MIL: f64 = 31.0;
@@ -143,7 +148,10 @@ pub fn labels(o: &SchObject) -> (PinLabel, PinLabel) {
         right_aligned: !outward_reads_forward,
     };
     let name = PinLabel {
-        baseline: at(-NAME_ALONG_MIL, -NAME_BELOW_MIL),
+        baseline: at(
+            -crate::pin_ieee::name_along(o, NAME_ALONG_MIL),
+            -NAME_BELOW_MIL,
+        ),
         orient,
         right_aligned: outward_reads_forward,
     };

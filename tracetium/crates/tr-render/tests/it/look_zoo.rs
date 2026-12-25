@@ -704,7 +704,15 @@ fn shape_cases() -> Vec<ShapeCase> {
         e.props.set("ArrowKind", kind);
         vec![symbol, e]
     };
+    let mut arrow_pin = at(1, SchKind::Pin, 1000.0, 1000.0);
+    arrow_pin.pin_length = mil(300.0);
+    arrow_pin.props.set("Symbol_Outer", "33");
     vec![
+        ShapeCase {
+            refs: "Q-228: the IEEE symbols of a pin were not drawn; here the signal flow arrow outside",
+            objects: vec![arrow_pin],
+            corners: vec![(1060.0, 1000.0), (1000.0, 1020.0), (1000.0, 980.0)],
+        },
         ShapeCase {
             refs: "Q-235: an output port wired on both ends had a tip; it is a plain rectangle",
             objects: vec![port("1", 100.0), wire(2, 500.0, 1000.0), wire(3, 2000.0, 2500.0)],

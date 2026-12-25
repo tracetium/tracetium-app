@@ -3210,6 +3210,22 @@ q228y_ok = _q228yhits == "1" and q228y_pdf == [True, True] and uq228y.get("ok") 
 print("Q-228 pinsymlook", q228y_ok, q228y_pdf, len(_q228y_f), f'{uq228y.get("steps_done")}/{uq228y.get("steps_total")}', "patch hits", _q228yhits, file=sys.stderr)
 sheets_ok = sheets_ok and q228y_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q228y_ok")
+# QUEUE Q-228: pinieee – the sample with pin 1 of R1 on Child.SchDoc turned into an Input pin with the negation dot on
+# its outer edge (the patch hits once): the sheet draws the dot and the direction arrow behind it (ui-script); the Smart
+# PDF page has the dot as a filled path 0.762 mm around (76.2, 82.042) mm and the arrow 60 mil further out than without
+# the dot; after moving R1 1000 mil down and File > Save the record of the pin still has the symbol key
+uq228ie = json.load(open(os.path.join(sys.argv[6], "ui_script_pinieee.json")))
+_q228ie_d = os.path.join(sys.argv[6], "sample_pinieee")
+_q228ie_pp = os.path.join(_q228ie_d, "Project Outputs for Demo", "PDF", "Demo.pdf")
+_q228ie_l = open(_q228ie_pp, "rb").read().split(b"\n") if os.path.exists(_q228ie_pp) else []
+_q228ie_f = [v for v in (_q228n(x, (b"m", b"l", b"h", b"f")) for x in _q228ie_l if x.endswith(b" h f")) if v]
+_q228ie_dot = any(len(v) > 16 and len(v) % 2 == 0 and all(abs(((v[k] - 76.2) ** 2 + (v[k + 1] - 82.042) ** 2) ** 0.5 - 0.762) < 0.03 for k in range(0, len(v), 2)) for v in _q228ie_f)
+_q228ie_arrow = any(len(v) == 6 and all(any(abs(v[2 * k] - wx) < 0.01 and abs(v[2 * k + 1] - wy) < 0.01 for k in range(3)) for wx, wy in ((76.2, 82.804), (75.692, 84.328), (76.708, 84.328))) for v in _q228ie_f)
+_q228ie_saved = sum(1 for x in open(os.path.join(_q228ie_d, "Child.SchDoc"), "rb").read().split(b"\0") if x.startswith(b"|RECORD=2|") and all(t in x + b"|" for t in (b"|Location.Y=220|", b"|Designator=1|", b"|Symbol_OuterEdge=01|"))) == 1
+q228ie_ok = _q227("patch_pinieee.txt") == "1" and _q228ie_dot and _q228ie_arrow and _q228ie_saved and uq228ie.get("ok") is True and uq228ie.get("steps_done") == uq228ie.get("steps_total")
+print("Q-228 pinieee", q228ie_ok, "dot", _q228ie_dot, "arrow", _q228ie_arrow, "saved", _q228ie_saved, f'{uq228ie.get("steps_done")}/{uq228ie.get("steps_total")}', file=sys.stderr)
+sheets_ok = sheets_ok and q228ie_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q228ie_ok")
 # QUEUE Q-228: imagelook – Top.SchDoc of the sample draws its embedded logo (64 x 64 PNG, transparent corners), no
 # placeholder (ui-script); the Smart PDF holds it as one image XObject at source resolution with an /SMask whose
 # samples keep the transparency, drawn in the Location / Corner box 9800..10400 x 600..1200 mil (reference export:

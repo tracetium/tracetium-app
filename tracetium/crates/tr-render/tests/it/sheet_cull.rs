@@ -123,6 +123,8 @@ fn synthetic() -> Sheet {
     );
     recs.push("|RECORD=25|Location.X=550|Location.Y=100|Orientation=1|Text=LIN_BUS_VERTICAL_LABEL|Color=8388608".into());
     recs.push("|RECORD=18|Location.X=20|Location.Y=80|Width=150|Height=10|Name=PORT_WITH_A_NAME|IOType=3|Color=128|AreaColor=8454143".into());
+    // a gate symbol (XOR, 696 mil) far longer than its 200 mil pin
+    recs.push("|RECORD=2|Location.X=100|Location.Y=300|PinLength=20|PinConglomerate=0|Electrical=4|Symbol_Inner=29".into());
     let refs: Vec<&str> = recs.iter().map(|s| s.as_str()).collect();
     tr_io_refeda::sample::write_schdoc_records(&path, &refs).unwrap();
     let mut sh = tr_io_refeda::schdoc::read_schdoc(&path).unwrap();
