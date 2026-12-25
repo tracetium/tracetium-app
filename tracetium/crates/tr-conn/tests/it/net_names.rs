@@ -574,6 +574,7 @@ fn which_bus_names_take_the_sheet_number_from_an_element() {
     let global = names("D[0..1]", ["D1", "E0"], Scope::Global);
     assert_eq!(global, ["D0: B1", "D1: A1", "E0_20: A2"]);
 }
+
 /// Two objects of the sheets share a number in `net_ids` exactly when they are on one net, whatever its name is. The
 /// expected nets come from the pins alone (`Netlist::nets`), not from the links.
 #[test]
