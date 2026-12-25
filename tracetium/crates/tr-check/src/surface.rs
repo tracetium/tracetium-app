@@ -732,11 +732,47 @@ fn ink_to_edge(
         found,
         out,
     );
+/// The strip of width `d` between the openings of `pair` belongs to one joined opening (measured in RefEDA 26.10.1):
+/// one of the two is a pad or via and a fill or track on the mask layer touches both, however much of the strip is
+/// left; or it touches one, ends closer to the other than `d` and has a row of its own there. Regions and arcs on the
+/// mask layer are not measured and hide nothing.
+fn bridged(c: &Ctx, open: &Set, pair: (u64, u64), d: f64, found: &Found) -> bool {
+    let kind = |id: u64| c.board.kind_of(ObjectId(id));
+    let land = |id: u64| matches!(kind(id), Some(ObjKind::Pad | ObjKind::Via));
+    if !land(pair.0) && !land(pair.1) {
+        return false;
+    }
+    let gap = |x: u64, y: u64| {
+        let (x, y) = (open.of(x), open.of(y));
+        let pairs = x.iter().flat_map(|a| y.iter().map(move |b| (a, b)));
+        pairs
+            .map(|(a, b)| core_distance(&a.core, &b.core))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let touch = TOL as f64;
+    let bridges = |z: u64| {
+        let (a, b) = (gap(z, pair.0), gap(z, pair.1));
+        let row = |x: u64| found.contains_key(&(x.min(z), x.max(z)));
+        match (a <= touch, b <= touch) {
+            (true, true) => true,
+            (true, false) => b < d && row(pair.1),
+            (false, true) => a < d && row(pair.0),
+            _ => false,
+        }
+    };
+    let near: BTreeSet<u64> = (open.of(pair.0).iter())
+        .flat_map(|a| open.near(a.bb.inflate(d.ceil() as Coord + TOL)))
+        .collect();
+    near.into_iter()
+        .filter(|z| *z != pair.0 && *z != pair.1)
+        .filter(|z| matches!(kind(*z), Some(ObjKind::Fill | ObjKind::Track)))
+        .any(bridges)
 }
 
 /// **Minimum Solder Mask Sliver**: every pair of different solder-mask openings of a side whose gap is more than 0
 /// and less than the rule's width – the strip of mask between them is the sliver. Openings that touch or overlap
-/// are one opening and leave no sliver. (Batch only: there is no `focus`.)
+/// are one opening and leave no sliver; so do two of which one belongs to a pad or via when a fill or track bridges
+/// them ([`bridged`]). (Batch only: there is no `focus`.)
 fn mask_sliver(c: &Ctx, side: Side, open: &Set, out: &mut Vec<(PairKey, Violation)>) {
     let ty = RuleType::MinimumSolderMaskSliver;
     let Some(max) = reach(c, &ty, sliver_width) else {
@@ -771,6 +807,14 @@ fn mask_sliver(c: &Ctx, side: Side, open: &Set, out: &mut Vec<(PairKey, Violatio
                 }
             }
         }
+    }
+    let covered: Vec<(u64, u64)> = found
+        .iter()
+        .filter(|(pair, f)| bridged(c, open, **pair, f.0, &found))
+        .map(|(pair, _)| *pair)
+        .collect();
+    for pair in covered {
+        found.remove(&pair);
     }
     rows(
         c,
