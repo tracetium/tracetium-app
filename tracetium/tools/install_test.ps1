@@ -1016,8 +1016,8 @@ for ($i = 0; $i -le $prgBytes.Length - 8; $i++) {
     if (([math]::Abs($qx - [long]$w[0] * 10000) -le 39370) -and ([math]::Abs($qy - [long]$w[1] * 10000) -le 39370)) { $prgHits[$kk]++ }
   }
 }
-# 4 = the two regions in both region streams, + 1 = the sample's board region record (Q-043) carries the same props
-$placeregionOk = ($prgProps -eq 5) -and ($prgHits["a"] -ge 1) -and ($prgHits["pasted"] -eq 0)
+# 4 = the two regions in both region streams; the sample has no board region record (Q-224)
+$placeregionOk = ($prgProps -eq 4) -and ($prgHits["a"] -ge 1) -and ($prgHits["pasted"] -eq 0)
 $sheetsOk = $sheetsOk -and ($uprg.ok -eq $true) -and ($uprg.steps_done -eq $uprg.steps_total) -and $placeregionOk; Note-Sheets 'install_test.ps1:589 $sheetsOk = $sheetsOk -and ($uprg.ok -eq $true) -and ($uprg.steps_done -eq $uprg.steps_total) -and $placeregio'
 # Q-236 step 2 (D-129): the editor beta notice once per project session (Messages row + canvas Dismiss), ui-script only
 $uebeta = Read-Json (Join-Path $Out "ui_script_editorbeta.json")
