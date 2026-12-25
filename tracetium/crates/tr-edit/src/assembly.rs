@@ -804,9 +804,11 @@ impl AssemblyEditor {
         label: &str,
         file: &str,
         old: &Harness,
-        new: Harness,
+        mut new: Harness,
     ) -> Result<(), HarnessError> {
         new.validate()?;
+        // in the order of the file, so that it equals what is read back from there
+        new.normalize();
         if *old != new {
             let command = AssemblyCommand::SetHarnessFile {
                 file: file.to_string(),

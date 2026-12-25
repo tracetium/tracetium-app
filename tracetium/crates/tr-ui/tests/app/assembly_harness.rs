@@ -299,6 +299,60 @@ fn wires_are_added_and_removed() {
 }
 
 #[test]
+fn a_harness_with_an_added_wire_is_saved_again_and_again() {
+    let (mut app, k, ends) = joined("hn-again");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    let w1 = doc.sel_harness.as_ref().unwrap().harness;
+    let first = doc.harness_read(w1).unwrap().wires[0].clone();
+    doc.remove_wires(w1, &[first.id]).unwrap();
+    doc.save().unwrap();
+    // the file lists the wires by their ID: the new one comes before the one that is there
+    let there = doc.harness_read(w1).unwrap().wires[0].id;
+    let mut tries = 0;
+    let new = loop {
+        let new = doc
+            .add_wire(w1, first.from.clone(), first.to.clone())
+            .unwrap();
+        if new < there {
+            break new;
+        }
+        doc.undo();
+        tries += 1;
+        assert!(tries < 5000, "no ID before {there:?}");
+    };
+    doc.save().unwrap();
+    let col = tr_ui::assembly_harness_edit::Col::Colour;
+    doc.set_wires(w1, &[new], col, "blue").unwrap();
+    doc.save().unwrap();
+    assert!(!doc.is_dirty());
+    // nothing was changed outside the tab: the steps stay
+    doc.refresh(true);
+    assert!(doc.undo_label().is_some());
+    doc.undo();
+    let h = doc.harness_read(w1).unwrap();
+    assert!(h.wires.iter().all(|w| w.colour != "blue"));
+    doc.save().unwrap();
+}
+
+#[test]
+fn a_save_of_a_harness_touches_no_file_but_its_own() {
+    let (mut app, k, ends) = joined("hn-temp");
+    let (w1, file, wire) = with_w1(&mut app, &k, ends);
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    let mut other = file.clone().into_os_string();
+    other.push(".tracetium-tmp");
+    std::fs::write(&other, "not ours").unwrap();
+    let col = tr_ui::assembly_harness_edit::Col::Colour;
+    doc.set_wires(w1, &[wire], col, "blue").unwrap();
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "not ours");
+    let names = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
+    assert_eq!(names, 2, "nothing left behind");
+}
+
+#[test]
 fn a_harness_file_changed_by_another_program_is_not_written_over() {
     let (mut app, k, ends) = joined("hn-other");
     let doc = app.assembly_docs.get_mut(&k).unwrap();
