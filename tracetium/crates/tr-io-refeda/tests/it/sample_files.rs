@@ -212,10 +212,10 @@ fn sample_board_via_has_the_common_record_form_and_keeps_its_model() {
     assert_eq!(r[0], 3, "via record");
     assert_eq!(i32_at(&r, 1), 321);
     let g = &r[5..];
-    // head: multi-layer, unlocked, net 1, no polygon, no component
+    // head: multi-layer, unlocked, a test point on both sides, net 1, no polygon, no component
     assert_eq!(
         g[..13],
-        [74, 0x0c, 0, 1, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+        [74, 0x8c, 1, 1, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
     );
     // mask from the rules, with the values such a via has
     assert_eq!(g[66], 1);
@@ -240,6 +240,7 @@ fn sample_board_via_has_the_common_record_form_and_keeps_its_model() {
         (v.component, v.flags.locked, v.flags.keepout),
         (None, false, false)
     );
+    assert!(v.flags.test.top && v.flags.test.bottom);
     assert_eq!(
         (v.solder_mask, v.tented_top, v.tented_bottom),
         (Expansion::FromRules, false, false)

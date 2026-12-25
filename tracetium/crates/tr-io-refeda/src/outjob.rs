@@ -197,10 +197,64 @@ impl OutJobOutput {
                 })
             })
     }
+    /// Settings of a test point output (the defaults when it has no TestPointView record).
+    pub fn test_point_settings(&self) -> TestPointSettings {
+        self.record("TestPointView")
+            .map(|r| TestPointSettings::from_record(&r, self.kind == "Test Points For Assembly"))
+            .unwrap_or_default()
+    }
     /// Pick-and-place settings of a "Pick Place" output (`None` when the output has no PickPlaceView record).
     pub fn pnp_settings(&self) -> Option<PnpSettings> {
         self.record("PickPlaceView")
             .map(|r| PnpSettings::from_record(&r))
+    }
+}
+
+/// Settings of a "Test Points" or "Test Points For Assembly" output (`Record=TestPointView`; the keys of the latter
+/// start with `Assy`, measured). The adjacency, trace, outline and spreadsheet settings are not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestPointSettings {
+    /// `Units=Metric` (else Imperial).
+    pub metric: bool,
+    pub csv: bool,
+    pub text: bool,
+    /// The IPC-D-356A netlist.
+    pub ipc: bool,
+    /// The test points of the top / bottom side are listed.
+    pub top: bool,
+    pub bottom: bool,
+}
+
+impl Default for TestPointSettings {
+    fn default() -> Self {
+        TestPointSettings {
+            metric: true,
+            csv: true,
+            text: true,
+            ipc: true,
+            top: true,
+            bottom: true,
+        }
+    }
+}
+
+impl TestPointSettings {
+    /// A key that is missing leaves its setting on.
+    pub fn from_record(r: &[(String, String)], assembly: bool) -> TestPointSettings {
+        let start = if assembly { "Assy" } else { "" };
+        let get = |k: &str| {
+            let of = |x: &str| x.strip_prefix(start) == Some(k);
+            r.iter().find(|(x, _)| of(x)).map(|(_, v)| v.trim())
+        };
+        let on = |k: &str| get(k).is_none_or(|v| v.eq_ignore_ascii_case("True"));
+        TestPointSettings {
+            metric: get("Units").is_none_or(|u| !u.eq_ignore_ascii_case("Imperial")),
+            csv: on("GenerateCSVFormat"),
+            text: on("GenerateTextFormat"),
+            ipc: on("GenerateIPCFormat"),
+            top: on("ReportTopLayerTestpoints"),
+            bottom: on("ReportBottomLayerTestpoints"),
+        }
     }
 }
 

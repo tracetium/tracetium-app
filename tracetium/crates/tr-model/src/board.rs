@@ -2786,7 +2786,7 @@ impl BoardBuilder {
                 // so the pad-local frame is mirrored in Y (offset lands, chamfered corners, custom shapes, hole offset /
                 // slot angle – LGEO #21; 0.13.1, was R(−θ) · Mx – the same world geometry).
                 x.rotation = norm_deg(180.0 - x.rotation);
-                x.read_sides = x.read_sides.flipped();
+                x.flip_sides();
                 if let Some(h) = x.hole.as_mut() {
                     h.offset.y = -h.offset.y;
                     if let HoleKind::Slot { rotation, .. } = &mut h.kind {
@@ -2893,6 +2893,7 @@ impl BoardBuilder {
         for i in owned!(vias) {
             if let Some(x) = self.via_mut(i) {
                 x.position = m(x.position);
+                x.flags.test = x.flags.test.flipped();
                 if n > 0 {
                     let f = |k: u8| n - 1 - k.min(n - 1);
                     let (a, b) = (f(x.to), f(x.from));

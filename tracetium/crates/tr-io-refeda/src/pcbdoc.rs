@@ -7,6 +7,7 @@
 //! `layer u8 | flags u16 | net u16 | polygon u16 | component u16 | 4 bytes`, coordinates i32 in 1/10000 mil.
 
 use crate::records::parse_props;
+use crate::test_points;
 use std::collections::HashMap;
 use std::io::Read;
 use tr_model::layer::{CopperKind, DielectricKind, Layer, Side, StackEntry, Stackup};
@@ -812,6 +813,7 @@ fn flags(h: &Head) -> PrimFlags {
         keepout: h.flags & 0x0200 != 0,
         polygon_fill: h.polygon != 0xffff,
         pour_outline: false,
+        test: Default::default(),
     }
 }
 
@@ -1231,6 +1233,7 @@ pub fn read_pcbdoc_mapped(
         let manual = r.get(66) == Some(&2);
         if let Some(x) = b.via_mut(id) {
             x.flags = flags(&h);
+            x.flags.test = test_points::VIA.read(r);
             // a via of a footprint names its component like every other primitive (u16 at 7 – Q-096 phase 5)
             x.component = compo(h.component);
             if manual {
@@ -1380,6 +1383,7 @@ pub fn read_pcbdoc_mapped(
         if let Some(p) = b.pad_mut(id) {
             p.rotation = rot;
             p.flags = flags(&h);
+            p.flags.test = test_points::PAD.read(g);
             // paste / solder-mask "no opening" (census R20261104T1108 on the RefEDA ODB++ oracle board, 553 pads):
             // geometry i32 @86 = paste-mask expansion, @90 = solder-mask expansion (internal units); a value
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,

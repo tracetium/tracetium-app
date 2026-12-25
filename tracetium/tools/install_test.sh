@@ -375,6 +375,20 @@ _sn_dir = os.path.join(sys.argv[6], "sample_saveasname", "Project Outputs for De
 saveasname_ok = os.path.isfile(os.path.join(_sn_dir, "board2.tgz")) and not os.path.isfile(os.path.join(_sn_dir, "demo.tgz"))
 sheets_ok = sheets_ok and usn.get("ok") is True and usn.get("steps_done") == usn.get("steps_total") and saveasname_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and usn.get(\"ok\") is True and usn.get(\"steps_done\") == usn.get(\"steps_total\") and saveasname_ok")
+# test point report: the via of the sample board is a test point on both sides, nothing else is
+utp = json.load(open(os.path.join(sys.argv[6], "ui_script_testpoints.json")))
+_tp_dir = os.path.join(sys.argv[6], "sample_testpoints", "Project Outputs for Demo", "Test Points")
+def _tp_lines(name):
+    p = os.path.join(_tp_dir, name)
+    return open(p, encoding="utf-8", newline="").read().split("\r\n") if os.path.isfile(p) else []
+testpoints_ok = (_tp_lines("Fabrication Testpoint Report for Demo.csv") == [
+                     '"Net","Name","X Coord","Y Coord","Side","Hole Size","Type"',
+                     '"SIG","Via","25.4mm","15.24mm","Top","0.3048mm","Through hole"',
+                     '"SIG","Via","25.4mm","15.24mm","Bottom","0.3048mm","Through hole"', ""]
+                 and len([l for l in _tp_lines("Demo.ipc") if l.startswith("099")]) == 1
+                 and os.path.isfile(os.path.join(_tp_dir, "Fabrication Testpoint Report for Demo.txt")))
+sheets_ok = sheets_ok and utp.get("ok") is True and utp.get("steps_done") == utp.get("steps_total") and testpoints_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and utp.get(\"ok\") is True and utp.get(\"steps_done\") == utp.get(\"steps_total\") and testpoints_ok")
 urel = json.load(open(os.path.join(sys.argv[6], "ui_script_release.json")))
 _rdir = os.path.join(sys.argv[6], "sample_release", "Releases")
 _rman = open(os.path.join(_rdir, "Demo_A", "manifest.json")).read() if os.path.isfile(os.path.join(_rdir, "Demo_A", "manifest.json")) else ""

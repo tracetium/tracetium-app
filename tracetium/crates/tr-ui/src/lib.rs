@@ -111,6 +111,7 @@ mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
 pub mod syncopts;
+mod test_points;
 pub mod textbench;
 pub mod theme;
 pub mod toast;
@@ -1588,6 +1589,8 @@ pub struct TracetiumApp {
     /// While OutJob › Generate Content runs a Pick Place output: that output's P&P setup (units, columns, …) – the
     /// output is then written in the reference tool's report layout (R4 OutJob output settings).
     outjob_pnp: Option<tr_io_refeda::outjob::PnpSettings>,
+    /// While OutJob › Generate Content runs a test point output: its settings.
+    outjob_tests: Option<test_points::Job>,
     /// While OutJob › Generate Content runs an output assigned to a Folder Structure medium with naming
     /// (`[PublishSettings]`): its folder under the project outputs folder and its file name (R4 OutJob names).
     outjob_naming: Option<OutJobNaming>,
@@ -2078,6 +2081,7 @@ impl TracetiumApp {
             drag_route: None,
             variant: None,
             outjob_pnp: None,
+            outjob_tests: None,
             outjob_naming: None,
             outjob_gerber_x2: false,
             outjob_absolute: false,
@@ -6805,22 +6809,10 @@ impl TracetiumApp {
                 vec![tr_out::odbpp::odbpp_tgz(board, &odb)]
             }
             OutputKind::TestPoint => {
-                let r = tr_out::netlist::ipc356_from(board, from);
-                // fields the 356A format had to truncate / clamp are reported like unrepresentable objects
-                let skipped: Vec<(&'static str, usize)> =
-                    r.clamped.iter().map(|(k, n)| (*k, *n)).collect();
-                vec![
-                    tr_out::OutFile {
-                        name: format!("{stem}.ipc"),
-                        bytes: r.bytes,
-                        skipped,
-                    },
-                    tr_out::OutFile {
-                        name: format!("{stem} Pin List.csv"),
-                        bytes: tr_out::netlist::netlist_csv(board),
-                        skipped: Vec::new(),
-                    },
-                ]
+                let (files, notes) =
+                    test_points::files(board, &stem, from, self.outjob_tests.as_ref());
+                extra_msgs.extend(notes);
+                files
             }
             OutputKind::DrillDrawing => {
                 // the reference's Drill Drawings output: Drill Drawing (the tool symbols only, legend in G04 comments) and Drill Guide (crosses)
@@ -7095,6 +7087,11 @@ impl TracetiumApp {
                         }
                         self.outjob_mech = o.gerber_plot_mechanical();
                         // the output's own settings (R4): Pick Place units / columns / format
+                        self.outjob_tests =
+                            (k == OutputKind::TestPoint).then(|| test_points::Job {
+                                settings: o.test_point_settings(),
+                                assembly: o.kind == "Test Points For Assembly",
+                            });
                         self.outjob_pnp = if k == OutputKind::PickPlace {
                             o.pnp_settings()
                         } else {
@@ -7103,6 +7100,7 @@ impl TracetiumApp {
                         written.extend(self.generate_outputs(b, k));
                         notes.extend(order::paste_notes_of(&self.messages, &o.name));
                         self.outjob_pnp = None;
+                        self.outjob_tests = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;
                         self.outjob_absolute = false;

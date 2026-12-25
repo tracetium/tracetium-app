@@ -14,6 +14,9 @@
 //! 307 record has no size, a second line 027 tells it for the outer layer the via reaches. A buried via reaches none
 //! and has no such line (UNPROVEN: no reference file has one).
 //!
+//! A fabrication test point has a line 099 behind its record: net, position and `T` with the layer it is reached from
+//! (00 = both sides).
+//!
 //! Field overflow (designators > 6 or pins > 4 characters, sizes ≥ 10 mm) cannot be expressed: such fields are
 //! clamped / truncated and counted in [`Ipc356::clamped`] so the caller can report it.
 
@@ -26,6 +29,7 @@ use crate::assembly::natural_cmp;
 use crate::expansion::Mask;
 use crate::geom::{mdeg, nm, pt, Nm};
 use crate::image::hole_geometry;
+use crate::test_points::TestSides;
 
 /// Result of the IPC-D-356A export.
 #[derive(Debug, Clone)]
@@ -50,6 +54,8 @@ struct Rec {
     mask: u8,
     /// First and last layer (1-based) of a blind or buried via.
     span: Option<(u8, u8)>,
+    /// The layer the test point is reached from (0 = from both sides), when the object is one.
+    test: Option<u8>,
 }
 
 /// The size columns 58–71 of a record.
@@ -159,10 +165,15 @@ fn pad_mask_open(board: &Board, p: &Pad, side: Side) -> bool {
     crate::expansion::pad_expansion(board, p, Mask::Solder, side).is_some()
 }
 
-/// Columns 39–57: the access layer and the position.
-fn place(out: &mut String, r: &Rec, origin: (Nm, Nm), clamped: &mut BTreeMap<&'static str, usize>) {
-    out.push('A');
-    num(out, i64::from(r.access), 2, clamped, "access");
+/// Columns 40–57: a layer and the position of the record.
+fn place(
+    out: &mut String,
+    layer: u8,
+    r: &Rec,
+    origin: (Nm, Nm),
+    clamped: &mut BTreeMap<&'static str, usize>,
+) {
+    num(out, i64::from(layer), 2, clamped, "access");
     for (k, v, o) in [('X', r.x, origin.0), ('Y', r.y, origin.1)] {
         let v = v.saturating_sub(o);
         out.push(k);
@@ -190,8 +201,19 @@ pub fn ipc356(board: &Board) -> Ipc356 {
 
 /// [`ipc356`] with its coordinates counted from `origin` (nm).
 pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
+    ipc356_with(board, origin, TestSides::BOTH)
+}
+
+/// [`ipc356_from`] with a line 099 behind the record of every test point of the given sides.
+pub fn ipc356_with(board: &Board, origin: (Nm, Nm), sides: TestSides) -> Ipc356 {
     let n = board.copper_count();
     let mut clamped: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let test_layer = |(top, bottom): (bool, bool)| match (top, bottom) {
+        (true, true) => Some(0),
+        (true, false) => Some(1),
+        (false, true) => Some(n),
+        (false, false) => None,
+    };
     // A net of a single pad or via connects nothing: N/C.
     let mut points: BTreeMap<NetId, usize> = BTreeMap::new();
     let pads = board.pads().iter().filter(|p| listed(p)).map(|p| p.net);
@@ -247,6 +269,7 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
                     size: Size::Drilled,
                     mask: mask_code(top, bot),
                     span: None,
+                    test: test_layer(sides.of(&p.flags)),
                 });
             }
             None => {
@@ -271,6 +294,7 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
                     size: land_size(shape, mdeg(p.rotation)),
                     mask: mask_code(top, bot),
                     span: None,
+                    test: test_layer(sides.of(&p.flags)),
                 });
             }
         }
@@ -307,6 +331,7 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
             y: nm(v.position.y),
             size,
             span,
+            test: test_layer(sides.of(&v.flags)),
             mask: mask_code(
                 open(Side::Top, v.tented_top),
                 open(Side::Bottom, v.tented_bottom),
@@ -354,7 +379,8 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
             }
             None => s.push_str("      "),
         }
-        place(&mut s, r, origin, &mut clamped);
+        s.push('A');
+        place(&mut s, r.access, r, origin, &mut clamped);
         match r.size {
             Size::Drilled => s.push_str("X0000         "),
             Size::Round(d) => {
@@ -384,11 +410,20 @@ pub fn ipc356_from(board: &Board, origin: (Nm, Nm)) -> Ipc356 {
         debug_assert_eq!(s.len() - start, 81, "{}", &s[start..]);
         if let Size::Span(Some(d)) = r.size {
             let _ = write!(s, "027{:17}{:<6}-{:11}", "", r.refdes, "");
-            place(&mut s, r, origin, &mut clamped);
+            s.push('A');
+            place(&mut s, r.access, r, origin, &mut clamped);
             s.push('X');
             num(&mut s, um(d), 4, &mut clamped, "feature size");
             let _ = writeln!(s, "{:18}", "");
             debug_assert_eq!(s.len() - start, 162, "{}", &s[start..]);
+        }
+        if let Some(layer) = r.test {
+            s.push_str("099");
+            field(&mut s, &r.net, 14, &mut BTreeMap::new(), "net");
+            let _ = write!(s, "    P{:16}T", "");
+            place(&mut s, layer, r, origin, &mut BTreeMap::new());
+            let _ = writeln!(s, "{:23}", "");
+            debug_assert_eq!((s.len() - start) % 81, 0, "{}", &s[start..]);
         }
     }
     s.push_str("999\n");

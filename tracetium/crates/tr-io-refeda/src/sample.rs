@@ -392,9 +392,9 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         track.extend(mil4(v));
     }
     track.extend([0u8; 16]);
-    // the common 321-byte form (with a mask-expansion mode byte), on net 1
+    // the common 321-byte form (with a mask-expansion mode byte), on net 1, a fabrication test point on both sides
     let mut via = sample_via(1000.0, 600.0, 24.0, 12.0);
-    via[5..5 + 13].copy_from_slice(&prim_head(74, 1, 0xffff));
+    via[5..5 + 13].copy_from_slice(&prim_head_flags(74, 0x018c, 1, 0xffff));
     let pad = sample_pad;
     // R1's designator (shown, byte 41) and comment (hidden by COMMENTON=FALSE, byte 40) on the top overlay
     let text = |s: &str, y: f64, comment: bool| -> Vec<u8> {

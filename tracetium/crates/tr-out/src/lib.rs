@@ -29,6 +29,7 @@ pub mod pnp_report;
 pub mod regions;
 pub mod silk_clip;
 pub mod synth;
+pub mod test_points;
 pub mod ttfont;
 pub mod unused;
 

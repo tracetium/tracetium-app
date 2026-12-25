@@ -927,6 +927,7 @@ fn new_pad_record(
     }
     set_i32(&mut blocks[4], 13, to_refeda(p.position.x))?;
     set_i32(&mut blocks[4], 17, to_refeda(p.position.y))?;
+    crate::test_points::PAD.write(&mut blocks[4], p.flags.test)?;
     let mut out = vec![tpl[0]];
     for b in blocks {
         out.extend((b.len() as u32).to_le_bytes());
@@ -1250,6 +1251,7 @@ fn new_via_record(
     let old_d = get_i32(&r, 5 + 21)?;
     head_into(&mut r, 74, net_index(v.net, map)?);
     lock_into(&mut r, v.flags.locked);
+    crate::test_points::VIA.write(&mut r[5..], v.flags.test)?;
     set_i32(&mut r, 5 + 13, to_refeda(v.position.x))?;
     set_i32(&mut r, 5 + 17, to_refeda(v.position.y))?;
     set_i32(&mut r, 5 + 21, to_refeda(v.diameter))?;

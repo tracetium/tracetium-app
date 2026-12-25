@@ -21,6 +21,31 @@ pub struct PrimFlags {
     /// track carrying a polygon index – border 0x000E, hatch 0x000C; N-051, measured). Since Q-121; old JSON: false.
     #[serde(default)]
     pub pour_outline: bool,
+    /// The test points a pad or via is; none on other primitives.
+    #[serde(default)]
+    pub test: TestPoints,
+}
+
+/// The sides a pad or via is a test point from, for the test of the bare board (fabrication) and of the fitted one
+/// (assembly).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct TestPoints {
+    pub top: bool,
+    pub bottom: bool,
+    pub assembly_top: bool,
+    pub assembly_bottom: bool,
+}
+
+impl TestPoints {
+    /// Those of the object on the other side of the board (measured: the sides change with a flipped component).
+    pub(crate) fn flipped(self) -> TestPoints {
+        TestPoints {
+            top: self.bottom,
+            bottom: self.top,
+            assembly_top: self.assembly_bottom,
+            assembly_bottom: self.assembly_top,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,6 +368,14 @@ pub struct Pad {
     /// What the masks above cannot say: the difference between top and bottom. Read it with [`Pad::mask_sides`].
     #[serde(default)]
     pub read_sides: MaskSides,
+}
+
+impl Pad {
+    /// What the file tells about each side changes sides with a flipped component.
+    pub(crate) fn flip_sides(&mut self) {
+        self.read_sides = self.read_sides.flipped();
+        self.flags.test = self.flags.test.flipped();
+    }
 }
 
 /// How the manual masks of a through-hole pad differ between top and bottom in its file (Q-284); the default = no

@@ -5145,6 +5145,16 @@ $usn = Read-Json (Join-Path $Out "ui_script_saveasname.json")
 $snDir = Join-Path (Join-Path (Join-Path $Out "sample_saveasname") "Project Outputs for Demo") "ODB"
 $saveasnameOk = (Test-Path (Join-Path $snDir "board2.tgz")) -and -not (Test-Path (Join-Path $snDir "demo.tgz"))
 $sheetsOk = $sheetsOk -and ($usn.ok -eq $true) -and ($usn.steps_done -eq $usn.steps_total) -and $saveasnameOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($usn.ok -eq $true) -and ($usn.steps_done -eq $usn.steps_total) -and $saveasnameOk'
+# test point report: the via of the sample board is a test point on both sides, nothing else is
+$utp = Read-Json (Join-Path $Out "ui_script_testpoints.json")
+$tpDir = Join-Path (Join-Path (Join-Path $Out "sample_testpoints") "Project Outputs for Demo") "Test Points"
+$tpCsv = Join-Path $tpDir "Fabrication Testpoint Report for Demo.csv"
+$tpIpc = Join-Path $tpDir "Demo.ipc"
+$tpText = if (Test-Path -LiteralPath $tpCsv) { Get-Content -Raw -LiteralPath $tpCsv } else { "" }
+$tpWant = @('"Net","Name","X Coord","Y Coord","Side","Hole Size","Type"', '"SIG","Via","25.4mm","15.24mm","Top","0.3048mm","Through hole"', '"SIG","Via","25.4mm","15.24mm","Bottom","0.3048mm","Through hole"', '') -join "`r`n"
+$tp099 = if (Test-Path -LiteralPath $tpIpc) { @(Get-Content -LiteralPath $tpIpc | Where-Object { $_.StartsWith('099') }).Count } else { 0 }
+$testpointsOk = ($tpText -ceq $tpWant) -and ($tp099 -eq 1) -and (Test-Path -LiteralPath (Join-Path $tpDir "Fabrication Testpoint Report for Demo.txt"))
+$sheetsOk = $sheetsOk -and ($utp.ok -eq $true) -and ($utp.steps_done -eq $utp.steps_total) -and $testpointsOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($utp.ok -eq $true) -and ($utp.steps_done -eq $utp.steps_total) -and $testpointsOk'
 # R4 Project › Release…: Releases/Demo_A/ (sources, outputs, checks, manifest.json) + Releases/Demo_A.zip
 $sampleRl = Join-Path $Out "sample_release"
 $urlF = Join-Path $Out "ui_script_release.json"

@@ -528,6 +528,7 @@ mod tests {
         "capture_canvas",
         // set only while OutJob › Generate Content runs
         "outjob_pnp",
+        "outjob_tests",
         "outjob_naming",
         "outjob_gerber_x2",
         "outjob_absolute",

@@ -364,12 +364,17 @@ fn set_tenting(g: &mut [u8], top: bool, bottom: bool) {
 }
 
 /// A pad or via of a flipped component: the tenting of a manual solder mask changes sides. Bits without a manual mode
-/// have no meaning and stay. The manual paste of a through-hole pad changes sides the same way.
+/// have no meaning and stay. The manual paste of a through-hole pad and the test points change sides the same way.
 pub(super) fn flip_tenting(rec: Rec, r: &mut [u8]) -> crate::Result<()> {
     let (g, mode) = match rec {
         Rec::Pads => (pad_geometry(r)?, PAD_SOLDER.1),
         _ => (r.get_mut(5..).unwrap_or_default(), VIA_SOLDER.1),
     };
+    let test = match rec {
+        Rec::Pads => crate::test_points::PAD,
+        _ => crate::test_points::VIA,
+    };
+    test.flip(g);
     if g.get(mode) == Some(&MODE_MANUAL) {
         let (top, bottom) = tenting(g);
         set_tenting(g, bottom, top);

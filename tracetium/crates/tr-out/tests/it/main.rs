@@ -46,6 +46,7 @@ mod pour_holes;
 mod profile;
 mod pygerber;
 mod reference;
+mod test_points_measured;
 mod text;
 mod truetype;
 mod unused_pads;
