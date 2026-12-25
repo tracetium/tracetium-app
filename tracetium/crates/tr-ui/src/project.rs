@@ -509,18 +509,20 @@ impl OpenProject {
                 sel.clear();
             }
             return Ok(format!(
-                "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting)",
+                "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting){}",
                 path.display(),
                 st.patched,
                 st.added,
-                st.deleted
+                st.deleted,
+                st.notes_text()
             ));
         }
         lb.ed.mark_saved();
         Ok(format!(
-            "Saved {} ({} objects changed)",
+            "Saved {} ({} objects changed){}",
             path.display(),
-            st.patched
+            st.patched,
+            st.notes_text()
         ))
     }
 

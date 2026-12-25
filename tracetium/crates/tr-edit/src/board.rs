@@ -1363,6 +1363,10 @@ impl BoardEditor {
                 comp.designator = des;
                 let id = b.add_component_copy(&comp, &parts);
                 b.translate(id, offset);
+                // a PcbDoc needs both strings of a component; a KiCad footprint keeps its name without them
+                if tr_model::units::file_unit() == tr_model::units::FILE_UNIT_REFEDA {
+                    b.complete_component_texts(id);
+                }
                 out.push(id.into());
             }
             for (d, r) in dims {

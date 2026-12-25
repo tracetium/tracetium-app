@@ -60,9 +60,15 @@ pub struct PcbWriteStats {
     pub added: usize,
     /// Records dropped (tracks, vias) – since writer v1.
     pub deleted: usize,
+    /// Damaged parts of the file that were kept as they are, one sentence each.
+    pub notes: Vec<String>,
 }
 
 impl PcbWriteStats {
+    /// [`PcbWriteStats::notes`] as the end of a "Saved …" message.
+    pub fn notes_text(&self) -> String {
+        self.notes.iter().map(|n| format!(" – {n}")).collect()
+    }
     /// The file got new / fewer records: object ids of a re-read differ from the editor's (reload after saving).
     pub fn structural(&self) -> bool {
         self.added + self.deleted > 0
@@ -1185,11 +1191,12 @@ fn new_text_record(
     // writer takes only free stroke-font strings as added texts)
     let blank = blank_text_record();
     let tpl = template_record(recs, None).unwrap_or(blank.as_slice());
-    let g_len = u32_at(tpl, 1)?;
+    let mut r = tpl.to_vec();
+    // the length the record states, held against the bytes it has (a damaged file)
+    let g_len = text_place::geometry(&mut r)?.len();
     if g_len < 230 {
         return Err(err("text template record too short"));
     }
-    let mut r = tpl.to_vec();
     let layer = crate::pcbdoc::layer_id(t.layer, &map.copper)
         .ok_or_else(|| err(format!("layer {:?} cannot be written", t.layer)))?;
     head_into(&mut r, layer, 0xffff);
@@ -1218,6 +1225,7 @@ fn new_text_record(
         _ => r[5 + 43] = 0,
     }
     r[5 + 110] = 0;
+    text_place::stands_at_position(&mut r[5..5 + g_len]);
     if let Some(w) = wide_ix {
         r[5 + 115..5 + 119].copy_from_slice(&w.to_le_bytes());
     }
@@ -1946,20 +1954,6 @@ fn shape_based_from_plain(r: &[u8]) -> crate::Result<Vec<u8>> {
     out.extend_from_slice(&r[end..]);
     refresh_len(&mut out, Framing::Bin);
     Ok(out)
-}
-
-/// A `Texts6` record to start a new stroke text from when the file has none to copy: the 252-byte geometry block of
-/// the reference files with every field zero (stroke font, not inverted, no barcode) and an empty string.
-fn blank_text_record() -> Vec<u8> {
-    let mut r = vec![5u8];
-    r.extend(252u32.to_le_bytes());
-    let mut g = vec![0u8; 252];
-    g[1..3].copy_from_slice(&0x000cu16.to_le_bytes());
-    g[3..13].copy_from_slice(&[0xff; 10]);
-    r.extend(g);
-    r.extend(1u32.to_le_bytes());
-    r.push(0);
-    r
 }
 
 /// The designator / comment string `t` of added component number `index` as a new stroke `Texts6` record (see
@@ -5284,6 +5278,7 @@ fn patch_record(
         }
         Rec::Texts => {
             xf_i32(r, 5 + 13, xf)?;
+            text_place::move_other_points(r, xf)?;
             xf_angle(r, 5 + 27, xf)?;
             if xf.mirror.is_some() {
                 flip_head_layer_v7(r, 5, v7_offset(Rec::Texts), xf, lf)?;
@@ -5360,11 +5355,16 @@ fn patch_record(
 mod text_flags;
 use text_flags::TextFlags;
 
+#[path = "pcbwrite_added_texts.rs"]
+mod added_texts;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
+#[path = "pcbwrite_text_place.rs"]
+pub(crate) mod text_place;
 use bodies::{finish_extruded_body, old_form_to_board};
+use text_place::blank_text_record;
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
 pub fn write_pcbdoc(
@@ -5376,11 +5376,11 @@ pub fn write_pcbdoc(
     // writer v9 (QUEUE Q-096): components and nets the edited board no longer has are taken out of the raw streams
     // first (`pcbwrite_remove`); everything below then works on a file that never held them
     let removal = crate::pcbwrite_remove::Removal::find(&orig, edited, &map)?;
+    let named = added_texts::of_added_components(&orig, edited);
+    let edited = named.as_ref().unwrap_or(edited);
     if removal.is_empty() {
         return write_pcbdoc_on(edited, template, path, orig, map, None, 0);
     }
-    let renewed = renew_moved_texts(&orig, edited);
-    let edited = renewed.as_ref().unwrap_or(edited);
     let mut streams = crate::pcbwrite_remove::read_streams(template)?;
     let dropped = crate::pcbwrite_remove::remove_from_streams(&mut streams, &removal)?;
     let (reduced, reduced_map) = removal.reduce(&orig, &map, &dropped);
@@ -5416,45 +5416,6 @@ pub fn write_pcbdoc(
         Some(&orig),
         removal.count() + dropped.count(),
     )
-}
-
-/// Change Component Footprint moves the placed designator / comment strings of the old component to the new one:
-/// they keep their object ids, but their records go with the old component and are written again with the new one,
-/// after every string of the file. The board handed to the writer gets them in that order – every string of every
-/// added component anew (same values, new ids), component by component. `None` = no string moved.
-fn renew_moved_texts(orig: &Board, edited: &Board) -> Option<Board> {
-    let added =
-        |c: Option<tr_model::ComponentId>| c.is_some_and(|c| orig.components().get(c).is_none());
-    if !edited
-        .texts()
-        .iter()
-        .any(|t| added(t.component) && orig.texts().get(t.id).is_some())
-    {
-        return None;
-    }
-    let mut b = BoardBuilder::from_board(edited.clone());
-    let comps: Vec<tr_model::ComponentId> = edited
-        .components()
-        .iter()
-        .filter(|c| added(Some(c.id)))
-        .map(|c| c.id)
-        .collect();
-    for c in comps {
-        let texts: Vec<tr_model::Text> = edited
-            .texts()
-            .iter()
-            .filter(|t| t.component == Some(c))
-            .cloned()
-            .collect();
-        for t in texts {
-            b.remove(t.id);
-            let id = b.add_text(t.layer, t.position, t.height, &t.text);
-            if let Some(x) = b.text_mut(id) {
-                *x = tr_model::Text { id, ..t };
-            }
-        }
-    }
-    Some(b.build())
 }
 
 /// Why a component or a net cannot be removed from this board file (the name of the stream in the way), if so –
@@ -5535,6 +5496,7 @@ fn write_pcbdoc_on(
         deleted: removed,
         ..Default::default()
     };
+    text_place::repair_zero_places(&mut streams, &mut stats);
     let mut classes_added = 0usize;
     {
         let mut uids = crate::pcbwrite_nets::all_uids(&streams);
