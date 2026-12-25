@@ -106,10 +106,6 @@ fn a_footprint_placed_every_way_is_in_the_library_once_as_it_was() {
                 if *name == "R0603A" && turn % 90.0 != 0.0 {
                     continue;
                 }
-                // see below: a STEP model turned on the bottom side
-                if *name == "C0603M" && *side == Side::Bottom && turn % 180.0 == 90.0 {
-                    continue;
-                }
                 let at = Point::new(
                     mil(1000.0 + 300.0 * k as f64),
                     mil(1000.0 + 300.0 * row as f64),
@@ -118,15 +114,6 @@ fn a_footprint_placed_every_way_is_in_the_library_once_as_it_was() {
             }
         }
     });
-    // A part turned by d on the bottom side turns its STEP model by -d, because the model is seen from below:
-    // Rz(d) Rx(180) Rz(r) = Rx(180) Rz(r - d), see `ComponentBody`. The editor and the board writer add d instead
-    // (a defect of its own), so the file gets the angle here: 180 - 32.3 for the part the flip left at 180.
-    let bytes = replaced(
-        &bytes,
-        &["/ComponentBodies6/Data", "/ShapeBasedComponentBodies6/Data"],
-        b"MODEL.3D.ROTZ=212.300",
-        b"MODEL.3D.ROTZ=147.700",
-    );
     let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Board", &bytes).unwrap();
     let made = make_pcblib(&bytes, &dir.join("Board.PcbLib")).unwrap();
     let said = [
@@ -205,7 +192,7 @@ fn a_footprint_placed_every_way_is_in_the_library_once_as_it_was() {
             seen += 1;
         }
     }
-    assert!(seen >= 2 * (names.len() * PLACES.len() - 4));
+    assert!(seen >= 2 * (names.len() * PLACES.len() - 2));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -523,7 +510,7 @@ fn a_footprint_only_on_the_bottom_keeps_its_paired_layers() {
     let template = paired_board(&dir);
     let (bytes, board) = saved_from(&dir, template.clone(), |b| {
         place(b, &f, "X1", end(1000.0, 1000.0), 0.0, Side::Bottom);
-        place(b, &f, "X2", end(1000.0, 1500.0), 180.0, Side::Bottom);
+        place(b, &f, "X2", end(1000.0, 1500.0), 90.0, Side::Bottom);
     });
     let layers = |b: &Board, y: i64| {
         let of = b.tracks().iter().filter(|t| t.start.y.abs() == y);
@@ -572,4 +559,66 @@ fn with_board(dir: &std::path::Path, f: &LibFootprint, board: Board) -> LibFootp
     tr_io_refeda::pcblib::write_pcblib_footprint(&template, f, &board, &path).unwrap();
     let all = read_pcblib(&path).unwrap();
     all.into_iter().find(|x| x.name == f.name).unwrap()
+}
+
+/// The angle of a STEP model in the file: the reference tool adds the angle of the part on the top side and subtracts
+/// it on the bottom side. The expected values are the measured ones for a model without a turn of its own.
+#[test]
+fn a_step_model_has_the_measured_angle_on_both_sides() {
+    let dir = dir("turn");
+    let lib = body_library(&dir);
+    let f = lib.iter().find(|f| f.name == "C0603M").unwrap();
+    let measured = [
+        (0.0, "0.000", "0.000"),
+        (90.0, "90.000", "270.000"),
+        (180.0, "180.000", "180.000"),
+        (270.0, "270.000", "90.000"),
+        (37.0, "37.000", "323.000"),
+    ];
+    let at = |k: usize, y: f64| Point::new(mil(1000.0 + 300.0 * k as f64), mil(y));
+    let (bytes, board) = saved(&dir, |b| {
+        for (k, (turn, _, _)) in measured.iter().enumerate() {
+            place(b, f, &format!("T{k}"), at(k, 1000.0), *turn, Side::Top);
+            place(b, f, &format!("B{k}"), at(k, 1500.0), *turn, Side::Bottom);
+        }
+    });
+    let want = measured.iter().flat_map(|(_, t, b)| [*t, *b]);
+    assert_eq!(model_angles(&bytes), want.collect::<Vec<_>>());
+
+    // turned on in the editor, both sides, the parts are in the file already: 90 more for the part
+    let ids: Vec<_> = (board.components().iter())
+        .filter(|c| c.footprint == "C0603M")
+        .map(|c| (c.id, c.position))
+        .collect();
+    let mut b = BoardBuilder::from_board(board);
+    for (id, at) in ids {
+        b.rotate_component(id, at, 90.0);
+        tr_io_refeda::pcbwrite::snap_component_to_file_grid(&mut b, id);
+    }
+    let path = dir.join("Turned.PcbDoc");
+    tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &bytes, &path).unwrap();
+    let want = [
+        "90.000", "270.000", "180.000", "180.000", "270.000", "90.000", "0.000", "0.000",
+        "127.000", "233.000",
+    ];
+    assert_eq!(model_angles(&std::fs::read(&path).unwrap()), want);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `MODEL.3D.ROTZ` of the STEP models of a board file, in file order; both body streams say the same.
+fn model_angles(file: &[u8]) -> Vec<String> {
+    use std::io::Read;
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
+    let mut read = |name: &str| {
+        let mut d = Vec::new();
+        c.open_stream(name).unwrap().read_to_end(&mut d).unwrap();
+        let text = String::from_utf8_lossy(&d).to_string();
+        let angles = text.split("MODEL.3D.ROTZ=").skip(1);
+        angles
+            .map(|t| t.split('|').next().unwrap_or("").to_string())
+            .collect::<Vec<_>>()
+    };
+    let plain = read("/ComponentBodies6/Data");
+    assert_eq!(read("/ShapeBasedComponentBodies6/Data"), plain);
+    plain
 }
