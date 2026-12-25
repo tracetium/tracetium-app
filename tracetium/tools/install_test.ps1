@@ -1677,6 +1677,16 @@ $es399Saved = ((Get-Es399 "Child.SchDoc" "18|") -eq "IN_POS 1,LIN_TX 2,SIG 3") -
 $entrysyncOk = $es399Saved -and ($ues399.ok -eq $true) -and ($ues399.steps_done -eq $ues399.steps_total)
 $sheetsOk = $sheetsOk -and $entrysyncOk; Note-Sheets 'install_test.ps1 Q-399 entrysyncOk'
 Write-Host "Q-399 entrysync saved=$es399Saved $($ues399.steps_done) / $($ues399.steps_total)"
+# QUEUE Q-493: makepcblib - Make PCB Library: Demo.PcbLib with the two footprints of the board, in the project once
+$umf493 = Read-Json (Join-Path $Out "ui_script_makepcblib.json")
+function Get-Mf493([string]$file, [string]$text) {
+    $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_makepcblib") $file)))
+    return [regex]::Matches($t, [regex]::Escape($text)).Count
+}
+$mf493Saved = "$(Get-Mf493 'Demo.PcbLib' '|PATTERN=R0603|') $(Get-Mf493 'Demo.PcbLib' '|PATTERN=MH|') $(Get-Mf493 'Demo.PrjPcb' 'DocumentPath=Demo.PcbLib')"
+$makepcblibOk = ($mf493Saved -eq "1 1 1") -and ($umf493.ok -eq $true) -and ($umf493.steps_done -eq $umf493.steps_total)
+$sheetsOk = $sheetsOk -and $makepcblibOk; Note-Sheets 'install_test.ps1 Q-493 makepcblibOk'
+Write-Host "Q-493 makepcblib saved=$mf493Saved $($umf493.steps_done) / $($umf493.steps_total)"
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) - 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 $uwm17F = Join-Path $Out "ui_script_wiremode.json"
