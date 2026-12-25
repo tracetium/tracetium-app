@@ -1637,6 +1637,10 @@ if ($pdnzOk) {
     $pdnzEsr = @($pdnzSet[0].capacitors | ForEach-Object { $_.esr_uohm }) -join ","
     $pdnzOk = ($pdnzSet.Count -eq 1) -and ($pdnzSet[0].load.designator -eq "U1") -and ($pdnzEsr -eq "5000,20000,20000,20000")
 }
+$pdnzPage = Join-Path (Join-Path (Join-Path $Out "sample_pdnz") "PowerPlanes") "Project Outputs for PowerPlanes"
+$pdnzPage = Join-Path $pdnzPage "Impedance - PowerPlanes.html"
+$pdnzText = if (Test-Path $pdnzPage) { [System.IO.File]::ReadAllText($pdnzPage) } else { "" }
+$pdnzOk = $pdnzOk -and $pdnzText.Contains("Proposed capacitors (1)") -and $pdnzText.Contains("not yet against a measured board")
 $sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk -and $pdnschOk -and $pdnzOk
 Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $pdnOk -and $pdnerrOk -and $pdnschOk -and $pdnzOk'
 Write-Host "Power Analysis pdn $pdnOk drops in mV $($pdnDrops -join ', ') pdnerr $pdnerrOk pdnsch $pdnschOk $($pdnschDrops -join ', ') pdnz $pdnzOk"

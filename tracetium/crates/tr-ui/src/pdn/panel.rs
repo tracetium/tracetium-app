@@ -46,6 +46,8 @@ pub enum Cmd {
     Impedance(OurId),
     /// Search for capacitors that bring this supply net below its target.
     Propose(OurId),
+    /// Write the page with the impedance alone.
+    ImpedanceReport,
     /// Open a setup file.
     Open(PathBuf),
     /// Right-click on copper: this net of the board.

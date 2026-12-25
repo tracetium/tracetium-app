@@ -12,7 +12,7 @@ use tr_pdn::{
 use crate::ac;
 use crate::map::{self, Frame, Value};
 use crate::text::{esc, fixed, given, percent, quantity, step_labels, volts, NOT_AVAILABLE};
-use crate::{LimitBasis, RailImpedance, ReportInfo};
+use crate::{LimitBasis, PageAbout, RailImpedance, ReportInfo};
 
 /// Violations marked in one picture; the tables hold all of them.
 const MARKS_PER_PICTURE: usize = 50;
@@ -126,6 +126,106 @@ macro_rules! line {
     };
 }
 
+/// The same for a text.
+macro_rules! put {
+    ($out:expr, $($arg:tt)*) => {
+        // writing to a String cannot fail
+        let _ = writeln!($out, $($arg)*);
+    };
+}
+
+fn head(out: &mut String, title: &str, outdated: bool, about: &PageAbout<'_>) {
+    let title = esc(title);
+    let old = if outdated { "Outdated – " } else { "" };
+    put!(
+        out,
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{old}{title}</title>\n\
+         <style>{STYLE}</style></head><body>"
+    );
+    if outdated {
+        put!(
+            out,
+            "<p class=\"old\">Outdated: the board or an input changed after this analysis. Run it again before \
+             using these values.</p>"
+        );
+    }
+    put!(out, "<h1>{title}</h1>");
+    put!(
+        out,
+        "<table><tr><th>Board</th><td>{}</td></tr>",
+        esc(about.board)
+    );
+    if !about.project.is_empty() {
+        put!(
+            out,
+            "<tr><th>Project</th><td>{}</td></tr>",
+            esc(about.project)
+        );
+    }
+    put!(out, "<tr><th>Date</th><td>{}</td></tr>", esc(about.date));
+    put!(out, "</table>");
+}
+
+fn foot(out: &mut String, version: &str) {
+    put!(out, "<h2>Version</h2>");
+    put!(out, "<p>Tracetium {}</p>", esc(version));
+    put!(out, "</body></html>");
+}
+
+/// Rows of what and why, escaped already.
+fn assumption_table(out: &mut String, rows: &[(String, String)]) {
+    put!(out, "<h2>Assumptions ({})</h2>", rows.len());
+    if rows.is_empty() {
+        put!(out, "<p>None reported.</p>");
+        return;
+    }
+    put!(
+        out,
+        "<table><tr><th>What</th><th>Why, and what it means</th></tr>"
+    );
+    for (what, why) in rows {
+        put!(out, "<tr><td>{what}</td><td>{why}</td></tr>");
+    }
+    put!(out, "</table>");
+}
+
+/// What had to be assumed for the impedance. `net` and `sentence` give escaped text.
+fn rail_assumptions(
+    rails: &[RailImpedance<'_>],
+    net: impl Fn(&NetKey) -> String,
+    sentence: impl Fn(&str) -> String,
+) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    for r in rails {
+        let of = format!("Impedance of {} at {}", net(r.net), esc(r.seen_from));
+        if ac::target_is_estimate(r) {
+            rows.push((
+                format!("{of}: target (estimate)"),
+                "Not a value of this design: every verdict against it is an estimate, too.".into(),
+            ));
+        }
+        rows.extend(r.assumptions.iter().map(|a| (of.clone(), sentence(a))));
+    }
+    rows
+}
+
+/// The page with the impedance alone. Nets are shown by their keys.
+pub(crate) fn impedance_page(about: &PageAbout<'_>, rails: &[RailImpedance<'_>]) -> String {
+    let mut out = String::with_capacity(16 * 1024);
+    head(
+        &mut out,
+        &format!("Impedance – {}", about.board),
+        false,
+        about,
+    );
+    put!(out, "<p><strong>{}</strong></p>", crate::NOT_MEASURED);
+    out.push_str(&ac::section(rails, |net| esc(&net.0)));
+    let rows = rail_assumptions(rails, |net| esc(&net.0), esc);
+    assumption_table(&mut out, &rows);
+    foot(&mut out, about.version);
+    out
+}
+
 impl<'a> Page<'a> {
     pub(crate) fn new(
         problem: &'a DcProblem,
@@ -187,43 +287,14 @@ impl<'a> Page<'a> {
         self.limit_table();
         self.assumptions();
         self.numerics();
-        line!(self, "<h2>Version</h2>");
-        line!(self, "<p>Tracetium {}</p>", esc(&self.info.version));
-        line!(self, "</body></html>");
+        foot(&mut self.out, &self.info.version);
         self.out
     }
 
     fn head(&mut self) {
         let info = self.info;
-        let title = esc(&format!("Power Analysis – {}", info.board));
-        let old = if info.outdated { "Outdated – " } else { "" };
-        line!(
-            self,
-            "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{old}{title}</title>\n\
-             <style>{STYLE}</style></head><body>"
-        );
-        if info.outdated {
-            line!(
-                self,
-                "<p class=\"old\">Outdated: the board or an input changed after this analysis. Run it again before \
-                 using these values.</p>"
-            );
-        }
-        line!(self, "<h1>{title}</h1>");
-        line!(
-            self,
-            "<table><tr><th>Board</th><td>{}</td></tr>",
-            esc(&info.board)
-        );
-        if !info.project.is_empty() {
-            line!(
-                self,
-                "<tr><th>Project</th><td>{}</td></tr>",
-                esc(&info.project)
-            );
-        }
-        line!(self, "<tr><th>Date</th><td>{}</td></tr>", esc(&info.date));
-        line!(self, "</table>");
+        let title = format!("Power Analysis – {}", info.board);
+        head(&mut self.out, &title, info.outdated, &info.about());
     }
 
     // ---- names -------------------------------------------------------------------------------------------------
@@ -985,19 +1056,11 @@ impl<'a> Page<'a> {
                 "Not a value of this design: every verdict against it is an estimate, too.".into(),
             ));
         }
-        for r in self.impedance {
-            let of = format!("Impedance of {} at {}", self.net(r.net), esc(r.seen_from));
-            if ac::target_is_estimate(r) {
-                rows.push((
-                    format!("{of}: target (estimate)"),
-                    "Not a value of this design: every verdict against it is an estimate, too."
-                        .into(),
-                ));
-            }
-            for a in r.assumptions {
-                rows.push((of.clone(), esc(&self.with_net_names(a))));
-            }
-        }
+        rows.extend(rail_assumptions(
+            self.impedance,
+            |net| self.net(net),
+            |a| esc(&self.with_net_names(a)),
+        ));
         let filled = self.filled_holes().len();
         if filled > 0 {
             rows.push((
@@ -1020,19 +1083,7 @@ impl<'a> Page<'a> {
             let what = crate::assumption_name(&a.code);
             rows.push((esc(what), esc(&self.with_net_names(&a.detail))));
         }
-        line!(self, "<h2>Assumptions ({})</h2>", rows.len());
-        if rows.is_empty() {
-            line!(self, "<p>None reported.</p>");
-            return;
-        }
-        line!(
-            self,
-            "<table><tr><th>What</th><th>Why, and what it means</th></tr>"
-        );
-        for (what, why) in rows {
-            line!(self, "<tr><td>{what}</td><td>{why}</td></tr>");
-        }
-        line!(self, "</table>");
+        assumption_table(&mut self.out, &rows);
     }
 
     /// Net keys in a sentence of the extractor or the solver, replaced by the names the user knows. Only whole words

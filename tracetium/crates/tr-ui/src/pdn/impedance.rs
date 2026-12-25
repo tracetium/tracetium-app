@@ -146,6 +146,13 @@ pub fn prepare(
     if load.is_none() {
         wrong.push("Choose the load the rail is seen from".into());
     }
+    if let Some((load, _)) = &load {
+        if regulators.iter().any(|((name, _), _)| name == load) {
+            wrong.push(format!(
+                "{load} is the load and a regulator: remove one of them"
+            ));
+        }
+    }
     let (low, high) = range_hz(z);
     if low >= high {
         wrong.push("The lowest frequency has to be below the highest".into());
@@ -311,7 +318,7 @@ impl Plan {
             };
             capacitors.push(PlacedCapacitor {
                 part: Capacitor {
-                    name: c.designator.clone(),
+                    name: si(c_f, "F"),
                     c_f,
                     esr_ohm,
                     esl_h,
@@ -420,7 +427,10 @@ pub fn calculate(
             .seen_from(&read.input)
             .map(port_name)
             .unwrap_or_default(),
-        capacitors: pdn.capacitors.iter().map(|c| c.part.name.clone()).collect(),
+        capacitors: plan
+            .used(&read.input)
+            .map(|c| c.designator.clone())
+            .collect(),
         range: plan.range,
         pdn,
         sweep,

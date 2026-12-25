@@ -540,8 +540,16 @@ fn a_proposal_is_that_of_the_search_and_changes_nothing() {
     assert!(has(&h, "Dashed: with the proposed capacitors"));
     assert!(has(&h, "A proposal only"));
     assert_eq!((board(&mut h).board.clone(), setup(&mut h)), before);
-    // another target needs another search
+    // a proposal for a new range is not drawn over the curve of the old one
     let mut z = z;
+    z.f_max_hz = Some(1_500_000);
+    state(&mut h, &z);
+    let p = propose(&mut h);
+    assert_eq!(p.input.range.f_max_hz, 1.5e6);
+    assert!(!has(&h, "Dashed: with the proposed capacitors"));
+    calculate(&mut h);
+    assert!(has(&h, "Dashed: with the proposed capacitors"));
+    // another target needs another search
     z.target.step_ua = Some(1_000_000);
     state(&mut h, &z);
     assert!(has(&h, "changed since this proposal"));
@@ -639,4 +647,99 @@ fn a_cancelled_search_gives_nothing() {
     let input = view.search.unwrap();
     let cancel = AtomicBool::new(true);
     assert!(proposal::search(input, &cancel, &|_| {}).is_none());
+}
+
+/// `Write Report…` gives the page of the impedance alone, with the chart, the target, the proposal and what is assumed.
+#[test]
+fn the_report_holds_the_rail_and_its_proposal() {
+    let (mut h, prj) = open("report", 1700.0);
+    let z = narrow(&mut h);
+    state(&mut h, &z);
+    show(&mut h);
+    let e = h.state_mut().write_impedance_report(DOC).unwrap_err();
+    assert_eq!(e, "Calculate the impedance first");
+    calculate(&mut h);
+    propose(&mut h);
+    press(&mut h, "Write Report…");
+    let dir = prj.with_file_name("Project Outputs for PowerPlanes");
+    let page = dir.join("Impedance - PowerPlanes.html");
+    let text = std::fs::read_to_string(&page).unwrap();
+    for part in [
+        "<h1>Impedance – PowerPlanes.PcbDoc</h1>",
+        "not yet against a measured board",
+        "<h3>P3V3 seen from U1 pin 2</h3>",
+        "<td>C1</td><td>10 µF</td>",
+        "Proposed capacitors (1)",
+        "10 µF like C1",
+        "82.50 mΩ",
+        "nominal values",
+    ] {
+        assert!(text.contains(part), "{part}");
+    }
+    let messages = h.state().messages.join("\n");
+    assert!(messages.contains("Impedance - PowerPlanes.html"));
+    // a changed value: the old numbers are not written as those of now
+    let mut z = z;
+    z.capacitors[0].esr_uohm = Some(6_000);
+    state(&mut h, &z);
+    let e = h.state_mut().write_impedance_report(DOC).unwrap_err();
+    assert_eq!(e, "Calculate the impedance first");
+}
+
+/// Looking at a setup changes nothing in it, also when it holds an entry without a value.
+#[test]
+fn an_empty_entry_of_the_file_stays() {
+    let (mut h, _) = open("empty", 1700.0);
+    let mut z = full(&mut h);
+    let c5 = part(&mut h, "C5");
+    z.capacitors.push(CapacitorValues {
+        esr_uohm: None,
+        esl_fh: None,
+        ..values(c5, 1, 1)
+    });
+    state(&mut h, &z);
+    show(&mut h);
+    calculate(&mut h);
+    h.run_steps(10);
+    assert_eq!(setup(&mut h).impedance, [z]);
+}
+
+#[test]
+fn the_load_is_no_regulator() {
+    let (mut h, _) = open("both", 1700.0);
+    let mut z = full(&mut h);
+    z.regulators = vec![OutputModel {
+        component: part(&mut h, "U1"),
+        r_uohm: Some(10_000),
+        l_fh: Some(10_000_000),
+    }];
+    state(&mut h, &z);
+    let e = h.state_mut().run_impedance(DOC, z.supply).unwrap_err();
+    assert_eq!(e, "U1 is the load and a regulator: remove one of them");
+}
+
+/// In a low panel the button is far below the chart: a new result comes into view.
+#[test]
+fn a_new_result_comes_into_view() {
+    let (mut h, _) = open("view", 1280.0);
+    h.set_size(egui::vec2(1280.0, 700.0));
+    let mut z = full(&mut h);
+    state(&mut h, &z);
+    show(&mut h);
+    calculate(&mut h);
+    h.get_by_role_and_label(Role::TextInput, "To Frequency")
+        .scroll_to_me();
+    h.run_steps(30);
+    let chart = |h: &H| {
+        h.get_by_label_contains("Impedance over frequency: highest")
+            .rect()
+    };
+    let foot = button(&h).rect().top();
+    assert!(chart(&h).bottom() < 100.0, "{:?}", chart(&h));
+    z.capacitors[0].esr_uohm = Some(6_000);
+    state(&mut h, &z);
+    calculate(&mut h);
+    h.run_steps(30);
+    let r = chart(&h);
+    assert!(r.top() > 60.0 && r.bottom() < foot + r.height(), "{r:?}");
 }
