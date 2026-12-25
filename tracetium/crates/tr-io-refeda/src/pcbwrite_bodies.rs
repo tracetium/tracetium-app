@@ -239,8 +239,9 @@ pub(super) fn swap_projection(props: &mut Vec<u8>) -> crate::Result<()> {
 /// flipped STEP model is projected to the other side as well; for the bodies without an outline that is UNVERIFIED and
 /// the value stays. A record without `BODYPROJECTION` is left without it.
 pub(super) fn turn_model(props: &mut Vec<u8>, xf: &Xf, step: bool) -> crate::Result<()> {
-    let turned = |v: &str| angles::rotz_text(xf.a_body(num_of(v)));
-    set_key(props, "MODEL.3D.ROTZ", turned)?;
+    set_key(props, "MODEL.3D.ROTZ", |v| {
+        format!("{:.3}", xf.a_body(num_of(v)))
+    })?;
     let said = String::from_utf8_lossy(props).contains("|BODYPROJECTION=");
     if step && xf.mirror.is_some() && said {
         swap_projection(props)?;

@@ -2758,7 +2758,7 @@ fn clone_xf(
     let d = c.position - t.position;
     m.translate(id, d);
     let mp = m.board().component_parts(id);
-    angles::same_parts(&parts_key(&mp), &parts_key(cp)).then_some(Xf {
+    (parts_key(&mp) == parts_key(cp)).then_some(Xf {
         pivot: t.position,
         theta,
         d,
@@ -3040,7 +3040,7 @@ pub fn board_difference_by_value(a: &Board, b: &Board) -> Option<String> {
                 return Some(format!("{}: {} vs {} objects", stringify!($s), x.len(), y.len()));
             }
             for (p, q) in x.iter().zip(&y) {
-                if !angles::same(p, q) {
+                if p != q {
                     return Some(format!("{}: {:?} vs {:?}", stringify!($s), p, q));
                 }
             }
@@ -3073,7 +3073,7 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
                 return Some(format!("{}: {} vs {} objects", stringify!($s), x.len(), y.len()));
             }
             for (p, q) in x.iter().zip(&y) {
-                if !angles::same(*p, *q) {
+                if p != q {
                     return Some(format!("{}: {:?} vs {:?}", stringify!($s), p, q));
                 }
             }
@@ -3088,7 +3088,7 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
         let same = p == q || {
             let mut p = p.clone();
             p.read_sides = q.read_sides;
-            angles::same(&p, q)
+            &p == q
         };
         if !same {
             return Some(format!("pads: {p:?} vs {q:?}"));
@@ -5362,8 +5362,6 @@ fn patch_record(
 mod text_flags;
 use text_flags::TextFlags;
 
-#[path = "pcbwrite_angles.rs"]
-mod angles;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]

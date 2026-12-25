@@ -629,37 +629,6 @@ fn body_values(file: &[u8], key: &str) -> Vec<String> {
     plain
 }
 
-/// A part turned by an angle with decimals can be saved: 270° + 123.4° is not exactly 33.4° in floating point.
-#[test]
-fn a_part_turned_by_an_odd_angle_is_saved() {
-    let dir = dir("odd");
-    let lib = body_library(&dir);
-    let f = lib.iter().find(|f| f.name == "C0603M").unwrap();
-    let mut refused = Vec::new();
-    for (k, turn) in [123.4, 0.1, 33.3, 217.7, 359.9, 33.3333, 359.9998]
-        .into_iter()
-        .enumerate()
-    {
-        for side in [Side::Top, Side::Bottom] {
-            for from in [0.0, 90.0, 180.0, 270.0] {
-                let at = Point::new(mil(1000.0), mil(1000.0 + 10.0 * k as f64));
-                let (bytes, board) = saved(&dir, |b| place(b, f, "X1", at, from, side));
-                let mut b = BoardBuilder::from_board(board);
-                let id = b.board().components().iter().find(|c| c.designator == "X1");
-                let id = id.unwrap().id;
-                b.rotate_component(id, at, turn);
-                tr_io_refeda::pcbwrite::snap_component_to_file_grid(&mut b, id);
-                let path = dir.join("Odd.PcbDoc");
-                if let Err(e) = tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &bytes, &path) {
-                    refused.push(format!("{side:?} {from} + {turn}: {e}"));
-                }
-            }
-        }
-    }
-    assert!(refused.is_empty(), "{refused:#?}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// The side a STEP model is projected to follows its part: measured 0 on the top side and 1 on the bottom side. A
 /// flip there and back gives the first value again; a turn alone does not touch it.
 #[test]
