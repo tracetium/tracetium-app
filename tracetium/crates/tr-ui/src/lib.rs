@@ -17337,7 +17337,7 @@ impl Viewer<'_> {
                 .any(|id| lb.board().kind_of(*id) == Some(tr_model::ObjKind::Component));
             // Q-097: right-click › Clear Filter while a Find Similar / Filter result is masked or dimmed (with pours,
             // nets or parts selected the entry heads the menu below)
-            let power_menu = self.power.in_menus && pdn::app::copper_selected(lb.board(), &sel_ids);
+            let power_menu = pdn::app::copper_selected(lb.board(), &sel_ids);
             // Q-479: anything the board clipboard takes has a menu with Cut / Copy With Reference
             let sel_dims = project::dims_valid(dims_map, doc, lb.board().dimensions().len());
             let selection_menu = !sel.is_empty() || !sel_dims.is_empty();
