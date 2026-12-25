@@ -33,6 +33,11 @@ pub(crate) struct HarnessAt {
     pub out_of_range: usize,
 }
 
+/// What [`HarnessAt::out_of_range`] says of the sheet `doc`.
+pub(crate) fn left_out(doc: &str, n: usize) -> String {
+    format!("{doc}: {n} harness connector(s) or entries")
+}
+
 /// Primary connection point of a connector; `None`: a damaged size or place puts it outside the coordinate range.
 fn primary(c: &SchObject) -> Option<Point> {
     let (w, h) = size(c);

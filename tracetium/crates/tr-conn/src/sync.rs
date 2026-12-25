@@ -1671,8 +1671,10 @@ fn class_rows(design: &Netlist, board: &Board, kinds: &mut Vec<(ChangeKind, Opti
         let on_board = board.net_classes().iter().find(|b| b.name == c.name);
         let have =
             on_board.map(|b| crate::net_members::after_the_rows(board, b, c, &net_gone, &net_name));
-        // a member without a net is nothing on the board to take out of the class
-        let live = |m: &str| !on_board.is_some_and(|b| b.absent.iter().any(|a| a == m));
+        // where the design does not list the members without a net, theirs on the board are no difference
+        let live = |m: &str| {
+            dcl.lists_absent || !on_board.is_some_and(|b| b.absent.iter().any(|a| a == m))
+        };
         members(ClassKind::Net, c, have, &live, kinds);
     }
     // differential pairs: by nets, then by name
@@ -2530,7 +2532,7 @@ fn run(
                     }
                     let n = b.net_mut(*board).ok_or("net is gone")?;
                     n.name = to.clone();
-                    b.join_absent_class_members();
+                    b.join_absent_class_members(*board);
                     Ok(())
                 }
                 ChangeKind::RemovePinFromNet {
@@ -2722,16 +2724,7 @@ fn run(
                             b.remove_from_component_class(class, member);
                         }
                         ClassKind::Net => {
-                            let n = b.board().net_by_name(member).map(|n| n.id);
-                            let id = b
-                                .board()
-                                .net_classes()
-                                .iter()
-                                .find(|c| c.name == *class)
-                                .map(|c| c.id);
-                            if let (Some(n), Some(c)) = (n, id.and_then(|id| b.net_class_mut(id))) {
-                                c.nets.retain(|x| *x != n);
-                            }
+                            crate::net_members::remove(b, class, member);
                         }
                         ClassKind::DiffPair => {
                             b.remove_from_diff_pair_class(class, member);

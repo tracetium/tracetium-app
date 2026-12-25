@@ -1088,6 +1088,7 @@ fn with_classes() -> (Netlist, BoardBuilder) {
         }],
         diff_pair_classes: vec![dclass("Fast", &["D"])],
         warnings: Vec::new(),
+        ..Default::default()
     };
     (d, b)
 }
