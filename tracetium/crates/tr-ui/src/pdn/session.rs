@@ -33,6 +33,7 @@ const MOST_LEFT: usize = 3;
 pub(super) enum Output {
     Drop(Box<Analysis>),
     Impedance(Box<super::impedance::Answer>),
+    Proposal(Box<super::proposal::Proposal>),
 }
 
 type Answer = Option<Result<Output, RunError>>;
@@ -318,7 +319,9 @@ impl TracetiumApp {
         match (answer, rail) {
             (Ok(Output::Drop(a)), _) => self.power_finished(&board, *a),
             (Ok(Output::Impedance(a)), Some(id)) => self.impedance_finished(&board, id, *a),
-            (Ok(Output::Impedance(_)), None) => {} // starts with its rail only
+            (Ok(Output::Proposal(p)), Some(id)) => self.proposal_finished(&board, id, *p),
+            // these start with their rail only
+            (Ok(Output::Impedance(_) | Output::Proposal(_)), None) => {}
             (Err(e), Some(id)) => self.impedance_failed(&board, id, e),
             (Err(e), None) => self.power_failed(&board, e),
         }

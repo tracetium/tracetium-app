@@ -55,8 +55,8 @@ impl Axis {
 }
 
 /// Lowest and highest |Z| of the axis: whole decades around the curve and the target.
-fn span(points: &[ZPoint], target: Option<f64>) -> Option<(f64, f64)> {
-    let sizes = points.iter().map(|p| p.z.norm()).chain(target);
+fn span<'a>(points: impl Iterator<Item = &'a ZPoint>, target: Option<f64>) -> Option<(f64, f64)> {
+    let sizes = points.map(|p| p.z.norm()).chain(target);
     let usable = sizes.filter(|z| z.is_finite() && *z > 0.0);
     let (low, high) = usable.fold((f64::INFINITY, 0.0_f64), |(l, h), z| (l.min(z), h.max(z)));
     if high == 0.0 {
@@ -96,15 +96,18 @@ fn reading(p: &ZPoint) -> String {
     )
 }
 
-/// Draws the chart over the width that is there.
-pub fn show(ui: &mut Ui, sweep: &Sweep, target: Option<f64>, name: &str) {
+/// Draws the chart over the width that is there. `proposed`: a second curve, dashed.
+pub fn show(ui: &mut Ui, sweep: &Sweep, proposed: Option<&Sweep>, target: Option<f64>, name: &str) {
     let points = &sweep.points;
     let size = vec2(ui.available_width().max(160.0), HEIGHT);
     let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
     let worst = sweep.worst();
+    let more = proposed.map_or(&[][..], |p| &p.points);
     let spoken = format!("{name}: highest {}", reading(&worst));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &spoken));
-    let (Some((low, high)), [first, .., last]) = (span(points, target), &points[..]) else {
+    let (Some((low, high)), [first, .., last]) =
+        (span(points.iter().chain(more), target), &points[..])
+    else {
         return;
     };
     let plot = Rect::from_min_max(rect.min + vec2(LEFT, TOP), rect.max - vec2(RIGHT, BOTTOM));
@@ -142,6 +145,13 @@ pub fn show(ui: &mut Ui, sweep: &Sweep, target: Option<f64>, name: &str) {
         ));
     }
     let at = |p: &ZPoint| pos2(x.at(p.f_hz), y.at(p.z.norm()));
+    let second: Vec<Pos2> = more.iter().map(at).collect();
+    painter.extend(Shape::dashed_line(
+        &second,
+        Stroke::new(1.5, pal.tx),
+        5.0,
+        3.0,
+    ));
     let curve: Vec<Pos2> = points.iter().map(at).collect();
     painter.add(Shape::line(curve, Stroke::new(2.0, pal.ac)));
     for p in points {
@@ -272,10 +282,10 @@ mod tests {
     #[test]
     fn the_axis_holds_the_curve_and_the_target_in_whole_decades() {
         let p = [point(1e3, 0.02), point(1e4, 3.0)];
-        assert_eq!(span(&p, None), Some((-2.0, 1.0)));
-        assert_eq!(span(&p, Some(0.0005)), Some((-4.0, 1.0)));
-        assert_eq!(span(&[point(1.0, 1.0)], None), Some((0.0, 1.0)));
-        assert_eq!(span(&[point(1.0, f64::NAN)], None), None);
+        assert_eq!(span(p.iter(), None), Some((-2.0, 1.0)));
+        assert_eq!(span(p.iter(), Some(0.0005)), Some((-4.0, 1.0)));
+        assert_eq!(span([point(1.0, 1.0)].iter(), None), Some((0.0, 1.0)));
+        assert_eq!(span([point(1.0, f64::NAN)].iter(), None), None);
     }
 
     #[test]

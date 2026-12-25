@@ -14,12 +14,13 @@ use tr_edit::BoardEditor;
 use tr_model::our_id::OurId;
 use tr_model::Board;
 use tr_pdn::Material;
-use tr_pdn_ac::{Capacitor, Pdn, PlacedCapacitor, Spreading, SweepRange};
+use tr_pdn_ac::{Capacitor, DesignInput, Pdn, PlacedCapacitor, Site, Spreading, SweepRange};
 use tr_pdn_ac_extract::{extract, AcInput, AcRequest, Dielectric};
-use tr_pdn_tree::impedance::{CapacitorValues, ImpedanceInput, OutputModel};
+use tr_pdn_tree::impedance::{CandidatePart, CapacitorValues, ImpedanceInput, OutputModel};
 use tr_pdn_tree::settings::{ComponentRef, NetRole, PowerNetwork};
 use tr_ui::pdn::change::Change;
 use tr_ui::pdn::impedance::{self, Answer};
+use tr_ui::pdn::proposal::{self, Proposal};
 use tr_ui::pdn::view::Step;
 use tr_ui::TracetiumApp;
 
@@ -451,4 +452,191 @@ fn everything_fits_the_docked_panel() {
     assert!(button(&h).rect().right() <= right);
     let chart = h.get_by_label_contains("Impedance over frequency: highest");
     assert!(chart.rect().right() <= right);
+}
+
+/// The rail of [`full`] between 100 kHz and 2 MHz: C1 alone is too small at the low end.
+fn narrow(h: &mut H) -> ImpedanceInput {
+    let mut z = full(h);
+    z.f_min_hz = Some(100_000);
+    z.f_max_hz = Some(2_000_000);
+    z
+}
+
+fn press(h: &mut H, label: &str) {
+    let of = |h: &H| h.get_by_role_and_label(Role::Button, label).rect();
+    h.get_by_role_and_label(Role::Button, label).scroll_to_me();
+    h.run_steps(20);
+    assert!(of(h).is_positive());
+    h.get_by_role_and_label(Role::Button, label).click();
+    h.run_steps(3);
+}
+
+fn propose(h: &mut H) -> Arc<Proposal> {
+    press(h, "Propose Capacitors");
+    assert!(h.state_mut().wait_power_analysis(Duration::from_secs(120)));
+    h.run_steps(6);
+    let at = (DOC.to_string(), net(h, "P3V3"));
+    let proposal = h.state().pdn.runs.impedance[&at].proposal.clone();
+    proposal.expect("a proposal")
+}
+
+/// The place that is not fitted gets the part the search of `tr-pdn-ac` alone picks; nothing on the board or in the
+/// setup changes.
+#[test]
+fn a_proposal_is_that_of_the_search_and_changes_nothing() {
+    let (mut h, _) = open("prop", 1700.0);
+    let z = narrow(&mut h);
+    state(&mut h, &z);
+    show(&mut h);
+    calculate(&mut h);
+    let before = (board(&mut h).board.clone(), setup(&mut h));
+    let p = propose(&mut h);
+    let (input, pdn) = alone(&board(&mut h).board);
+    let c5 = input.capacitors.iter().find(|c| c.designator == "C5");
+    let c5 = c5.unwrap();
+    let part = |name: &str, c_f, esr_ohm, esl_h| Capacitor {
+        name: name.into(),
+        c_f,
+        esr_ohm,
+        esl_h,
+    };
+    let want = tr_pdn_ac::design(&DesignInput {
+        pdn,
+        target_ohm: 3.3 * 0.05 / 2.0,
+        range: SweepRange {
+            f_min_hz: 1e5,
+            f_max_hz: 2e6,
+            per_decade: 100,
+        },
+        parts: vec![
+            part("10 µF like C1", 10e-6, 0.005, 1e-9),
+            part("100 nF like C2", 100e-9, 0.02, 0.5e-9),
+        ],
+        sites: vec![Site {
+            name: "C5".into(),
+            port: c5.port,
+            mount_l_h: c5.mount_l_h,
+        }],
+        max_added: 1,
+    })
+    .unwrap();
+    assert!(want.met && p.design.met);
+    let chosen = |d: &tr_pdn_ac::Design| -> Vec<(String, String)> {
+        let steps = d.added.iter();
+        steps
+            .map(|s| (s.part_name.clone(), s.site_name.clone()))
+            .collect()
+    };
+    assert_eq!(chosen(&p.design), [("10 µF like C1".into(), "C5".into())]);
+    assert_eq!(chosen(&want), chosen(&p.design));
+    let worst = |d: &tr_pdn_ac::Design| d.after.worst().z.norm();
+    assert!((worst(&want) / worst(&p.design) - 1.0).abs() < 1e-9);
+    // by hand: two of 10 µF and three of 100 nF at 100 kHz, less the few nanohenries of the way
+    let by_hand = 1.0 / (2.0 * std::f64::consts::PI * 1e5 * 20.3e-6);
+    assert!((worst(&p.design) / by_hand - 1.0).abs() < 0.05);
+
+    assert!(has(&h, "With 1 capacitor the rail stays below 82.5 mOhm"));
+    assert!(has(&h, "1. 10 µF like C1 at C5"));
+    assert!(has(&h, "Dashed: with the proposed capacitors"));
+    assert!(has(&h, "A proposal only"));
+    assert_eq!((board(&mut h).board.clone(), setup(&mut h)), before);
+    // another target needs another search
+    let mut z = z;
+    z.target.step_ua = Some(1_000_000);
+    state(&mut h, &z);
+    assert!(has(&h, "changed since this proposal"));
+    assert!(!has(&h, "Dashed: with the proposed capacitors"));
+}
+
+#[test]
+fn what_a_proposal_needs_is_named() {
+    let (mut h, _) = open("propneeds", 1700.0);
+    let mut z = narrow(&mut h);
+    z.target.ripple_ppm = None;
+    z.candidates = vec![CandidatePart {
+        name: "22u".into(),
+        c_ff: Some(22_000_000_000),
+        esr_uohm: None,
+        esl_fh: Some(500_000),
+    }];
+    state(&mut h, &z);
+    show(&mut h);
+    let supply = z.supply;
+    let why = |h: &mut H| h.state_mut().run_proposal(DOC, supply).unwrap_err();
+    assert_eq!(why(&mut h), "Calculate the impedance first");
+    calculate(&mut h);
+    let target = "The target needs voltage, ripple and current step";
+    assert_eq!(why(&mut h), format!("{target}\n22u: ESR missing"));
+    let b = h.get_by_role_and_label(Role::Button, "Propose Capacitors");
+    assert!(b.accesskit_node().is_disabled());
+    assert!(has(&h, target));
+}
+
+/// A capacitor the user calculates without is a free place too.
+#[test]
+fn a_part_left_out_is_a_free_place() {
+    let (mut h, _) = open("propfree", 1700.0);
+    let mut z = narrow(&mut h);
+    z.capacitors[3].left_out = true;
+    state(&mut h, &z);
+    show(&mut h);
+    calculate(&mut h);
+    assert!(has(&h, "Free places: C4 (left out), C5 (not fitted)"));
+    let p = propose(&mut h);
+    let places: Vec<&str> = p.input.sites.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(places, ["C4", "C5"]);
+    assert!(p.design.met);
+    assert_eq!(p.input.pdn.capacitors.len(), 3);
+}
+
+/// `Add Part` and its name, each one step of Undo; a name that is taken is not.
+#[test]
+fn a_part_to_choose_is_added_and_named() {
+    let (mut h, _) = open("propadd", 1700.0);
+    let z = narrow(&mut h);
+    state(&mut h, &z);
+    show(&mut h);
+    calculate(&mut h);
+    let names = |h: &mut H| -> Vec<String> {
+        let all = setup(h).impedance[0].candidates.clone();
+        all.into_iter().map(|c| c.name).collect()
+    };
+    press(&mut h, "Add Part");
+    press(&mut h, "Add Part");
+    assert_eq!(names(&mut h), ["Part 1", "Part 2"]);
+    let rename = |h: &mut H, from: &str, to: &str| {
+        let field = format!("{from} Name");
+        h.get_by_role_and_label(Role::TextInput, &field).focus();
+        h.run_steps(3);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::TextInput, &field)
+            .type_text(to);
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+    };
+    rename(&mut h, "Part 2", "22u low ESR");
+    assert_eq!(names(&mut h), ["Part 1", "22u low ESR"]);
+    rename(&mut h, "Part 1", "22u low ESR");
+    assert_eq!(
+        names(&mut h),
+        ["Part 1", "22u low ESR"],
+        "the name is taken"
+    );
+    assert!(h.state_mut().undo_power_setup(DOC, true));
+    assert_eq!(names(&mut h), ["Part 1", "Part 2"]);
+}
+
+#[test]
+fn a_cancelled_search_gives_nothing() {
+    let (mut h, _) = open("propcancel", 1700.0);
+    let z = narrow(&mut h);
+    state(&mut h, &z);
+    show(&mut h);
+    calculate(&mut h);
+    let view = h.state_mut().impedance_now(DOC, z.supply).unwrap();
+    let input = view.search.unwrap();
+    let cancel = AtomicBool::new(true);
+    assert!(proposal::search(input, &cancel, &|_| {}).is_none());
 }

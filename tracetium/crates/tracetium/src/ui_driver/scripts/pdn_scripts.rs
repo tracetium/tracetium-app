@@ -261,7 +261,8 @@ fn from_schematic(arg: &str) -> Vec<(String, Step)> {
 }
 
 /// `PowerPlanes/PowerPlanes.PrjPcb`: the impedance of P3V3 at U1. The board gives planes, vias and capacitances; what
-/// it does not give is named and typed, then the chart and its verdict appear. File › Save writes the setup.
+/// it does not give is named and typed, then the chart and its verdict appear. A proposal for the place that is not
+/// fitted brings the rail below its target. File › Save writes the setup.
 fn impedance(arg: &str) -> Vec<(String, Step)> {
     let field = |name: &str, text: &str| {
         let mut v = vec![
@@ -322,6 +323,30 @@ fn impedance(arg: &str) -> Vec<(String, Step)> {
         k(
             "the result says that no measured board has confirmed it",
             Step::WaitLabel(c(NOT_MEASURED), 1),
+        ),
+    ]);
+    // a range in which one more capacitor at the place that is not fitted is enough
+    v.extend(field("From Frequency", "100 kHz"));
+    v.extend(field("To Frequency", "2 MHz"));
+    v.extend([
+        k(
+            "Calculate Impedance (100 kHz to 2 MHz)",
+            Step::Click(c("Calculate Impedance")),
+        ),
+        k(
+            "the proposal can start",
+            Step::WaitEnabled(c("Propose Capacitors"), true),
+        ),
+        k("scroll to it", Step::ScrollTo(c("Propose Capacitors"))),
+        k("settle", Step::Frames(5)),
+        k("Propose Capacitors", Step::Click(c("Propose Capacitors"))),
+        k(
+            "one more of 10 µF is enough",
+            Step::WaitPrefix(c("With 1 capacitor the rail stays below 82.5 mOhm")),
+        ),
+        k(
+            "which one, where",
+            Step::WaitLabel(c("1. 10 µF like C1 at C5"), 1),
         ),
         k("File", Step::Click(c("File"))),
         k("File › Save", Step::Click(c("Save  Ctrl+S"))),

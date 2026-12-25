@@ -30,6 +30,8 @@ pub struct ImpedanceInput {
     /// Only parts with a value of the user or left out by the user; the others are found on the board.
     pub capacitors: Vec<CapacitorValues>,
     pub target: Target,
+    /// Parts the capacitor proposal may use beside the ones on the rail.
+    pub candidates: Vec<CandidatePart>,
     /// The frequency range in Hz.
     pub f_min_hz: Option<i64>,
     pub f_max_hz: Option<i64>,
@@ -64,6 +66,18 @@ pub struct CapacitorValues {
     pub left_out: bool,
 }
 
+/// A capacitor to choose for the proposal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidatePart {
+    /// The user's name for it, one of its kind per rail.
+    pub name: String,
+    /// Capacitance under operating conditions, in fF.
+    pub c_ff: Option<i64>,
+    pub esr_uohm: Option<i64>,
+    /// In fH.
+    pub esl_fh: Option<i64>,
+}
+
 /// What the impedance has to stay below: the allowed ripple divided by the current step of the load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Target {
@@ -84,6 +98,7 @@ impl ImpedanceInput {
             regulators: Vec::new(),
             dielectric: DielectricValues::default(),
             capacitors: Vec::new(),
+            candidates: Vec::new(),
             target: Target::default(),
             f_min_hz: None,
             f_max_hz: None,
@@ -116,11 +131,16 @@ impl ImpedanceInput {
             out.push((format!("regulators[{i}].r_uohm"), r.r_uohm, 1, MAX_VALUE));
             out.push((format!("regulators[{i}].l_fh"), r.l_fh, 0, MAX_VALUE));
         }
-        for (i, c) in self.capacitors.iter().enumerate() {
-            let at = format!("capacitors[{i}]");
-            out.push((format!("{at}.c_ff"), c.c_ff, 1, MAX_VALUE));
-            out.push((format!("{at}.esr_uohm"), c.esr_uohm, 1, MAX_VALUE));
-            out.push((format!("{at}.esl_fh"), c.esl_fh, 0, MAX_VALUE));
+        let on_board = self.capacitors.iter().enumerate();
+        let on_board =
+            on_board.map(|(i, c)| (format!("capacitors[{i}]"), c.c_ff, c.esr_uohm, c.esl_fh));
+        let to_choose = self.candidates.iter().enumerate();
+        let to_choose =
+            to_choose.map(|(i, c)| (format!("candidates[{i}]"), c.c_ff, c.esr_uohm, c.esl_fh));
+        for (at, c_ff, esr_uohm, esl_fh) in on_board.chain(to_choose) {
+            out.push((format!("{at}.c_ff"), c_ff, 1, MAX_VALUE));
+            out.push((format!("{at}.esr_uohm"), esr_uohm, 1, MAX_VALUE));
+            out.push((format!("{at}.esl_fh"), esl_fh, 0, MAX_VALUE));
         }
         out
     }
@@ -136,14 +156,17 @@ impl PowerNetwork {
         self.impedance.iter().find(|i| i.supply == supply)
     }
 
-    /// Lets go of nets that are no longer power nets of the document: the input of such a supply goes, a return is
-    /// open again. Called where a net is taken out.
+    /// Lets go of nets that no longer have their role: the input of a net that is no supply goes, a return that is no
+    /// ground is open again. Called where a net is taken out or changes its role.
     pub fn release_impedance_nets(&mut self) {
-        let nets = self.nets.iter().filter(|n| n.role != NetRole::NotPower);
-        let known: BTreeSet<OurId> = nets.map(|n| n.id).collect();
-        self.impedance.retain(|i| known.contains(&i.supply));
+        let of = |role| -> BTreeSet<OurId> {
+            let nets = self.nets.iter().filter(|n| n.role == role);
+            nets.map(|n| n.id).collect()
+        };
+        let (supplies, grounds) = (of(NetRole::Supply), of(NetRole::Ground));
+        self.impedance.retain(|i| supplies.contains(&i.supply));
         for i in &mut self.impedance {
-            i.ret = i.ret.filter(|r| known.contains(r));
+            i.ret = i.ret.filter(|r| grounds.contains(r));
         }
     }
 
@@ -154,6 +177,7 @@ impl PowerNetwork {
                 .sort_by(|a, b| by_name(&a.component).cmp(&by_name(&b.component)));
             i.capacitors
                 .sort_by(|a, b| by_name(&a.component).cmp(&by_name(&b.component)));
+            i.candidates.sort_by(|a, b| a.name.cmp(&b.name));
         }
     }
 
@@ -191,6 +215,19 @@ impl PowerNetwork {
             }
             if let Some(pin) = &z.load_pin {
                 not_empty(pin, &format!("{at}.load_pin"))?;
+                if z.load.is_none() {
+                    let text = "a pin without the load it belongs to";
+                    return fault(ErrorKind::Value, "load_pin", text);
+                }
+            }
+            let mut names = BTreeSet::new();
+            for (k, c) in z.candidates.iter().enumerate() {
+                let field = format!("candidates[{k}].name");
+                not_empty(&c.name, &format!("{at}.{field}"))?;
+                if !names.insert(&c.name) {
+                    let text = format!("the part \"{}\" is listed twice", c.name);
+                    return fault(ErrorKind::Duplicate, &field, &text);
+                }
             }
             let regulators: Vec<&ComponentRef> =
                 z.regulators.iter().map(|r| &r.component).collect();
