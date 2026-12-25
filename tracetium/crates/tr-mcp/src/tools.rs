@@ -1921,7 +1921,9 @@ pub fn all() -> Vec<ToolDef> {
             description: "Project › Project Options… as the window shows it: class_generation – which classes the \
                 schematics give the board with update_pcb: net_classes_for_buses (one net class per named bus), \
                 net_classes_for_components (one net class <Designator>_Nets per component with the nets on its \
-                pins), user_defined_component_classes (ClassName parameter of a part, see set_parameter), \
+                pins), separate_net_classes_for_bus_sections (with the buses: also one per label of a part of the bus), \
+                net_classes_for_named_signal_harnesses (one per harness with a net label, design of one sheet only), \
+                user_defined_component_classes (ClassName parameter of a part, see set_parameter), \
                 user_defined_net_classes (Parameter Set directives, see place_directive) and per sheet \
                 component_classes (one component class with the sheet's parts); differential_pair_suffixes – the \
                 project's own net name endings that make a pair, beside the built-in _P / _N; kept_only – stored \
@@ -1958,7 +1960,8 @@ pub fn all() -> Vec<ToolDef> {
             name: "set_project_options",
             title: "Change the project options",
             description: "Project › Project Options…: tick or untick the Class Generation boxes \
-                (net_classes_for_buses, net_classes_for_components, user_defined_component_classes, \
+                (net_classes_for_buses, net_classes_for_components, separate_net_classes_for_bus_sections, \
+                net_classes_for_named_signal_harnesses, user_defined_component_classes, \
                 user_defined_net_classes, sheets with component_classes per document) and add or remove \
                 differential pair suffix pairs (a suffix starts with _ and holds no blank; _P / _N are built in), \
                 set the Connection Matrix (connection_matrix_all = All Off / Warning / Error / Fatal as a level \
@@ -1982,6 +1985,8 @@ pub fn all() -> Vec<ToolDef> {
                 compile with the new options (list_nets, list_parts, update_pcb). Not for KiCad projects.",
             input: obj(json!({"net_classes_for_buses": {"type": "boolean"},
                 "net_classes_for_components": {"type": "boolean"},
+                "separate_net_classes_for_bus_sections": {"type": "boolean"},
+                "net_classes_for_named_signal_harnesses": {"type": "boolean"},
                 "set_to_installation_defaults": {"type": "array", "maxItems": 4, "items": {"type": "string",
                     "enum": ["class_generation", "comparator", "eco_generation", "options", "error_reporting", "multi_channel"]}},
                 "user_defined_component_classes": {"type": "boolean"},

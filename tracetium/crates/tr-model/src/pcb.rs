@@ -76,6 +76,10 @@ pub struct NetClass {
     pub id: NetClassId,
     pub name: String,
     pub nets: Vec<NetId>,
+    /// Members the board has no net for, by name (QUEUE Q-487): the class of a bus `D[0..3]` lists D3 although nothing
+    /// is connected to it. They stay in the file; a net that gets such a name is a member at once.
+    #[serde(default)]
+    pub absent: Vec<String>,
 }
 
 /// Component class (RefEDA `Classes6` record with `KIND=1`, since 0.26.0): a name and the designators of its members

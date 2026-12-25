@@ -414,19 +414,22 @@ pub(crate) fn write_classes(
     Ok(Some(edited.len() - orig.len()))
 }
 
-/// Net classes of a board as class rows: members by net NAME (a renamed net renames the member).
+/// Net classes of a board as class rows: members by net NAME (a renamed net renames the member), those
+/// without a net on the board behind them.
 pub(crate) fn net_class_rows(b: &tr_model::Board) -> Vec<ClassRow> {
     b.net_classes()
         .iter()
         .map(|c| {
-            (
-                c.name.clone(),
-                c.nets
-                    .iter()
-                    .filter_map(|n| b.net(*n).map(|x| x.name.clone()))
-                    .collect(),
-                false,
-            )
+            let of = |n: &tr_model::NetId| b.net(*n).map(|x| x.name.clone());
+            let mut names: Vec<String> = c.nets.iter().filter_map(of).collect();
+            // in the order the reader gives back: the nets of the board, then the names without one
+            let (found, absent): (Vec<&String>, Vec<&String>) = c
+                .absent
+                .iter()
+                .filter(|a| !c.nets.iter().any(|n| of(n).as_ref() == Some(a)))
+                .partition(|a| b.net_by_name(a).is_some());
+            names.extend(found.into_iter().chain(absent).cloned());
+            (c.name.clone(), names, false)
         })
         .collect()
 }

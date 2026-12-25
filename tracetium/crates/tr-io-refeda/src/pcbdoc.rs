@@ -981,11 +981,18 @@ pub fn read_pcbdoc_mapped(
         .unwrap_or_default()
     {
         if p.get_i64("KIND") == Some(0) {
-            let members: Vec<NetId> = (0..10_000)
-                .map_while(|k| p.get(&format!("M{k}")))
-                .filter_map(|n| b.board().net_by_name(n).map(|x| x.id))
-                .collect();
-            b.add_net_class(p.get("NAME").unwrap_or(""), members);
+            // a member without a net on the board stays in the class by its name (Q-487)
+            let (mut nets, mut absent) = (Vec::new(), Vec::new());
+            for name in (0..10_000).map_while(|k| p.get(&format!("M{k}"))) {
+                match b.board().net_by_name(name) {
+                    Some(n) => nets.push(n.id),
+                    None => absent.push(name.to_string()),
+                }
+            }
+            let id = b.add_net_class(p.get("NAME").unwrap_or(""), nets);
+            if let Some(c) = b.net_class_mut(id).filter(|_| !absent.is_empty()) {
+                c.absent = absent;
+            }
         } else if p.get_i64("KIND") == Some(1) {
             // component classes (Q-059; KIND=1 records list designators as M0, M1 … on the whole corpus)
             let members: Vec<String> = (0..100_000)

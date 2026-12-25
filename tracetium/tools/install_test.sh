@@ -2857,6 +2857,13 @@ q117c_ok = compnets_saved == [True] * 2 and uq117c.get("ok") is True and uq117c.
 sheets_ok = sheets_ok and q117c_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q117c_ok")
 print("Q-117 compnets", compnets_saved, file=sys.stderr)
+# QUEUE Q-487: netclassopts – the project file has the options for bus sections and named signal harnesses on
+uq487 = json.load(open(os.path.join(sys.argv[6], "ui_script_netclassopts.json")))
+_q487p = open(os.path.join(sys.argv[6], "sample_netclassopts", "Demo.PrjPcb"), "rb").read()
+netclassopts_ok = _q487p.count(b"[PrjClassGen]\r\nNetClassSeparateForBusSections=1\r\nNetClassAutoNamedHarnessEnabled=1\r\n") == 1 and uq487.get("ok") is True and uq487.get("steps_done") == uq487.get("steps_total")
+sheets_ok = sheets_ok and netclassopts_ok
+note_sheets("install_test.sh Q-487 netclassopts_ok")
+print("Q-487 netclassopts", netclassopts_ok, uq487.get("steps_done"), "/", uq487.get("steps_total"), file=sys.stderr)
 # QUEUE Q-171: q171dir – the directive placed from the Active Bar was mirrored / turned on the cursor and saved
 # (Child.SchDoc: the sample's directive plus one named Parameter Set with Orientation=1); the project file holds
 # Generate Net Classes for Buses back on after Set To Installation Defaults (one key, value 1)

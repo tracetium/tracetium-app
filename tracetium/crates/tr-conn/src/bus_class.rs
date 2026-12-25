@@ -1,0 +1,63 @@
+//! The net classes of the named buses of one sheet (QUEUE Q-487), measured in the reference tool.
+//!
+//! A section is a piece of bus lines that touch, with its label. Sections of one base name (`X[7..8]`, `X[8..9]`) are
+//! one class, named from the lowest to the highest number (`X[7..9]`, over a gap too); a label alone keeps its name as
+//! drawn (`E[3..0]`). With separate classes for the sections every label has its class, and each of them holds the nets
+//! of all sections of the base name – only a label inside the range of another one (`A[0..1]` of `A[0..3]`) holds its
+//! own nets. That last rule was seen on one bus only: UNVERIFIED.
+//!
+//! The range of the label counts, not the nets that exist: `G[0..3]` lists G3 although nothing is connected to it.
+//!
+//! Licence: MIT OR Apache-2.0.
+
+use crate::classes::BusIn;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A bus label taken apart: (base name, lowest number, highest number).
+fn range(label: &str) -> Option<(&str, i64, i64)> {
+    let (base, rest) = label.split_once('[')?;
+    let (a, b) = rest.strip_suffix(']')?.split_once("..")?;
+    let (a, b): (i64, i64) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+    Some((base, a.min(b), a.max(b)))
+}
+
+/// The classes of the labelled buses `buses` (one per section, with all members its label names). A class none of whose
+/// members is in `exists` is left out (not measured).
+pub(crate) fn classes(
+    buses: &[BusIn],
+    separate: bool,
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<BusIn> {
+    /// The sections of one base name: label → members.
+    type Sections<'a> = BTreeMap<&'a str, &'a Vec<String>>;
+    let mut bases: BTreeMap<&str, Sections<'_>> = BTreeMap::new();
+    for (label, members) in buses {
+        if let Some((base, ..)) = range(label) {
+            bases.entry(base).or_default().insert(label, members);
+        }
+    }
+    let mut out = Vec::new();
+    for (base, sections) in &bases {
+        let spans: Vec<(i64, i64)> = sections
+            .keys()
+            .filter_map(|l| range(l).map(|(_, a, b)| (a, b)))
+            .collect();
+        let all: BTreeSet<&String> = sections.values().copied().flatten().collect();
+        let all: Vec<String> = all.into_iter().cloned().collect();
+        if separate || sections.len() == 1 {
+            for ((label, own), (a, b)) in sections.iter().zip(&spans) {
+                let inside = spans
+                    .iter()
+                    .any(|(x, y)| (x, y) != (a, b) && x <= a && b <= y);
+                let members = if inside { (*own).clone() } else { all.clone() };
+                out.push((label.to_string(), members));
+            }
+        } else {
+            let low = spans.iter().map(|s| s.0).min().unwrap_or(0);
+            let high = spans.iter().map(|s| s.1).max().unwrap_or(0);
+            out.push((format!("{base}[{low}..{high}]"), all));
+        }
+    }
+    out.retain(|(_, members)| members.iter().any(|m| exists(m)));
+    out
+}

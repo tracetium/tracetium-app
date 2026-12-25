@@ -324,7 +324,7 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   (UNPROVEN until measured there) – it reads back in Tracetium before it replaces anything.
 - **Project options are written at once.** `set_project_options` is the OK of Project › Project Options…: the
   changed options go straight into the project file – no save is needed and undo does not take them back; the
-  answer's `before` holds the old values. Options of rooms and of the class kinds this version does not generate
+  answer's `before` holds the old values. Options of rooms and structure classes this version does not act on
   are shown (`kept_only`) and never changed. A KiCad project keeps its classes in its own
   project file: both tools answer with the window's sentence.
 - **Rules are applied whole.** `set_rule` changes one rule (values, scopes, enabled, its place among the rules of

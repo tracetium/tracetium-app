@@ -1649,6 +1649,7 @@ impl BoardBuilder {
             hide_connections: false,
             keep_loops: false,
         });
+        self.join_absent_class_members();
         id
     }
     pub fn add_net_class(&mut self, name: &str, nets: Vec<NetId>) -> NetClassId {
@@ -1657,6 +1658,7 @@ impl BoardBuilder {
             id,
             name: name.into(),
             nets,
+            absent: Vec::new(),
         });
         id
     }
