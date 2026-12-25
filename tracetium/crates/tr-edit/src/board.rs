@@ -386,6 +386,7 @@ impl BoardEditor {
 
     /// Flip the selected components to the other board side (mirrored about their reference points), one step.
     pub fn flip_by(&mut self, ids: &[ObjectId], label: &str) -> bool {
+        let before = self.before_edit();
         self.flip_step(ids, None, label)
     }
 
@@ -522,6 +523,7 @@ impl BoardEditor {
         if d == Point::ORIGIN || ids.is_empty() {
             return;
         }
+        let before = self.before_edit();
         self.translate(&ids, d);
         self.push(BoardTxn {
             label: label.into(),
