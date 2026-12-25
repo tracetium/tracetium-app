@@ -119,7 +119,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `place_directive` | a Parameter Set directive (net class of the net or bus it stands on) or a Differential Pair directive (two of them, on nets named `…_P` / `…_N`, make a pair; optional pair class); the answer names the net it stands on | Place › Directives › Parameter Set / Differential Pair |
 | `place_compile_mask` | a compile mask: a rectangle that hides what lies wholly inside it from the compiler – such parts, wires and net names are in no net, are not checked and do not reach the board; the answer lists what it hides (`get_sheet` and `list_parts` mark hidden objects with `masked`) | Place › Directives › Compile Mask |
 | `set_compile_mask` | collapses a compile mask (disabled, hides nothing) or makes it active again | Properties › Collapsed of a compile mask |
-| `move_objects` | moves objects of a sheet (mil) or a board (mm) by an offset | dragging the selection |
+| `move_objects` | moves objects of a sheet (mil) or a board (mm) by an offset; a pad of a component moves only with it (`not_moved`) | dragging the selection |
 | `delete_objects` | deletes objects of a document – one undo step brings them back | Delete key |
 | `set_text` | changes a net label, power port, port name, text, or a part's designator / comment / parameter | editing in place (F2) |
 | `set_text_frame` | changes the look of one or more text frames: border on / off, border colour and width, fill on / off and fill colour, text colour, alignment, word wrap, clip to area (a border colour or width alone also turns the border on) | Properties of a text frame (Border, Border Colour, Border Width, Fill, Fill Colour, Text Colour, Alignment, Word Wrap, Clip to Area) |

@@ -582,10 +582,12 @@ impl crate::TracetiumApp {
         let mut errors = Vec::new();
         for d in &docs {
             let sel = p.selection.get(d).cloned().unwrap_or_default();
+            let texts = p.system_texts(d, self.variant.as_deref());
             match p.load(d) {
                 Err(e) => errors.push(e),
                 Ok(sheet) => {
-                    let one = plan(sheet, d, &job, &sel);
+                    let one =
+                        tr_render::sheet::with_system_texts(texts, || plan(sheet, d, &job, &sel));
                     all.edits.extend(one.edits);
                     all.unseen += one.unseen;
                     all.used.extend(one.used);

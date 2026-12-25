@@ -1,5 +1,5 @@
-//! QUEUE Q-033 (P-schematic-0283): the electrical grid while dragging placed objects and for the paste handle – a
-//! dragged hot spot snaps onto a hot spot of an object that stays, as an object being placed does (Q-016).
+//! P-schematic-0283: the electrical grid while dragging placed objects and for the paste handle – a
+//! dragged hot spot snaps onto a hot spot of an object that stays, as an object being placed does.
 use tr_edit::{clip_hotspots, SheetEditor};
 use tr_model::sch::{Props, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Point};

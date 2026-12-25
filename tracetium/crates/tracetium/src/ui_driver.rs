@@ -5995,6 +5995,22 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitContains(c("1 object pairs differ from the minimum clearance")),
                 ),
                 k("settle (matrix shown)", Step::Frames(20)),
+                // the pairs differ: the minimum clearance is "N/A" and a value typed there is every pair's
+                k(
+                    "Minimum Clearance › field (N/A)",
+                    Step::ClickField(c("Minimum Clearance field")),
+                ),
+                k("Minimum Clearance › select all", ctrl_a()),
+                k("Minimum Clearance › type 0.2", Step::Type(c("0.2"))),
+                k(
+                    "Minimum Clearance › Enter",
+                    Step::Key(egui::Key::Enter, egui::Modifiers::NONE),
+                ),
+                k(
+                    "no pair has a value of its own",
+                    Step::WaitContains(c("every pair of object kinds uses the minimum clearance")),
+                ),
+                k("settle (matrix shown)", Step::Frames(20)),
                 // Q-438: No Connect can be chosen for a polygon connect rule, the grid follows
                 k(
                     "tree › Polygon Connect Style",
@@ -7992,6 +8008,28 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k(
                     "File › Save is disabled after saving",
                     Step::WaitEnabled(c("Save  Ctrl+S"), false),
+                ),
+                k(
+                    "close the menu (Escape)",
+                    Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+                ),
+                // mirrored about the cursor (14.5 mm on the grid, the part was at 15.24) and dropped 5.1 higher
+                k("Properties › X", Step::WaitLabel(c("13.76mm"), 1)),
+                k("Properties › Y", Step::WaitLabel(c("20.34mm"), 1)),
+                k(
+                    "Properties › Layer combo (the layer tab below the board is node 0)",
+                    Step::ClickNth(c("Bottom Layer"), 1),
+                ),
+                k("Layer › Top Layer", Step::ClickNth(c("Top Layer"), 1)),
+                k("settle (flipped)", Step::Frames(5)),
+                k(
+                    "Properties › X: a symmetric part stays in its place",
+                    Step::WaitLabel(c("13.76mm"), 1),
+                ),
+                k("Edit", Step::Click(c("Edit"))),
+                k(
+                    "Edit shows Undo Flip Component",
+                    Step::WaitLabel(c("Undo Flip Component  Ctrl+Z"), 1),
                 ),
                 k(
                     "close the menu (Escape)",
