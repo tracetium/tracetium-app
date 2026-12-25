@@ -18,6 +18,8 @@ type Boards = BTreeMap<OurId, Result<BoardFacts, String>>;
 fn component(designator: &str, key: Option<&str>, pins: &[&str]) -> BoardComponent {
     BoardComponent {
         designator: designator.into(),
+        footprint: String::new(),
+        comment: String::new(),
         source_key: key.map(str::to_string),
         pins: pins.iter().map(|p| p.to_string()).collect(),
         system_connector: false,

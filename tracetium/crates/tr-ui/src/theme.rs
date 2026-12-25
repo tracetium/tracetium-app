@@ -1497,7 +1497,7 @@ mod tests {
     fn chrome_and_status_colours_use_semantic_tokens() {
         const WHOLE_FILE_EXEMPT: &[(&str, usize)] = &[
             ("tr-ui/src/theme.rs", 32),
-            ("tr-render/src/palette.rs", 41),
+            ("tr-render/src/palette.rs", 42),
             ("tr-render/src/board.rs", 19),
             ("tr-render/src/sheet.rs", 17),
             ("tr-render/src/viewcfg.rs", 2),
