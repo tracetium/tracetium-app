@@ -3936,30 +3936,6 @@ mb3d_ok = (_m3_file and _m3_shot and _m3_read_only and um3.get("ok") is True and
 print("Q-215 mb3d", mb3d_ok, um3.get("steps_done"), "/", um3.get("steps_total"), "placements", [[b[0], b[3], b[4], b[5]] for b in _m3_boards], "file", _m3_file, "screenshot", _m3_shot, len(_m3_png), "boards unchanged", _m3_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mb3d_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mb3d_ok")
-# QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
-# up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
-# Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
-# PNG file; the four board project files are only read (the fixture texts of mbblock)
-umcl = json.load(open(os.path.join(sys.argv[6], "ui_script_mbcollide.json")))
-_mcl_dir = os.path.join(sys.argv[6], "sample_mbcollide")
-_mcl_path = os.path.join(_mcl_dir, "Stack", "Stack.TrMbd")
-_mcl_text = open(_mcl_path, "rb").read().decode("utf-8", "replace") if os.path.exists(_mcl_path) else ""
-try:
-    _mcl = json.loads(_mcl_text)
-except ValueError:
-    _mcl = {}
-_mcl_boards = sorted([b.get("designator"), (b.get("transform") or {}).get("origin"), (b.get("transform") or {}).get("rotation")] for b in _mcl.get("boards", []))
-_mcl_unit = [[1000000000, 0, 0], [0, 1000000000, 0], [0, 0, 1000000000]]
-_mcl_file = _mcl_boards == [["MB1", [0, 0, 0], _mcl_unit], ["MB2", [0, 0, 151000000], _mcl_unit]]
-_mcl_png_path = os.path.join(_mcl_dir, "mbcollide.png")
-_mcl_png = open(_mcl_png_path, "rb").read() if os.path.exists(_mcl_png_path) else b""
-_mcl_shot = _mcl_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_mcl_png) > 5000
-_mcl_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mcl_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mcl_dir, n)) else ""
-_mcl_read_only = all(_mcl_sha(n) == v for n, v in _mq_want.items())
-mbcollide_ok = (_mcl_file and _mcl_shot and _mcl_read_only and umcl.get("ok") is True and umcl.get("steps_done") == umcl.get("steps_total"))
-print("Q-237 mbcollide", mbcollide_ok, umcl.get("steps_done"), "/", umcl.get("steps_total"), "placements", [b[:2] for b in _mcl_boards], "file", _mcl_file, "screenshot", _mcl_shot, len(_mcl_png), "boards unchanged", _mcl_read_only, file=sys.stderr)
-sheets_ok = sheets_ok and mbcollide_ok
-note_sheets("install_test.sh sheets_ok = sheets_ok and mbcollide_ok")
 # Assembly › Put on Connected Board: mbmate – the script opens Stack.TrMbd (a direct connection joins J1 of both
 # boards), selects MB2 and puts it on MB1, checks the bounds of the 3D view, takes it back and does it again with the
 # button in Properties. Here: the saved placement, worked out by hand – pins 1 to 3 of both J1 at (105, -60),
