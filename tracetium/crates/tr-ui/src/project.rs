@@ -427,7 +427,7 @@ impl OpenProject {
             let path = self.resolve(doc);
             let r = match &self.kicad {
                 Some(k) => k.sheet(doc).map(tr_edit::SheetEditor::new),
-                None => tr_io_refeda::schdoc::read_schdoc(&path)
+                None => crate::sheet_images::read_sheet(&path)
                     .map(tr_edit::SheetEditor::new)
                     .map_err(|e| format!("{}: {e}", path.display())),
             };

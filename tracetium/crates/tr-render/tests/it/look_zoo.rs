@@ -556,6 +556,23 @@ fn a_centred_label_stands_on_the_line_of_a_left_aligned_one() {
     assert!((2900.0..2990.0).contains(&centred.1 .0), "{texts:?}");
 }
 
+/// A picture whose file is not there was drawn as an empty frame; the reference tool draws a text and no outline.
+#[test]
+fn a_missing_picture_is_a_text_in_its_frame() {
+    use tr_render::sheet_picture::{with_picture_faults, PictureFault};
+    let mut image = at(1, SchKind::Image, 1000.0, 1000.0);
+    image.corner = Some(Point::mil(4000.0, 2000.0));
+    image.props.set("FileName", "zoo-none.png");
+    let s = sheet(vec![image]);
+    let faults = vec![("zoo-none.png".to_string(), PictureFault::Missing)];
+    let (texts, _) = with_picture_faults(faults.into(), || painted_texts(&s));
+    let texts: Vec<&str> = texts.iter().map(|t| t.0.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["Cannot open file zoo-none.png. File does not exist."]
+    );
+}
+
 /// Q-338: a net label `R\E\S\E\T\` was drawn with its backslashes; the reference shows RESET under one bar whose centre
 /// lies 97.9 mil above the hot spot (Arial 10). The bar is a line beside a text, so it is not a row of `cases()`.
 #[test]

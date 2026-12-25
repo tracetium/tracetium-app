@@ -1609,7 +1609,9 @@ fn shapes_of(
                     let tex = (o.kind == SchKind::Image)
                         .then(|| image_texture(o.props.get("FileName").unwrap_or("")))
                         .flatten();
-                    if let Some(tex) = tex {
+                    if let Some((frame, text)) = crate::sheet_picture::fault_frame(sheet, o) {
+                        cx.text_frame(&frame, &text, text_ink(&frame));
+                    } else if let Some(tex) = tex {
                         let r =
                             egui::Rect::from_two_pos(view.to_screen(o.location), view.to_screen(c));
                         cx.shapes.push(Shape::image(

@@ -822,7 +822,7 @@ fn write_tiles(app: &mut TracetiumApp, d: &mut Value, folder: &Path) -> Result<u
         };
         let stem = crate::tiles::stem(i, &doc);
         let tiles = tr_render::sheet::with_mentions(names.clone(), || {
-            tr_render::sheet::with_images(p.sheet_images(&doc), || {
+            p.with_sheet_images(&doc, &e.sheet, || {
                 renderer.sheet_tiles(&e.sheet, &dir, &stem)
             })
         })?;

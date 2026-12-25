@@ -3230,6 +3230,20 @@ q228i_ok = _q228i_do and _q228i_rgb and _q228i_alpha and uq228i.get("ok") is Tru
 print("Q-228 imagelook", q228i_ok, "do", _q228i_do, "rgb", _q228i_rgb, "alpha", _q228i_alpha, len(_q228i_a), f'{uq228i.get("steps_done")}/{uq228i.get("steps_total")}', file=sys.stderr)
 sheets_ok = sheets_ok and q228i_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q228i_ok")
+# sheetpictures – Top.SchDoc names a picture beside it (Keep Aspect, 3 x 2 pixels, frame 600 x 600 mil) and one that is
+# nowhere (all patches hit once). Smart PDF: the first is 900 x 600 mil from the lower left corner of its frame, the
+# second is its text (measured in the reference tool)
+uspic = json.load(open(os.path.join(sys.argv[6], "ui_script_sheetpictures.json")))
+_spic_hits = open(os.path.join(sys.argv[6], "patch_sheetpictures.txt")).read().split() == ["1", "1", "1"]
+_spic_pp = os.path.join(sys.argv[6], "sample_sheetpictures", "Project Outputs for Demo", "PDF", "Demo.pdf")
+_spic_b = open(_spic_pp, "rb").read() if os.path.exists(_spic_pp) else b""
+_spic_do = b"\nq 22.86 0 0 15.24 248.92 15.24 cm /I1 Do Q\n" in _spic_b and b"/Subtype /Image /Width 3 /Height 2 /ColorSpace /DeviceRGB " in _spic_b
+_spic_rows = " ".join(t for t in (_pdf_row_text(_spic_b, x) for x in _spic_b.split(b"\n")) if t)
+_spic_text = "Cannot open file not-there-xxxxx.png. File does not exist." in _spic_rows
+spic_ok = _spic_hits and _spic_do and _spic_text and uspic.get("ok") is True and uspic.get("steps_done") == uspic.get("steps_total")
+print("sheetpictures", spic_ok, "patches", _spic_hits, "picture", _spic_do, "text", _spic_text, f'{uspic.get("steps_done")}/{uspic.get("steps_total")}', file=sys.stderr)
+sheets_ok = sheets_ok and spic_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and spic_ok")
 # QUEUE Q-228: directivelook – Child.SchDoc of the sample draws its directive (Parameter Set, Style Large, Orientation 0)
 # as measured, no placeholder, a click inside the circle selects it (ui-script); the Smart PDF page has the circle of
 # 120 mil as a closed outline around (168.148, 50.8) mm (radius 1.524 mm) and the 60-mil stem (165.1 .. 166.624, 50.8)

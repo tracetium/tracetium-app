@@ -264,3 +264,60 @@ fn designator_and_comment_are_drawn_after_all_children_of_their_part() {
         "Designator + Comment on top"
     );
 }
+
+/// The texts drawn, each with the sheet position (mil) of its upper left corner.
+fn drawn_texts(shapes: &[Shape], v: &View) -> Vec<(String, f64, f64)> {
+    let mil_of = |c: i64| c as f64 / mil(1.0) as f64;
+    let texts = shapes.iter().filter_map(|s| match s {
+        Shape::Text(t) => Some(t),
+        _ => None,
+    });
+    texts
+        .map(|t| {
+            let at = v.to_world(t.pos);
+            (t.galley.text().to_string(), mil_of(at.x), mil_of(at.y))
+        })
+        .collect()
+}
+
+/// Measured in the reference tool: a picture that is not there is a text in its frame, without an outline; lines that
+/// do not fit into the height of the frame are left out.
+#[test]
+fn a_picture_that_cannot_be_shown_is_a_text_in_its_frame() {
+    use tr_render::sheet_picture::{with_picture_faults, PictureFault};
+    // a texture of that name from another sheet must not appear
+    register_image("gone.png", TextureId::User(4343));
+    let faults = |f: PictureFault| vec![("GONE.png".to_string(), f)].into();
+    let draw = |s: &Sheet, f: PictureFault| with_picture_faults(faults(f), || painted(s));
+    let mut s = sheet("gone.png", false);
+    s.objects.remove(1);
+    let (frame_only, _, _) = painted(&sheet_without_pictures());
+    let (shapes, images, v) = draw(&s, PictureFault::Missing);
+    assert_eq!(images, 0);
+    let texts = drawn_texts(&shapes, &v);
+    let all: Vec<&str> = texts.iter().map(|t| t.0.as_str()).collect();
+    let words = all.join(" ");
+    assert_eq!(words, "Cannot open file gone.png. File does not exist.");
+    assert!(texts.len() > 1, "wrapped at 900 mil: {texts:?}");
+    assert!((texts[0].1 - 2050.0).abs() < 5.0, "{texts:?}");
+    assert!((texts[0].2 - 4900.0).abs() < 30.0, "{texts:?}");
+    assert_eq!(
+        shapes.len(),
+        frame_only.len() + texts.len(),
+        "no outline of the frame"
+    );
+    let (shapes, _, v) = draw(&s, PictureFault::Unsupported(".tif".into()));
+    let lines: Vec<String> = drawn_texts(&shapes, &v).into_iter().map(|t| t.0).collect();
+    assert_eq!(lines.join(" "), "Unsupported image format .tif");
+    // the measured frame of 300 x 200 mil
+    s.objects[1].corner = Some(Point::new(mil(2350.0), mil(4500.0)));
+    let (shapes, _, v) = draw(&s, PictureFault::Missing);
+    let shown: Vec<String> = drawn_texts(&shapes, &v).into_iter().map(|t| t.0).collect();
+    assert_eq!(shown, ["Cannot", "open"]);
+}
+
+fn sheet_without_pictures() -> Sheet {
+    let mut s = sheet("", false);
+    s.objects.truncate(1);
+    s
+}

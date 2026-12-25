@@ -28,6 +28,7 @@ pub mod sheet;
 pub mod sheet_entry;
 pub mod sheet_fonts;
 pub mod sheet_pdf;
+pub mod sheet_picture;
 pub mod special;
 pub mod textlayout;
 pub mod view;

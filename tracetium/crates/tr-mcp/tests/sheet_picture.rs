@@ -347,3 +347,107 @@ fn an_unreadable_image_stays_a_frame_and_a_sheet_read_again_shows_its_new_image(
     h.run();
     assert_eq!(drawn_width(&h), [1], "the image of the changed file");
 }
+
+/// The child sheet with `records` and no embedded image.
+fn child_with_records(prj: &Path, records: &[&str]) {
+    let child = prj.with_file_name("Child.SchDoc");
+    std::fs::remove_file(&child).unwrap();
+    write_schdoc_records_with_images(&child, records, &[]).unwrap();
+}
+
+/// A picture beside the sheet that the sheet only names is drawn, and with Keep Aspect its frame takes the picture's
+/// proportions (measured: 600 x 600 mil becomes 900 x 600 for a 3 : 2 picture). Opening changes nothing on disk and
+/// marks nothing as changed; the next save writes the new corner.
+#[test]
+fn a_picture_beside_the_sheet_is_drawn_and_its_frame_keeps_the_aspect() {
+    let _serial = serial();
+    let child = "Child.SchDoc";
+    let prj = project("linked", TYPED);
+    let dir = prj.parent().unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let picture = RgbImage::from_pixel(3, 2, image::Rgb(GREY));
+    picture.save(dir.join("grey.png")).unwrap();
+    // a GIF of 1 x 1 white pixel
+    let gif = b"GIF89a\x01\0\x01\0\x80\0\0\xff\xff\xff\0\0\0!\xf9\x04\0\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+    std::fs::write(dir.join("sub").join("dot.gif"), gif).unwrap();
+    child_with_records(
+        &prj,
+        &[
+            "|RECORD=30|Location.X=300|Location.Y=400|Corner.X=360|Corner.Y=460|KeepAspect=T|FileName=grey.png",
+            "|RECORD=30|Location.X=500|Location.Y=400|Corner.X=560|Corner.Y=430|FileName=sub\\dot.gif",
+        ],
+    );
+    let on_disk = std::fs::read(dir.join(child)).unwrap();
+    let mut h = window(&prj);
+    h.state_mut().open_document(child);
+    h.run();
+    assert_eq!(drawn_width(&h), [3, 1]);
+    // in the frame of the file the point at 3 850 mil has no picture
+    let (picture, view) = enlarged_of(&h, child);
+    let at = view.to_screen(Point::mil(3850.0, 4300.0));
+    assert_eq!(picture.get_pixel(at.x as u32, at.y as u32).0, GREY);
+    let out = dir.join("export");
+    tr_mcp::export::export_design(prj.to_str().unwrap(), &out).unwrap();
+    assert_eq!(tile_pixel(&out, child, 3850.0, 4300.0), GREY);
+
+    let p = h.state_mut().project.as_mut().unwrap();
+    assert!(!p.is_dirty(child));
+    let corners = |s: &tr_model::sch::Sheet| -> Vec<Point> {
+        s.objects.iter().filter_map(|o| o.corner).collect()
+    };
+    let want = [Point::mil(3900.0, 4600.0), Point::mil(5600.0, 4300.0)];
+    assert_eq!(corners(&p.sheets[child].as_ref().unwrap().sheet), want);
+    assert_eq!(std::fs::read(dir.join(child)).unwrap(), on_disk);
+    p.save(child).unwrap();
+    let saved = tr_io_refeda::schdoc::read_schdoc(&dir.join(child)).unwrap();
+    assert_eq!(corners(&saved), want);
+}
+
+/// A picture that is not there and a TIFF are a text in the window, in outputs and in tiles; a damaged one is a frame
+/// and is named in Messages.
+#[test]
+fn a_missing_picture_and_a_tiff_are_texts_everywhere() {
+    let _serial = serial();
+    let child = "Child.SchDoc";
+    let prj = project("missing", TYPED);
+    std::fs::write(prj.with_file_name("scan.tif"), b"II*\0").unwrap();
+    std::fs::write(prj.with_file_name("broken.png"), b"no picture").unwrap();
+    child_with_records(
+        &prj,
+        &[
+            "|RECORD=30|Location.X=100|Location.Y=100|Corner.X=500|Corner.Y=200|EmbedImage=T|KeepAspect=T|FileName=none.png",
+            "|RECORD=30|Location.X=100|Location.Y=300|Corner.X=500|Corner.Y=400|FileName=scan.tif",
+            "|RECORD=30|Location.X=100|Location.Y=500|Corner.X=500|Corner.Y=600|FileName=broken.png",
+        ],
+    );
+    let mut h = window(&prj);
+    h.state_mut().open_document(child);
+    h.run();
+    let mut texts = Vec::new();
+    for s in &h.output().shapes {
+        if let egui::Shape::Text(t) = &s.shape {
+            texts.push(t.galley.text().to_string());
+        }
+    }
+    for want in [
+        "Cannot open file none.png. File does not exist.",
+        "Unsupported image format .tif",
+    ] {
+        assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
+    }
+    let messages = h.state().messages.join("\n");
+    assert!(
+        messages.contains("broken.png: the picture cannot be read"),
+        "{messages}"
+    );
+    assert!(!messages.contains("none.png"), "{messages}");
+    // a tile of the export has ink where the text stands: the first line of a frame 1 000 mil high at y 1 000 mil
+    let out = prj.with_file_name("export");
+    tr_mcp::export::export_design(prj.to_str().unwrap(), &out).unwrap();
+    let dark = |y: f64| {
+        let row = (0..200).map(|i| tile_pixel(&out, child, 1000.0 + 10.0 * i as f64, y));
+        row.filter(|p| p.iter().all(|c| *c < 128)).count()
+    };
+    assert!(dark(1950.0) > 5, "the text of the missing picture");
+    assert_eq!(dark(1500.0), 0, "nothing below it");
+}

@@ -4349,6 +4349,26 @@ if (Test-Path $q228iPdf) {
 $q228iOk = $q228iDo -and $q228iRgb -and $q228iAlpha -and ($uq228i.ok -eq $true) -and ($uq228i.steps_done -eq $uq228i.steps_total)
 Write-Host "Q-228 imagelook $q228iOk do=$q228iDo rgb=$q228iRgb alpha=$q228iAlpha $q228iLen $($uq228i.steps_done) / $($uq228i.steps_total)"
 $sheetsOk = $sheetsOk -and $q228iOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q228iOk'
+# sheetpictures - Top.SchDoc names a picture beside it (Keep Aspect, 3 x 2 pixels, frame 600 x 600 mil) and one that is
+# nowhere (all patches hit once). Smart PDF: the first is 900 x 600 mil from the lower left corner of its frame, the
+# second is its text (measured in the reference tool)
+$uspic = Read-Json (Join-Path $Out "ui_script_sheetpictures.json")
+$spicHits = ((Get-Content -Raw -LiteralPath (Join-Path $Out "patch_sheetpictures.txt")).Trim() -eq "1 1 1")
+$spicPdf = Join-Path (Join-Path (Join-Path (Join-Path $Out "sample_sheetpictures") "Project Outputs for Demo") "PDF") "Demo.pdf"
+$spicDo = $false; $spicText = $false
+if (Test-Path $spicPdf) {
+    $spicTxt = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($spicPdf))
+    $spicDo = $spicTxt.Contains("`nq 22.86 0 0 15.24 248.92 15.24 cm /I1 Do Q`n") -and $spicTxt.Contains("/Subtype /Image /Width 3 /Height 2 /ColorSpace /DeviceRGB ")
+    $spicRows = @()
+    foreach ($spicLn in ($spicTxt -split "\n")) {
+        $spicRow = Get-PdfRowText $spicTxt $spicLn
+        if ($spicRow) { $spicRows += $spicRow }
+    }
+    $spicText = ($spicRows -join " ").Contains("Cannot open file not-there-xxxxx.png. File does not exist.")
+}
+$spicOk = $spicHits -and $spicDo -and $spicText -and ($uspic.ok -eq $true) -and ($uspic.steps_done -eq $uspic.steps_total)
+Write-Host "sheetpictures $spicOk patches=$spicHits picture=$spicDo text=$spicText $($uspic.steps_done)/$($uspic.steps_total)"
+$sheetsOk = $sheetsOk -and $spicOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $spicOk'
 # QUEUE Q-228: directivelook - Child.SchDoc of the sample draws its directive (Parameter Set, Style Large, Orientation 0)
 # as measured, no placeholder, a click inside the circle selects it (ui-script); the Smart PDF page has the circle of
 # 120 mil as a closed outline around (168.148, 50.8) mm (radius 1.524 mm) and the 60-mil stem (165.1 .. 166.624, 50.8)

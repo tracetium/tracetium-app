@@ -43,7 +43,7 @@ tr-model = { workspace = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 # embedded sheet images (tester issue #4: title-block logos) – PNG / BMP / JPEG decoders, pure Rust (MIT / Apache-2.0)
-image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg", "gif"] }
 # OutJob pick-and-place header date / time in local time (R4 OutJob settings)
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
