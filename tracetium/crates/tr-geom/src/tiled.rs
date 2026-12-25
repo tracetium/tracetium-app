@@ -346,6 +346,7 @@ impl TiledPour {
             board,
             self.layer,
             self.net,
+            &self.zone.shapes,
             &subject,
             &hatch,
             qbb,
