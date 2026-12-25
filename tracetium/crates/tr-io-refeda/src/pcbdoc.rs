@@ -126,7 +126,7 @@ fn text_views(data: &[u8]) -> Vec<PropsView<'_>> {
     while i + 4 <= data.len() {
         let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
         let end = (i + 4).saturating_add(n).min(data.len());
-        out.push(PropsView::parse(&data[i + 4..end]));
+        out.push(PropsView::board(&data[i + 4..end]));
         i = end;
     }
     out

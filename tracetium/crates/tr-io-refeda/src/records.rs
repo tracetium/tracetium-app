@@ -202,6 +202,16 @@ impl<'a> PropsView<'a> {
         PropsView(v)
     }
 
+    /// A record of a board, whose `UNICODE__` keys hold the real texts (see [`crate::unicode_keys`]).
+    pub(crate) fn board(body: &'a [u8]) -> Self {
+        let v = Self::parse(body);
+        if !v.0.iter().any(|(k, _)| k.starts_with("UNICODE__")) {
+            return v;
+        }
+        let owned = crate::unicode_keys::props(body).0.into_iter();
+        PropsView(owned.map(|(k, v)| (k.into(), v.into())).collect())
+    }
+
     /// The value of the first key equal to `k` in any case, as [`Props::get`].
     pub(crate) fn get(&self, k: &str) -> Option<&str> {
         self.0

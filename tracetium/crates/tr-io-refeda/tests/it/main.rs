@@ -80,4 +80,5 @@ mod text_second_place;
 mod through_hole_paste;
 mod track_mm_round_trip;
 mod tuning_pattern;
+mod unicode_names;
 mod unicode_texts;

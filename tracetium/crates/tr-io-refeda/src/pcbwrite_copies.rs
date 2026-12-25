@@ -26,7 +26,12 @@ use source::{copy_source_keys, set_text_key, source_link_keys};
 /// file record and a new record get them): footprint, height, lock, component type, the schematic source and the
 /// show designator / comment switches. `SOURCEDESCRIPTION` exists only while the component has a description (the
 /// reader makes the `Description` parameter from the key's presence).
-fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, e: &Board) {
+fn component_model_keys(
+    t: &mut Vec<u8>,
+    comp: &tr_model::Component,
+    uid: &str,
+    e: &Board,
+) -> crate::Result<()> {
     let link = comp.source.clone().unwrap_or_default();
     let shown = |role: tr_model::TextRole| {
         !e.texts()
@@ -34,25 +39,17 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
             .any(|x| x.component == Some(comp.id) && x.role == role && x.hidden)
     };
     let tf = |b: bool| if b { "TRUE" } else { "FALSE" };
-    set_text_key(t, "PATTERN", &comp.footprint);
+    set_text_key(t, "PATTERN", &comp.footprint)?;
     set_or_add_key(t, "HEIGHT", &mil_text(comp.height));
     set_or_add_key(t, "LOCKED", tf(comp.locked));
     set_or_add_key(t, "NAMEON", tf(shown(tr_model::TextRole::Designator)));
     set_or_add_key(t, "COMMENTON", tf(shown(tr_model::TextRole::Comment)));
-    source_link_keys(t, comp);
-    set_text_key(t, "SOURCEFOOTPRINTLIBRARY", &comp.library);
-    set_text_key(t, "SOURCECOMPONENTLIBRARY", &link.component_library);
-    set_text_key(
-        t,
-        "SOURCELIBREFERENCE",
-        comp.parameters
-            .get("LibReference")
-            .map_or("", |s| s.as_str()),
-    );
-    match comp.parameters.get("Description") {
-        Some(d) => set_text_key(t, "SOURCEDESCRIPTION", d),
-        None => remove_key_any_case(t, "SOURCEDESCRIPTION"),
-    }
+    source_link_keys(t, comp)?;
+    set_text_key(t, "SOURCEFOOTPRINTLIBRARY", &comp.library)?;
+    set_text_key(t, "SOURCECOMPONENTLIBRARY", &link.component_library)?;
+    let of = |key: &str| comp.parameters.get(key).map(|s| s.as_str());
+    set_text_key(t, "SOURCELIBREFERENCE", of("LibReference").unwrap_or(""))?;
+    crate::unicode_keys::set(t, "SOURCEDESCRIPTION", of("Description"))?;
     let code = kind_code(comp.kind);
     set_or_add_key(
         t,
@@ -62,6 +59,7 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
     set_or_add_key(t, "COMPONENTKINDVERSION2", &code.to_string());
     remove_key_any_case(t, "COMPONENTKINDVERSION3");
     set_or_add_key(t, "UNIQUEID", uid);
+    Ok(())
 }
 
 /// Drop `|KEY=value` from a `|K=V|…` record text, whatever the case of the key.
@@ -106,7 +104,7 @@ pub(super) fn new_component_record(c: &CloneSet, e: &Board) -> crate::Result<Vec
     .map(|ch| u8::try_from(ch as u32).unwrap_or(b'?'))
     .collect();
     t.push(0);
-    component_model_keys(&mut t, comp, &c.uid, e);
+    component_model_keys(&mut t, comp, &c.uid, e)?;
     let mut r = (t.len() as u32).to_le_bytes().to_vec();
     r.extend_from_slice(&t);
     Ok(r)
@@ -386,7 +384,7 @@ pub(super) fn clone_component_record(
         .ok_or_else(|| err("copied component missing"))?;
     let mut t = r[4..].to_vec();
     set_or_add_key(&mut t, "UNIQUEID", &c.uid);
-    copy_source_keys(&mut t, comp);
+    copy_source_keys(&mut t, comp)?;
     let text = String::from_utf8_lossy(&t).to_string();
     if text.contains("|UNIONINDEX=") {
         set_or_add_key(&mut t, "UNIONINDEX", "0");
@@ -394,7 +392,7 @@ pub(super) fn clone_component_record(
     if c.placed {
         // placed from this footprint for another schematic part: its own library, description and link, and no
         // item / vault link of the template
-        component_model_keys(&mut t, comp, &c.uid, e);
+        component_model_keys(&mut t, comp, &c.uid, e)?;
         for k in ["ITEMGUID", "ITEMREVISIONGUID", "VAULTGUID"] {
             if text.contains(&format!("|{k}=")) {
                 set_or_add_key(&mut t, k, "");

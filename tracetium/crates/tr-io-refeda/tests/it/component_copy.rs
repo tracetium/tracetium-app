@@ -398,17 +398,15 @@ fn a_copy_keeps_the_sheet_path_of_the_component_it_was_copied_from() {
     }
 }
 
-/// Text of a record is Windows-1252, what that cannot hold has a `%UTF8%` copy beside it. A copy of a component from
+/// Text of a record is Windows-1252, what that cannot hold has its character codes in a `UNICODE__` key. A copy of a component from
 /// such a sheet or library keeps the bytes; one whose twin comes from another sheet gets them in the same form.
 #[test]
 fn a_copy_from_a_sheet_or_library_with_accented_letters_is_saved() {
     const AE: &[u8] = b"Netzger\xe4t";
     const LIB: &[u8] = b"Bauger\xe4te.SchLib";
-    let cz: &[u8] = &[
-        b"Nap\xe1jen?|%UTF8%SOURCEHIERARCHICALPATH=".as_slice(),
-        "Napájeně".as_bytes(),
-    ]
-    .concat();
+    let cz: &[u8] = b"Nap\xe1jen?";
+    const CZ_CODES: &[u8] =
+        b"|UNICODE__SOURCEHIERARCHICALPATH=78,97,112,225,106,101,110,283|UNICODE=EXISTS";
     let bytes = sample_bytes();
     let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
     let r1 = board.component_by_designator("R1").unwrap().id;
@@ -438,7 +436,9 @@ fn a_copy_from_a_sheet_or_library_with_accented_letters_is_saved() {
                 let len = u32::from_le_bytes(old[at..at + 4].try_into().unwrap()) as usize;
                 let rec = old[at + 4..at + 4 + len].strip_suffix(b"\0").unwrap();
                 let is_second = rec.windows(15).any(|w| w == b"DESIGNATOR=R77|");
-                let of = field(if is_second { second } else { one });
+                let names = if is_second { second } else { one };
+                let codes = if names.0 == cz { CZ_CODES } else { b"" };
+                let of = [&field(names), codes].concat();
                 data.extend(((rec.len() + of.len() + 1) as u32).to_le_bytes());
                 data.extend([rec, &of, b"\0"].concat());
                 at += 4 + len;
@@ -465,6 +465,7 @@ fn a_copy_from_a_sheet_or_library_with_accented_letters_is_saved() {
                 let link = back.component_by_designator("R88").unwrap().source.clone();
                 let (link, want) = (link.unwrap(), from.source.clone().unwrap());
                 assert_eq!(link.hierarchical_path, want.hierarchical_path, "{tag}");
+                assert_eq!(of.0 == cz, link.hierarchical_path == "Napájeně", "{tag}");
                 assert_eq!(link.component_library, want.component_library, "{tag}");
                 let count = |file: &[u8]| {
                     let data = stream(file, "/Components6/Data").unwrap();
@@ -475,4 +476,33 @@ fn a_copy_from_a_sheet_or_library_with_accented_letters_is_saved() {
             }
         }
     }
+}
+
+/// A schematic designator with a letter outside Windows-1252 stands in the `UNICODE__` key of the component record.
+#[test]
+fn a_pasted_component_can_have_a_schematic_designator_with_accents() {
+    let dir = std::env::temp_dir().join(format!("tr_compcopy_u_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    tr_io_refeda::sample::write_sample_pcbdoc(&dir.join("Demo.PcbDoc")).unwrap();
+    let bytes = std::fs::read(dir.join("Demo.PcbDoc")).unwrap();
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let src = board.components().iter().next().unwrap().id;
+    let (edited, nid) = paste_copy(&board, src, "R9", Point::new(tr_model::mil(200.0), 0));
+    let mut b = BoardBuilder::from_board(edited);
+    let params = &mut b.component_mut(nid).unwrap().parameters;
+    params.insert("SourceDesignator".into(), "Ř9".into());
+    let out = dir.join("x.PcbDoc");
+    write_pcbdoc(&b.build(), &bytes, &out).unwrap_or_else(|e| panic!("{e}"));
+    let written = std::fs::read(&out).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let comps = text_recs(&stream(&written, "/Components6/Data").unwrap());
+    let last = comps.last().unwrap();
+    assert!(
+        last.contains("|UNICODE__SOURCEDESIGNATOR=344,57|"),
+        "{last}"
+    );
+    let (back, _) = read_pcbdoc_bytes("t", &written).unwrap();
+    let copy = back.components().iter().last().unwrap();
+    assert_eq!(copy.parameters["SourceDesignator"], "Ř9");
+    assert_eq!(copy.designator, "R9");
 }
