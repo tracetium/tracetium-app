@@ -638,7 +638,7 @@ impl OnlineState {
                 ObjKind::Region => {
                     // only a free copper region that stays one is an ordinary copper edit
                     let plain = board.region(RegionId(id.0)).is_some_and(|r| {
-                        r.kind == RegionKind::Copper && r.pad.is_none() && !r.flags.polygon_fill
+                        r.kind.rules_as_copper() && r.pad.is_none() && !r.flags.polygon_fill
                     });
                     if !plain {
                         return Some("a region that is no free copper region changed");

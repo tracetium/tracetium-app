@@ -2,6 +2,7 @@
 //! files, with its hole empty; a board cut-out is in the outline only, a named region (2) and a cavity (4) are nowhere
 //! (measured). The kind 2 was read as copper. The kinds are set in the bytes of the file, not by the writer.
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
+use tr_model::layer::Side;
 use tr_model::{Board, BoardBuilder, Contour, Layer, Point, Rect, RegionKind, Shape};
 
 /// Left edge of the square with `KIND=k`, in mil: no other object of the sample has these coordinates.
@@ -155,4 +156,51 @@ fn only_a_solid_region_is_copper_in_the_fabrication_files() {
     want[3] = found(&ipc, x)[3];
     assert!(want[3].0);
     assert_eq!(found(&ipc, x), want);
+}
+
+/// Measured: a named region is on no Gerber layer and cuts no plane, where a solid one is drawn or cuts (Q-520).
+#[test]
+fn a_named_region_is_on_no_layer() {
+    use tr_model::{CopperKind, StackEntry, Stackup};
+    let files = |layer: Layer, kind: RegionKind| {
+        let thickness = tr_model::units::mm(1.6);
+        let mut b = Board::builder(4, thickness);
+        b.outline_rect(Rect::new(Point::ORIGIN, Point::mil(1000.0, 1000.0)));
+        b.net("GND");
+        let mut stack = Stackup::simple(4, thickness);
+        for e in &mut stack.entries {
+            if let StackEntry::Copper {
+                index: 1,
+                kind,
+                plane_net,
+                ..
+            } = e
+            {
+                (*kind, *plane_net) = (CopperKind::Plane, Some("GND".into()));
+            }
+        }
+        b.stackup(stack);
+        b.add_region(layer, Shape::new(square(135, 135, 160)), kind, None);
+        let b = b.build();
+        let mut files = tr_out::fabrication_set(&b, &Default::default());
+        files.push(tr_out::ipc2581::ipc2581_file(
+            &b,
+            &Default::default(),
+            &Default::default(),
+        ));
+        let mut files: Vec<_> = files.into_iter().map(|f| (f.name, f.bytes)).collect();
+        files.extend(tr_out::odbpp::odbpp(&b, &Default::default()).files);
+        files
+    };
+    for layer in [
+        Layer::Copper(0),
+        Layer::Copper(1),
+        Layer::Overlay(Side::Top),
+        Layer::SolderMask(Side::Top),
+        Layer::Paste(Side::Bottom),
+    ] {
+        let none = files(layer, RegionKind::Cavity);
+        assert!(files(layer, RegionKind::Named) == none, "{layer:?}: named");
+        assert!(files(layer, RegionKind::Copper) != none, "{layer:?}: solid");
+    }
 }

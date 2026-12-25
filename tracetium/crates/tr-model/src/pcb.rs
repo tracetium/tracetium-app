@@ -643,6 +643,15 @@ pub enum RegionKind {
     Named,
 }
 
+impl RegionKind {
+    /// Do pours, the design rule check and the router treat a region of this kind as copper? A named region is on no
+    /// output, yet a pour keeps its clearance from it and a track of another net over it is a clearance violation and
+    /// a short circuit (Q-520, measured).
+    pub fn rules_as_copper(self) -> bool {
+        matches!(self, RegionKind::Copper | RegionKind::Named)
+    }
+}
+
 /// Solid region (RefEDA Region / KiCad zone fill without pour logic).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Region {

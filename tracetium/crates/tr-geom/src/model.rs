@@ -625,7 +625,7 @@ pub fn copper_ref(b: &Board, id: ObjectId) -> Option<CopperRef<'_>> {
         ObjKind::Fill => CopperRef::Fill(b.fill(FillId(raw))?),
         ObjKind::Region => {
             let r = b.region(RegionId(raw))?;
-            if r.kind != RegionKind::Copper || r.flags.keepout {
+            if !r.kind.rules_as_copper() || r.flags.keepout {
                 return None;
             }
             CopperRef::Region(r)
@@ -915,7 +915,7 @@ pub(crate) fn is_copper_obj(c: &CopperRef<'_>) -> bool {
         CopperRef::Track(t) => !t.flags.keepout,
         CopperRef::Arc(t) => !t.flags.keepout,
         CopperRef::Fill(t) => !t.flags.keepout,
-        CopperRef::Region(r) => r.kind == RegionKind::Copper && !r.flags.keepout,
+        CopperRef::Region(r) => r.kind.rules_as_copper() && !r.flags.keepout,
         _ => true,
     }
 }
@@ -2071,15 +2071,6 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         let gap = keepout_gap(b, p, kind, comp);
         cut.push(boolean::inflated(&s, gap + slack, tol, true));
     }
-    // named regions are no copper, but the pour keeps the clearance of a region without a net from them (Q-520,
-    // measured)
-    for r in b.regions().iter() {
-        if r.layer == p.layer && r.kind == RegionKind::Named {
-            let s = Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL));
-            let gap = keepout_gap(b, p, "Region", r.component);
-            cut.push(boolean::inflated(&s, gap + slack, tol, true));
-        }
-    }
     if !cut.is_empty() {
         z = boolean::difference(&z, &boolean::union_all(cut.iter()));
     }
@@ -2116,7 +2107,7 @@ pub fn keepout_ids(b: &Board) -> std::collections::BTreeSet<u64> {
     s.extend(
         b.regions()
             .iter()
-            .filter(|t| t.kind == RegionKind::Copper && is_keepout_for(t.layer, &t.flags, None))
+            .filter(|t| t.kind.rules_as_copper() && is_keepout_for(t.layer, &t.flags, None))
             .map(|t| t.id.0),
     );
     s
@@ -2135,7 +2126,7 @@ pub fn is_keepout_prim(b: &Board, id: ObjectId) -> bool {
         return is_keepout_for(t.layer, &t.flags, None);
     }
     if let Some(t) = b.region(RegionId(id.0)) {
-        return t.kind == RegionKind::Copper && is_keepout_for(t.layer, &t.flags, None);
+        return t.kind.rules_as_copper() && is_keepout_for(t.layer, &t.flags, None);
     }
     false
 }
@@ -2190,7 +2181,7 @@ pub fn keepout_prims(
     for r in b
         .regions()
         .iter()
-        .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
+        .filter(|r| r.kind.rules_as_copper() && ko(r.layer, &r.flags))
     {
         out.push((
             Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
@@ -2284,7 +2275,8 @@ pub type KeepoutPrim = (
 
 /// Keep-out primitives of the board with their ids: (id, copper layer it
 /// restricts – `None` = every copper layer (Keep-Out layer), shape, rule-query
-/// kind, component).
+/// kind, component). A named region with the keep-out flag is left out: pours
+/// avoid it ([`keepout_prims`]), the rule check says nothing (Q-520, measured).
 pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
     let on = |l: Layer| if l == Layer::KeepOut { None } else { Some(l) };
     let ko = |l: Layer, f: &tr_model::PrimFlags| is_keepout_for(l, f, None);
@@ -2330,7 +2322,8 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
     for r in b
         .regions()
         .iter()
-        .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
+        .filter(|r| r.kind.rules_as_copper() && ko(r.layer, &r.flags))
+        .filter(|r| r.kind != RegionKind::Named || !r.flags.keepout)
     {
         out.push((
             gid(r.id),

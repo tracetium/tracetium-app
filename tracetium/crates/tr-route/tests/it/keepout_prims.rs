@@ -364,3 +364,22 @@ fn kind_restricted_keepouts_ignore_the_other_kind() {
         .sum();
     assert!(len < mm(10.1) as f64, "straight through, length {len}");
 }
+
+/// Q-520: a track over a named region is a rule violation like over a solid one (measured), so the router goes around
+/// it, as copper and as a keep-out.
+#[test]
+fn a_named_region_is_an_obstacle_like_a_solid_one() {
+    let (mut b, ids) = board();
+    for (layer, keepout, want) in [
+        (Layer::KeepOut, false, vec![0, 1]),
+        (Layer::Copper(0), true, vec![0]),
+        (Layer::Copper(0), false, vec![0]),
+    ] {
+        for kind in [RegionKind::Copper, RegionKind::Named] {
+            let r = b.region_mut(ids.region).unwrap();
+            (r.kind, r.layer, r.flags.keepout) = (kind, layer, keepout);
+            let world = import(b.board());
+            assert_eq!(layers_of(&world, ids.region), want, "{kind:?} {layer:?}");
+        }
+    }
+}

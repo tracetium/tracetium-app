@@ -5,7 +5,9 @@
 //! table entry) from them; edits of them re-zone cached pours.
 
 use tr_geom::dist::contains_point;
-use tr_geom::model::{from_model, keepout_gap, pour_all, ModelClearance, PourCache};
+use tr_geom::model::{
+    from_model, is_keepout_prim, keepout_gap, pour_all, ModelClearance, PourCache,
+};
 use tr_geom::shape::*;
 use tr_model::*;
 
@@ -218,10 +220,11 @@ fn keepout_edits_rezone_cached_pours() {
     }
 }
 
-/// Q-520 (measured): a named region is no copper, but a pour keeps the clearance of a region without a net from it.
+/// Q-520 (measured): a named region is on no output, but a pour keeps the clearance of a solid region without a net
+/// from it: on its layer, with the keep-out flag and on the Keep-Out layer.
 #[test]
 fn a_pour_keeps_its_clearance_from_a_named_region() {
-    let gap = |kind: RegionKind| {
+    let gap = |kind: RegionKind, layer: Layer, keepout: bool| {
         let mut b = Board::builder(2, MM * 16 / 10);
         b.outline_rect(Rect::new(Point::new(0, 0), Point::new(40 * MM, 30 * MM)));
         let gnd = b.net("GND");
@@ -234,11 +237,14 @@ fn a_pour_keeps_its_clearance_from_a_named_region() {
             ))
         };
         let top = Layer::Copper(0);
-        b.add_region(top, tr_model::Shape::new(square(10, 14)), kind, None);
+        let r = b.add_region(layer, tr_model::Shape::new(square(10, 14)), kind, None);
+        b.region_mut(r).unwrap().flags.keepout = keepout;
         // (a pour without a pad or via of its net would be dead copper)
         b.add_via(Point::new(5 * MM, 25 * MM), 600 * UM, 300 * UM, Some(gnd));
         b.add_polygon("P", top, square(2, 28), Some(gnd), PourSettings::default());
         let board = b.clone().build();
+        let on_every_layer = layer == Layer::KeepOut;
+        assert_eq!(is_keepout_prim(&board, r.into()), keepout || on_every_layer);
         let mut g = from_model(&board);
         pour_all(&mut g, &mut b, &ModelClearance::new(&board));
         let poured = b.build();
@@ -250,7 +256,11 @@ fn a_pour_keeps_its_clearance_from_a_named_region() {
             .find(|d| copper(14 * MM + d))
             .unwrap()
     };
-    let (named, copper) = (gap(RegionKind::Named), gap(RegionKind::Copper));
-    assert!((RULE..RULE + 5 * UM).contains(&named), "{named}");
-    assert!((named - copper).abs() <= 2 * UM, "{named} {copper}");
+    let top = Layer::Copper(0);
+    for (layer, keepout) in [(top, false), (top, true), (Layer::KeepOut, false)] {
+        let named = gap(RegionKind::Named, layer, keepout);
+        let copper = gap(RegionKind::Copper, layer, keepout);
+        assert!((RULE..RULE + 5 * UM).contains(&named), "{layer:?} {named}");
+        assert!((named - copper).abs() <= 2 * UM, "{named} {copper}");
+    }
 }
