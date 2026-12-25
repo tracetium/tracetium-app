@@ -59,3 +59,28 @@ fn drawings_in_the_library_editor_are_saved_as_a_part_of_the_symbol() {
     assert_eq!((free.owner, free.color), (None, 0xFF_0000));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pins_that_share_one_end_get_no_junction_in_the_library() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-symbol-pins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(DOC);
+    let p = app.project.as_mut().unwrap();
+    let ed = p.editor(DOC).unwrap();
+    let pin = ed.sheet.of_kind(SchKind::Pin).next().unwrap().clone();
+    for _ in 0..2 {
+        ed.add(pin.clone(), "Place Pin");
+    }
+    let pins: Vec<_> = ed.sheet.of_kind(SchKind::Pin).map(|o| o.id).collect();
+    ed.move_by(&pins, Point::new(mil(100.0), 0), "Move");
+    let same = ed
+        .sheet
+        .of_kind(SchKind::Pin)
+        .filter(|o| o.location == pin.location + Point::new(mil(100.0), 0));
+    assert_eq!(same.count(), 3, "three pins share one end");
+    assert_eq!(ed.sheet.of_kind(SchKind::Junction).count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
