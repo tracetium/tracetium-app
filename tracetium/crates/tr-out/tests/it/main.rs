@@ -43,6 +43,7 @@ mod pdf;
 mod pdf_tables;
 mod place_point;
 mod plain_gerber;
+mod pnp_measured_files;
 mod pnp_pad_columns;
 mod pnp_separator_rotation;
 mod pour_holes;

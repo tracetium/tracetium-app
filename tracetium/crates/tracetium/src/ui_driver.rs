@@ -3500,7 +3500,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             k("Demo.OutJob tab open", Step::WaitTab(c("Demo.OutJob"))),
             k(
                 "OutJob › Settings of Pick Place",
-                Step::WaitContains(c("mm, CSV, columns: Designator / Comment / Footprint")),
+                Step::WaitContains(c("mm, CSV + text, columns: Designator / Comment / Footprint")),
             ),
             k(
                 "OutJob › Generate Content",

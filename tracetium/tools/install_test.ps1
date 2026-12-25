@@ -5473,8 +5473,10 @@ $uojF = Join-Path $Out "ui_script_outjob.json"
 $uoj = Read-Json $uojF
 $ojDir = Join-Path $sampleOj "Project Outputs for Demo\OUTING_Demo_Rev_B"
 $ojPnp = Join-Path $ojDir "Demo_Pick Place\Demo_Generates pick and place files.csv"
+$ojTxt = $ojPnp -replace '\.csv$', '.txt'
+$ojText = if (Test-Path -LiteralPath $ojTxt) { (Get-Content -Raw -LiteralPath $ojTxt) -split "`r`n" } else { @("") }
 $ojLines = if (Test-Path -LiteralPath $ojPnp) { (Get-Content -Raw -LiteralPath $ojPnp) -split "`r`n" } else { @("") * 14 }
-$outjobOk = ($ojLines[10] -eq "Units used: mm") -and ($ojLines[12] -eq '"Designator","Comment","Footprint","Center-X(mm)","Center-Y(mm)","Layer","Rotation"') -and (@($ojLines | Where-Object { $_.StartsWith('"R1",') }).Count -gt 0) -and (Test-Path -LiteralPath (Join-Path $ojDir "Demo_BOM\Demo_Bill of Materials.xlsx")) -and (Test-Path -LiteralPath (Join-Path $ojDir "Demo_GerberX2\Demo_Gerber X2 Files_Copper_Signal_Top.gbr"))
+$outjobOk = ($ojLines[10] -eq "Units used: mm") -and ($ojLines[12] -eq '"Designator","Comment","Footprint","Center-X(mm)","Center-Y(mm)","Layer","Rotation"') -and (@($ojLines | Where-Object { $_.StartsWith('"R1",') }).Count -gt 0) -and (@($ojText | Where-Object { $_.StartsWith('R1 ') }).Count -gt 0) -and (Test-Path -LiteralPath (Join-Path $ojDir "Demo_BOM\Demo_Bill of Materials.xlsx")) -and (Test-Path -LiteralPath (Join-Path $ojDir "Demo_GerberX2\Demo_Gerber X2 Files_Copper_Signal_Top.gbr"))
 $sheetsOk = $sheetsOk -and ($uoj.ok -eq $true) -and ($uoj.steps_done -eq $uoj.steps_total) -and $outjobOk; Note-Sheets 'install_test.ps1:2395 $sheetsOk = $sheetsOk -and ($uoj.ok -eq $true) -and ($uoj.steps_done -eq $uoj.steps_total) -and $outjobOk'
 # R3 Repour Selected: click selects the GND pour, Tools › Polygon Pours › Repour Selected, saved
 $sampleRs = Join-Path $Out "sample_repsel"
