@@ -360,6 +360,9 @@ fn the_sample_board_with_lists_names_no_missing_template() {
     assert!(file.exists("/PrimitiveGuids/Data"));
     assert!(!file.exists("/PadViaCacheLibraryLinksSection"));
     drop(file);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Q-493: the region of the board belongs to the board's layer stack. The reference tool draws neither the board nor
 /// its 3D models when a region names no stack, or one the board record does not have (measured).
 #[test]

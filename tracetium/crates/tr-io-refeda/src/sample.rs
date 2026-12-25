@@ -655,10 +655,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
     // every section also has a Header stream = u32 record count (RefEDA reads it)
     for (name, data) in [
         ("/Board6/Data", text_rec(&board)),
-        // no record: RefEDA makes the board region itself when it opens the board. One without the layer stack it
-        // belongs to (`LAYERSTACKID`; this board record has no stack ids) gave false clearance violations, no board
-        // body in 3D and no check of the outer edge (measured, Q-224)
-        ("/BoardRegions/Data", Vec::new()),
+("/BoardRegions/Data", board_region),
         ("/Polygons6/Data", poly),
         ("/Regions6/Data", fill_rec(false)),
         ("/ShapeBasedRegions6/Data", fill_rec(true)),
@@ -687,7 +684,6 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
             c.create_storage(dir)?;
         }
         let count: u32 = match dir {
-            "/BoardRegions" => 0,
             "/Nets6" => 4,
             "/Classes6" => 3,
             "/Components6" => 2,
