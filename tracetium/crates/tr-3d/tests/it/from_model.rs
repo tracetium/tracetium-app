@@ -174,6 +174,54 @@ fn body_transform_follows_model_convention() {
     assert!((u.apply_vec(v3(1.0, 0.0, 0.0)) - v3(a.cos(), -a.sin(), 0.0)).len() < 1e-9);
 }
 
+/// A body tilted about all three axes, on the top and on the bottom side: model points end at measured board points
+/// (written out, not computed with the crate's own transform).
+#[test]
+fn body_transform_of_a_tilted_body() {
+    use tr_3d::from_model::body_transform;
+    use tr_3d::geom::v3;
+    use tr_model::units::mm;
+    let b = synth::model_board_with_bodies();
+    let mut body = b.bodies().iter().next().unwrap().clone();
+    body.position = Point::mm(10.0, 5.0);
+    body.rotation = [20.0, 30.0, 220.0];
+    body.dz = mm(0.5);
+    let th = 1.6;
+    // model point, expected on the top, expected on the bottom
+    let cases = [
+        ([0.0, 0.0, 0.0], [10.0, 5.0, 2.1], [10.0, 5.0, -0.5]),
+        (
+            [1.0, 0.0, 0.0],
+            [9.336586, 4.443330, 1.6],
+            [9.336586, 5.556670, 0.0],
+        ),
+        (
+            [0.0, 2.0, 0.0],
+            [10.946043, 3.340461, 2.692396],
+            [10.946043, 6.659539, -1.092396],
+        ),
+        (
+            [0.0, 0.0, 3.0],
+            [8.260692, 4.879974, 4.541393],
+            [8.260692, 5.120026, -2.941393],
+        ),
+    ];
+    for (side, pick) in [(tr_model::Side::Top, 0), (tr_model::Side::Bottom, 1)] {
+        body.side = side;
+        let t = body_transform(&body, th);
+        for (m, top, bottom) in cases {
+            let want = [top, bottom][pick];
+            let got = t.apply(v3(m[0], m[1], m[2]));
+            assert!(
+                (got.x - want[0]).abs() < 1e-5
+                    && (got.y - want[1]).abs() < 1e-5
+                    && (got.z - want[2]).abs() < 1e-5,
+                "{side:?} {m:?}: {got:?} vs {want:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn board_with_bodies_exports_valid_step() {
     use tr_3d::from_model::export_board_step_bodies;
