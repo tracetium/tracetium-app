@@ -116,6 +116,7 @@ shows as a small difference in version control:
 | `connections[].a`, `.b` | connector references (`con_…`); `direct` needs two different ones, `harness` has `b: null`: an older way to mark a connector that a cable goes to, which joins nothing; the list `harnesses` takes its place |
 | `connections[].pin_map` | pairs `[pin of a, pin of b]`; no pair twice |
 | `harnesses` | optional: the cable harnesses (see "Harnesses"); written only when there is one |
+| `parts` | optional: the mechanical parts (see "Mechanical parts"); written only when there is one |
 
 Integers are stored instead of decimal numbers so that a placement written and read back is exactly the same.
 A rotation must be a rotation: entries within ±1e9, rows of length 1 and at right angles within 1e-6, no mirror.
@@ -132,7 +133,7 @@ mean the same. The reader refuses a path that is not relative, uses `\`, is empt
 ## Harnesses
 
 A cable harness has a file of its own, `.TrHar` ([harness.md](harness.md)), which knows nothing about boards. The
-assembly refers to it. `harnesses` is the last list of the file, sorted by ID; without it a file is
+assembly refers to it. `harnesses` is a list after the ones above, sorted by ID; without it a file is
 byte for byte what earlier programs wrote. A program older than this key refuses a file that holds it.
 
 ```json
@@ -190,6 +191,41 @@ byte for byte what earlier programs wrote. A program older than this key refuses
 - By hand (`tr-ui::assembly_route`): select the harness; a double-click on its cable in the 3D view adds a point, a
   drag moves it in the plane of the screen, right-click › Remove Route Point takes it out. Properties lists the points
   with X, Y and Z. Each change is one undo step. The cable rounds its corners, so it passes close to a point.
+
+## Mechanical parts
+
+A chassis, a bracket, a battery: a STEP file (`.step`, `.stp`) that is on no board. `parts` is the last list of the
+file, sorted by ID; without it a file is byte for byte what earlier programs wrote. A program older than this key
+refuses a file that holds it. The STEP file is only read, its lengths are taken in millimetres.
+
+```json
+    {
+      "id": "mpt_2093024ca55f1bcf0aacc09348ead078",
+      "designator": "Diffuser 2",
+      "file": "mechanics/diffuser.step",
+      "transform": {
+        "origin": [0, 0, 0],
+        "rotation": [
+          [1000000000, 0, 0],
+          [0, 1000000000, 0],
+          [0, 0, 1000000000]
+        ]
+      },
+      "colour": null,
+      "opacity": 100
+    }
+```
+
+- `designator`: unique among the parts; a new part is named after its file, a second one from the same file gets `2`
+  after the name. `file`: relative to the assembly file, `/` between folders. Two entries may refer to one file.
+- `transform`: as for a board, `p_assembly = rotation · p_file + origin`.
+- `colour`: `#rrggbb` (sRGB) for the whole part, or `null` = the colours in the file. `opacity`: 1 to 100 percent.
+- In the application: Assembly › Add Mechanical Part… lists the STEP files in the folder of the assembly; a new part is
+  placed as the selected part is, so files drawn around one origin fit together at once. Properties give a part its
+  name, file, colour, opacity and placement, each one undo step. The 3D view draws it, a click on it selects it, and
+  the search for collisions and the ways of the cables take it as they take a board. A file that is not there is
+  named under the view and in the table; the entry stays.
+- A part has no connectors. A motor or a battery that a cable goes to stays a component of a board.
 
 ## Block view (view-only data)
 

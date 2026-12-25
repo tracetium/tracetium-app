@@ -67,11 +67,13 @@ pub enum IdKind {
     Wire,
     /// `hin` – a harness of an assembly (an entry that refers to a harness document).
     HarnessUse,
+    /// `mpt` – a mechanical part of an assembly (an entry that refers to a STEP file).
+    PartUse,
 }
 
 impl IdKind {
     /// Every kind known to this version.
-    pub const ALL: [IdKind; 16] = [
+    pub const ALL: [IdKind; 17] = [
         IdKind::Assembly,
         IdKind::Board,
         IdKind::Connector,
@@ -88,6 +90,7 @@ impl IdKind {
         IdKind::HarnessConnector,
         IdKind::Wire,
         IdKind::HarnessUse,
+        IdKind::PartUse,
     ];
 
     /// The prefix written before the underscore.
@@ -109,6 +112,7 @@ impl IdKind {
             IdKind::HarnessConnector => "hcn",
             IdKind::Wire => "wir",
             IdKind::HarnessUse => "hin",
+            IdKind::PartUse => "mpt",
         }
     }
 

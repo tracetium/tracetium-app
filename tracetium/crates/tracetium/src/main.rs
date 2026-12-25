@@ -445,6 +445,17 @@ fn native_image_dialog(
     )
 }
 
+/// Assembly › Add Mechanical Part… › Browse….
+fn native_part_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    native_filter_dialog(
+        tr_ui::assembly_parts::NAME,
+        &tr_ui::assembly_parts::FILTERS,
+        start,
+    )
+}
+
 /// The platform's file dialog with these file kinds (description, extensions).
 #[cfg(any(windows, target_os = "macos"))]
 fn native_filter_dialog(
@@ -974,6 +985,12 @@ fn main() -> eframe::Result {
         native_image_dialog
     };
     app.image_picker = Some(image_picker);
+    let part_picker: tr_ui::FilePicker = if driver.is_some() {
+        no_file_dialog_in_scripts
+    } else {
+        native_part_dialog
+    };
+    app.part_picker = Some(part_picker);
     let save_picker: tr_ui::SavePicker = if driver.is_some() {
         no_save_dialog_in_scripts
     } else {

@@ -195,7 +195,7 @@ pub struct NameEdit {
 pub struct AssemblyDoc {
     pub path: PathBuf,
     pub ed: AssemblyEditor,
-    /// Selected board entry (Delete removes it; Enter / F2 edits its designator).
+    /// Selected board entry or mechanical part (Delete removes it; Enter / F2 edits its designator).
     pub selected: Option<OurId>,
     pub rename: Option<NameEdit>,
     /// Selected connector references, in the order they were clicked (Connect Direct joins two).
@@ -208,6 +208,8 @@ pub struct AssemblyDoc {
     pub(crate) route_refused: Option<(u64, String)>,
     /// The Add Harness File window of this tab.
     pub(crate) add_harness: Option<crate::assembly_harness::AddDialog>,
+    /// What the tab knows about its mechanical parts ([`crate::assembly_parts`]).
+    pub(crate) parts: crate::assembly_parts::State,
     /// The board entry whose removal waits for the answer of the prompt (it has connectors).
     pub confirm_remove: Option<OurId>,
     /// The pair of a pin map a check finding points at (connection, pin of A, pin of B) – shown marked in the pin
@@ -416,6 +418,7 @@ impl AssemblyDoc {
             sel_harness: None,
             route_refused: None,
             add_harness: None,
+            parts: Default::default(),
             confirm_remove: None,
             sel_pair: None,
             placement_refused: None,
@@ -606,6 +609,7 @@ impl AssemblyDoc {
         self.status = status;
         self.read = read;
         changed |= self.refresh_harnesses(reread);
+        self.look_for_parts();
         if changed {
             self.read_generation += 1;
         }
@@ -840,7 +844,7 @@ impl AssemblyDoc {
     /// connector that is not on its board any more is kept as it is (Status says so); a board that could not be
     /// read changes nothing.
     pub fn reload_and_resolve(&mut self) -> Vec<String> {
-        self.refresh(true);
+        self.reload_boards();
         let mut notes = Vec::new();
         for id in self.rows() {
             let Some(name) = self.ed.assembly().board(id).map(|b| b.designator.clone()) else {
@@ -1414,7 +1418,7 @@ impl AssemblyDoc {
     fn after_history(&mut self) {
         if self
             .selected
-            .is_some_and(|id| self.assembly().board(id).is_none())
+            .is_some_and(|id| self.assembly().placed(id).is_none())
         {
             self.selected = None;
         }
@@ -1476,6 +1480,8 @@ pub enum MenuCmd {
     ShowFinding(usize),
     /// Open Board Project on a board entry: its project becomes the open one, with that board in front.
     OpenBoard(OurId),
+    /// Add Mechanical Part › Browse… ([`crate::assembly_parts`]).
+    BrowsePart,
 }
 
 /// Draws the document. `keys` = this document has the keyboard (its tab is the focused one).
@@ -1746,6 +1752,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                     });
                 connector_tables(ui, doc, &mut acts);
                 out.extend(crate::assembly_harness::tables(ui, doc));
+                out.extend(crate::assembly_parts::table(ui, doc));
                 if let Some(nets) = &nets {
                     system_nets_table(ui, doc, nets, &mut acts);
                 }
@@ -1835,6 +1842,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
     }
     doc.take_hidden_cell();
     out.extend(crate::assembly_harness::add_dialog(ui.ctx(), doc));
+    out.extend(crate::assembly_parts::add_dialog(ui.ctx(), doc));
     out.extend(doc.said.drain(..).map(DocReply::Message));
     // Remove Board of a board entry with connectors asks once (spec §7b.7)
     if let Some(id) = doc.confirm_remove {
@@ -1873,7 +1881,13 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             let d = i.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
             (e, d)
         });
-        if let Some(id) = doc.selected {
+        if doc.selected_part().is_some() {
+            if enter {
+                out.push(DocReply::Menu(MenuCmd::Placement));
+            } else if del {
+                out.extend(doc.remove_selected_part().err().map(DocReply::Message));
+            }
+        } else if let Some(id) = doc.selected {
             if enter {
                 doc.begin_rename(id);
             } else if del {

@@ -1283,3 +1283,49 @@ fn harness_edits_that_change_nothing_or_are_refused_leave_no_transaction() {
     assert_eq!(e.add_harness("W1.TrHar", &[]).map(|id| id == w), Ok(false));
     assert_eq!(e.undo_label(), Some("Add Harness W2"));
 }
+
+/// A mechanical part is added where the caller says, changed and removed, each as one step that undo takes back whole.
+#[test]
+fn a_part_is_added_changed_and_removed_in_one_step_each() {
+    let mut e = editor(70);
+    let at = tr_model::assembly::Transform {
+        origin: [15_000_000_000, -7, 0],
+        ..Default::default()
+    };
+    let id = e.add_part("Case", "mech/Case.step", at).unwrap();
+    let twin = e
+        .add_part("Case", "mech/Case.step", Default::default())
+        .unwrap();
+    let part = |e: &AssemblyEditor, id| e.assembly().part(id).cloned();
+    let first = part(&e, id).unwrap();
+    assert_eq!(first.transform, at);
+    assert_eq!(part(&e, twin).unwrap().designator, "Case 2");
+    assert_eq!(e.undo_label(), Some("Add Part Case 2"));
+
+    // nothing changed = no step; a taken name is refused and leaves no step
+    let depth = e.undo_depth();
+    e.edit_part(id, "Set Colour of", |_| {}).unwrap();
+    assert!(e
+        .edit_part(id, "Rename Part", |p| p.designator = "Case 2".into())
+        .is_err());
+    assert_eq!((e.undo_depth(), part(&e, id)), (depth, Some(first.clone())));
+
+    e.edit_part(id, "Set Colour of", |p| p.colour = Some([1, 2, 3]))
+        .unwrap();
+    e.set_origin(id, [0, 0, 5]).unwrap();
+    let moved = part(&e, id).unwrap();
+    assert_eq!(
+        (moved.colour, moved.transform.origin),
+        (Some([1, 2, 3]), [0, 0, 5])
+    );
+    e.remove_part(id).unwrap();
+    assert!(part(&e, id).is_none() && e.remove_part(id).is_err());
+    assert!(e.undo());
+    assert_eq!(part(&e, id), Some(moved));
+    assert!(e.undo() && e.undo());
+    assert_eq!(part(&e, id), Some(first));
+    while e.undo() {}
+    assert!(!e.is_dirty() && e.assembly().parts().next().is_none());
+    while e.redo() {}
+    assert!(part(&e, id).is_none() && part(&e, twin).is_some());
+}
