@@ -10,7 +10,6 @@ use crate::hole_masks;
 pub use crate::pcbdoc_follow::{
     detach_dimension_refs, dims_referencing, follow_associative, follow_edit, FollowedDimension,
 };
-use crate::records::parse_props;
 use crate::records::{parse_props, PropsView};
 use std::collections::HashMap;
 use tr_model::layer::{CopperKind, DielectricKind, Layer, Side, StackEntry, Stackup};
