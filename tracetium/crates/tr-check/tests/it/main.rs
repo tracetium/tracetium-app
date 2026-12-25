@@ -12,6 +12,7 @@ mod board_edge_kinds;
 mod board_edge_regions;
 mod clearance_matrix;
 mod copper_options;
+mod copper_texts;
 mod dfm_sliver_raster;
 mod drc_correctness;
 mod fab_robust;

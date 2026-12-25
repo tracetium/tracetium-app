@@ -47,6 +47,7 @@ mod board_pour_manager;
 mod board_pour_manager_more;
 mod board_pour_props;
 mod board_pour_state;
+mod board_pour_texts;
 mod board_properties;
 mod board_q109;
 mod board_q126;

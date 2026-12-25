@@ -23,7 +23,9 @@
 //! Minimum Solder Mask Sliver, SMD To Plane, Acute Angle, SMD Neck-Down and the uncoupled length of differential
 //! pairs.
 
-use crate::batch::{clearance_violates, kind_table_need, order_key, pour_tolerance, scan_row, Ctx};
+use crate::batch::{
+    clearance_violates, free_of_text, kind_table_need, order_key, pour_tolerance, scan_row, Ctx,
+};
 use crate::facts::BoardFacts;
 use crate::more::Routed;
 use crate::ruleset::RuleSet;
@@ -358,8 +360,7 @@ fn ends_of(b: &Board, id: ObjectId) -> Option<[Point; 2]> {
 /// The geometry view with every stored pour fill as copper region pieces instead of its polygon – the same copper
 /// `batch::poured_board` gives the batch check, without a second board.
 fn poured_view(board: &Board) -> (GeomBoard, PlaneCache, HashMap<u64, PolygonId>, u64) {
-    let (mut g, planes) =
-        tr_geom::model::from_model_planes(board, tr_geom::plane::PlaneOpts::default());
+    let (mut g, planes) = crate::copper_text::geometry_and_planes(board);
     let n = board.copper_count();
     let mask = tr_geom::plane::plane_mask(board);
     let mut pieces = HashMap::new();
@@ -442,8 +443,7 @@ impl OnlineState {
             ..CheckOpts::none()
         };
         let check1 = OnlineCheck::full(&g1, board, &rule, None, &opts1);
-        let (g2, planes2) =
-            tr_geom::model::from_model_planes(board, tr_geom::plane::PlaneOpts::default());
+        let (g2, planes2) = crate::copper_text::geometry_and_planes(board);
         let opts2 = CheckOpts {
             keepouts: has(RuleType::Clearance),
             hole_to_hole: has(RuleType::HoleToHoleClearance),
@@ -572,11 +572,11 @@ impl OnlineState {
                     self.pieces.contains_key(&id)
                         || b.kind_of(ObjectId(id)) == Some(ObjKind::Region)
                 };
-                let need = b.clearance_for(
-                    &self.desc(b, x.a),
-                    &self.desc(b, x.b),
-                    Layer::Copper(x.layer),
-                );
+                let (one, two) = (self.desc(b, x.a), self.desc(b, x.b));
+                if free_of_text(&one, &two) {
+                    return None;
+                }
+                let need = b.clearance_for(&one, &two, Layer::Copper(x.layer));
                 let need = kind_table_need(&self.rule, &x, need);
                 clearance_violates(b, &x, is_region(x.a) || is_region(x.b), need, self.arc_tol)
                     .then(|| {
@@ -587,6 +587,10 @@ impl OnlineState {
                             &x,
                         )
                     })
+            }
+            // texts are checked by their ink instead (surface.rs)
+            FindingKind::BoardEdge if ctx.board.kind_of(ObjectId(x.a)) == Some(ObjKind::Text) => {
+                None
             }
             FindingKind::BoardEdge => Some(ctx.pair(
                 RuleType::BoardOutlineClearance,

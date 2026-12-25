@@ -11,11 +11,12 @@
 //! installed); a barcode text is not measured, an inverted text's knock-out box is not ink.
 
 use crate::batch::Ctx;
+use crate::copper_text::BoardTexts;
 use crate::violation::{mm_pair, Violation, ViolationKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tr_geom::check::EDGE_SLACK;
 use tr_geom::dist::{core_distance, core_of, core_witness, Core, CoreKind};
-use tr_geom::model::EdgeChecker;
+use tr_geom::model::{EdgeChecker, TextGeom, TextGeometry};
 use tr_geom::shape::{BBox, Pt, Shape};
 use tr_model::edge_clearance::{edge_gaps, has_edge_matrix};
 use tr_model::{Board, ComponentId, Coord, Layer, ObjKind, ObjectId, RuleKind, RuleType, Side};
@@ -23,7 +24,6 @@ use tr_model::{Board, ComponentId, Coord, Layer, ObjKind, ObjectId, RuleKind, Ru
 const TOL: Coord = tr_model::units::UNITS_PER_UM;
 const CELL: Coord = 2 * tr_model::units::UNITS_PER_MM;
 const BIG: i64 = 256;
-const K: Coord = tr_model::units::UNITS_PER_NM;
 
 /// The geometry of board objects on a coarse grid, per object id: which objects are near a box. Objects can be
 /// taken out and put back, so the online check keeps one of these current edit by edit.
@@ -222,54 +222,29 @@ fn text_items(b: &Board, t: &tr_model::Text, layer: Layer) -> Vec<Item> {
     if t.layer != layer || t.hidden || matches!(t.font, tr_model::Font::Barcode { .. }) {
         return out;
     }
-    let s = tr_out::font::resolve(b, t);
-    // a TrueType text: the glyph outlines of the installed face (the ink the outputs draw); the stroke glyphs only
-    // when the face is not installed
-    if let tr_model::Font::TrueType { name, bold, italic } = &t.font {
-        let spec = tr_out::ttfont::FontSpec {
-            family: name,
-            bold: *bold,
-            italic: *italic,
-        };
-        if let Some(pieces) = tr_out::ttfont::outline_pieces(
-            spec,
-            &s,
-            tr_out::geom::pt(t.position),
-            tr_out::geom::nm(t.height),
-            t.rotation,
-            t.mirrored,
-        ) {
-            for piece in pieces {
-                let rings: Vec<Vec<Pt>> = piece
-                    .iter()
-                    .map(|r| r.iter().map(|q| Pt::new(q.x * K, q.y * K)).collect())
-                    .collect();
-                let mut it = item(t.id.0, Core::new(CoreKind::Area(rings), 0.0));
-                it.text = true;
-                out.push(it);
-            }
-            return out;
-        }
-    }
-    let w = tr_out::geom::nm(t.stroke_width).max(0);
-    let laid = tr_out::font::layout(
-        &s,
-        tr_out::geom::pt(t.position),
-        tr_out::geom::nm(t.height),
-        w,
-        t.rotation,
-        t.mirrored,
-    );
-    for line in &laid.strokes {
-        let pts: Vec<Pt> = line.iter().map(|q| Pt::new(q.x * K, q.y * K)).collect();
-        let kind = match pts.as_slice() {
-            [] => continue,
-            [p] => CoreKind::Point(*p),
-            _ => CoreKind::Polyline(pts),
-        };
-        let mut it = item(t.id.0, Core::new(kind, (w * K) as f64 / 2.0));
+    let mut add = |kind, r| {
+        let mut it = item(t.id.0, Core::new(kind, r));
         it.text = true;
         out.push(it);
+    };
+    match BoardTexts::of(b).geometry(b, t) {
+        None => {}
+        Some(TextGeom::Areas(areas)) => {
+            for a in areas {
+                let rings = std::iter::once(a.outer).chain(a.holes).collect();
+                add(CoreKind::Area(rings), 0.0);
+            }
+        }
+        Some(TextGeom::Strokes { lines, width }) => {
+            for line in lines {
+                let kind = match line.as_slice() {
+                    [] => continue,
+                    [p] => CoreKind::Point(*p),
+                    _ => CoreKind::Polyline(line),
+                };
+                add(kind, width as f64 / 2.0);
+            }
+        }
     }
     out
 }
