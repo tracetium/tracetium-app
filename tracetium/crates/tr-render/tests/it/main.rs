@@ -14,6 +14,7 @@ mod font_styles;
 mod harness_look;
 mod image_look;
 mod inventory;
+mod line_ends;
 mod line_styles;
 mod look_zoo;
 mod net_label_look;

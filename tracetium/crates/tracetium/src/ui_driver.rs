@@ -221,6 +221,8 @@ pub enum Step {
     /// dash-dot style, with at least .2 dashes and dots in all (paint stats `styled_lines` / `style_marks`, QUEUE
     /// Q-228).
     WaitLineStyles(String, usize, usize),
+    /// The sheet draws this many line end shapes (QUEUE Q-404).
+    WaitLineEnds(String, usize),
     /// Wait until the sheet painter of this document drew exactly .1 ports in the measured look with exactly .2
     /// arrow tips on them in all (paint stats `ports` / `port_tips`, QUEUE Q-228).
     WaitPorts(String, usize, usize),
@@ -2368,6 +2370,14 @@ impl DriverState {
                     self.finish_step(true, d);
                 } else if timeout {
                     self.finish_step(false, d);
+                }
+            }
+            Step::WaitLineEnds(doc, n) => {
+                let st = self.paint.get(&doc).copied().unwrap_or_default();
+                let ok = st.line_ends == n && st.objects > 0;
+                if ok || timeout {
+                    let d = format!("line ends {} objects {}", st.line_ends, st.objects);
+                    self.finish_step(ok, d);
                 }
             }
             Step::WaitPorts(doc, n, tips) => {
@@ -25260,6 +25270,10 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k(
                     "Top.SchDoc: three styled lines drawn as dashes and dots",
                     Step::WaitLineStyles(top.clone(), 3, 12),
+                ),
+                k(
+                    "the dotted polyline ends in an arrow (Q-404)",
+                    Step::WaitLineEnds(top.clone(), 1),
                 ),
                 k(
                     "none of them is a placeholder",

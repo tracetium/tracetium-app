@@ -556,6 +556,30 @@ fn a_centred_label_stands_on_the_line_of_a_left_aligned_one() {
     assert!((2900.0..2990.0).contains(&centred.1 .0), "{texts:?}");
 }
 
+/// Q-404: the arrow at the end of a line (EndLineShape 2) was not drawn; measured: its tip lies 15 mil beyond the last
+/// vertex, its base 40 mil before it and 40 mil wide, filled in the colour of the line.
+#[test]
+fn a_line_with_an_end_shape_has_its_arrow_head() {
+    let mut line = at(1, SchKind::Polyline, 0.0, 0.0);
+    line.points = vec![Point::mil(1000.0, 1000.0), Point::mil(2000.0, 1000.0)];
+    line.line_width = 1;
+    line.props.set("EndLineShape", "2");
+    let scene = painted(&sheet(vec![line]));
+    let head = scene
+        .paths
+        .iter()
+        .find(|p| p.fill != Color32::TRANSPARENT && p.points.len() == 3)
+        .expect("a filled triangle");
+    for (x, y) in [(2015.0, 1000.0), (1960.0, 1020.0), (1960.0, 980.0)] {
+        assert!(
+            head.points
+                .iter()
+                .any(|p| (p.0 - x).abs() < 0.5 && (p.1 - y).abs() < 0.5),
+            "{head:?}"
+        );
+    }
+}
+
 /// Q-338: a net label `R\E\S\E\T\` was drawn with its backslashes; the reference shows RESET under one bar whose centre
 /// lies 97.9 mil above the hot spot (Arial 10). The bar is a line beside a text, so it is not a row of `cases()`.
 #[test]
