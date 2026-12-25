@@ -229,3 +229,58 @@ fn a_project_and_an_assembly_in_one_folder_are_restored_together() {
     assert_eq!(designator(&read(&file)), "PWR");
     assert!(!rec.join("recovery.json").exists());
 }
+
+/// A copy the user kept with Later, or one that cannot be read, outlives the copies and the saves of this session.
+#[test]
+fn a_kept_copy_survives_the_next_changes_and_saves() {
+    for damaged in [false, true] {
+        let file = killed(if damaged { "keptbad" } else { "kept" });
+        let copy = copy_path(&file);
+        if damaged {
+            std::fs::write(&copy, "{ \"format\": ").unwrap();
+        }
+        let old = read(&copy);
+        let key = file.to_string_lossy().to_string();
+        for (name, kept) in [("NEW", "TrMbd.kept"), ("NEWER", "TrMbd.kept-2")] {
+            let mut h = open(&file);
+            if let Some(later) = h.query_by_label("Later") {
+                later.click();
+            }
+            h.run_steps(3);
+            rename(&mut h, &file, name);
+            pass_interval(&mut h);
+            assert_eq!(designator(&read(&copy)), name);
+            assert_eq!(
+                said(&h, "The earlier auto-saved copy of Sys.TrMbd is kept"),
+                1
+            );
+            assert_eq!(read(&copy.with_extension(kept)), old);
+            assert!(h.state_mut().save_assembly(&key));
+            h.run_steps(3);
+            assert!(
+                !copy.exists(),
+                "the copy of this session goes with the save"
+            );
+            assert_eq!(read(&copy.with_extension(kept)), old);
+            drop(h);
+            // the same copy left once more: the first kept one is not written over
+            std::fs::write(&copy, &old).unwrap();
+        }
+    }
+}
+
+/// Restore writes into the file a link points to, the link stays.
+#[cfg(unix)]
+#[test]
+fn restore_goes_through_a_link_to_the_assembly() {
+    let file = killed("link");
+    let real = file.with_file_name("Real.TrMbd");
+    std::fs::rename(&file, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &file).unwrap();
+    let mut h = open(&file);
+    h.get_by_label("Restore").click();
+    h.run_steps(3);
+    assert_eq!(said(&h, "Restored Sys.TrMbd"), 1);
+    assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
+    assert_eq!(designator(&read(&real)), "PWR");
+}

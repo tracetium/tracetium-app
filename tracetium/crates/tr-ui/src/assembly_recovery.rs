@@ -9,7 +9,9 @@
 //!   assembly by its own name and folder, so a board project in the same folder and its `recovery.json` stay apart.
 //! * Opening an assembly that has a copy offers it in the Recover Documents window. Restore keeps the replaced file as
 //!   `<name>.TrMbd.before-restore` in the recovery folder, puts the copy in place and reads the tab again; Discard
-//!   deletes the copy; Later keeps it for the next opening. A copy that says the same as the file is deleted without a
+//!   deletes the copy; Later keeps it for the next opening. A kept copy (also one that cannot be read) is never
+//!   written over: before this session's first copy it is renamed to `<name>.TrMbd.kept` (then `.kept-2`, …) and
+//!   Messages say so. A copy that says the same as the file is deleted without a
 //!   question; one that cannot be read is kept and named in Messages.
 
 use crate::assembly_doc::AssemblyDoc;
@@ -75,6 +77,26 @@ fn write_through(target: &Path, text: &[u8]) -> Result<(), String> {
         })
 }
 
+/// Moves a copy that this session did not write out of the way, to the first free `<copy>.kept`, `.kept-2`, ….
+/// Returns the new name.
+fn keep_aside(copy: &Path) -> Result<PathBuf, String> {
+    let mut n = 1u32;
+    let kept = loop {
+        let mut name = copy.as_os_str().to_os_string();
+        name.push(".kept");
+        if n > 1 {
+            name.push(format!("-{n}"));
+        }
+        let name = PathBuf::from(name);
+        if std::fs::symlink_metadata(&name).is_err() {
+            break name;
+        }
+        n += 1;
+    };
+    std::fs::rename(copy, &kept).map_err(|e| format!("{}: {e}", copy.display()))?;
+    Ok(kept)
+}
+
 /// Deletes the copy of the assembly file `path`, and the recovery folder when nothing else is in it.
 fn remove_copy(path: &Path) {
     let _ = std::fs::remove_file(copy_path(path));
@@ -89,7 +111,9 @@ fn restore(path: &Path, copy: &Path) -> Result<PathBuf, String> {
     backup.push(".before-restore");
     let backup = PathBuf::from(backup);
     std::fs::copy(path, &backup).map_err(|e| format!("{}: {e}", backup.display()))?;
-    write_through(path, &bytes)?;
+    // a link to the assembly stays a link, as File › Save leaves it
+    let file = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    write_through(&file, &bytes)?;
     let _ = std::fs::remove_file(copy);
     Ok(backup)
 }
@@ -186,11 +210,24 @@ impl TracetiumApp {
             {
                 continue;
             }
-            let done = doc
-                .assembly()
-                .to_text()
-                .map_err(|e| e.to_string())
-                .and_then(|t| write_through(&copy_path(&doc.path), t.as_bytes()));
+            let copy = copy_path(&doc.path);
+            // a copy of an earlier session that the user kept, or that could not be read
+            let kept = if !state.copies.contains_key(key) && copy.exists() {
+                keep_aside(&copy).map(Some)
+            } else {
+                Ok(None)
+            };
+            if let Ok(Some(kept)) = &kept {
+                self.messages.push(format!(
+                    "The earlier auto-saved copy of {} is kept as {}",
+                    doc.file_name(),
+                    kept.display()
+                ));
+            }
+            let text = doc.assembly().to_text().map_err(|e| e.to_string());
+            let done = kept
+                .and(text)
+                .and_then(|t| write_through(&copy, t.as_bytes()));
             match done {
                 Ok(()) => {
                     state.refused.remove(key);

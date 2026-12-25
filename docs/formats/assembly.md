@@ -301,6 +301,7 @@ is not one a tool generates for an unnamed net (`Net<designator>_<pin>`, `Net-(�
   The copy goes when the assembly is saved, undone to its saved state or closed, and at a normal end of the program.
   A copy left by a crash is offered in Recover Documents when the assembly is opened: Restore puts it in place (the
   replaced file is kept as `<name>.TrMbd.before-restore` in that folder), Discard deletes it, Later keeps it.
+  Before the first new copy a kept or unreadable one is renamed to `<name>.TrMbd.kept` (Messages name the file).
 - Connectors. The board document of every board entry is read (only read) when the assembly is opened, when a
   board is added and on Reload Boards. Assembly › Import Connectors… lists, per board entry, the components
   offered as connectors (rule above) with a tick box each – marked connectors are ticked, connectors offered by
