@@ -971,3 +971,68 @@ fn dots_have_the_measured_size_and_colour() {
         assert_eq!(dots(&s), [(diameter, own)], "placed, size {size}");
     }
 }
+
+/// Wires, buses and bus entries had one width whatever `LineWidth` they have. Measured in the vector export, with pens
+/// that are whole steps of 1/300 inch on a page of scale 0.516: 1 / 2 / 5 / 8 steps for a wire and a bus entry, 3 / 5 / 8 /
+/// 11 for a bus. The PDF output has the same widths as the screen.
+#[test]
+fn wires_and_buses_are_as_wide_as_their_line_width() {
+    const STEP: f64 = 1000.0 / 300.0 / 0.516;
+    // widths in mil of the lines on the screen and in the PDF
+    let widths = |s: &Sheet| -> (Vec<f64>, Vec<f64>) {
+        let (mut screen, mut pdf) = (Vec::new(), Vec::new());
+        let mut full = Context::default().run_ui(Default::default(), |ui| {
+            let painter = ui.ctx().layer_painter(LayerId::background());
+            let mut v = View::new(Rect::from_min_max(Pos2::ZERO, Pos2::new(9000.0, 6000.0)));
+            let page = WRect::new(Point::ORIGIN, Point::new(s.width, s.height));
+            v.fit(page, 0.0);
+            let (shapes, _) = tr_render::sheet::object_shapes(&painter, &v, s);
+            let one = f64::from(v.len(mil(1000.0))) / 1000.0;
+            screen = (shapes.iter())
+                .filter_map(|shape| match shape {
+                    Shape::LineSegment { stroke, .. } => Some(f64::from(stroke.width) / one),
+                    Shape::Path(p) => Some(f64::from(p.stroke.width) / one),
+                    _ => None,
+                })
+                .collect();
+            let content = tr_render::sheet_pdf::sheet_page(&painter, s).content;
+            let words: Vec<&str> = content.split_whitespace().collect();
+            pdf = (words.windows(2))
+                .filter(|w| w[1] == "w")
+                .map(|w| w[0].parse::<f64>().unwrap() / 0.0254)
+                .collect();
+        });
+        full.textures_delta.clear();
+        (screen, pdf)
+    };
+    for (kind, steps) in [
+        (SchKind::Wire, [1.0, 2.0, 5.0, 8.0]),
+        (SchKind::BusEntry, [1.0, 2.0, 5.0, 8.0]),
+        (SchKind::Bus, [3.0, 5.0, 8.0, 11.0]),
+    ] {
+        let mut o = at(1, kind, 1000.0, 1000.0);
+        if kind == SchKind::BusEntry {
+            o.corner = Some(Point::mil(1100.0, 1100.0));
+        } else {
+            o.points = vec![Point::mil(1000.0, 1000.0), Point::mil(2000.0, 1000.0)];
+        }
+        let mut drawn = Vec::new();
+        for (class, steps) in (0..).zip(steps) {
+            o.line_width = class;
+            let (screen, pdf) = widths(&sheet(vec![o.clone()]));
+            assert_eq!(screen.len(), 1, "{kind:?} {class}");
+            let pen = (screen[0] / STEP).round().max(1.0);
+            assert_eq!(pen, steps, "{kind:?} {class}: {} mil", screen[0]);
+            // the thinnest line is one device step in both, not a size in mil
+            let same = |w: &f64| (w - screen[0]).abs() < 0.2;
+            assert!(class == 0 && kind != SchKind::Bus || pdf.iter().any(same));
+            drawn.push(screen[0]);
+        }
+        assert!(drawn.windows(2).all(|w| w[0] < w[1]), "{kind:?} {drawn:?}");
+        // a KiCad sheet has no such classes
+        o.line_width = 3;
+        let mut s = sheet(vec![o]);
+        s.file_name = "LookZoo.kicad_sch".into();
+        assert!((widths(&s).0[0] - drawn[1]).abs() < 0.01, "{kind:?}");
+    }
+}
