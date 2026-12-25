@@ -657,9 +657,27 @@ pub fn write_schdoc(
         }
     }
     streams.push(("/FileHeader".into(), write_file_header(sheet)));
+    put_pictures(&mut streams, sheet.objects.iter())?;
     let tmp = crate::temp::Temp::beside(path, "SchDoc")?;
     crate::records::write_compound_like(tmp.path(), template, &streams)?;
     tmp.replace(path)?;
+    Ok(())
+}
+
+/// Add the pictures that images from another sheet carry to the `/Storage` stream among `streams`.
+pub(crate) fn put_pictures<'a>(
+    streams: &mut Vec<(String, Vec<u8>)>,
+    objects: impl Iterator<Item = &'a SchObject>,
+) -> crate::Result<()> {
+    let of = |s: &(String, Vec<u8>)| s.0.eq_ignore_ascii_case("/Storage");
+    let at = streams.iter().position(of);
+    let old = at.map_or(&[][..], |i| &streams[i].1);
+    if let Some(new) = crate::storage::with_pictures(old, objects)? {
+        match at {
+            Some(i) => streams[i].1 = new,
+            None => streams.push(("/Storage".into(), new)),
+        }
+    }
     Ok(())
 }
 
@@ -679,6 +697,12 @@ pub fn read_schdoc_bytes(file_name: &str, bytes: &[u8]) -> crate::Result<Sheet> 
         let mut extra = Vec::new();
         if a.read_to_end(&mut extra).is_ok() {
             sheet.additional = parse_additional(&extra).unwrap_or_default();
+        }
+    }
+    if let Ok(mut s) = comp.open_stream("/Storage") {
+        let mut st = Vec::new();
+        if s.read_to_end(&mut st).is_ok() {
+            crate::storage::attach_pictures(&mut sheet.objects, &st);
         }
     }
     Ok(sheet)

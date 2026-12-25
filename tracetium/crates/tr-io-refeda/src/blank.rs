@@ -41,7 +41,7 @@ pub fn blank_schdoc_bytes() -> std::io::Result<Vec<u8>> {
     data.extend(rec("|RECORD=31|FontIdCount=1|Size1=10|FontName1=Times New Roman|UseMBCS=T|IsBOC=T|SheetStyle=0|BorderOn=T|TitleBlockOn=T|SheetNumberSpaceSize=4|AreaColor=16317695|SnapGridOn=T|SnapGridSize=10|VisibleGridOn=T|VisibleGridSize=10|CustomX=1500|CustomY=950|CustomXZones=6|CustomYZones=4|CustomMarginWidth=20|HotSpotGridOn=T|HotSpotGridSize=4|Display_Unit=4"));
     let mut c = mem_cfb()?;
     add_stream(&mut c, "/FileHeader", &data)?;
-    add_stream(&mut c, "/Storage", &rec("|HEADER=Icon storage|Weight=0"))?;
+    add_stream(&mut c, "/Storage", &crate::storage::write_storage(&[]))?;
     c.flush()?;
     Ok(c.into_inner().into_inner())
 }
@@ -55,10 +55,19 @@ pub const BLANK_BOARD_MIL: (f64, f64) = (6000.0, 4000.0);
 /// design rules of [`crate::sample::default_rules`] and the Design Rule Checker options record of
 /// [`crate::sample::blank_drc_options_record`] (measured on RefEDA 26 boards, Q-276).
 pub fn blank_pcbdoc_bytes() -> std::io::Result<Vec<u8>> {
-    let (w, h) = BLANK_BOARD_MIL;
+    blank_pcbdoc_bytes_of(BLANK_BOARD_MIL, &[], &[])
+}
+
+/// [`blank_pcbdoc_bytes`] with an outline of `(w, h)` mil from the origin, inner copper layers and enabled mechanical
+/// layers as [`crate::sample::legacy_layer_table`] takes them.
+pub fn blank_pcbdoc_bytes_of(
+    (w, h): (f64, f64),
+    inner: &[u8],
+    mechanical: &[(u16, String)],
+) -> std::io::Result<Vec<u8>> {
     let board = format!(
         "|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{}|ORIGINX=0mil|ORIGINY=0mil|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1={w}mil|VY1=0mil|KIND2=0|VX2={w}mil|VY2={h}mil|KIND3=0|VX3=0mil|VY3={h}mil|KIND4=0|VX4=0mil|VY4=0mil",
-        crate::sample::legacy_layer_table_2layer()
+        crate::sample::legacy_layer_table(inner, mechanical)
     );
     let mut c = mem_cfb()?;
     for (name, data) in crate::sample::pcbdoc_file_headers() {
@@ -121,6 +130,37 @@ mod tests {
         let again = crate::schdoc::read_schdoc(&p).unwrap();
         assert_eq!(again.objects.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blank_board_with_inner_layers() {
+        let mech = [(3, "Courtyard | Top".to_string()), (40, "far".to_string())];
+        let b = blank_pcbdoc_bytes_of((500.0, 300.0), &[2, 39, 39, 99], &mech).unwrap();
+        let (board, _) = crate::pcbdoc::read_pcbdoc_bytes("PCB1", &b).unwrap();
+        let kinds: Vec<_> = (board.stackup().entries.iter())
+            .filter_map(|e| match e {
+                tr_model::StackEntry::Copper { name, kind, .. } => Some((name.as_str(), *kind)),
+                _ => None,
+            })
+            .collect();
+        use tr_model::CopperKind::{Plane, Signal};
+        assert_eq!(
+            kinds,
+            [
+                ("Top Layer", Signal),
+                ("Mid-Layer 1", Signal),
+                ("Internal Plane 1", Plane),
+                ("Bottom Layer", Signal)
+            ]
+        );
+        assert_eq!(
+            board.stackup().mechanical,
+            [(3, "Courtyard   Top".to_string())]
+        );
+        // 59 mil of dielectric as on the board with two layers, and 4 × 1.4 mil copper
+        let mil = tr_model::units::to_mil(board.stackup().thickness());
+        assert!((mil - 64.6).abs() < 0.001, "{mil}");
+        assert_eq!(board.bbox().width(), tr_model::units::mil(500.0));
     }
 
     #[test]

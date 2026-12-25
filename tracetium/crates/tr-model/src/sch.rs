@@ -310,6 +310,15 @@ pub struct SchObject {
     /// so unedited objects round-trip byte for byte. Any edit must clear it ([`SchObject::touch`]). Since 0.3.0.
     #[serde(skip)]
     pub raw: Option<Vec<u8>>,
+    /// The picture of an embedded image as the `Storage` stream holds it behind the name (u32 size + zlib data). It
+    /// goes with every copy, so an image pasted to another sheet is saved there with its picture. `None`: not an
+    /// embedded image, or its file has no picture for it.
+    #[serde(skip)]
+    pub picture: Option<std::sync::Arc<[u8]>>,
+    /// Only in a copy on its way to a sheet and in a library part: the font table that the object's font numbers are
+    /// rows of. The paste looks the fonts up in the table of the target sheet.
+    #[serde(skip)]
+    pub fonts: Option<std::sync::Arc<Vec<SchFont>>>,
     /// Deleted in the editor (tombstone – IDs stay record indices until the file is written; the writer drops it and
     /// renumbers `OwnerIndex`). Readers of the model skip deleted objects ([`Sheet::get`], `of_kind`, `children`).
     #[serde(default)]
@@ -355,6 +364,8 @@ impl SchObject {
             style: 0,
             props: Props::default(),
             raw: None,
+            picture: None,
+            fonts: None,
             deleted: false,
         }
     }
@@ -430,6 +441,23 @@ pub struct SchFont {
     pub italic: bool,
     pub underline: bool,
     pub rotation: u16,
+}
+
+/// `logo.png` → `logo (2).png` for `n` = 2, at most the 255 characters that an image record holds: the name of an
+/// embedded picture beside another one of the same name.
+pub fn numbered_name(name: &str, n: usize) -> String {
+    let cut = name.rfind(['\\', '/']).map_or(0, |i| i + 1);
+    let dot = name[cut..].rfind('.').filter(|i| *i > 0);
+    let (stem, end) = name.split_at(dot.map_or(name.len(), |i| cut + i));
+    let tail = format!(" ({n}){end}");
+    let room = 255usize.saturating_sub(tail.chars().count());
+    stem.chars().take(room).chain(tail.chars()).collect()
+}
+
+/// Is `key` a record key that holds a font number (`FontID`, `TextFontID`, `Name_CustomFontID` …)?
+pub fn is_font_key(key: &str) -> bool {
+    let k = key.as_bytes();
+    k.len() >= 6 && k[k.len() - 6..].eq_ignore_ascii_case(b"FontID")
 }
 
 impl SchFont {

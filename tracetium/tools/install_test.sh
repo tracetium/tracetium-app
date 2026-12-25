@@ -305,6 +305,27 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and uag.get(\"ok\") is True a
 utr = json.load(open(os.path.join(sys.argv[6], "ui_script_tour.json")))
 sheets_ok = sheets_ok and utr.get("ok") is True and utr.get("steps_done") == utr.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and utr.get(\"ok\") is True and utr.get(\"steps_done\") == utr.get(\"steps_total\")")
+# Q-496: snippets – a sheet and a board saved as files, each inserted twice: three times the parts in the saved documents,
+# every unique id once
+usn = json.load(open(os.path.join(sys.argv[6], "ui_script_snippets.json")))
+def _snip(*p):
+    f = os.path.join(sys.argv[6], *p)
+    return open(f, "rb").read() if os.path.isfile(f) else b""
+_sndir = ("snippets_docs", "Tracetium", "Snippets")
+_snsheet, _snboard = _snip("sample_snippets", "Child.SchDoc"), _snip("sample_snippets", "Demo.PcbDoc")
+_snparts = [_snip(*_sndir, "Filter.SchDoc").count(b"|RECORD=1|"), _snsheet.count(b"|RECORD=1|"),
+            _snip(*_sndir, "Cell.PcbDoc").count(b"|SOURCEDESIGNATOR="), _snboard.count(b"|SOURCEDESIGNATOR=")]
+_snids = [_snsheet[i:i + 18] for i in range(len(_snsheet)) if _snsheet.startswith(b"|UniqueID=", i)]
+snippets_ok = usn.get("ok") is True and usn.get("steps_done") == usn.get("steps_total") and _snparts == [1, 3, 2, 6] and len(_snids) == len(set(_snids))
+sheets_ok = sheets_ok and snippets_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and snippets_ok")
+# all of a sheet copied to another one: the font it needs is added there, the picture of the logo comes along
+uco = json.load(open(os.path.join(sys.argv[6], "ui_script_copysheet.json")))
+_cosheet = _snip("sample_copysheet", "Child.SchDoc")
+copysheet_ok = uco.get("ok") is True and uco.get("steps_done") == uco.get("steps_total") and all(
+    _cosheet.count(t) == 1 for t in (b"|FontIdCount=2|Size1=14|", b"|Size2=10|", b"|HEADER=Icon storage|Weight=1")) and _cosheet.count(b"tracetium-logo.png") == 2
+sheets_ok = sheets_ok and copysheet_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and copysheet_ok")
 up = json.load(open(os.path.join(sys.argv[6], "ui_script_pair.json")))
 sheets_ok = sheets_ok and up.get("ok") is True and up.get("steps_done") == up.get("steps_total")
 note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True and up.get(\"steps_done\") == up.get(\"steps_total\")")
