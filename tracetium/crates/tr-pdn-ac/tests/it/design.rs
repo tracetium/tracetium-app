@@ -153,3 +153,28 @@ fn a_coarse_grid_does_not_change_the_proposal() {
     assert!(d.met, "{:?}", d.after.worst());
     assert_eq!(d, design(&fine).unwrap());
 }
+
+/// Told to stop at any moment it gives nothing; not told to, the proposal of the plain call.
+#[test]
+fn a_design_stops_when_it_is_told_to() {
+    let input = board(0.05, 20e6);
+    let asked = std::cell::Cell::new(0_usize);
+    let after = |most: usize| {
+        asked.set(0);
+        design_unless(&input, &|| {
+            asked.set(asked.get() + 1);
+            asked.get() > most
+        })
+        .unwrap()
+    };
+    assert_eq!(after(usize::MAX).unwrap(), design(&input).unwrap());
+    let all = asked.get();
+    for most in [0, all / 3, all / 2, all - 1] {
+        assert!(after(most).is_none(), "{most} of {all}");
+        assert!(
+            asked.get() < most + 200,
+            "it went on for {} questions",
+            asked.get()
+        );
+    }
+}

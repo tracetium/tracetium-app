@@ -6,6 +6,7 @@ use tr_model::our_id::OurId;
 
 use super::impedance::{self, si, Answer};
 use super::impedance_view::{rail, ImpedanceView};
+use super::proposal::{self, Proposal};
 use super::run::RunError;
 use super::session::Output;
 use super::view::{Step, View};
@@ -15,6 +16,7 @@ use crate::{tab_name, TracetiumApp};
 #[derive(Default)]
 pub struct Outcome {
     pub answer: Option<Arc<Answer>>,
+    pub proposal: Option<Arc<Proposal>>,
     /// Why the last run gave no answer; the one before it stays.
     pub error: Option<RunError>,
 }
@@ -25,15 +27,20 @@ pub struct Key {
     supply: OurId,
     revision: u64,
     answer: Option<Arc<Answer>>,
+    proposal: Option<Arc<Proposal>>,
+}
+
+fn same_arc<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    }
 }
 
 impl Key {
     fn same(&self, other: &Key) -> bool {
-        let answer = match (&self.answer, &other.answer) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (a, b) => a.is_none() && b.is_none(),
-        };
-        answer
+        same_arc(&self.answer, &other.answer)
+            && same_arc(&self.proposal, &other.proposal)
             && Arc::ptr_eq(&self.view, &other.view)
             && (self.supply, self.revision) == (other.supply, other.revision)
     }
@@ -84,19 +91,19 @@ impl TracetiumApp {
             supply,
             revision: lb.ed.revision,
             answer: outcome.and_then(|o| o.answer.clone()),
+            proposal: outcome.and_then(|o| o.proposal.clone()),
         };
         if let Some(known) = self.pdn.impedance.take() {
             if known.0.same(&key) {
                 return Some(known);
             }
         }
-        let view = ImpedanceView::new(v, supply, lb.board(), key.answer.clone());
+        let view = ImpedanceView::new(v, supply, lb.board(), outcome);
         Some((key, Arc::new(view)))
     }
 
-    /// Reads the planes and capacitors of a rail from its board, unless that is done, and calculates its impedance on
-    /// the worker thread. `Err`: what is missing.
-    pub fn run_impedance(&mut self, board: &str, supply: OurId) -> Result<(), String> {
+    /// What the Impedance part shows for a rail now, also while the panel is closed.
+    pub fn impedance_now(&mut self, board: &str, supply: OurId) -> Result<ImpedanceView, String> {
         let basis = self.power_basis(board)?;
         let doc = match self.power_setup(board)?.cloned() {
             Some(d) => d,
@@ -106,21 +113,29 @@ impl TracetiumApp {
             return Err("The rail is no ticked supply net".into());
         }
         let v = View::new(board, doc, basis);
-        let at = (board.to_string(), supply);
-        let known = self.pdn.runs.impedance.get(&at);
-        let answer = known.and_then(|o| o.answer.clone());
+        let left = self.pdn.runs.impedance.get(&(board.to_string(), supply));
         let p = self.project.as_mut().ok_or("Open a project first")?;
         let lb = p.load_board(board).as_ref().map_err(|e| e.clone())?;
-        let shown = ImpedanceView::new(&v, supply, lb.board(), answer.clone());
+        Ok(ImpedanceView::new(&v, supply, lb.board(), left))
+    }
+
+    /// Reads the planes and capacitors of a rail from its board, unless that is done, and calculates its impedance on
+    /// the worker thread. `Err`: what is missing.
+    pub fn run_impedance(&mut self, board: &str, supply: OurId) -> Result<(), String> {
+        let shown = self.impedance_now(board, supply)?;
         if !shown.blockers.is_empty() {
             return Err(shown.blockers.join("\n"));
         }
-        let what = impedance::prepare(&v.doc, &shown.input, &v.basis.netlist, lb.board())
-            .map_err(|e| e.join("\n"))?;
-        let read = answer.filter(|_| shown.read_fits).map(|a| a.read.clone());
+        let what = shown.run.ok_or("Nothing is chosen yet")?;
+        let read = shown.answer.filter(|_| shown.read_fits);
+        let read = read.map(|a| a.read.clone());
         let snapshot = match &read {
             Some(r) => r.board.clone(),
-            None => Arc::new(lb.board().clone()),
+            None => {
+                let p = self.project.as_mut().ok_or("Open a project first")?;
+                let lb = p.load_board(board).as_ref().map_err(|e| e.clone())?;
+                Arc::new(lb.board().clone())
+            }
         };
         self.start_job(board, Some(supply), move |cancel, tell| {
             let answer = impedance::calculate(snapshot, what, read, cancel, tell)?;
@@ -132,10 +147,45 @@ impl TracetiumApp {
         let line = told(&self.rail_name(board, supply), &a);
         self.messages.push(line);
         let outcome = self.pdn.runs.impedance.entry((board.to_string(), supply));
-        *outcome.or_default() = Outcome {
-            answer: Some(Arc::new(a)),
-            error: None,
+        let outcome = outcome.or_default();
+        outcome.answer = Some(Arc::new(a));
+        outcome.error = None;
+    }
+
+    /// Searches on the worker thread which capacitors at the free places of the board bring a rail below its target.
+    /// `Err`: what is missing.
+    pub fn run_proposal(&mut self, board: &str, supply: OurId) -> Result<(), String> {
+        let shown = self.impedance_now(board, supply)?;
+        let Some(input) = shown.search else {
+            return Err(shown.proposal_blockers.join("\n"));
         };
+        self.start_job(board, Some(supply), move |cancel, tell| {
+            let found = proposal::search(input, cancel, tell)?;
+            Some(found.map(|p| Output::Proposal(Box::new(p))))
+        })
+    }
+
+    pub(super) fn proposal_finished(&mut self, board: &str, supply: OurId, p: Proposal) {
+        let rail = self.rail_name(board, supply);
+        self.messages
+            .push(format!("Capacitor proposal for {rail}: {}", p.verdict()));
+        let outcome = self.pdn.runs.impedance.entry((board.to_string(), supply));
+        let outcome = outcome.or_default();
+        outcome.proposal = Some(Arc::new(p));
+        outcome.error = None;
+    }
+
+    /// `Propose Capacitors`; what keeps it from starting goes to Messages.
+    pub(super) fn start_proposal(&mut self, board: &str, supply: OurId) {
+        let started = self.run_proposal(board, supply);
+        self.told_why_not(started);
+    }
+
+    fn told_why_not(&mut self, started: Result<(), String>) {
+        if let Err(e) = started {
+            let lines = e.lines().map(|l| format!("[Error] Impedance: {l}"));
+            self.messages.extend(lines);
+        }
     }
 
     pub(super) fn impedance_failed(&mut self, board: &str, supply: OurId, e: RunError) {
@@ -158,9 +208,7 @@ impl TracetiumApp {
 
     /// `Calculate Impedance`; what keeps it from starting goes to Messages.
     pub(super) fn start_impedance_run(&mut self, board: &str, supply: OurId) {
-        if let Err(e) = self.run_impedance(board, supply) {
-            let lines = e.lines().map(|l| format!("[Error] Impedance: {l}"));
-            self.messages.extend(lines);
-        }
+        let started = self.run_impedance(board, supply);
+        self.told_why_not(started);
     }
 }

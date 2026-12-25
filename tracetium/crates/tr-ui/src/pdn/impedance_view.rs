@@ -5,12 +5,15 @@ use std::sync::Arc;
 
 use tr_model::our_id::OurId;
 use tr_model::Board;
+use tr_pdn_ac::DesignInput;
 use tr_pdn_ac_extract::{AcInput, Finding};
 use tr_pdn_tree::impedance::{CapacitorValues, ImpedanceInput};
 use tr_pdn_tree::settings::{ComponentRef, NetRole, PowerNetwork};
 use tr_pdn_tree::{edit, problem};
 
-use super::impedance::{self, Answer, Plan, Swept, Values};
+use super::impedance::{self, Answer, Chosen, Plan, Swept, Values};
+use super::impedance_session::Outcome;
+use super::proposal::{self, Proposal};
 use super::view::View;
 
 /// Capacitors with the same values, known for the same reason: they share one set of fields.
@@ -42,6 +45,8 @@ pub struct ImpedanceView {
     pub target_ohm: Option<f64>,
     /// What has to be done before a calculation.
     pub blockers: Vec<String>,
+    /// What a calculation takes, once everything is chosen.
+    pub run: Option<(Chosen, Plan)>,
     pub answer: Option<Arc<Answer>>,
     /// The reading is that of the board and the choices of now.
     pub read_fits: bool,
@@ -52,6 +57,16 @@ pub struct ImpedanceView {
     pub maybe: Vec<(String, ComponentRef, String)>,
     /// What the user should know about the reading.
     pub notes: Vec<String>,
+    /// The last capacitor proposal, and whether it is one for the values of now.
+    pub proposal: Option<Arc<Proposal>>,
+    pub proposal_fits: bool,
+    /// What a proposal still needs.
+    pub proposal_blockers: Vec<String>,
+    /// What the search works with, when nothing is missing.
+    pub search: Option<DesignInput>,
+    /// Free places as `C5 (not fitted)`, and the parts of the rail it can choose from.
+    pub places: Vec<String>,
+    pub offered: Vec<String>,
 }
 
 /// The ticked nets of a role by name.
@@ -76,7 +91,10 @@ pub fn rail(doc: &PowerNetwork, wanted: Option<OurId>) -> Option<OurId> {
 }
 
 impl ImpedanceView {
-    pub fn new(v: &View, supply: OurId, board: &Board, answer: Option<Arc<Answer>>) -> Self {
+    /// `left`: what the runs of the rail have left.
+    pub fn new(v: &View, supply: OurId, board: &Board, left: Option<&Outcome>) -> Self {
+        let answer = left.and_then(|o| o.answer.clone());
+        let proposal = left.and_then(|o| o.proposal.clone());
         let (doc, netlist) = (&v.doc, &v.basis.netlist);
         let returns = nets(doc, NetRole::Ground);
         let mut input = doc.impedance_of(supply).cloned().unwrap_or_else(|| {
@@ -112,12 +130,15 @@ impl ImpedanceView {
             (Ok((chosen, _)), Some(r)) => r.fits(board, chosen),
             _ => false,
         };
+        let target_ohm = target.and_then(|t| t.ohms().ok());
         let mut swept_fits = false;
+        let mut search = Err(vec!["Calculate the impedance first".to_string()]);
         if let (true, Some(plan), Some(a)) = (read_fits, plan, &answer) {
             match plan.network(&a.read.input) {
                 Ok(pdn) => {
                     let same = |s: &Swept| s.pdn == pdn && s.range == plan.range;
                     swept_fits = a.swept.as_ref().is_some_and(same);
+                    search = proposal::prepare(&pdn, plan, &a.read.input, &input, target_ohm);
                 }
                 Err(missing) => blockers = missing,
             }
@@ -147,15 +168,25 @@ impl ImpedanceView {
                 })
                 .collect(),
             rail_uv,
-            target_ohm: target.and_then(|t| t.ohms().ok()),
+            target_ohm,
             blockers,
             read_fits,
             swept_fits,
             groups: Vec::new(),
             maybe: Vec::new(),
             notes: Vec::new(),
+            proposal_fits: match (&search, &proposal) {
+                (Ok(s), Some(p)) => *s == p.input,
+                _ => false,
+            },
+            proposal,
+            proposal_blockers: search.as_ref().err().cloned().unwrap_or_default(),
+            search: search.ok(),
+            places: Vec::new(),
+            offered: Vec::new(),
             input,
             answer: answer.clone(),
+            run: None,
         };
         if let Some(a) = &answer {
             let read = &a.read.input;
@@ -177,8 +208,15 @@ impl ImpedanceView {
             out.notes.extend(texts);
             if let Some(plan) = plan {
                 out.notes.extend(shared_ports(plan, read));
+                let places = proposal::places(plan, read).into_iter();
+                out.places = places
+                    .map(|(s, why)| format!("{} ({why})", s.name))
+                    .collect();
+                let parts = proposal::known_parts(plan, read).into_iter();
+                out.offered = parts.map(|p| p.name).collect();
             }
         }
+        out.run = prepared.ok();
         out
     }
 

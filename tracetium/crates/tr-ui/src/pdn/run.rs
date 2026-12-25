@@ -30,6 +30,7 @@ pub enum Stage {
     /// The impedance: planes, vias and capacitors of the board.
     Planes,
     Frequencies,
+    Proposal,
 }
 
 impl Stage {
@@ -40,6 +41,7 @@ impl Stage {
             Stage::Tables => "Tables",
             Stage::Planes => "Planes and Capacitors",
             Stage::Frequencies => "Frequencies",
+            Stage::Proposal => "Capacitor Proposal",
         }
     }
 }

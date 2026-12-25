@@ -1,7 +1,9 @@
 //! The key `impedance` of the file ([`crate::impedance`]).
 
 use super::*;
-use crate::impedance::{CapacitorValues, DielectricValues, ImpedanceInput, OutputModel, Target};
+use crate::impedance::{
+    CandidatePart, CapacitorValues, DielectricValues, ImpedanceInput, OutputModel, Target,
+};
 
 pub(super) fn write(i: &ImpedanceInput) -> Node {
     let target = object(vec![
@@ -29,7 +31,7 @@ pub(super) fn write(i: &ImpedanceInput) -> Node {
             ("left_out", node(Val::Bool(c.left_out))),
         ])
     });
-    object(vec![
+    let mut keys = vec![
         ("supply", text(i.supply)),
         ("return", i.ret.map_or(node(Val::Null), text)),
         ("load", i.load.as_ref().map_or(node(Val::Null), component)),
@@ -40,11 +42,34 @@ pub(super) fn write(i: &ImpedanceInput) -> Node {
         ("target", target),
         ("f_min_hz", number(i.f_min_hz)),
         ("f_max_hz", number(i.f_max_hz)),
-    ])
+    ];
+    if !i.candidates.is_empty() {
+        let candidates = i.candidates.iter().map(|c| {
+            object(vec![
+                ("name", text(&c.name)),
+                ("c_ff", number(c.c_ff)),
+                ("esr_uohm", number(c.esr_uohm)),
+                ("esl_fh", number(c.esl_fh)),
+            ])
+        });
+        keys.push(("candidates", list(candidates)));
+    }
+    object(keys)
 }
 
-pub(super) fn read(i: &At<'_>) -> Result<ImpedanceInput, SettingsError> {
-    i.only(&[
+/// The key `candidates` came with this version.
+const CANDIDATES: i64 = 3;
+
+/// The oldest version that has every key the document needs.
+pub(super) fn version(all: &[ImpedanceInput]) -> i64 {
+    match all.iter().any(|i| !i.candidates.is_empty()) {
+        true => CANDIDATES,
+        false => 2,
+    }
+}
+
+pub(super) fn read(i: &At<'_>, version: i64) -> Result<ImpedanceInput, SettingsError> {
+    let known = [
         "supply",
         "return",
         "load",
@@ -55,7 +80,13 @@ pub(super) fn read(i: &At<'_>) -> Result<ImpedanceInput, SettingsError> {
         "target",
         "f_min_hz",
         "f_max_hz",
-    ])?;
+        "candidates",
+    ];
+    let first = known.len() - 1;
+    i.only(match version < CANDIDATES {
+        true => &known[..first],
+        false => &known,
+    })?;
     let ret = i.get("return")?;
     let load = i.get("load")?;
     let given = |at: &At<'_>| at.node.val != Val::Null;
@@ -109,6 +140,22 @@ pub(super) fn read(i: &At<'_>) -> Result<ImpedanceInput, SettingsError> {
             supply_uv: int(&target, "supply_uv")?,
             ripple_ppm: int(&target, "ripple_ppm")?,
             step_ua: int(&target, "step_ua")?,
+        },
+        candidates: match i.find("candidates")? {
+            Some(all) => all
+                .items()?
+                .iter()
+                .map(|c| {
+                    c.only(&["name", "c_ff", "esr_uohm", "esl_fh"])?;
+                    Ok(CandidatePart {
+                        name: c.get("name")?.text()?.to_string(),
+                        c_ff: int(c, "c_ff")?,
+                        esr_uohm: int(c, "esr_uohm")?,
+                        esl_fh: int(c, "esl_fh")?,
+                    })
+                })
+                .collect::<Result<_, _>>()?,
+            None => Vec::new(),
         },
         f_min_hz: int(i, "f_min_hz")?,
         f_max_hz: int(i, "f_max_hz")?,

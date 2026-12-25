@@ -88,11 +88,11 @@ pub struct Answer {
     pub swept: Option<Swept>,
 }
 
-fn micro(v: i64) -> f64 {
+pub(super) fn micro(v: i64) -> f64 {
     v as f64 / 1e6
 }
 
-fn femto(v: i64) -> f64 {
+pub(super) fn femto(v: i64) -> f64 {
     v as f64 / 1e15
 }
 
