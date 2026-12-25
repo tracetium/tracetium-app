@@ -93,8 +93,8 @@ impl RulesEditor {
         }
         self.edit(key, |raw| {
             let mut changed = false;
-            for c in cells {
-                let (a, b) = m.pair(*c);
+            for c in m.cells().filter(|c| cells.contains(c)) {
+                let (a, b) = m.pair(c);
                 changed |= rf::set_clearance_cell(raw, a, b, gap);
             }
             changed

@@ -1258,3 +1258,33 @@ fn pairs_that_all_have_one_value_show_it() {
     let value = h.get_by_label("Minimum Clearance field").value();
     assert_eq!(value.as_deref(), Some("N/A"));
 }
+
+/// Cells picked in the matrix of one rule are not carried to a rule made after it: the matrix of the new rule may
+/// have another shape (the row Hole does not exist at the board edge).
+#[test]
+fn picked_cells_do_not_pass_to_a_new_or_duplicated_rule() {
+    let (mut h, _) = harness("cellsnew");
+    open_window(&mut h);
+    for (pick, count) in [("Row Hole", 10), ("Cell Track Arc", 1)] {
+        click(&mut h, "Rule Clearance");
+        if h.query_by_label(pick).is_none() {
+            click(&mut h, "Advanced");
+        }
+        click(&mut h, pick);
+        assert_eq!(ed(&h).cells.len(), count);
+        ed_mut(&mut h).cell_text = "7".into();
+        click(&mut h, "Board Outline Clearance rules");
+        click(&mut h, "New Rule");
+        h.run_steps(6);
+        assert!(matches!(ed(&h).selected, Node::Rule(_)));
+        assert!(ed(&h).cells.is_empty());
+        assert!(ed(&h).cell_text.is_empty());
+    }
+    click(&mut h, "Rule Clearance");
+    click(&mut h, "Row Hole");
+    h.get_by_label("Rule Clearance").click_secondary();
+    h.run_steps(6);
+    click(&mut h, "Duplicate Rule");
+    assert_eq!(ed(&h).selected, Node::Rule(key(&h, "Clearance_1")));
+    assert!(ed(&h).cells.is_empty());
+}

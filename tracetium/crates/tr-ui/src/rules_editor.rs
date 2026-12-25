@@ -381,11 +381,9 @@ impl RulesEditor {
             });
         }
         if let Some((ty, name)) = selected_name {
-            self.selected = self
-                .rules
-                .iter()
-                .find(|r| r.ty == ty && r.name() == name)
-                .map_or(Node::Type(ty), |r| Node::Rule(r.key));
+            let same = self.rules.iter().find(|r| r.ty == ty && r.name() == name);
+            let node = same.map_or(Node::Type(ty.clone()), |r| Node::Rule(r.key));
+            self.show(node);
         }
         let mut nets: Vec<String> = board.nets().iter().map(|n| n.name.clone()).collect();
         nets.sort();
@@ -657,7 +655,7 @@ impl RulesEditor {
         }
         if let Node::Rule(k) = self.selected {
             if self.rule(k).is_none() {
-                self.selected = Node::Root;
+                self.show(Node::Root);
             }
         }
         self.grid.retain(|k| self.rules.iter().any(|r| r.key == *k));
@@ -2230,21 +2228,24 @@ impl RulesEditor {
         }
     }
 
+    /// Show another page of the window. The cells picked in the matrix belong to the rule shown before.
+    fn show(&mut self, node: Node) {
+        self.cells.clear();
+        self.cell_anchor = None;
+        self.cell_text.clear();
+        self.selected = node;
+    }
+
     fn run(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Select(n) => {
-                if let Node::Rule(_) = n {
-                    self.cells.clear();
-                    self.cell_anchor = None;
-                    self.cell_text.clear();
-                }
                 self.grid.clear();
                 self.grid_anchor = None;
-                self.selected = n;
+                self.show(n);
             }
             Cmd::New(ty) => match self.new_rule(&ty) {
                 Ok(k) => {
-                    self.selected = Node::Rule(k);
+                    self.show(Node::Rule(k));
                     self.collapsed.remove(&format!("t:{}", ty.display_name()));
                     self.status = format!(
                         "New {} rule \"{}\" (priority 1) – pending until Apply",
@@ -2265,7 +2266,7 @@ impl RulesEditor {
                         self.rule(k).map_or("", |r| r.name())
                     );
                     if matches!(self.selected, Node::Rule(_)) {
-                        self.selected = Node::Rule(k);
+                        self.show(Node::Rule(k));
                     }
                 }
             }
