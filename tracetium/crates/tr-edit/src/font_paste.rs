@@ -1,58 +1,78 @@
 //! A paste from another sheet with its fonts: objects name a font by its row in the table of their own sheet, so a copy
 //! that goes to another sheet needs the rows of that sheet's table.
 use crate::SheetEditor;
-use std::collections::BTreeMap;
-use tr_model::sch::{SchFont, SchId, SchKind, SchObject};
+use std::sync::Arc;
+use tr_model::sch::{is_font_key, SchFont, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::Point;
 
-/// Is `key` a record key that holds a font number (`FontID`, `TextFontID`, `Name_CustomFontID` …)?
-fn is_font_key(key: &str) -> bool {
-    let k = key.as_bytes();
-    k.len() >= 6 && k[k.len() - 6..].eq_ignore_ascii_case(b"FontID")
+/// The font table of the sheet a paste goes to, with the fonts the paste adds.
+pub(crate) struct Target {
+    sheet: Option<SchObject>,
+    known: Vec<SchFont>,
 }
 
-/// The font numbers `objs` use, each once.
-fn used(objs: &[SchObject]) -> Vec<u16> {
-    let mut v: Vec<u16> = objs
-        .iter()
-        .flat_map(|o| {
-            o.props
-                .0
-                .iter()
-                .filter(|(k, _)| is_font_key(k))
-                .filter_map(|(_, v)| v.trim().parse().ok())
-        })
-        .collect();
-    v.sort_unstable();
-    v.dedup();
-    v
-}
-
-/// Give `o` the font numbers of `rows` (old → new); a number without a row stays.
-fn renumber(o: &mut SchObject, rows: &BTreeMap<u16, u16>) {
-    let mut changed = false;
-    for (k, v) in &mut o.props.0 {
-        let new = is_font_key(k)
-            .then(|| v.trim().parse().ok())
-            .flatten()
-            .and_then(|old: u16| rows.get(&old).filter(|n| **n != old));
-        if let Some(n) = new {
-            *v = n.to_string();
-            changed = true;
+impl Target {
+    /// Only a sheet with a font table of its own takes fonts: a `.kicad_sch` keeps the numbers.
+    pub(crate) fn of(sheet: &Sheet) -> Target {
+        let own = sheet.objects.first();
+        let own = own.filter(|o| {
+            o.kind == SchKind::Sheet && o.props.get_i64("FontIdCount").is_some_and(|n| n > 0)
+        });
+        Target {
+            sheet: own.cloned(),
+            known: sheet.fonts.clone(),
         }
     }
-    if changed {
-        if let Some(n) = o.props.get("FontID").and_then(|v| v.trim().parse().ok()) {
-            o.font_id = n;
+
+    /// Give `o` the rows of this table for its font numbers; a number without a font stays.
+    pub(crate) fn take(&mut self, o: &mut SchObject) {
+        let (Some(fonts), Some(sheet)) = (o.fonts.take(), &mut self.sheet) else {
+            return;
+        };
+        let mut changed = false;
+        for (_, v) in o.props.0.iter_mut().filter(|(k, _)| is_font_key(k)) {
+            let old = v
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1));
+            let Some((old, font)) = old.and_then(|i| Some((i, fonts.get(i)?))) else {
+                continue;
+            };
+            if self.known.get(old) == Some(font) {
+                continue;
+            }
+            let row = self.known.iter().position(|f| f == font);
+            let row = row.unwrap_or_else(|| {
+                font.append_to(&mut sheet.props);
+                self.known.push(font.clone());
+                self.known.len() - 1
+            });
+            *v = (row + 1).to_string();
+            changed = true;
         }
-        o.touch();
+        if changed {
+            if let Some(n) = o.props.get("FontID").and_then(|v| v.trim().parse().ok()) {
+                o.font_id = n;
+            }
+            o.touch();
+        }
+    }
+
+    /// The sheet record with the added fonts; `None` when there are none.
+    pub(crate) fn grown(self, sheet: &Sheet) -> Option<SchObject> {
+        let mut after = self.sheet?;
+        (self.known.len() > sheet.fonts.len()).then(|| {
+            after.touch();
+            after
+        })
     }
 }
 
 impl SheetEditor {
     /// [`SheetEditor::paste`] of objects whose font numbers are rows of the table `fonts`: an equal font of this sheet
-    /// is used, a missing one is added to its table, all in the ONE step of the paste. With an empty table the numbers
-    /// stay as they are.
+    /// is used, a missing one is added to its table, all in the ONE step of the paste. With an empty table the objects
+    /// keep the table they carry ([`SchObject::fonts`]).
     pub fn paste_with_fonts(
         &mut self,
         clip: &[SchObject],
@@ -60,47 +80,15 @@ impl SheetEditor {
         offset: Point,
         label: &str,
     ) -> Vec<SchId> {
-        let mut rows = BTreeMap::new();
-        let mut table = None;
-        if let Some(sheet) = self
-            .sheet
-            .objects
-            .first()
-            .filter(|o| o.kind == SchKind::Sheet)
-        {
-            let mut after = sheet.clone();
-            let mut known = self.sheet.fonts.clone();
-            for old in used(clip) {
-                let Some(font) = usize::from(old).checked_sub(1).and_then(|i| fonts.get(i)) else {
-                    continue;
-                };
-                let row = known.iter().position(|f| f == font).unwrap_or_else(|| {
-                    font.append_to(&mut after.props);
-                    known.push(font.clone());
-                    known.len() - 1
-                });
-                rows.insert(old, (row + 1) as u16);
-            }
-            if known.len() > self.sheet.fonts.len() {
-                after.touch();
-                table = Some((sheet.clone(), after));
-            }
+        if fonts.is_empty() {
+            return self.paste(clip, offset, label);
         }
+        let fonts = Arc::new(fonts.to_vec());
         let mut clip = clip.to_vec();
         for o in &mut clip {
-            renumber(o, &rows);
+            o.fonts = Some(fonts.clone());
         }
-        if let Some((_, after)) = &table {
-            self.apply(0, Some(after.clone()));
-        }
-        let depth = self.undo.len();
-        let tops = self.paste(&clip, offset, label);
-        if let (Some((before, after)), true) = (table, self.undo.len() > depth) {
-            if let Some(t) = self.undo.last_mut() {
-                t.changes.insert(0, (0, Some(before), Some(after)));
-            }
-        }
-        tops
+        self.paste(&clip, offset, label)
     }
 }
 

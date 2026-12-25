@@ -197,7 +197,7 @@ impl TracetiumApp {
             (Some(Ok(ed)), _) => {
                 let sel = p.selection.get(doc).map_or(&[][..], Vec::as_slice);
                 let top = crate::top_level(&ed.sheet, sel);
-                file::write_sheet(ed, &top, &p.embedded_images(doc), path)
+                file::write_sheet(ed, &top, path)
             }
             (_, Some(Ok(lb))) => {
                 let sel = p.board_selection.get(doc).map_or(&[][..], Vec::as_slice);

@@ -579,6 +579,14 @@ try {
   $ibomOk = ($ibR -eq "10k True,10k False,22k True") -and ($ibD.first -eq 1) -and $ib.Contains("default-src 'none'")
 } catch { Write-Host "Q-502 ibom $_" }
 $sheetsOk = $sheetsOk -and ($uib.ok -eq $true) -and ($uib.steps_done -eq $uib.steps_total) -and $ibomOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($uib.ok -eq $true) -and ($uib.steps_done -eq $uib.steps_total) -and $ibomOk'
+# all of a sheet copied to another one: the font it needs is added there, the picture of the logo comes along
+$ucoF = Join-Path $Out "ui_script_copysheet.json"
+$uco = Read-Json $ucoF
+$coF = Join-Path $Out "sample_copysheet/Child.SchDoc"
+$coText = if (Test-Path $coF) { [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($coF)) } else { "" }
+$coHits = foreach ($t in '|FontIdCount=2|Size1=14|', '|Size2=10|', '|HEADER=Icon storage|Weight=1', 'tracetium-logo.png') { [regex]::Matches($coText, [regex]::Escape($t)).Count }
+$copysheetOk = ($uco.ok -eq $true) -and ($uco.steps_done -eq $uco.steps_total) -and (($coHits -join ",") -eq "1,1,1,2")
+$sheetsOk = $sheetsOk -and $copysheetOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $copysheetOk'
 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total -ge 30); Note-Sheets 'install_test.ps1:204 $sheetsOk = $sheetsOk -and ($ui.ok -eq $true) -and ($ui.steps_done -eq $ui.steps_total) -and ($ui.steps_total '
 # R2–R5 editing paths through real pointer input (drag + Save, Ctrl+double-click, Gerber, library tab)
 $sampleEd = Join-Path $Out "sample_edit"; $sampleFr = Join-Path $Out "sample_fresh"

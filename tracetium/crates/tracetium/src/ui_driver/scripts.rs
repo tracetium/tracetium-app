@@ -13,6 +13,7 @@ mod cursor_scripts;
 mod dimension_scripts;
 mod dxf_scripts;
 mod flip_scripts;
+mod copy_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod ibom_scripts;
@@ -50,6 +51,7 @@ pub(super) const MODULES: &[Lookup] = &[
     cursor_scripts::script,
     compare_scripts::script,
     body_side_scripts::script,
+    copy_scripts::script,
     design_sync_scripts::script,
     dimension_scripts::script,
     dxf_scripts::script,

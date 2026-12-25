@@ -9,7 +9,10 @@
 //! flattened onto white and is followed by a Pascal class name (`TdxPNGImage`) and a re-encoded PNG that keeps the
 //! alpha. [`EmbeddedImage::picture`] returns that PNG when it is there, else the bitmap (opaque).
 
+use crate::records::{cp1252, cp1252_encode, parse_props, write_text_record};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
+use tr_model::sch::{numbered_name, Props, SchKind, SchObject};
 
 /// One embedded image: the `FileName` it is keyed by and the decompressed file bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,7 +132,7 @@ fn image(rec: &[u8], limit: usize) -> Result<EmbeddedImage, String> {
     if starts_image(behind) {
         return Err("the record is too long, it holds the image(s) after it".into());
     }
-    let file_name: String = name.iter().map(|&c| c as char).collect();
+    let file_name: String = name.iter().map(|&c| cp1252(c)).collect();
     match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(z, limit) {
         Ok(bytes) => Ok(EmbeddedImage { file_name, bytes }),
         Err(e) => Err(format!("{file_name}: {e}")),
@@ -144,15 +147,239 @@ pub fn write_storage(images: &[EmbeddedImage]) -> Vec<u8> {
     out.extend_from_slice(head.as_bytes());
     for im in images {
         let z = miniz_oxide::deflate::compress_to_vec_zlib(&im.bytes, 6);
-        let name: Vec<u8> = im.file_name.chars().map(|c| c as u32 as u8).collect();
-        let mut rec = vec![0xD0, name.len().min(255) as u8];
-        rec.extend_from_slice(&name[..name.len().min(255)]);
-        rec.extend_from_slice(&(z.len() as u32).to_le_bytes());
-        rec.extend_from_slice(&z);
-        out.extend_from_slice(&((rec.len() as u32) | 0x0100_0000).to_le_bytes());
-        out.extend_from_slice(&rec);
+        let mut data = (z.len() as u32).to_le_bytes().to_vec();
+        data.extend_from_slice(&z);
+        out.extend_from_slice(&record(&stored_name(&im.file_name), &data));
     }
     out
+}
+
+/// The length of a record has 24 bits.
+const MAX_RECORD: usize = 0x00FF_FFFF;
+
+/// The name of an image as its record holds it: Windows-1252, `?` for any other character, at most 255 bytes.
+fn stored_name(file_name: &str) -> Vec<u8> {
+    let bytes = file_name.chars().map(|c| cp1252_encode(c).unwrap_or(b'?'));
+    bytes.take(255).collect()
+}
+
+/// One image record: `name` of at most 255 bytes, `data` = u32 size + zlib data ([`SchObject::picture`]).
+fn record(name: &[u8], data: &[u8]) -> Vec<u8> {
+    let len = 2 + name.len() + data.len();
+    let mut out = ((len as u32) | 0x0100_0000).to_le_bytes().to_vec();
+    out.extend_from_slice(&[0xD0, name.len() as u8]);
+    out.extend_from_slice(name);
+    out.extend_from_slice(data);
+    out
+}
+
+/// The image records of a `Storage` stream without their pictures decoded: where the first record starts, the place,
+/// name and data of each record, and where the records end (a damaged record ends them).
+struct Records<'a> {
+    start: usize,
+    list: Vec<(std::ops::Range<usize>, &'a [u8], &'a [u8])>,
+    end: usize,
+}
+
+/// `None`: the stream has no usable header.
+fn walk(st: &[u8]) -> Option<Records<'_>> {
+    let start = 4 + (u32_at(st, 0)? & 0x00FF_FFFF) as usize;
+    if start > st.len() {
+        return None;
+    }
+    let mut r = Records {
+        start,
+        list: Vec::new(),
+        end: start,
+    };
+    while let Some(len) = u32_at(st, r.end) {
+        let to = r.end + 4 + (len & 0x00FF_FFFF) as usize;
+        let Some(rec) = st.get(r.end + 4..to) else {
+            break;
+        };
+        if let Some((name, data)) = name_and_data(rec) {
+            r.list.push((r.end..to, name, data));
+        }
+        r.end = to;
+    }
+    Some(r)
+}
+
+fn name_and_data(rec: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (head, rest) = rec.split_at_checked(2)?;
+    let (name, rest) = rest.split_at_checked(usize::from(head[1]))?;
+    let data = rest.get(..4 + u32_at(rest, 0)? as usize)?;
+    (head[0] == 0xD0).then_some((name, data))
+}
+
+fn embedded(o: &SchObject) -> bool {
+    o.kind == SchKind::Image && o.props.flag("EmbedImage")
+}
+
+/// Give every embedded image of `objects` its picture from the `Storage` stream `st`.
+pub(crate) fn attach_pictures(objects: &mut [SchObject], st: &[u8]) {
+    if !objects.iter().any(embedded) {
+        return;
+    }
+    let Some(records) = walk(st) else {
+        return;
+    };
+    let mut shared: Vec<(usize, std::sync::Arc<[u8]>)> = Vec::new();
+    for o in objects.iter_mut().filter(|o| embedded(o)) {
+        let name = stored_name(o.props.get("FileName").unwrap_or(""));
+        // of two pictures with one name the last one is shown
+        let found = records.list.iter().enumerate().rev();
+        let mut found = found.filter(|(_, (_, n, _))| n.eq_ignore_ascii_case(&name));
+        let Some((k, (_, _, data))) = found.next() else {
+            continue;
+        };
+        let known = shared.iter().find(|(i, _)| *i == k).map(|s| s.1.clone());
+        let picture = known.unwrap_or_else(|| {
+            let p: std::sync::Arc<[u8]> = (*data).into();
+            shared.push((k, p.clone()));
+            p
+        });
+        o.picture = Some(picture);
+    }
+}
+
+/// The image `file_name` with the picture an object carries ([`SchObject::picture`]), decompressed.
+pub fn picture(file_name: &str, data: &[u8]) -> Result<EmbeddedImage, String> {
+    let z = data.get(4..).unwrap_or_default();
+    match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(z, MAX_IMAGE_BYTES) {
+        Ok(bytes) => Ok(EmbeddedImage {
+            file_name: file_name.into(),
+            bytes,
+        }),
+        Err(e) => Err(format!("{file_name}: {e}")),
+    }
+}
+
+/// The key a picture is found by: its [`stored_name`] without upper case.
+fn name_key(file_name: &str) -> Vec<u8> {
+    stored_name(file_name).to_ascii_lowercase()
+}
+
+/// The [`name_key`] of the picture that the image record `p` shows.
+pub(crate) fn picture_key(p: &Props) -> Option<Vec<u8>> {
+    let image = p.get("RECORD") == Some("30") && p.flag("EmbedImage");
+    image.then(|| name_key(p.get("FileName").unwrap_or("")))
+}
+
+/// The [`picture_key`]s of every picture in the image stream `st`.
+pub(crate) fn picture_keys(st: &[u8]) -> Vec<Vec<u8>> {
+    let records = walk(st).map_or_else(Vec::new, |r| r.list);
+    let names = records.iter().map(|(_, name, _)| name.to_ascii_lowercase());
+    names.collect()
+}
+
+/// The new names for those of `pictures` whose name shows another picture in `others` (the [`picture_key`]s of the
+/// other symbols of the library with the image stream `st`): key → name.
+pub(crate) fn names_beside(
+    st: &[u8],
+    others: &BTreeSet<Vec<u8>>,
+    pictures: &[SchObject],
+) -> BTreeMap<Vec<u8>, String> {
+    let records = walk(st).map_or_else(Vec::new, |r| r.list);
+    // of two pictures with one name the last one is shown
+    let held: BTreeMap<Vec<u8>, &[u8]> = (records.iter())
+        .map(|(_, name, data)| (name.to_ascii_lowercase(), *data))
+        .collect();
+    let carried = pictures.iter().filter(|o| !o.deleted && embedded(o));
+    let carried = carried.filter_map(|o| {
+        let name = o.props.get("FileName").unwrap_or("");
+        Some((name_key(name), name, o.picture.as_deref()?))
+    });
+    let carried: Vec<_> = carried.collect();
+    let mut taken: BTreeSet<Vec<u8>> = carried.iter().map(|c| c.0.clone()).collect();
+    taken.extend(others.iter().cloned());
+    let mut new = BTreeMap::new();
+    for (key, name, picture) in &carried {
+        let shown = held.get(key);
+        if !others.contains(key) || shown == Some(picture) || new.contains_key(key) {
+            continue;
+        }
+        // an earlier save may have put this picture there already
+        let fits = |n: &String| {
+            let k = name_key(n);
+            held.get(&k)
+                .map_or(!taken.contains(&k), |data| data == picture)
+        };
+        let free = (2..).map(|n| numbered_name(name, n)).find(fits);
+        let free = free.unwrap_or_default();
+        taken.insert(name_key(&free));
+        new.insert(key.clone(), free);
+    }
+    new
+}
+
+/// The `Storage` stream `st` (empty = the file has none) with the pictures that the embedded images among `objects`
+/// carry and the stream lacks. `None`: nothing is missing, the stream stays as it is. A picture of an image that is
+/// gone gives way to another one of the same name.
+pub(crate) fn with_pictures<'a>(
+    st: &[u8],
+    objects: impl Iterator<Item = &'a SchObject>,
+) -> crate::Result<Option<Vec<u8>>> {
+    let mut wanted: Vec<(Vec<u8>, &[u8])> = Vec::new();
+    for o in objects.filter(|o| !o.deleted && embedded(o)) {
+        let Some(picture) = o.picture.as_deref() else {
+            continue;
+        };
+        let name = o.props.get("FileName").unwrap_or("");
+        let stored = stored_name(name);
+        if 2 + stored.len() + picture.len() > MAX_RECORD {
+            return Err(crate::Error::Format(format!(
+                "the picture {name} is too large for this file"
+            )));
+        }
+        let same = |w: &&(Vec<u8>, &[u8])| w.0.eq_ignore_ascii_case(&stored);
+        match wanted.iter().find(same) {
+            Some(w) if w.1 != picture => {
+                return Err(crate::Error::Format(format!(
+                    "two different pictures are named {name}: give one of them another file name"
+                )));
+            }
+            Some(_) => {}
+            None => wanted.push((stored, picture)),
+        }
+    }
+    let empty = write_storage(&[]);
+    let (st, records) = match walk(st) {
+        Some(r) => (st, r),
+        None => {
+            let end = empty.len();
+            let (start, list) = (end, Vec::new());
+            (empty.as_slice(), Records { start, list, end })
+        }
+    };
+    let named = |name: &[u8]| {
+        let mut l = records.list.iter().rev();
+        l.find(|(_, n, _)| n.eq_ignore_ascii_case(name))
+    };
+    wanted.retain(|(name, picture)| named(name).is_none_or(|(_, _, data)| data != picture));
+    if wanted.is_empty() {
+        return Ok(None);
+    }
+    let replaced: Vec<_> = wanted.iter().filter_map(|w| named(&w.0)).collect();
+    let mut head = parse_props(&st[4..records.start]);
+    let count = head.get_i64("Weight").unwrap_or(records.list.len() as i64);
+    let count = count.saturating_add((wanted.len() - replaced.len()) as i64);
+    head.set("Weight", count.to_string());
+    let mut out = write_text_record(&head);
+    let mut at = records.start;
+    for (span, _, _) in &records.list {
+        out.extend_from_slice(&st[at..span.start]);
+        at = span.start;
+        if replaced.iter().any(|r| r.0 == *span) {
+            at = span.end;
+        }
+    }
+    out.extend_from_slice(&st[at..records.end]);
+    for (name, picture) in &wanted {
+        out.extend_from_slice(&record(name, picture));
+    }
+    out.extend_from_slice(&st[records.end..]);
+    Ok(Some(out))
 }
 
 /// The embedded images of a SchDoc file's bytes (empty when there is no `Storage` stream).

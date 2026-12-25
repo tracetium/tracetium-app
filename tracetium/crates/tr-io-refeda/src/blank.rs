@@ -35,20 +35,13 @@ fn add_stream(
 /// 10 mil snap / visible grid), no objects. The record has no `ReferenceZonesOn` key: `T` would switch the reference
 /// zones off ([`tr_model::sch::Sheet::reference_zones`], QUEUE Q-428); without it the sheet shows them.
 pub fn blank_schdoc_bytes() -> std::io::Result<Vec<u8>> {
-    blank_schdoc_bytes_with(&[])
-}
-
-/// [`blank_schdoc_bytes`] with embedded images.
-pub fn blank_schdoc_bytes_with(
-    images: &[crate::storage::EmbeddedImage],
-) -> std::io::Result<Vec<u8>> {
     let mut data = rec(
         "|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|Weight=1|MinorVersion=9",
     );
     data.extend(rec("|RECORD=31|FontIdCount=1|Size1=10|FontName1=Times New Roman|UseMBCS=T|IsBOC=T|SheetStyle=0|BorderOn=T|TitleBlockOn=T|SheetNumberSpaceSize=4|AreaColor=16317695|SnapGridOn=T|SnapGridSize=10|VisibleGridOn=T|VisibleGridSize=10|CustomX=1500|CustomY=950|CustomXZones=6|CustomYZones=4|CustomMarginWidth=20|HotSpotGridOn=T|HotSpotGridSize=4|Display_Unit=4"));
     let mut c = mem_cfb()?;
     add_stream(&mut c, "/FileHeader", &data)?;
-    add_stream(&mut c, "/Storage", &crate::storage::write_storage(images))?;
+    add_stream(&mut c, "/Storage", &crate::storage::write_storage(&[]))?;
     c.flush()?;
     Ok(c.into_inner().into_inner())
 }

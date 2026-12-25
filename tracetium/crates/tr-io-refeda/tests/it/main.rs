@@ -13,6 +13,7 @@ mod board_cutout_read;
 mod board_origin;
 mod board_shape_write;
 mod circle_turn;
+mod carried_pictures;
 mod component_copy;
 mod component_names;
 mod connection_lines;
