@@ -37,6 +37,7 @@ use tr_model::our_id::{IdKind, OurId};
 use crate::assembly_cables::{Cables, Tube};
 use crate::assembly_collide::{self, BoardSolids, Checker, Collision, Setup};
 use crate::assembly_doc::{AssemblyDoc, DocReply, MenuCmd};
+use crate::assembly_part_connectors::{self, Spot};
 use crate::assembly_route::{self, Grip};
 use crate::board_models::{missing_details, missing_text, step_scene, BoardModels};
 use crate::view3d::{self, Camera, Part, Scene3d, Tri, FLAT};
@@ -297,9 +298,15 @@ fn pick_box(
     best
 }
 
-/// How near to the viewer the surface of `tris` under `pos` is; `None` beside them.
-fn surface_at(tris: &[Tri], cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<f64> {
-    let near = |t: &Tri| {
+/// The surface of `tris` under `pos`: how near to the viewer it is, the triangle, and where in it (a share of each
+/// corner); `None` beside them.
+fn surface_at<'a>(
+    tris: &'a [Tri],
+    cam: &Camera,
+    rect: egui::Rect,
+    pos: egui::Pos2,
+) -> Option<(f64, &'a Tri, [f64; 3])> {
+    let near = |t: &'a Tri| {
         let [(a, za), (b, zb), (c, zc)] = t.p.map(|p| cam.project(p, rect));
         let cross = |u: egui::Vec2, v: egui::Vec2| f64::from(u.x * v.y - u.y * v.x);
         let area = cross(b - a, c - a);
@@ -309,10 +316,13 @@ fn surface_at(tris: &[Tri], cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> 
             cross(a - pos, b - pos),
         ]
         .map(|x| x / area);
-        (area != 0.0 && u >= 0.0 && v >= 0.0 && w >= 0.0)
-            .then(|| u * f64::from(za) + v * f64::from(zb) + w * f64::from(zc))
+        (area != 0.0 && u >= 0.0 && v >= 0.0 && w >= 0.0).then(|| {
+            let z = u * f64::from(za) + v * f64::from(zb) + w * f64::from(zc);
+            (z, t, [u, v, w])
+        })
     };
-    tris.iter().filter_map(near).max_by(f64::total_cmp)
+    let hits = tris.iter().filter_map(near);
+    hits.max_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 /// What a drawn thing of the scene is: entry, placement, build serial, colour and opacity.
@@ -335,13 +345,41 @@ impl Placed {
         let board = pick_box(&boards, cam, rect, pos, 3.0 / cam.scale);
         let parts = self.boxes.iter().filter(is_part).filter_map(|b| {
             pick_box(&[*b], cam, rect, pos, 0.0)?;
-            let i = self.key.iter().position(|k| k.0 == b.id)?;
-            let of = self.scene.parts.get(i)?;
-            let near = surface_at(self.scene.tris.get(of.start..of.end)?, cam, rect, pos)?;
-            Some((near, b.id))
+            Some((surface_at(self.tris(b.id)?, cam, rect, pos)?.0, b.id))
         });
         let hit = parts.chain(board).max_by(|a, b| a.0.total_cmp(&b.0));
         hit.map(|(_, id)| id)
+    }
+
+    fn tris(&self, id: OurId) -> Option<&[Tri]> {
+        let i = self.key.iter().position(|k| k.0 == id)?;
+        let of = self.scene.parts.get(i)?;
+        self.scene.tris.get(of.start..of.end)
+    }
+
+    /// The place on the surface of `id` under `pos`, also behind something else, and the way out of the surface.
+    fn spot(&self, id: OurId, cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<Spot> {
+        let (_, tri, share) = surface_at(self.tris(id)?, cam, rect, pos)?;
+        let [a, b, c] = tri.p.map(|p| p.map(f64::from));
+        let at = [0, 1, 2].map(|k| a[k] * share[0] + b[k] * share[1] + c[k] * share[2]);
+        let (u, v) = (
+            [0, 1, 2].map(|k| b[k] - a[k]),
+            [0, 1, 2].map(|k| c[k] - a[k]),
+        );
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let len = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+        // towards the viewer: the sides of a surface in a file are not to be relied on
+        let tip = [0, 1, 2].map(|k| (at[k] + n[k] / len) as f32);
+        let back = cam.project(tip, rect).1 < cam.project(at.map(|x| x as f32), rect).1;
+        let sign = if back { -1.0 } else { 1.0 };
+        (len > 0.0).then(|| Spot {
+            at,
+            out: n.map(|x| x / len * sign),
+        })
     }
 }
 
@@ -653,7 +691,13 @@ impl Assembly3d {
                 .on_hover_text("Look straight down at the assembly (0)")
                 .on_disabled_hover_text("No board is drawn")
                 .clicked();
-            ui.weak("Shift+right-drag or middle-drag turns · right-drag moves · wheel zooms · click selects a board");
+            let part = doc.connector_pick().and_then(|p| doc.assembly().part(p.part));
+            if let Some(p) = part {
+                let ask = format!("Click the place on {} where the cable goes · Escape stops", p.designator);
+                ui.colored_label(ui.visuals().warn_fg_color, ask);
+            } else {
+                ui.weak("Shift+right-drag or middle-drag turns · right-drag moves · wheel zooms · click selects");
+            }
         });
         let notes = self.notes.clone();
         let mut size = ui.available_size();
@@ -927,7 +971,16 @@ impl Assembly3d {
             self.touched = true;
         }
         self.camera = Some(cam);
-        if resp.clicked() {
+        let picking = doc.connector_pick();
+        if picking.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            doc.stop_connector_pick();
+        }
+        if let (true, Some(pick)) = (resp.clicked(), picking) {
+            let at = resp.interact_pointer_pos();
+            let placed = self.placed.as_ref();
+            let spot = at.and_then(|p| placed?.spot(pick.part, &cam, rect, p));
+            route = doc.connector_picked(spot);
+        } else if resp.clicked() {
             let at = resp.interact_pointer_pos();
             let cable = at.and_then(|p| self.cables.pick(&cam, rect, p));
             match at.and_then(|p| self.under(&cam, rect, p)) {
@@ -960,7 +1013,7 @@ impl Assembly3d {
             out.push(DocReply::Message(why));
         }
         // a double-click on a board is its Placement (Properties to the front), as the block's menu entry
-        if resp.double_clicked() && doc.selected.is_some() {
+        if resp.double_clicked() && picking.is_none() && doc.selected.is_some() {
             out.push(DocReply::Menu(MenuCmd::Placement));
         }
         // the cable or board under the pointer says which one it is
@@ -1031,6 +1084,7 @@ impl Assembly3d {
                 }
             }
         }
+        assembly_part_connectors::draw(&painter.with_clip_rect(rect), doc, &cam, rect);
         // the selected harness: its middle line
         let chosen = doc.sel_harness.as_ref().map(|s| s.harness);
         for t in self

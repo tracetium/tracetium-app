@@ -22,6 +22,7 @@ pub mod assembly_harness_edit;
 pub mod assembly_import;
 pub mod assembly_mate;
 mod assembly_open_board;
+pub mod assembly_part_connectors;
 pub mod assembly_parts;
 pub mod assembly_props;
 pub mod assembly_route;

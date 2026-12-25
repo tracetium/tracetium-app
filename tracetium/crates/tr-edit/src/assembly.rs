@@ -36,6 +36,7 @@ use tr_model::assembly::{
 use tr_model::assembly_harness::{HarnessUse, Via};
 use tr_model::assembly_link::{is_referenced_by, BoardComponent, Resolved};
 use tr_model::assembly_part::PartUse;
+use tr_model::assembly_part_connector::PartConnector;
 use tr_model::assembly_view;
 use tr_model::harness::{Harness, HarnessError};
 use tr_model::our_id::{IdSource, OsIds, OurId};
@@ -446,7 +447,13 @@ impl AssemblyEditor {
     pub fn remove_part(&mut self, id: OurId) -> Result<(), AssemblyError> {
         let old = self.part(id)?;
         let label = format!("Remove Part {}", old.designator);
-        self.change_part(&label, Some(old), None)
+        let gone: Vec<OurId> = old.connectors.iter().map(|c| c.id()).collect();
+        let mut commands = self.unplug_from(&gone);
+        commands.push(AssemblyCommand::SetPart {
+            old: Some(old),
+            new: None,
+        });
+        self.run(&label, commands)
     }
 
     /// Changes part `id` by `change` as one transaction "<what> <designator>"; nothing changed = no transaction.
@@ -461,6 +468,59 @@ impl AssemblyEditor {
         change(&mut new);
         let label = format!("{what} {}", old.designator);
         self.change_part(&label, Some(old), Some(new))
+    }
+
+    /// Adds a connector to part `id` at `at`, with the pins 1 and 2 and the cable leaving along `out` (both in the
+    /// coordinates of its file), as one transaction "Add Connector Motor:J1".
+    pub fn add_part_connector(
+        &mut self,
+        id: OurId,
+        at: [Coord; 3],
+        out: [f64; 3],
+    ) -> Result<OurId, AssemblyError> {
+        let old = self.part(id)?;
+        let mut new = old.clone();
+        let mut c = PartConnector::new(self.ids.as_mut(), &old.next_connector(), at);
+        c.set_pins(vec!["1".to_string(), "2".to_string()]);
+        c.point_along(out);
+        let made = c.id();
+        let label = format!("Add Connector {}:{}", old.designator, c.designator);
+        new.connectors.push(c);
+        self.change_part(&label, Some(old), Some(new))?;
+        Ok(made)
+    }
+
+    /// Changes connector `id` of a part by `change` as one transaction "<what> Motor:J1".
+    pub fn edit_part_connector(
+        &mut self,
+        id: OurId,
+        what: &str,
+        change: impl FnOnce(&mut PartConnector),
+    ) -> Result<(), AssemblyError> {
+        let part = self.asm.part_connector(id).map(|(p, _)| p.clone());
+        let old = part.ok_or_else(|| unknown("parts", id, "no such connector"))?;
+        let mut new = old.clone();
+        if let Some(c) = new.connectors.iter_mut().find(|c| c.id() == id) {
+            change(c);
+        }
+        let label = format!("{what} {}", self.end_name(id));
+        self.change_part(&label, Some(old), Some(new))
+    }
+
+    /// Takes connector `id` off its part as one transaction "Remove Connector Motor:J1". A harness plugged into it
+    /// is pulled out.
+    pub fn remove_part_connector(&mut self, id: OurId) -> Result<(), AssemblyError> {
+        let part = self.asm.part_connector(id).map(|(p, _)| p.clone());
+        let old = part.ok_or_else(|| unknown("parts", id, "no such connector"))?;
+        let mut new = old.clone();
+        new.connectors.retain(|c| c.id() != id);
+        let label = format!("Remove Connector {}", self.end_name(id));
+        let mut commands = self.unplug_from(&[id]);
+        commands.push(AssemblyCommand::SetPart {
+            old: Some(old),
+            new: Some(new),
+        });
+        self.run(&label, commands)
     }
 
     fn part(&self, id: OurId) -> Result<PartUse, AssemblyError> {
@@ -940,13 +1000,7 @@ fn designator_error(id: OurId, message: String) -> AssemblyError {
 }
 
 fn end_name(asm: &Assembly, id: OurId) -> String {
-    let Some(connector) = asm.connector(id) else {
-        return id.to_string();
-    };
-    match asm.board(connector.board()) {
-        Some(board) => format!("{}:{}", board.designator, connector.designator),
-        None => connector.designator.clone(),
-    }
+    asm.plug_name(id).unwrap_or_else(|| id.to_string())
 }
 
 fn set_connector(

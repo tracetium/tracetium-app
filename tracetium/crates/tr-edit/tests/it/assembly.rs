@@ -1329,3 +1329,40 @@ fn a_part_is_added_changed_and_removed_in_one_step_each() {
     while e.redo() {}
     assert!(part(&e, id).is_none() && part(&e, twin).is_some());
 }
+
+/// A connector of a mechanical part is one undo step to add, change and remove; with it, or with its part, the cable
+/// is pulled out, and undo plugs it in again.
+#[test]
+fn a_connector_of_a_part_goes_with_its_cable_and_comes_back_with_it() {
+    let mut e = editor(90);
+    let motor = e
+        .add_part("Motor", "motor.step", Default::default())
+        .unwrap();
+    let at = [100, 200, 300];
+    let j1 = e.add_part_connector(motor, at, [0.0, -2.0, 0.0]).unwrap();
+    assert_eq!(e.undo_label(), Some("Add Connector Motor:J1"));
+    let c = e.assembly().part_connector(j1).unwrap().1.clone();
+    assert_eq!((c.at, c.out()), (at, [0, -1_000_000_000, 0]));
+    e.edit_part_connector(j1, "Rename Connector", |c| c.designator = "Tags".into())
+        .unwrap();
+    let depth = e.undo_depth();
+    let twice = vec!["1".to_string(); 2];
+    assert!(e
+        .edit_part_connector(j1, "Change Pins of", |c| c.set_pins(twice))
+        .is_err());
+    assert_eq!(e.undo_depth(), depth);
+
+    let end = our_id::mint(IdKind::HarnessConnector, &mut SeededIds::new(91));
+    let w = e.add_harness("W1.TrHar", &[(end, j1)]).unwrap();
+    let plugged = |e: &AssemblyEditor| e.assembly().harness(w).unwrap().ends().get(&end).copied();
+    e.remove_part_connector(j1).unwrap();
+    assert_eq!(e.undo_label(), Some("Remove Connector Motor:Tags"));
+    assert_eq!(plugged(&e), None);
+    assert!(e.undo());
+    assert_eq!(plugged(&e), Some(j1));
+    e.remove_part(motor).unwrap();
+    assert_eq!(plugged(&e), None);
+    assert!(e.undo());
+    assert_eq!(plugged(&e), Some(j1));
+    assert_eq!(e.assembly().plug_name(j1).as_deref(), Some("Motor:Tags"));
+}

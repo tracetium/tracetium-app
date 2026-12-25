@@ -560,6 +560,22 @@ pub fn check(
         }
     }
 
+    // a cable ends at a mechanical part as at a connector of a board, only without nets
+    for part in assembly.parts() {
+        for c in &part.connectors {
+            ends.insert(
+                c.id(),
+                End {
+                    name: format!("{}:{}", part.designator, c.designator),
+                    board: part.id(),
+                    board_name: &part.designator,
+                    found: None,
+                    pins: c.pins().to_vec(),
+                },
+            );
+        }
+    }
+
     // harnesses: a wire joins two pins as a pair of a pin map does; wires that meet in one pin of the harness join
     // whatever they lead to, also when that pin is not plugged in
     let mut cables: BTreeMap<OurId, Vec<&str>> = BTreeMap::new();

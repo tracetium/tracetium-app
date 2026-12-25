@@ -706,6 +706,8 @@ pub struct Assembly {
     pub(crate) harnesses: BTreeMap<OurId, crate::assembly_harness::HarnessUse>,
     /// See [`crate::assembly_part`].
     pub(crate) parts: BTreeMap<OurId, crate::assembly_part::PartUse>,
+    /// Connector of a mechanical part → its part.
+    pub(crate) part_connectors: BTreeMap<OurId, OurId>,
 }
 
 impl Assembly {
@@ -727,6 +729,7 @@ impl Assembly {
             connections: BTreeMap::new(),
             harnesses: BTreeMap::new(),
             parts: BTreeMap::new(),
+            part_connectors: BTreeMap::new(),
         })
     }
 

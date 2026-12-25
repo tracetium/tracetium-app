@@ -48,6 +48,10 @@ pub struct State {
     /// The parts whose file was not there at the last look.
     missing: BTreeSet<OurId>,
     refused: Option<Refused>,
+    /// The next click in the 3D view is the place of a connector ([`crate::assembly_part_connectors`]).
+    pub(crate) pick: Option<crate::assembly_part_connectors::Pick>,
+    /// Why the last change of a connector was not taken, at which revision.
+    pub(crate) connector_refused: Option<(u64, String)>,
 }
 
 /// A field of a part in Properties.
@@ -359,7 +363,7 @@ pub(crate) fn take_typed(ctx: &egui::Context, doc: &mut AssemblyDoc) -> Result<(
             doc.set_part_text(id, f, &t)?;
         }
     }
-    Ok(())
+    crate::assembly_part_connectors::take_typed(ctx, doc, id)
 }
 
 /// The Mechanical Parts table.

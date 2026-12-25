@@ -29,6 +29,8 @@ Every object has an ID of the form `<kind>_<32 lowercase hex digits>` (128 rando
 | `con` | a reference to a connector on a board |
 | `cnx` | a connection |
 | `hin` | a harness of the assembly (refers to a harness file) |
+| `mpt` | a mechanical part |
+| `mcn` | a connector of a mechanical part |
 
 - An ID is made once, when the object is created, and never changes – not by editing, moving, undo / redo,
   saving, reloading or reordering the file. A copy of an object gets a new ID.
@@ -157,14 +159,15 @@ byte for byte what earlier programs wrote. A program older than this key refuses
 
 - `designator`: unique among the harnesses; new ones get `W1`, `W2`, … `file`: relative to the assembly file, `/`
   between folders. Two entries may refer to one file (two equal cables).
-- `ends`: pairs `[connector of the harness, connector reference]`, sorted. An end that is not plugged in is absent. A
-  connector reference takes at most one end of an entry. Pin 3 of the harness connector is pin 3 of the board
+- `ends`: pairs `[connector of the harness, connector reference]`, sorted. The reference is a connector of a board
+  (`con_…`) or of a mechanical part (`mcn_…`). An end that is not plugged in is absent. A connector reference takes at
+  most one end of an entry. Pin 3 of the harness connector is pin 3 of the board
   connector.
 - `routes`: the way of the cable in the space of the assembly. All wires between two connectors of the harness run
   together; `via` lists the points they pass between the two connectors, X / Y / Z in the file's length unit, from the
   first connector of `between` (the smaller ID) to the second, at most 10 000 points within ±10 m. Between two of
   them the program finds the way itself, as it does for the whole cable without an entry or with `[]`.
-- Removing a connector reference or a board pulls the harness out; the harness stays. Plugging an end somewhere else
+- Removing a connector reference, a board or a mechanical part pulls the harness out; the harness stays. Plugging an end somewhere else
   forgets the routes of that end.
 - Check Assembly reads the wires as it reads pin maps: nets joined through a cable become one system net, also through
   wires that meet in one pin of the harness. It reports a harness file that is not read, an end that is not in the
@@ -225,7 +228,31 @@ refuses a file that holds it. The STEP file is only read, its lengths are taken 
   name, file, colour, opacity and placement, each one undo step. The 3D view draws it, a click on it selects it, and
   the search for collisions and the ways of the cables take it as they take a board. A file that is not there is
   named under the view and in the table; the entry stays.
-- A part has no connectors. A motor or a battery that a cable goes to stays a component of a board.
+- `connectors`: optional, the last key of a part, sorted by ID: the places where a cable ends at the part – the lead of a
+  battery, the tags of a motor. Written only when there is one; a program older than this key refuses the file.
+
+```json
+      "connectors": [
+        {
+          "id": "mcn_90217a2ec14c6efec79370fa0ebfe345",
+          "designator": "J1",
+          "pins": ["1", "2"],
+          "at": [-3264000000, -2365000000, 1376000000],
+          "out": [1000000000, 0, 0]
+        }
+      ]
+```
+
+  - `designator`: unique in the part, new ones get `J1`, `J2`, … `pins`: no pin twice, in pin order; a new one has `1` and `2`.
+  - `at`: where the cable ends, X / Y / Z in the coordinates of the STEP file; `out`: the direction in which the cable
+    leaves, a vector of length 1, entries ×1e9, in the same coordinates. Both move and turn with the part.
+  - A connector of a part has no nets and takes no direct connection. Check Assembly reports a wire that names a pin it
+    does not have; a wire that ends at it joins no net there.
+  - In the application (`tr-ui::assembly_part_connectors`): Properties of the part › Add Connector, then a click on the
+    part in the 3D view. The cable ends at the clicked place and leaves at right angles to the surface. A click beside
+    the part is refused, Escape stops. Name, pins, place and direction can be typed, Place in 3D View takes another
+    click, Remove pulls a cable out. The Connectors table lists it below those of the boards; Connect with Harness and
+    the column Plugged into take it. Each change is one undo step.
 
 ## Block view (view-only data)
 
