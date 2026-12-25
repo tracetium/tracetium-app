@@ -851,6 +851,9 @@ pub struct SourceMap {
     pub copper: HashMap<u8, u8>,
     /// Rule of every `Rules6` record, in record order (the rule itself, not its extra view rules).
     pub rules: Vec<tr_model::RuleId>,
+    /// Records of `Dimensions6` that make no picture now, by their index: they stay in the file, the board does not
+    /// have them.
+    pub(crate) undrawn_dims: std::collections::BTreeMap<u32, Vec<(String, String)>>,
 }
 
 impl SourceMap {
@@ -1914,15 +1917,12 @@ pub fn read_pcbdoc_mapped(
             };
             let dim = dim.map_err(|why| {
                 st.skipped
-                    .push(format!("Dimensions6: record {} not drawn: {why}", rec - 1))
+                    .push(format!("Dimensions6: record {} not drawn: {why}", rec - 1));
+                map.undrawn_dims.insert(rec - 1, p.0.clone());
             });
             if let Ok(dim) = dim {
                 // the record index lets the writer drop the record of a deleted dimension (UX baseline gap 8e)
-                let assoc = p.0.iter().any(|(k, v)| {
-                    k.starts_with("REFERENCE")
-                        && k.ends_with("OBJECTSTRING")
-                        && !matches!(v.trim(), "" | "NoObject")
-                });
+                let assoc = names_an_object(&p.0);
                 b.push_dimension_from_file(dim, rec - 1, assoc);
                 // its record: copy / paste clones it with shifted coordinates (gap 8e slice 3)
                 let k = b.board().dimensions().len() - 1;
@@ -1931,6 +1931,15 @@ pub fn read_pcbdoc_mapped(
         }
     }
     Ok((b.build(), st, map))
+}
+
+/// Does a reference of the dimension record name an object?
+pub(crate) fn names_an_object(keys: &[(String, String)]) -> bool {
+    keys.iter().any(|(k, v)| {
+        k.starts_with("REFERENCE")
+            && k.ends_with("OBJECTSTRING")
+            && !matches!(v.trim(), "" | "NoObject")
+    })
 }
 
 /// The lines RefEDA draws for a LINEAR dimension (`DIMENSIONKIND=1`), rules derived from the RefEDA lane's board dump
