@@ -1774,6 +1774,8 @@ pub struct TracetiumApp {
     pub find_text: find_text::FindText,
     pub replace_text: replace_text::ReplaceText,
     pub sheet_align: sheet_align::SheetAlign,
+    /// Q-490: Tools › Via Stitching, its window and the groups placed since the boards were opened.
+    pub stitching: via_stitching::Stitching,
     /// The board whose Flip Selection waits for the answer about its locked objects.
     pub flip_ask: Option<String>,
     /// Q-025: the open Find Similar Objects window.
@@ -2201,6 +2203,7 @@ impl TracetiumApp {
             find_text: Default::default(),
             replace_text: Default::default(),
             sheet_align: Default::default(),
+            stitching: Default::default(),
             flip_ask: None,
             find_similar: None,
             post_filter: None,
@@ -4235,6 +4238,7 @@ impl TracetiumApp {
                 C::UpdateFromLibraries => self.open_update_from_libs(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
+                C::AddStitchingVias => self.open_stitching(),
                 C::FlipSelection => self.flip_selection(),
                 C::FitDocument => {
                     if let Some(d) = &self.active_doc {
@@ -5984,6 +5988,7 @@ impl TracetiumApp {
                     self.filter_panel_apply();
                 }
                 Action::Align(d, c) => self.align_command(&d, c),
+                Action::Deselect(d, cmd) => self.deselect(&d, cmd),
                 Action::FlipSelection => self.flip_selection(),
                 Action::ClearFilter(d) => {
                     self.clear_result_filter(&d);
@@ -17109,6 +17114,9 @@ impl Viewer<'_> {
                             }
                         });
                     }
+                    let cmd = board_select::context_menu(ui, st.current); // Q-385
+                    self.actions
+                        .extend(cmd.map(|c| Action::Deselect(doc.to_string(), c)));
                     let on_board = project::footprint_key(doc).is_none();
                     if on_board && TracetiumApp::flip_selection_item(ui, None) {
                         self.actions.push(Action::FlipSelection);

@@ -4621,6 +4621,8 @@ use before::Before;
 mod angles;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
+#[path = "pcbwrite_keepout.rs"]
+mod keepout;
 #[path = "pcbwrite_flips.rs"]
 mod flips;
 #[path = "pcbwrite_masks.rs"]
