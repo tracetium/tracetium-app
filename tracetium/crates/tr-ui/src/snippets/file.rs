@@ -260,7 +260,7 @@ fn copper(stack: &Stackup) -> Vec<CopperKind> {
 /// Every single layer an object of the clipboard lies on (vias and through pads have none).
 fn layers_mut(clip: &mut BoardClip) -> Vec<&mut Layer> {
     let mut v: Vec<&mut Layer> = Vec::new();
-    v.extend(clip.tracks.iter_mut().map(|t| &mut t.0));
+    v.extend(clip.tracks.iter_mut().map(|t| &mut t.0.layer));
     v.extend(clip.arcs.iter_mut().map(|a| &mut a.0.layer));
     v.extend(clip.fills.iter_mut().map(|f| &mut f.0.layer));
     v.extend(clip.texts.iter_mut().map(|t| &mut t.layer));
@@ -430,7 +430,7 @@ pub fn fit_layers(clip: &mut BoardClip, from: &Stackup, to: &Stackup) -> Result<
 fn board_box(clip: &BoardClip) -> Rect {
     let mut r = Rect::EMPTY;
     for t in &clip.tracks {
-        r = r.union(Rect::new(t.1, t.2).inflate(t.3 / 2));
+        r = r.union(t.0.bbox());
     }
     for (a, _) in &clip.arcs {
         r = r.union(a.bbox());
@@ -775,7 +775,7 @@ mod tests {
         let fit = |inner: &[u8]| {
             let mut c = clip.clone();
             fit_layers(&mut c, ed.board.stackup(), &stack(inner)).map(|()| {
-                let t: Vec<Layer> = c.tracks.iter().map(|t| t.0).collect();
+                let t: Vec<Layer> = c.tracks.iter().map(|t| t.0.layer).collect();
                 let v: Vec<(u8, u8)> = c.vias.iter().map(|v| (v.0.from, v.0.to)).collect();
                 (t, v)
             })
@@ -812,7 +812,7 @@ mod tests {
             .collect();
         let mut c = ed.copy(&outer);
         fit_layers(&mut c, ed.board.stackup(), &stack(&[])).unwrap();
-        assert_eq!(c.tracks[0].0, Layer::Copper(1));
+        assert_eq!(c.tracks[0].0.layer, Layer::Copper(1));
         assert_eq!((c.vias[0].0.from, c.vias[0].0.to), (0, 1));
     }
 

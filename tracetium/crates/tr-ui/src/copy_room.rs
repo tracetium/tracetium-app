@@ -333,10 +333,7 @@ impl TracetiumApp {
             return;
         }
         let before = lb.board().clone();
-        let depth = lb.ed.undo_depth();
-        let assoc = crate::assoc_before(&before);
         lb.ed.edit_with(TITLE, |b| plan::apply(b, p));
-        crate::follow_associative_dims(&mut lb.ed, assoc.as_ref(), depth);
         let pours = plan::pours_nearby(&before, lb.board(), p);
         let n = pours.len();
         lb.modified_pours.extend(pours);

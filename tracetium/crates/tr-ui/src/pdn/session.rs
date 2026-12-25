@@ -193,7 +193,7 @@ impl TracetiumApp {
         &mut self,
         board: &str,
         rail: Option<OurId>,
-        job: impl FnOnce(&AtomicBool, &dyn Fn(Stage)) -> Answer + Send + 'static,
+        job: impl FnOnce(&CancelToken, &dyn Fn(Stage)) -> Answer + Send + 'static,
     ) -> Result<(), String> {
         self.pdn.runs.stop();
         if self.pdn.runs.left() >= MOST_LEFT {

@@ -204,7 +204,7 @@ fn what_names_a_net_is_chosen_and_written() {
     ];
     assert_eq!(
         boxes,
-        [false, true, false, false, false],
+        [false, true, false, false, false, false],
         "as in a new project"
     );
     let _ = std::fs::remove_dir_all(prj.parent().unwrap());
