@@ -1129,7 +1129,7 @@ pub enum BodyModel {
 /// `T(position.x, position.y, z_side) · S · T(0, 0, dz) · Rz(rotation[2]) · Ry(rotation[1]) · Rx(rotation[0])` with,
 /// for top-side bodies, `S = identity, z_side = 0` (board top surface at z = 0) and, for bottom-side bodies
 /// (`layer` on the bottom side), `S = Rx(180°), z_side = -board thickness`. `rotation[2]` already contains the
-/// component rotation. Lengths in model units ([`Coord`]), angles in degrees.
+/// component rotation: added on the top side, subtracted on the bottom side (measured in RefEDA, Q-493). Lengths in model units ([`Coord`]), angles in degrees.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComponentBody {
     pub id: BodyId,

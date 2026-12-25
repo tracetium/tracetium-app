@@ -1804,6 +1804,8 @@ struct Xf {
     d: Point,
     /// Flip to the other side first (R3 `L`): mirror in X about this axis, layers to the opposite side.
     mirror: Option<Coord>,
+    /// The part is on the bottom side afterwards.
+    bottom: bool,
 }
 
 impl Xf {
@@ -1813,6 +1815,7 @@ impl Xf {
             theta: 0.0,
             d,
             mirror: None,
+            bottom: false,
         }
     }
     /// Angles change (rotation or mirror).
@@ -1847,12 +1850,11 @@ impl Xf {
             None => self.a(a),
         }
     }
-    /// A 3D body's rotation about Z: a flipped body is turned over, rotation[2] + 180° (tr-model 0.13.1, L3D 8).
+    /// A 3D body's rotation about Z: a flipped body is turned over, rotation[2] + 180° (tr-model 0.13.1, L3D 8). On the
+    /// bottom side the part's turn is subtracted (measured, Q-493).
     fn a_body(&self, a: Angle) -> Angle {
-        match self.mirror {
-            Some(_) => norm_deg(a + 180.0 + self.theta),
-            None => self.a(a),
-        }
+        let over = if self.mirror.is_some() { 180.0 } else { 0.0 };
+        norm_deg(a + over + if self.bottom { -self.theta } else { self.theta })
     }
     /// An arc's (start, end) angles: mirrored arcs run the other way, so start and end swap.
     fn arc(&self, s: Angle, e: Angle) -> (Angle, Angle) {
@@ -1958,6 +1960,7 @@ fn clone_xf(
         theta,
         d,
         mirror,
+        bottom: c.side == tr_model::Side::Bottom,
     })
 }
 
@@ -3380,6 +3383,7 @@ fn plan(
             theta,
             d,
             mirror,
+            bottom: c.side == tr_model::Side::Bottom,
         };
         put(c.id.into(), xf)?;
         macro_rules! owned { ($($s:ident),*) => {$(

@@ -2692,7 +2692,9 @@ impl BoardBuilder {
                     Some(o) => x.position = o,
                     None => {
                         x.position = r(x.position);
-                        x.rotation[2] = norm_deg(x.rotation[2] + deg);
+                        // seen from below the model turns the other way (measured, see `ComponentBody`)
+                        let turn = if x.side == Side::Bottom { -deg } else { deg };
+                        x.rotation[2] = norm_deg(x.rotation[2] + turn);
                     }
                 }
             }
