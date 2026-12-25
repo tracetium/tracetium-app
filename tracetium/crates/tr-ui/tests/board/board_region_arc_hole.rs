@@ -1,9 +1,8 @@
-//! Q-520: an arc edge on a free region that has a hole. The board file stores such a region without arcs, so the
-//! edit gives straight segments within 1 µm of the arc and says so; before this the arc was shown and File › Save
-//! refused the file ("a region with arc edges and holes cannot be saved").
+//! Q-520: an arc edge on a free region that has a hole. The outline keeps the arc and the file holds both; before
+//! this the arc was shown and File › Save refused the file.
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
-use tr_model::units::{mm, to_mm, Point};
+use tr_model::units::{mm, Point};
 use tr_model::{Board, Contour, Layer, ObjectId, Region, RegionId, RegionKind, Shape, Side};
 use tr_ui::TracetiumApp;
 
@@ -111,41 +110,14 @@ fn save_and_compare(h: &mut App, dir: &std::path::Path) -> Board {
 }
 
 fn segment_notes(h: &App) -> usize {
-    let hit = |m: &&String| m.contains("the arc edges became straight segments");
+    let hit = |m: &&String| m.contains("became straight segments");
     h.state().messages.iter().filter(hit).count()
 }
 
-/// How far (µm) the ring is from the circle through `a`, `m`, `b`, over the corners and the chord middles on the side
-/// of the right edge x > `x` (mm). The circle is worked out here, not taken from the app.
-fn off_circle_um(c: &Contour, a: (f64, f64), m: (f64, f64), x: f64) -> (usize, f64) {
-    // circle through a, its mirror about y = m.1, and m: centre on y = m.1
-    let (dy, dx) = (a.1 - m.1, m.0 - a.0);
-    let r = (dx * dx + dy * dy) / (2.0 * dx);
-    let centre = (m.0 - r, m.1);
-    let v: Vec<(f64, f64)> = c
-        .vertices
-        .iter()
-        .map(|v| (to_mm(v.p.x), to_mm(v.p.y)))
-        .collect();
-    let (mut n, mut worst) = (0, 0.0f64);
-    for i in 0..v.len() {
-        let (s, e) = (v[i], v[(i + 1) % v.len()]);
-        if s.0 < x - 1e-4 || e.0 < x - 1e-4 {
-            continue;
-        }
-        n += 1;
-        for q in [s, ((s.0 + e.0) / 2.0, (s.1 + e.1) / 2.0)] {
-            let d = (q.0 - centre.0).hypot(q.1 - centre.1) - r;
-            worst = worst.max(d.abs() * 1000.0);
-        }
-    }
-    (n, worst)
-}
-
-/// The right edge pulled into an arc (Incurvate) on copper, the solder mask, a mechanical layer and a board cutout:
-/// segments under 1 µm from the arc, one Messages line, ONE undo step, saved and read back equal.
+/// The right edge pulled into an arc (Incurvate) on copper, the solder mask, a mechanical layer and a board cutout: a
+/// true arc, the hole as it was, ONE undo step, saved and read back equal.
 #[test]
-fn an_arc_on_a_region_with_a_hole_becomes_segments_and_is_saved() {
+fn an_arc_on_a_region_with_a_hole_stays_an_arc_and_is_saved() {
     for (tag, layer, kind) in [
         ("cu", Layer::Copper(0), RegionKind::Copper),
         ("mask", Layer::SolderMask(Side::Top), RegionKind::Copper),
@@ -158,17 +130,10 @@ fn an_arc_on_a_region_with_a_hole_becomes_segments_and_is_saved() {
         let depth = lb(&mut h).ed.undo_depth();
         drag(&mut h, p(20.0, 15.0), p(22.0, 15.0), 2);
         let r: Region = board(&mut h).region(id).unwrap().clone();
-        assert!(
-            !r.shape.outer.has_arcs(),
-            "{tag}: {} corners",
-            r.shape.outer.len()
-        );
+        let arcs = r.shape.outer.vertices.iter().filter(|v| v.arc.is_some());
+        assert_eq!((arcs.count(), r.shape.outer.len()), (1, 4), "{tag}");
         assert_eq!(r.shape.holes, before.shape.holes, "{tag}: the hole stays");
-        let right = r.shape.outer.vertices.iter().map(|v| v.p.x).max().unwrap();
-        let (n, um) = off_circle_um(&r.shape.outer, (20.0, 20.0), (to_mm(right), 15.0), 20.0);
-        assert!(n > 40, "{tag}: {n} segments");
-        assert!(um < 1.0, "{tag}: {um} µm from the arc");
-        assert_eq!(segment_notes(&h), 1, "{tag}: {:?}", h.state().messages);
+        assert_eq!(segment_notes(&h), 0, "{tag}: {:?}", h.state().messages);
         assert_eq!(lb(&mut h).ed.undo_depth(), depth + 1, "{tag}: one step");
         lb(&mut h).ed.undo();
         assert!(
@@ -233,12 +198,9 @@ fn exploded_copper_with_a_hole_takes_a_round_corner_and_is_saved() {
     select(&mut h, r.id.into());
     drag(&mut h, corner, corner + p(1.5, -1.5), 2);
     let now = board(&mut h).region(r.id).unwrap().clone();
-    assert!(
-        now.shape.outer.len() > r.shape.outer.len() + 10,
-        "a round corner"
-    );
-    assert!(!now.shape.outer.has_arcs());
-    assert_eq!(segment_notes(&h), 1);
+    assert!(now.shape.outer.has_arcs(), "a round corner");
+    assert_eq!(now.shape.holes, r.shape.holes);
+    assert_eq!(segment_notes(&h), 0);
     save_and_compare(&mut h, &dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
