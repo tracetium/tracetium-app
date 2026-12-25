@@ -1933,7 +1933,8 @@ pub fn all() -> Vec<ToolDef> {
                 ports_name_nets, sheet_entries_name_nets, power_port_names_take_priority, \
                 higher_level_names_take_priority – what names a net. \
                 allow_single_pin_nets – every pin has a net on the board, also an unconnected one (off: a pin \
-                alone on its net only with a net label, power port or port). \
+                alone on its net only with a net label, power port, Off Sheet Connector or a port that no \
+                sheet entry joins). \
                 Not for KiCad projects.",
             input: obj(json!({}), &[]),
             output: out(json!({"project": {"type": "string"}, "class_generation": {"type": "object"},
@@ -1973,7 +1974,8 @@ pub fn all() -> Vec<ToolDef> {
                 higher_level_names_take_priority (of several names of one kind the one of the highest sheet; off: the \
                 first in the alphabet) – these four change names, not connections, \
                 allow_single_pin_nets (every pin has a net on the board, also an unconnected one; off: a pin alone \
-                on its net only with a net label, power port or port) – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
+                on its net only with a net label, power port, Off Sheet Connector or a port that no sheet entry \
+                joins) – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
                 first (the values a new project starts with); the boxes named in the same call then win. Only what you name changes. \
                 OK writes the changed options into the PROJECT FILE at once – this is not an undo step and \
                 needs no save; the answer's before holds the old values to set them back. The schematics then \

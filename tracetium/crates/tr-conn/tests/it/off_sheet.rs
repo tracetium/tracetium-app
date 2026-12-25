@@ -33,7 +33,7 @@ impl Draw {
         o
     }
 
-    fn name(&mut self, x: f64, y: f64, what: On) {
+    pub(crate) fn name(&mut self, x: f64, y: f64, what: On) {
         let (kind, text) = match what {
             Connector(t) | Power(t) => (SchKind::PowerPort, t),
             Port(t) => (SchKind::Port, t),

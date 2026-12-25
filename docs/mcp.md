@@ -278,7 +278,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   holds them. When the schematic has far fewer parts than the board, the removals are proposed switched off and
   the answer says so – they run only when the assistant switches them on by number. On a board file holding
   something the removal cannot handle, such a row fails its check and names the reason. A net with a single pin
-  is transferred when a net label, power port or port is on it; with Allow Single Pin Nets every pin has a net.
+  is transferred when a net label, power port, Off Sheet Connector or a port that no sheet entry joins is on it;
+  with Allow Single Pin Nets every visible pin has a net.
 - **Pours start solid and straight-edged.** `place_polygon_pour` makes a solid pour with straight edges and the
   default settings; a new pour removes dead copper, so a pour that reaches no pad or via of its net has no copper.
   `set_polygon_pour` then changes its settings like the Properties panel does (each field is one undo step, and

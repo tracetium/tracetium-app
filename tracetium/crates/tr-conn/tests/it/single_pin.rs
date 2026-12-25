@@ -2,9 +2,12 @@
 //! is MEASURED in the reference tool (one sheet of eleven resistors, six projects, Update PCB on an empty board, the nets
 //! read from the saved boards); the expected lists are that measurement, not computed.
 use crate::classes::B;
+use crate::net_names::with_entry_out;
+use crate::off_sheet::{Draw, On, On::*, Project};
 use std::collections::BTreeMap;
 use tr_conn::{compile, single_pin_nets_allowed, Options, SheetIn};
 use tr_model::sch::{SchKind, Sheet};
+use tr_model::units::Point;
 
 type Pads = BTreeMap<String, String>;
 
@@ -93,6 +96,87 @@ fn switched_on_every_pin_has_a_net() {
         want.insert(format!("R{row}-1"), format!("NetR{row}_1"));
     }
     assert_eq!(pads("NetlistSinglePinNets=1\r\n"), want);
+}
+
+/// What is on one of the two sheets, on one net.
+enum Side {
+    Nothing,
+    /// A wire without a pin.
+    Wire(&'static [On]),
+    /// A wire on the pin of R1.
+    Pin(&'static [On]),
+}
+
+impl Side {
+    fn draw(&self) -> Draw {
+        match self {
+            Side::Nothing => Draw::default(),
+            Side::Wire(names) => {
+                let mut d = Draw::default();
+                let mut w = Draw::at(SchKind::Wire, 0.0, 0.0);
+                w.points = vec![Point::mil(100.0, 0.0), Point::mil(500.0, 0.0)];
+                d.add(w);
+                names.iter().for_each(|&n| d.name(500.0, 0.0, n));
+                d
+            }
+            Side::Pin(names) => Draw::default().part("R1", true, names),
+        }
+    }
+}
+
+/// The net of R1 on the board: [option off, option on].
+fn on_board(p: &Project, port_names: bool) -> [Option<String>; 2] {
+    [false, true].map(|single_pin_nets| {
+        let nl = p.compile_with(&Options {
+            single_pin_nets,
+            port_names,
+            ..Options::default()
+        });
+        nl.components[0].pins[0].1.clone()
+    })
+}
+
+#[test]
+fn a_port_joined_to_a_sheet_entry_does_not_keep_the_net_of_a_lone_pin() {
+    use Side::*;
+    // (top sheet with the entry OUT, sheet below, the name while ports name nothing and while they do, kept when off) –
+    // measured with a netlist of the reference tool that keeps named nets of one pin
+    let auto = ["NetR1_1", "OUT"];
+    for (i, (top, sub, names, kept)) in [
+        (Nothing, Pin(&[Port("OUT")]), auto, false),
+        (Wire(&[]), Pin(&[Port("OUT")]), auto, false),
+        (Wire(&[Label("TL")]), Pin(&[Port("OUT")]), ["TL"; 2], true),
+        (Pin(&[]), Wire(&[Port("OUT")]), auto, false),
+        (Pin(&[]), Wire(&[Port("OUT"), Label("L")]), ["L"; 2], true),
+        // a port no entry names
+        (Nothing, Pin(&[Port("P")]), ["NetR1_1", "P"], true),
+        (Nothing, Pin(&[Power("VP")]), ["VP"; 2], true),
+        (Nothing, Pin(&[Connector("OFF")]), ["OFF"; 2], true),
+        (Nothing, Pin(&[]), ["NetR1_1"; 2], false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let p = Project::of(vec![
+            ("Top.SchDoc", with_entry_out(top.draw())),
+            ("Sub.SchDoc", sub.draw()),
+        ]);
+        for (port_names, name) in [false, true].into_iter().zip(names) {
+            let name = Some(name.to_string());
+            let want = [name.clone().filter(|_| kept), name];
+            assert_eq!(on_board(&p, port_names), want, "row {i}, {port_names}");
+        }
+    }
+}
+
+#[test]
+fn a_hidden_pin_that_touches_nothing_has_no_net_either_way() {
+    for (hidden, on) in [(false, Some("NetR1_1".to_string())), (true, None)] {
+        let mut p = Project::one(Draw::default().part("R1", false, &[]));
+        let pin = |o: &&mut tr_model::sch::SchObject| o.kind == SchKind::Pin;
+        p.0[0].1.objects.iter_mut().find(pin).unwrap().hidden = hidden;
+        assert_eq!(on_board(&p, false), [None, on], "hidden: {hidden}");
+    }
 }
 
 #[test]

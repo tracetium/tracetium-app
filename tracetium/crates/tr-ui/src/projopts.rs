@@ -1617,7 +1617,7 @@ fn options_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog, typing: bool) {
     ui.checkbox(&mut w.now.higher_level_first, HIGHER_FIRST)
         .on_hover_text("Of several names of one kind the one of the highest sheet names the net. Off: the first in the alphabet, as always in Flat and Global scope");
     ui.checkbox(&mut w.now.single_pin_nets, SINGLE_PIN)
-        .on_hover_text("Every pin has a net on the board, also one that is not connected, like NetR1_1. Off: a pin alone on its net has one only with a net label, power port or port");
+        .on_hover_text("Every pin has a net on the board, also one that is not connected, like NetR1_1. Off: a pin alone on its net has one only with a net label, power port, Off Sheet Connector or a port that no sheet entry joins");
     ui.add_space(6.0);
     ui.strong("Allow Pin-Swapping Using These Methods");
     ui.checkbox(
