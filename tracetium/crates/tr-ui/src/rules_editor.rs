@@ -735,9 +735,15 @@ impl RulesEditor {
         self.set_param(key, record_key, bool_text(on))
     }
 
-    /// Minimum Clearance of the clearance form (Clearance, Board Outline Clearance).
+    /// Minimum Clearance of the clearance form (Clearance, Board Outline Clearance). In a Clearance rule every pair of
+    /// object kinds takes the value, also the pairs with a value of their own (measured in RefEDA); whether the pairs
+    /// of a Board Outline Clearance do is not measured, they stay (UNVERIFIED).
     pub fn commit_clearance(&mut self, key: u32, gap: Coord) -> bool {
-        self.edit(key, |raw| rf::set_clearance_generic(raw, gap))
+        let all = self.rule(key).is_some_and(|r| r.ty == RuleType::Clearance);
+        self.edit(key, |raw| {
+            let cleared = all && rf::clear_clearance_cells(raw);
+            rf::set_clearance_generic(raw, gap) || cleared
+        })
     }
 
     /// The values the Constraints form of a rule shows and lets the user change, in the form's order: the clearance
@@ -1200,17 +1206,29 @@ fn length_field(
     value: Coord,
     mil: bool,
 ) -> Option<Coord> {
+    length_or_na_field(ui, salt, label, Some(value), mil)
+}
+
+/// [`length_field`]; without a value it shows "N/A", and every length typed is a new one.
+fn length_or_na_field(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    value: Option<Coord>,
+    mil: bool,
+) -> Option<Coord> {
     let unit = if mil {
         tr_model::units::UNITS_PER_MIL
     } else {
         tr_model::units::UNITS_PER_MM
     };
     let parse = move |s: &str| rule_length(s, unit);
-    commit_field(ui, (salt, mil), &fmt_len(value, mil), 110.0, label, |s| {
+    let shown = value.map_or_else(|| "N/A".to_string(), |v| fmt_len(v, mil));
+    commit_field(ui, (salt, mil), &shown, 110.0, label, |s| {
         parse(s).is_some()
     })
     .and_then(|s| parse(&s))
-    .filter(|v| *v != value)
+    .filter(|v| Some(*v) != value)
 }
 
 /// A comparison with a boolean operand: almost always missing brackets (`Net = 'A' And Layer = 'B'`).
@@ -1590,10 +1608,15 @@ impl RulesEditor {
                     }
                 }
                 ui.label("Minimum Clearance");
-                if let Some(v) =
-                    length_field(ui, ("rule_gap", key), "Minimum Clearance", generic, mil)
-                {
+                // no single value while pairs differ: "N/A", and a value typed over it is every pair's
+                let one = ty != RuleType::Clearance || cells.is_empty();
+                let shown = one.then_some(generic);
+                let field = "Minimum Clearance";
+                if let Some(v) = length_or_na_field(ui, ("rule_gap", key), field, shown, mil) {
                     self.commit_clearance(key, v);
+                }
+                if !one {
+                    ui.weak("A value typed here is set for every pair of object kinds.");
                 }
                 ui.end_row();
             });
