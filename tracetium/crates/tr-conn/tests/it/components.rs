@@ -127,22 +127,6 @@ fn flat_sheet_components_carry_link_footprint_comment_and_pin_nets() {
         }],
         &Options::default(),
     );
-    // the project does not allow single pin nets (the default): VIN reaches one pad only
-    assert_eq!(nl.components[0].pins[0], ("1".to_string(), None));
-    assert!(
-        nl.nets.iter().any(|n| n.name == "VIN"),
-        "the netlist still lists it"
-    );
-    let nl = compile(
-        &[SheetIn {
-            doc: "Main.SchDoc",
-            sheet: &sh,
-        }],
-        &Options {
-            single_pin_nets: true,
-            ..Options::default()
-        },
-    );
     assert_eq!(nl.unannotated, 1, "R? is not a component of the design yet");
     assert_eq!(nl.components.len(), 2);
     let c = &nl.components[0];

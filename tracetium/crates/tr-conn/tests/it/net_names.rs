@@ -297,7 +297,16 @@ fn a_net_without_a_name_is_named_after_the_first_part_and_pin() {
 /// One net over two sheets: `top` on the wire of the entry OUT of the top sheet, `sub` beside the port OUT of the sheet
 /// below; `parts` = the part of the top sheet and the one below.
 fn two_levels(top_names: &[On], sub: &[On], parts: [&str; 2]) -> Project {
-    let mut top = Draw::default().part(parts[0], true, top_names); // its wire ends at (500, 0)
+    let top = Draw::default().part(parts[0], true, top_names); // its wire ends at (500, 0)
+    let names: Vec<On> = sub.iter().copied().chain([Port("OUT")]).collect();
+    Project::of(vec![
+        ("Top.SchDoc", with_entry_out(top)),
+        ("Sub.SchDoc", Draw::default().part(parts[1], true, &names)),
+    ])
+}
+
+/// `top` with the sheet symbol of Sub.SchDoc, whose entry OUT is at (500, 0).
+pub(super) fn with_entry_out(mut top: Draw) -> Draw {
     let mut s = Draw::at(SchKind::SheetSymbol, 500.0, 500.0);
     s.corner = Some(Point::mil(1500.0, -500.0));
     let s = top.add(s);
@@ -310,11 +319,7 @@ fn two_levels(top_names: &[On], sub: &[On], parts: [&str; 2]) -> Project {
     e.name = "OUT".into();
     e.radius = mil(500.0);
     top.add(e);
-    let names: Vec<On> = sub.iter().copied().chain([Port("OUT")]).collect();
-    Project::of(vec![
-        ("Top.SchDoc", top),
-        ("Sub.SchDoc", Draw::default().part(parts[1], true, &names)),
-    ])
+    top
 }
 
 #[test]

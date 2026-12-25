@@ -2001,7 +2001,7 @@ fn m1_steps(
     // after reopening finds the board in sync with the schematic
     const M1PCB: &str = "Main.PcbDoc";
     let m1_dir = work.join("M1");
-    // GND gets a second place in the schematic (a net with one pin is not transferred): a power port on the pin
+    // GND gets a second place in the schematic, so that there is something to pour: a power port on the pin
     // where the tenth and the eleventh part meet
     let g = peer.tool(
         "place_power_port",
@@ -2239,7 +2239,7 @@ fn m1_steps(
         format!("{shape}")
     })?;
     // the order of the chain, read from the board: the part after X is the one whose pad 1 is on the net of X's
-    // pad 2; the chain starts at the part whose pad 1 has no net (VCC has one pin and is not transferred)
+    // pad 2; the chain starts at the part whose pad 1 is on VCC (one pin, but named)
     let read_parts = |peer: &mut Peer| -> Result<Vec<BoardPart>, String> {
         let comps = peer.tool(
             "get_board",
@@ -2270,7 +2270,7 @@ fn m1_steps(
     let parts0 = read_parts(peer)?;
     let mut order: Vec<usize> = parts0
         .iter()
-        .position(|p| p.1[0].1.is_empty())
+        .position(|p| p.1[0].1 == "VCC")
         .into_iter()
         .collect();
     while let Some(&last) = order.last() {
