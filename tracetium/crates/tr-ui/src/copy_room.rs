@@ -8,10 +8,11 @@
 //! UNVERIFIED: how the reference tool chooses the place of a target, and what it does with routing that is there.
 
 pub mod plan;
+mod present;
 
 use crate::project::footprint_key;
 use crate::TracetiumApp;
-use plan::{Channel, Options, Plan, Status, Target};
+use plan::{Channel, Options, Plan, Row, Status, Target};
 use std::collections::BTreeSet;
 use tr_model::{Board, ObjectId};
 
@@ -22,6 +23,11 @@ const NO_BOARD: &str = "Open a board first.";
 const NO_CHANNELS: &str =
     "The board has no two channels: parts placed from the same sheet through different \
                            sheet symbols, with their links to the schematic.";
+
+/// UNVERIFIED in the reference tool; ours cannot write it, in both file formats.
+const NO_TEXTS: &str =
+    "A designator or comment that is moved on its own cannot be saved yet. They keep their place \
+                        at their component.";
 
 /// The open window.
 pub struct Window {
@@ -61,8 +67,9 @@ fn routing(t: &Target) -> Option<String> {
     Some(line)
 }
 
-fn word(s: Status) -> &'static str {
-    match s {
+fn word(r: &Row) -> &'static str {
+    match r.status {
+        Status::Anchor if r.other_footprint => "Stays in place, other footprint",
         Status::Paired => "Paired",
         Status::Anchor => "Stays in place",
         Status::OtherFootprint => "Other footprint",
@@ -89,7 +96,7 @@ impl Window {
                 targets: BTreeSet::new(),
                 anchor: None,
                 routing: true,
-                texts: true,
+                texts: false,
                 clear: true,
             },
             known: None,
@@ -136,7 +143,8 @@ impl Window {
                 ui.end_row();
                 let Some(source) = source else { return };
                 ui.label("Copy to");
-                ui.vertical(|ui| {
+                let list = egui::ScrollArea::vertical().max_height(140.0);
+                list.id_salt("copy_room_targets").show(ui, |ui| {
                     for c in channels.iter().filter(|c| c.is_sibling(source)) {
                         let mut on = self.options.targets.contains(&c.path);
                         if ui.checkbox(&mut on, &c.name).changed() {
@@ -154,7 +162,11 @@ impl Window {
                 ui.label("Copy");
                 ui.vertical(|ui| {
                     let o = &mut self.options;
-                    ui.checkbox(&mut o.texts, "Places of designators and comments");
+                    ui.add_enabled(
+                        false,
+                        egui::Checkbox::new(&mut o.texts, "Places of designators and comments"),
+                    )
+                    .on_disabled_hover_text(NO_TEXTS);
                     ui.checkbox(&mut o.routing, "Tracks, arcs and vias");
                     ui.add_enabled(
                         o.routing,
@@ -213,7 +225,7 @@ fn list(ui: &mut egui::Ui, p: &Plan) {
                                 let dash = |s: &str| if s.is_empty() { "–" } else { s }.to_string();
                                 ui.label(dash(&r.source));
                                 ui.label(dash(&r.target));
-                                ui.label(word(r.status));
+                                ui.label(word(r));
                                 ui.end_row();
                             }
                         });

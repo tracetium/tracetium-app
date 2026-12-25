@@ -1,7 +1,7 @@
 //! Design › Copy Room Layout (QUEUE Q-510): the channels are paired by their links to the schematic, the copy is
 //! turned and mirrored with the part that stays, the nets follow the pins, and the rule check finds nothing new.
 
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use std::collections::BTreeSet;
 use tr_model::{mil, Board, BoardBuilder, Component, Layer, ObjectId, Point, Side};
@@ -64,6 +64,13 @@ fn copied(b: &Board, o: &Options) -> (Board, Plan) {
     let mut e = BoardBuilder::from_board(b.clone());
     apply(&mut e, &p);
     (e.build(), p)
+}
+
+fn on(b: &Board, net: &str) -> (usize, usize) {
+    let named = |n: Option<tr_model::NetId>| b.net_name(n) == Some(net);
+    let tracks = b.tracks().iter().filter(|t| named(t.net));
+    let vias = b.vias().iter().filter(|v| named(v.net));
+    (tracks.count(), vias.count())
 }
 
 /// Pads, tracks and vias of channel `ch` as seen from its first part: its place, its angle and its side taken away.
@@ -187,6 +194,9 @@ fn three_channels_look_the_same_also_where_the_target_is_turned() {
     let new: Vec<_> = new.iter().filter(|v| !v.starts_with("Un-Routed")).collect();
     assert_eq!(new, Vec::<&String>::new());
     // a second run changes nothing
+    let second = plan(&after, &options(&after, 1));
+    let changes = second.targets.iter().map(|t| (t.added(), t.removed()));
+    assert_eq!(changes.collect::<Vec<_>>(), [(0, 0); 2]);
     let (again, _) = copied(&after, &options(&after, 1));
     assert_eq!(again.tracks().len(), after.tracks().len());
     assert_eq!(again.vias().len(), after.vias().len());
@@ -312,6 +322,110 @@ fn channels_in_channels_are_told_apart() {
     assert_eq!(siblings("A/S1"), BTreeSet::from(inner));
 }
 
+#[test]
+fn locked_routing_is_copied_once() {
+    let mut e = BoardBuilder::from_board(sample("locked"));
+    let b = e.board();
+    let mid = b.tracks().iter();
+    let mid = mid.filter(|t| b.net_name(t.net) == Some("MID1"));
+    let mid: Vec<_> = mid.map(|t| t.id).collect();
+    for id in mid {
+        e.track_mut(id).unwrap().flags.locked = true;
+    }
+    let b = e.build();
+    let (once, _) = copied(&b, &options(&b, 1));
+    let (twice, _) = copied(&once, &options(&once, 1));
+    assert_eq!((on(&once, "MID2"), on(&twice, "MID2")), ((2, 1), (2, 1)));
+}
+
+/// A copy of R31 named `name` at `at`, linked to `link`, both pins on `net`.
+fn more(e: &mut BoardBuilder, name: &str, at: Point, link: Option<&str>, net: &str) {
+    let mut c = part(e.board(), "R31").clone();
+    let mut parts = e.board().component_parts(c.id);
+    let net = e.net(net);
+    parts.pads.iter_mut().for_each(|p| p.net = Some(net));
+    let from = c.position;
+    c.designator = name.into();
+    let id = e.add_component_copy(&c, &parts);
+    e.component_mut(id).unwrap().source = link.map(|l| tr_model::SourceLink {
+        unique_id: l.into(),
+        ..Default::default()
+    });
+    e.translate(id, at - from);
+}
+
+#[test]
+fn routing_that_other_parts_need_stays() {
+    let mut e = BoardBuilder::from_board(sample("others"));
+    let top = Layer::Copper(0);
+    // R33 still stands far away, between it and the others a finished circuit that is no channel
+    let r33 = part(e.board(), "R33");
+    let (id, at) = (r33.id, r33.position);
+    e.translate(id, Point::mil(1300.0, 1900.0) - at);
+    more(&mut e, "X1", Point::mil(1200.0, 1500.0), None, "GND");
+    let pad = |e: &BoardBuilder, c: &str, n: &str| {
+        let id = part(e.board(), c).id;
+        let mut pads = e.board().pads().iter();
+        let pad = pads.find(|p| p.component == Some(id) && p.name == n);
+        pad.unwrap().position
+    };
+    let gnd = e.net("GND");
+    let (x1, r33) = (pad(&e, "X1", "1"), pad(&e, "R33", "1"));
+    let via = Point::mil(1250.0, 1600.0);
+    e.add_track(top, x1, via, mil(10.0), Some(gnd));
+    e.add_via(via, mil(24.0), mil(12.0), Some(gnd));
+    // this one hangs on R33 alone, the next one joins it with X1
+    e.add_track(top, r33, r33 + Point::mil(0.0, 80.0), mil(10.0), Some(gnd));
+    let r32 = pad(&e, "R32", "2");
+    e.add_track(top, r32, pad(&e, "X1", "2"), mil(10.0), Some(gnd));
+    // parts of channel 3 that channel 1 does not have, with a net of their own
+    for (name, x) in [("R35", 300.0), ("R36", 500.0)] {
+        let link = format!("\\SHEETCH3\\{name}");
+        more(&mut e, name, Point::mil(x, 500.0), Some(&link), "ONLY3");
+    }
+    let only = e.net("ONLY3");
+    let ends = (pad(&e, "R35", "1"), pad(&e, "R36", "1"));
+    e.add_track(top, ends.0, ends.1, mil(10.0), Some(only));
+    let b = e.build();
+    let (after, _) = copied(&b, &options(&b, 1));
+    assert_eq!(on(&after, "ONLY3"), (1, 0));
+    let (was, is) = (on(&b, "GND"), on(&after, "GND"));
+    assert_eq!(is, (was.0 - 1, was.1));
+    let starts = |b: &Board| b.tracks().iter().any(|t| t.start == r33);
+    assert_eq!((starts(&b), starts(&after)), (true, false));
+    assert!(layout(&b, 1).is_subset(&layout(&after, 3)));
+}
+
+#[test]
+fn a_target_at_any_angle_is_saved() {
+    for (angle, flip) in [(45.0, false), (37.5, false), (200.3, true)] {
+        let dir = dir(&format!("angle-{angle}"));
+        tr_io_refeda::sample_channels::write_channels_project(&dir.0).unwrap();
+        let file = dir.0.join("Channels").join(DOC);
+        let mut e = BoardBuilder::from_board(read(&dir.0));
+        let r31 = part(e.board(), "R31");
+        let (id, at) = (r31.id, r31.position);
+        if flip {
+            e.flip_component(id, at.x);
+        }
+        e.rotate_component(id, at, angle);
+        tr_io_refeda::pcbwrite::snap_component_to_file_grid(&mut e, id);
+        let b = e.build();
+        // as the window asks for it: the texts stay with their component
+        let o = Options {
+            texts: false,
+            ..options(&b, 1)
+        };
+        let (after, _) = copied(&b, &o);
+        let template = std::fs::read(&file).unwrap();
+        tr_io_refeda::pcbwrite::write_pcbdoc(&after, &template, &file).unwrap();
+        let back = read(&dir.0);
+        assert_eq!(on(&back, "MID3"), (2, 1));
+        let differs = tr_io_refeda::pcbwrite::board_difference_by_value(&back, &after);
+        assert_eq!(differs, None, "{angle}");
+    }
+}
+
 fn harness(tag: &str) -> (Harness<'static, TracetiumApp>, Dir) {
     let dir = dir(tag);
     let prj = tr_io_refeda::sample_channels::write_channels_project(&dir.0).unwrap();
@@ -340,6 +454,9 @@ fn the_window_lists_the_parts_and_one_undo_takes_the_copy_back() {
     h.run();
     assert_eq!(h.query_all_by_label("2 parts arranged").count(), 2);
     assert_eq!(h.query_all_by_label("Tracks and vias: 3 copied").count(), 2);
+    // a text that is moved on its own cannot be saved
+    let texts = h.get_by_label("Places of designators and comments");
+    assert!(texts.accesskit_node().is_disabled());
     assert_eq!(
         board(&mut h).tracks(),
         before.tracks(),
@@ -365,6 +482,32 @@ fn the_window_lists_the_parts_and_one_undo_takes_the_copy_back() {
     for ch in 1..=3 {
         assert_eq!(layout(&back, ch), layout(&before, 1), "channel {ch}");
     }
+}
+
+#[test]
+fn the_window_fits_with_many_channels() {
+    let (mut h, _dir) = harness("many");
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.board_editor(DOC).unwrap().edit_with("Parts", |e| {
+        for ch in 0..60 {
+            let at = Point::mil(100.0, 20.0 * f64::from(ch));
+            let c = e.add_component(&format!("U{ch}"), "X", at, 0.0, Side::Top);
+            e.component_mut(c).unwrap().source = Some(tr_model::SourceLink {
+                unique_id: format!("\\S{ch}\\PART"),
+                ..Default::default()
+            });
+        }
+    });
+    let u0 = part(&p.board_editor(DOC).unwrap().board, "U0").id;
+    p.board_selection.insert(DOC.into(), vec![u0.into()]);
+    h.run();
+    h.get_by_label("Design").click();
+    h.run();
+    h.get_by_label("Copy Room Layout…").click();
+    h.run();
+    h.get_by_label("Copy to 59 Channels");
+    let bottom = h.get_by_label("Close").rect().bottom();
+    assert!(bottom < 800.0, "{bottom}");
 }
 
 #[test]

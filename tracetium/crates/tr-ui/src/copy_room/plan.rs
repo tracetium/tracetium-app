@@ -8,6 +8,7 @@
 //! In each target one component stays where it is and gives the place and the angle; everything else is arranged around
 //! it as in the source. The nets of the copied tracks, arcs and vias come from the pins of the paired components.
 
+use super::present::{Place as Spot, Present};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tr_model::units::{file_len, file_unit, norm_deg, read_refeda, FILE_UNIT_KICAD};
 use tr_model::{
@@ -66,6 +67,8 @@ pub struct Row {
     pub status: Status,
     pub source: String,
     pub target: String,
+    /// The target has another footprint, whatever the status.
+    pub other_footprint: bool,
 }
 
 /// Where a component goes.
@@ -400,7 +403,10 @@ impl Move {
             let other = |l: u8| (self.copper.max(1) - 1).saturating_sub(l);
             (out.from, out.to) = (other(v.to), other(v.from));
             out.per_layer = v.per_layer.iter().map(|(l, d)| (other(*l), *d)).collect();
-            (out.tented_top, out.tented_bottom) = (v.tented_bottom, v.tented_top);
+            // the masks that the rules give belong to the side, not to the via
+            if v.solder_mask != tr_model::Expansion::FromRules {
+                (out.tented_top, out.tented_bottom) = (v.tented_bottom, v.tented_top);
+            }
         }
         out
     }
@@ -466,10 +472,11 @@ pub fn plan(b: &Board, o: &Options) -> Plan {
     };
     let chosen = |c: &&Channel| o.targets.contains(&c.path) && c.is_sibling(source);
     let routed = routed(b);
+    let mut present = Present::new(b, routed.iter().map(|r| (r.0, r.1)));
     let targets = channels.iter().filter(chosen);
     Plan {
         targets: targets
-            .filter_map(|t| onto(b, o, source, t, &routed))
+            .filter_map(|t| onto(b, o, [source, t], &routed, &mut present))
             .collect(),
     }
 }
@@ -479,9 +486,9 @@ type Routed = (ObjectId, NetId, bool, [Point; 2]);
 fn onto(
     b: &Board,
     o: &Options,
-    source: &Channel,
-    target: &Channel,
+    [source, target]: [&Channel; 2],
     routed: &[Routed],
+    present: &mut Present,
 ) -> Option<Target> {
     let anchor = anchor_of(b, source, target, o.anchor.as_ref())?;
     let (from, to) = (source.one(b, &anchor)?, target.one(b, &anchor)?);
@@ -514,6 +521,7 @@ fn onto(
             status,
             source: names(source),
             target: names(target),
+            other_footprint: pair.is_some_and(|(s, t)| s.footprint != t.footprint),
         });
         let Some((s, t)) = pair else { continue };
         pairs.push((s, t));
@@ -532,10 +540,19 @@ fn onto(
     }
     if o.routing {
         let nets = nets(b, &pairs);
-        copy_routing(b, [source, target], routed, &go, &nets, &mut out);
-        if !o.clear {
-            out.remove.clear();
+        copy_routing(b, source, routed, &go, &nets, &mut out);
+        if o.clear {
+            let ids: BTreeSet<ComponentId> = pairs.iter().map(|(_, t)| t.id).collect();
+            let own = |p: &&tr_model::Pad| p.component.is_some_and(|c| ids.contains(&c));
+            let pads = b.pads().iter().filter(own).map(|p| p.id.into()).collect();
+            let copied: BTreeSet<NetId> = nets.values().flatten().copied().collect();
+            let whole = &private_nets(b, target) & &copied;
+            out.remove = present.of_pads(&pads, &whole);
+            for locked in routed.iter().filter(|r| r.2) {
+                out.remove.remove(&locked.0);
+            }
         }
+        keep_equal(present, &mut out);
     }
     Some(out)
 }
@@ -595,24 +612,22 @@ fn nets(b: &Board, pairs: &[(&Component, &Component)]) -> BTreeMap<NetId, Option
 
 fn copy_routing(
     b: &Board,
-    [source, target]: [&Channel; 2],
+    source: &Channel,
     routed: &[Routed],
     go: &Move,
     nets: &BTreeMap<NetId, Option<NetId>>,
     out: &mut Target,
 ) {
-    let (here, there) = (source.area(b), target.area(b));
-    let within = |area: &[Point], at: &[Point; 2]| at.iter().all(|p| inside(area, *p));
+    let here = source.area(b);
+    let within = |at: &[Point; 2]| at.iter().all(|p| inside(&here, *p));
     let own = private_nets(b, source);
-    let mine = |r: &&Routed| own.contains(&r.1) || within(&here, &r.3);
+    let mine = |r: &&Routed| own.contains(&r.1) || within(&r.3);
     let mut no_net = BTreeSet::new();
-    let mut copied: BTreeSet<ObjectId> = BTreeSet::new();
     for (id, net, _, _) in routed.iter().filter(mine) {
         let Some(Some(to)) = nets.get(net) else {
             no_net.insert(b.net_name(Some(*net)).unwrap_or_default().to_string());
             continue;
         };
-        copied.insert(*id);
         if let Some(t) = b.track(tr_model::TrackId(id.0)) {
             out.tracks.push(go.track(t, *to));
         } else if let Some(a) = b.arcs().get(tr_model::ArcId(id.0)) {
@@ -622,14 +637,21 @@ fn copy_routing(
         }
     }
     out.no_net = no_net.into_iter().collect();
-    let new: Vec<Point> = here.iter().map(|p| go.point(*p)).collect();
-    let own = private_nets(b, target);
-    let theirs: BTreeSet<NetId> = nets.values().flatten().copied().collect();
-    let old = routed.iter().filter(|(id, net, locked, at)| {
-        let area = || !within(&here, at) && (within(&new, at) || within(&there, at));
-        !locked && !copied.contains(id) && (own.contains(net) || theirs.contains(net) && area())
-    });
-    out.remove = old.map(|r| r.0).collect();
+}
+
+/// What already lies where the copy would put it, stays and is not added again.
+fn keep_equal(present: &Present, out: &mut Target) {
+    let remove = &mut out.remove;
+    let mut new = |place: Option<Spot>| {
+        let there = place.and_then(|p| present.at(&p));
+        if let Some(id) = there {
+            remove.remove(&id);
+        }
+        there.is_none()
+    };
+    out.tracks.retain(|t| new(Spot::track(t)));
+    out.arcs.retain(|a| new(Spot::arc(a)));
+    out.vias.retain(|v| new(Spot::via(v)));
 }
 
 /// Makes the copies.
