@@ -70,6 +70,7 @@ pub mod libimport;
 pub mod libimport_sym;
 pub mod links;
 pub mod make_pcblib;
+pub mod make_schlib;
 pub mod mcp_guide;
 pub mod measure;
 pub mod messages;
@@ -1891,6 +1892,8 @@ pub struct TracetiumApp {
     pub make_pcblib: Option<make_pcblib::MakePcbLib>,
     /// Design › Copy Room Layout.
     pub copy_room: Option<copy_room::Window>,
+    /// Q-488: Make Schematic Library, while open.
+    pub make_schlib: Option<make_schlib::MakeSchLib>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -2106,6 +2109,7 @@ impl TracetiumApp {
             sheet_choice: None,
             make_pcblib: None,
             copy_room: None,
+            make_schlib: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -6288,6 +6292,7 @@ impl TracetiumApp {
         self.sheet_choice_window(ui);
         self.make_pcblib_window(ui);
         self.copy_room_window(ui);
+        self.make_schlib_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -10115,6 +10120,7 @@ impl TracetiumApp {
             self.entry_sync_menu_item(ui); // Q-399
             self.make_pcblib_menu_item(ui); // Q-493
             self.copy_room_menu_item(ui); // Q-510
+            self.make_schlib_menu_item(ui); // Q-488
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui

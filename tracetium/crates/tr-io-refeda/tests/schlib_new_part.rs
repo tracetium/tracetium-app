@@ -468,3 +468,118 @@ fn the_body_graphics_of_a_new_part_are_marked_as_its_body() {
     // a pin, the designator and the models are no body
     assert_eq!(raw.matches("ISNOTACCESIBLE").count(), 2);
 }
+
+/// Q-488: a library of many parts: header list, `Weight` and fonts, read here record by record; a part that cannot be
+/// stored is named and the others stay.
+#[test]
+fn a_library_of_many_parts_in_one_write() {
+    use tr_io_refeda::schlib_build::{replace_library, schlib_of_parts, storable_name, NewPart};
+    let part = |name: &str, objects: Vec<LibEdit>| NewPart {
+        name: name.into(),
+        description: format!("{name} text"),
+        objects,
+    };
+    let mut off_grid = ldo_objects();
+    for o in &mut off_grid {
+        if o.props.get("RECORD") == Some("2") {
+            o.props.set("Location.X_Frac", "5");
+        }
+    }
+    let parts = [
+        part("B1", ldo_objects()),
+        part("OFF", off_grid),
+        part("A2", ldo_objects()),
+    ];
+    let font = |name: &str, size: u16| tr_model::sch::SchFont {
+        name: name.into(),
+        size,
+        bold: size == 14,
+        italic: false,
+        underline: false,
+        rotation: 0,
+    };
+    let built = schlib_of_parts(&parts, &[font("Arial", 10), font("Courier New", 14)]).unwrap();
+    let [(1, why)] = built.left_out.as_slice() else {
+        panic!("{:?}", built.left_out)
+    };
+    assert!(why.contains("grid"), "{why}");
+
+    let mut cf = cfb::CompoundFile::open(std::io::Cursor::new(&built.bytes)).unwrap();
+    let mut read = |name: &str| {
+        let mut d = Vec::new();
+        std::io::Read::read_to_end(&mut cf.open_stream(name).unwrap(), &mut d).unwrap();
+        d
+    };
+    let header = records::parse_props(&read("/FileHeader")[4..]);
+    let stored = ldo_objects().len();
+    let expected = [
+        ("CompCount", "2".to_string()),
+        ("LibRef0", "B1".into()),
+        ("LibRef1", "A2".into()),
+        ("CompDescr1", "A2 text".into()),
+        ("Weight", (2 * stored).to_string()),
+        ("FontIdCount", "2".into()),
+        ("FontName2", "Courier New".into()),
+        ("Size2", "14".into()),
+        ("Bold2", "T".into()),
+    ];
+    for (k, v) in expected {
+        assert_eq!(header.get(k), Some(v.as_str()), "{k}");
+    }
+    assert_eq!(header.get("LibRef2"), None);
+    for name in ["B1", "A2"] {
+        let data = read(&format!("/{name}/Data"));
+        assert_eq!(records::split_raw(&data).unwrap().len(), stored);
+    }
+    assert!(schlib_of_parts(&parts[1..2], &[]).is_err());
+
+    // names: what a storage cannot be called, its length, and the streams a library has itself
+    let taken = ["Res".to_string()];
+    for (name, stored) in [
+        ("RES", "RES_2"),
+        ("a/b:c", "a_b_c"),
+        ("storage", "storage_2"),
+        ("  ", "Component"),
+        ("..", "__"),
+    ] {
+        assert_eq!(storable_name(name, &taken), stored);
+    }
+    let long = "x".repeat(40);
+    let first = storable_name(&long, &[]);
+    let second = storable_name(&long, std::slice::from_ref(&first));
+    assert_eq!((first.len(), second.len()), (31, 31));
+    assert!(second.ends_with("x_2"));
+    // a storage name counts UTF-16 units: 31 of them are 15 of these characters
+    assert_eq!(
+        storable_name(&"\u{1F600}".repeat(18), &[]).chars().count(),
+        15
+    );
+    // the file compares in capitals, where the micro sign and the Greek letter are one
+    let micro = storable_name("C10\u{b5}F", &[]);
+    assert_eq!(
+        storable_name("C10\u{3bc}F", std::slice::from_ref(&micro)),
+        "C10\u{3bc}F_2"
+    );
+    let both = [
+        part(&micro, ldo_objects()),
+        part("C10\u{3bc}F_2", ldo_objects()),
+    ];
+    assert!(schlib_of_parts(&both, &[]).unwrap().left_out.is_empty());
+    // a pin text that the binary record cannot hold is a short reason
+    let mut omega = ldo_objects();
+    for o in &mut omega {
+        if o.props.get("RECORD") == Some("2") {
+            o.props.set("Name", "\u{3a9}");
+        }
+    }
+    let e = schlib_of_parts(&[part("OHM", omega)], &[])
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("cannot hold") && e.len() < 200, "{e}");
+
+    // an existing file is changed as a whole
+    let path = dir("many").join("Old.SchLib");
+    std::fs::write(&path, b"old").unwrap();
+    replace_library(&path, &built.bytes).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), built.bytes);
+}

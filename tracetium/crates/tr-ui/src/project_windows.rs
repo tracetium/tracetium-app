@@ -160,6 +160,7 @@ impl TracetiumApp {
             entry_sync,
             sheet_choice,
             make_pcblib,
+            make_schlib,
             param_manager,
             lib_update,
             // what stays: `STAYS` in the test below
@@ -292,6 +293,7 @@ impl TracetiumApp {
         *entry_sync = None;
         *sheet_choice = None;
         *make_pcblib = None;
+        *make_schlib = None;
         *param_manager = None;
     }
 

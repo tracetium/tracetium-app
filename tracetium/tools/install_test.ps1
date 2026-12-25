@@ -1818,6 +1818,16 @@ $mf493Saved = "$(Get-Mf493 'Demo.PcbLib' '|PATTERN=R0603|') $(Get-Mf493 'Demo.Pc
 $makepcblibOk = ($mf493Saved -eq "1 1 1") -and ($umf493.ok -eq $true) -and ($umf493.steps_done -eq $umf493.steps_total)
 $sheetsOk = $sheetsOk -and $makepcblibOk; Note-Sheets 'install_test.ps1 Q-493 makepcblibOk'
 Write-Host "Q-493 makepcblib saved=$mf493Saved $($umf493.steps_done) / $($umf493.steps_total)"
+# QUEUE Q-488: makeschlib - Make Schematic Library: Demo.SchLib with the one component of the sheets, in the project once
+$uml488 = Read-Json (Join-Path $Out "ui_script_makeschlib.json")
+function Get-Ml488([string]$file, [string]$text) {
+    $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_makeschlib") $file)))
+    return [regex]::Matches($t, [regex]::Escape($text)).Count
+}
+$ml488Saved = "$(Get-Ml488 'Demo.SchLib' '|LIBREFERENCE=RES|') $(Get-Ml488 'Demo.SchLib' '|TEXT=R?|') $(Get-Ml488 'Demo.PrjPcb' 'DocumentPath=Demo.SchLib')"
+$makeschlibOk = ($ml488Saved -eq "1 1 1") -and ($uml488.ok -eq $true) -and ($uml488.steps_done -eq $uml488.steps_total)
+$sheetsOk = $sheetsOk -and $makeschlibOk; Note-Sheets 'install_test.ps1 Q-488 makeschlibOk'
+Write-Host "Q-488 makeschlib saved=$ml488Saved $($uml488.steps_done) / $($uml488.steps_total)"
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) - 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 $uwm17F = Join-Path $Out "ui_script_wiremode.json"

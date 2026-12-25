@@ -39,6 +39,7 @@ pub mod sample_dims;
 pub mod sample_pads;
 pub mod schdoc;
 pub mod schlib;
+pub mod schlib_build;
 pub mod sheetpage;
 pub mod smartunion;
 pub mod storage;

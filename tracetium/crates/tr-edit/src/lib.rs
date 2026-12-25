@@ -1457,8 +1457,8 @@ pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
     let r1 = |p: Point| Point::new(center.x - (p.y - center.y), center.y + (p.x - center.x));
     let r = |p: Point| (0..turns).fold(p, |q, _| r1(q));
     o.location = r(o.location);
-    if let (Some(c), SchKind::BusEntry) = (o.corner, o.kind) {
-        // a bus entry is a directed segment: both ends turn, no normalisation
+    if let (Some(c), SchKind::BusEntry | SchKind::Line) = (o.corner, o.kind) {
+        // a bus entry and a line are segments: both ends turn, no normalisation (it would tilt a slanted one back)
         o.corner = Some(r(c));
     } else if let Some(c) = o.corner {
         let c = r(c);
@@ -1527,7 +1527,7 @@ pub fn mirror_object(o: &mut SchObject, center: Point, horizontal: bool) {
         }
     };
     o.location = f(o.location);
-    if let (Some(c), SchKind::BusEntry) = (o.corner, o.kind) {
+    if let (Some(c), SchKind::BusEntry | SchKind::Line) = (o.corner, o.kind) {
         o.corner = Some(f(c));
     } else if let Some(c) = o.corner {
         let c = f(c);
