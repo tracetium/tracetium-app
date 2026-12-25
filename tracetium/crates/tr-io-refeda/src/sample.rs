@@ -661,9 +661,8 @@ pub fn write_sample_0805_pcblib(path: &Path) -> std::io::Result<()> {
     )
 }
 
-/// Model id / checksum / file name of the embedded STEP model of `SampleBody.PcbLib` (footprint `C0603M`).
+/// Model id / file name of the embedded STEP model of `SampleBody.PcbLib` (footprint `C0603M`).
 pub const SAMPLE_MODEL_ID: &str = "{5A3D0A11-0000-4000-8000-53414D504C45}";
-const SAMPLE_MODEL_CHECKSUM: u32 = 96_096_005;
 const SAMPLE_MODEL_NAME: &str = "sample_box.step";
 /// The model itself: a 1.6 × 0.8 × 0.45 mm box written by this project's own STEP writer (tr-3d `synth::box_part`).
 pub const SAMPLE_MODEL_STEP: &str = include_str!("sample_box.step");
@@ -722,11 +721,12 @@ pub fn write_sample_body_pcblib(path: &Path) -> std::io::Result<()> {
         cylinder: true,
     }));
     // C0603M
+    let checksum = crate::model_checksum::model_checksum(SAMPLE_MODEL_STEP.as_bytes());
     let mut b = pads_and_silk();
     b.extend(new_step_body(
         (mil(-32.0), mil(-16.0), mil(32.0), mil(16.0)),
         SAMPLE_MODEL_ID,
-        SAMPLE_MODEL_CHECKSUM,
+        checksum,
         SAMPLE_MODEL_NAME,
     ));
     // R0603V
@@ -745,7 +745,7 @@ pub fn write_sample_body_pcblib(path: &Path) -> std::io::Result<()> {
         mil(18.0),
     ));
     let model = format!(
-        "|MODELSOURCE=Undefined|ID={SAMPLE_MODEL_ID}|ROTX=0.000|ROTY=0.000|ROTZ=0.000|DZ=0|CHECKSUM={SAMPLE_MODEL_CHECKSUM}|NAME={SAMPLE_MODEL_NAME}"
+        "|MODELSOURCE=Undefined|ID={SAMPLE_MODEL_ID}|ROTX=0.000|ROTY=0.000|ROTZ=0.000|DZ=0|CHECKSUM={checksum}|NAME={SAMPLE_MODEL_NAME}"
     );
     let packed = miniz_oxide::deflate::compress_to_vec_zlib(SAMPLE_MODEL_STEP.as_bytes(), 6);
     std::fs::write(
