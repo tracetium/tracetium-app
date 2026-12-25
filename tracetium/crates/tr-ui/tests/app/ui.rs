@@ -2000,10 +2000,22 @@ fn design_layer_stack_and_rules_windows() {
     );
 }
 
+/// Writes the project option Allow Single Pin Nets into the project file.
+fn allow_single_pin_nets(prj: &std::path::Path, key: &str) {
+    let text = std::fs::read_to_string(prj).unwrap();
+    let lines = text
+        .lines()
+        .filter(|l| !l.starts_with("NetlistSinglePinNets="));
+    let text: String = lines.map(|l| format!("{l}\r\n")).collect();
+    let design = format!("[Design]\r\nNetlistSinglePinNets={key}\r\n");
+    std::fs::write(prj, text.replacen("[Design]\r\n", &design, 1)).unwrap();
+}
+
 /// R4: Design › Netlist For Project › Protel writes the project netlist (same nets as Validate).
 #[test]
 fn netlist_for_project_protel() {
     let prj = synthetic_project();
+    allow_single_pin_nets(&prj, "1"); // both nets of the sample have one pin
     let mut app = TracetiumApp::new();
     app.open_project(&prj).unwrap();
     let mut h = Harness::builder()
@@ -2030,6 +2042,27 @@ fn netlist_for_project_protel() {
         "{:?}",
         h.state().messages
     );
+}
+
+/// The netlist leaves the nets of one pin out while the project does not allow them, and Messages says how many.
+#[test]
+fn netlist_without_the_nets_of_one_pin() {
+    let prj = synthetic_project();
+    for (key, want) in [("0", &[][..]), ("1", &["GND", "SIG"])] {
+        allow_single_pin_nets(&prj, key);
+        let mut app = TracetiumApp::new();
+        app.open_project(&prj).unwrap();
+        let file = app.export_netlist().unwrap();
+        let (_, nets) = tr_conn::protel::parse_protel(&std::fs::read_to_string(file).unwrap());
+        assert_eq!(nets.keys().collect::<Vec<_>>(), want, "{key}");
+        let counted = format!("{} nets", want.len());
+        assert!(app.messages[0].contains(&counted), "{:?}", app.messages);
+        let said = app
+            .messages
+            .iter()
+            .any(|m| m.contains("nets of one pin left out of the netlist: 2 "));
+        assert_eq!(said, key == "0", "{:?}", app.messages);
+    }
 }
 
 /// R2: X while dragging a part mirrors it and the drag goes on (RefEDA behaviour): steps Move, Mirror X, Move.

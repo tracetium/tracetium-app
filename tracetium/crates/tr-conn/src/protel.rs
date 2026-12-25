@@ -290,8 +290,18 @@ pub fn parts(sheets: &[SheetIn<'_>], nl: &Netlist) -> Vec<SchPart> {
     v
 }
 
-/// The Protel netlist text.
-pub fn protel(nl: &Netlist, comps: &[NetlistComponent]) -> String {
+/// The nets the Protel netlist lists, in its order. Without the project option Allow Single Pin Nets
+/// ([`crate::Options::single_pin_nets`]) every net of one pin is left out, also one with a net label, power port or
+/// port (MEASURED; Update PCB does take such a named net).
+pub fn listed_nets(nl: &Netlist, single_pin_nets: bool) -> Vec<&crate::Net> {
+    let least = if single_pin_nets { 1 } else { 2 };
+    let mut nets: Vec<&crate::Net> = nl.nets.iter().filter(|n| n.pins.len() >= least).collect();
+    nets.sort_by(|a, b| natural(&a.name, &b.name));
+    nets
+}
+
+/// The Protel netlist text of the components and [`listed_nets`].
+pub fn protel(nets: &[&crate::Net], comps: &[NetlistComponent]) -> String {
     let mut s = String::new();
     let mut line = |t: &str| {
         s.push_str(t);
@@ -307,8 +317,6 @@ pub fn protel(nl: &Netlist, comps: &[NetlistComponent]) -> String {
         line("");
         line("]");
     }
-    let mut nets: Vec<&crate::Net> = nl.nets.iter().filter(|n| !n.pins.is_empty()).collect();
-    nets.sort_by(|a, b| natural(&a.name, &b.name));
     for n in nets {
         line("(");
         line(&n.name);
