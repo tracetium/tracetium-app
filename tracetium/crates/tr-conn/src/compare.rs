@@ -1424,6 +1424,7 @@ pub fn order(d: &Differences) -> MixedOrder {
             changes,
             mass_removal: None,
             matched: d.forward.matched.clone(),
+            left_out: d.forward.left_out.clone(),
         },
         sheet,
     }
