@@ -213,6 +213,12 @@ impl BoardConnections {
         }
     }
 
+    /// The board was read again after a save: the highlighted nets have other ids.
+    pub(crate) fn follow_new_ids(&mut self, ids: &crate::new_ids::NewIds) {
+        self.highlight = self.highlight.iter().filter_map(|n| ids.net(*n)).collect();
+        self.hl_scene = None;
+    }
+
     fn rebuild(&mut self, ed: &tr_edit::BoardEditor) {
         let fresh = BoardConnections::new(ed);
         self.geom = fresh.geom;
