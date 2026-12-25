@@ -15,6 +15,7 @@ mod net_colour_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
+mod pad_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
@@ -41,6 +42,7 @@ pub(super) const MODULES: &[Lookup] = &[
     reposition_scripts::script,
     report_scripts::script,
     region_scripts::script,
+    pad_scripts::script,
     save_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,

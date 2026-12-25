@@ -218,6 +218,8 @@ pub struct BoardEditor {
     edits: u64,
     /// Incremented on every model change (the UI rebuilds its scene when it differs).
     pub revision: u64,
+    /// Why no pad can be deleted from the file of this board, if so (Q-518): a list in it that is not understood.
+    pub pads_stay: Option<String>,
     /// What the last model changes touched: (revision reached, the model's edit journal of that step – `None`
     /// when the step swapped whole boards, i.e. undo / redo of a snapshot step). See
     /// [`BoardEditor::changes_since`].
@@ -239,6 +241,7 @@ impl BoardEditor {
             drag: None,
             edits: 0,
             revision: 0,
+            pads_stay: None,
             journal: std::collections::VecDeque::new(),
             lost_references: 0,
         }
@@ -395,7 +398,6 @@ impl BoardEditor {
 
     /// Flip the selected components to the other board side (mirrored about their reference points), one step.
     pub fn flip_by(&mut self, ids: &[ObjectId], label: &str) -> bool {
-        let before = self.before_edit();
         self.flip_step(ids, None, label)
     }
 
@@ -406,6 +408,7 @@ impl BoardEditor {
     }
 
     fn flip_step(&mut self, ids: &[ObjectId], axis: Option<Coord>, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.flip(ids, axis) {
             return false;
         }
@@ -1007,6 +1010,22 @@ impl BoardEditor {
     /// pour), vias, free pads / fills / strings / copper regions and polygon pours (UX baseline gap 8d – the pour with
     /// its fill) – what the PcbDoc writer can save.
     pub fn deletable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let mut free = self.free(ids);
+        if self.pads_stay.is_some() {
+            free.retain(|id| self.board.kind_of(*id) != Some(ObjKind::Pad));
+        }
+        free
+    }
+
+    /// Why a free pad among `ids` cannot be deleted from this board ([`BoardEditor::pads_stay`]).
+    pub fn pads_kept(&self, ids: &[ObjectId]) -> Option<&str> {
+        let why = self.pads_stay.as_deref()?;
+        let pad = |id: &ObjectId| self.board.kind_of(*id) == Some(ObjKind::Pad);
+        self.free(ids).iter().any(pad).then_some(why)
+    }
+
+    /// Objects among `ids` that belong to no component and no pour.
+    fn free(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         ids.iter()
             .copied()
             .filter(|id| match self.board.kind_of(*id) {
@@ -1016,7 +1035,7 @@ impl BoardEditor {
                     .board
                     .via(ViaId(id.0))
                     .is_some_and(|v| v.component.is_none()),
-                // free pads (footprint editor; the PcbDoc writer refuses pad deletions on boards with pad GUIDs)
+                // a pad of a component goes only with it
                 Some(ObjKind::Pad) => self
                     .board
                     .pad(tr_model::PadId(id.0))
@@ -1050,10 +1069,10 @@ impl BoardEditor {
             .collect()
     }
 
-    /// Objects among `ids` that Edit › Cut removes: the deletable ones the board clipboard can take
-    /// ([`BoardEditor::copy`]; polygon pours too).
+    /// Objects among `ids` that Edit › Cut and Copy take to the board clipboard ([`BoardEditor::copy`]; polygon pours
+    /// too since QUEUE Q-023). Cut then removes those of them that are [`BoardEditor::deletable`].
     pub fn cuttable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
-        self.deletable(ids)
+        self.free(ids)
     }
 
     /// Delete the deletable objects among `ids` as one undo step; returns how many were deleted (others stay).
@@ -1106,7 +1125,7 @@ impl BoardEditor {
         let b = &self.board;
         let name = |n: Option<NetId>| b.net_name(n).map(str::to_string);
         let mut c = BoardClip::default();
-        for id in self.deletable(ids) {
+        for id in self.free(ids) {
             match b.kind_of(id) {
                 Some(ObjKind::Track) => {
                     if let Some(t) = b.track(TrackId(id.0)) {

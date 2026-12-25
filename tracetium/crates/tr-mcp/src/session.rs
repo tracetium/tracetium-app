@@ -2935,6 +2935,12 @@ fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             .ok_or_else(|| failed("board not loaded"))?;
         let bids = board_ids(&ed.board, &ids)?;
         let del = ed.deletable(&bids);
+        if let Some(why) = ed.pads_kept(&bids).filter(|_| del.is_empty()) {
+            return Err(ToolError::new(
+                "invalid",
+                format!("Pads stay on this board: {why}"),
+            ));
+        }
         if del.is_empty() {
             return Err(ToolError::new(
                 "invalid",

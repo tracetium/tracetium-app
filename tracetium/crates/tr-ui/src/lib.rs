@@ -8642,6 +8642,7 @@ impl TracetiumApp {
                             n_del > 0 || !bdims.is_empty() || only_guides,
                             egui::Button::new("Delete  Del"),
                         )
+                        .on_disabled_hover_text(ed.pads_kept(&bsel).unwrap_or_default())
                         .clicked();
                     if del_clicked && only_guides {
                         // R-Q-136: only snap guides selected – as Delete on the canvas (asks like the Guide Manager)
@@ -14619,6 +14620,9 @@ fn board_copy_cut(
             "Cut: {n_comps} component(s) copied but left on the board – removing components is not saved yet (use Copy, then delete later)"
         ));
     }
+    if let Some(why) = ed.pads_kept(sel).filter(|_| cut) {
+        msgs.push(format!("Cut: pads copied but left on the board – {why}"));
+    }
     if dims_left > 0 {
         msgs.push(format!(
             "{what}: {dims_left} associative dimension(s) not copied – they follow the objects they measure"
@@ -19210,11 +19214,15 @@ impl Viewer<'_> {
                     && !lb.ed.dragging()
                 {
                     // gap 8e: selected dimensions go in the same undo step
+                    let pads = lb.ed.pads_kept(sel).map(str::to_string);
                     let n = lb.ed.delete_with_dimensions(sel, &dsel, "Delete");
                     let left = (sel.len() + dsel.len()).saturating_sub(n);
                     sel.retain(|id| lb.ed.board.kind_of(*id).is_some());
                     dims_map.remove(doc);
-                    if left > 0 {
+                    if let Some(why) = pads {
+                        let line = format!("Delete: pads stay on this board – {why}");
+                        self.actions.push(Action::Message(line));
+                    } else if left > 0 {
                         self.actions.push(Action::Message(format!(
                             "Delete: {left} selected object(s) kept – component primitives and pour fill pieces are not deleted on their own"
                         )));

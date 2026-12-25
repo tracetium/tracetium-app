@@ -62,7 +62,7 @@ pub(super) fn renumber(
     forgotten: &HashSet<(Rec, usize)>,
     stats: &mut PcbWriteStats,
 ) -> crate::Result<()> {
-    if st.del_pads.is_empty() && st.del_vias.is_empty() && forgotten.is_empty() {
+    if st.del_vias.is_empty() {
         return Ok(());
     }
     let find = |streams: &[(String, Vec<u8>)], key: &str| {
@@ -85,6 +85,8 @@ pub(super) fn renumber(
     if records.last().map_or(0, |r| r.1) != data.len() || !records.iter().all(whole) {
         return Err(unreadable());
     }
+    // the pads that go left the file before (`pcbwrite_remove`)
+    let no_pads = std::collections::BTreeSet::new();
     let mut out = Vec::with_capacity(data.len());
     let mut count = 0u32;
     for (s, e) in records {
@@ -94,9 +96,9 @@ pub(super) fn renumber(
             let mut pairs = text.trim_end_matches('\0').split('|');
             pairs.find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
         };
-        let (rec, deleted) = match value("OBJECTID") {
-            Some("Pad") => (Rec::Pads, &st.del_pads),
-            Some("Via") => (Rec::Vias, &st.del_vias),
+        let deleted = match value("OBJECTID") {
+            Some("Pad") => &no_pads,
+            Some("Via") => &st.del_vias,
             _ => return Err(unreadable()),
         };
         let index: usize = value("PRIMITIVEINDEX")

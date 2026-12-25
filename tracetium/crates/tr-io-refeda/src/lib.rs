@@ -30,6 +30,7 @@ pub mod project;
 pub mod records;
 pub mod sample;
 pub mod sample_dims;
+pub mod sample_pads;
 pub mod schdoc;
 pub mod schlib;
 pub mod sheetpage;
