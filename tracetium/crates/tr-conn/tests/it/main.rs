@@ -23,4 +23,5 @@ mod net_names;
 mod off_sheet;
 mod protel;
 mod repeat;
+mod single_pin;
 mod sync;

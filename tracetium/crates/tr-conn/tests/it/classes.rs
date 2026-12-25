@@ -97,7 +97,7 @@ impl B {
     }
 }
 
-pub(super) const PRJ: &str = "[Design]\r\nHierarchyMode=0\r\nNetlistSinglePinNets=1\r\n";
+pub(super) const PRJ: &str = "[Design]\r\nHierarchyMode=0\r\n";
 
 pub(super) fn run(sheets: &[(&str, &Sheet)], prj: &str) -> Netlist {
     let ins: Vec<SheetIn<'_>> = sheets
