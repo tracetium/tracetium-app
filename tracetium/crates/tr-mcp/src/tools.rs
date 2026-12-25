@@ -654,7 +654,7 @@ pub fn all() -> Vec<ToolDef> {
             name: "update_footprints",
             title: "Take changed library footprints onto the board",
             description: "Tools › Update Footprints From Libraries…: lists the parts of a board whose footprint is not \
-                the one of the project's footprint library any more (differences: pads, vias, drawing, 3D model) and \
+                the one of the project's footprint library any more (differences: pads, pad masks, vias, drawing, 3D model) and \
                 gives them the library footprint as ONE undo step. A part keeps its place, side, turn, designator and \
                 nets; masks and clearances set on single pads of the board are lost. dry_run true = only the list. \
                 footprints = only these footprint names (default every listed one). A footprint without a pad that \

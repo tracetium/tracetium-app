@@ -1287,7 +1287,15 @@ impl crate::TracetiumApp {
                     let before: BTreeSet<tr_model::ComponentId> =
                         ed.board.components().iter().map(|c| c.id).collect();
                     done = ed.edit_with("Update PCB Document", |b| {
-                        sync::execute(&mut w.list, &w.design, b, &src, &w.placement)
+                        let done = sync::execute(&mut w.list, &w.design, b, &src, &w.placement);
+                        if !src.kicad_board {
+                            // a part exchanged under an angle lies between the units of the file
+                            let all: Vec<_> = b.board().components().iter().map(|c| c.id).collect();
+                            for id in all.into_iter().filter(|id| !before.contains(id)) {
+                                tr_io_refeda::pcbwrite::snap_component_to_file_grid(b, id);
+                            }
+                        }
+                        done
                     });
                     w.revision = ed.revision;
                     added = ed

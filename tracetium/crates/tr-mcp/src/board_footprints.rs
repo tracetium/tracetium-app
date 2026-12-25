@@ -6,7 +6,7 @@ use tr_ui::TracetiumApp;
 
 fn group(g: &Group) -> Value {
     let differences: Vec<&str> = g.differences.iter().map(|d| title(*d)).collect();
-    json!({"footprint": g.footprint, "parts": g.designators, "differences": differences, "blocked": g.blocked})
+    json!({"footprint": g.footprint, "library": g.library, "parts": g.designators, "differences": differences, "blocked": g.blocked})
 }
 
 /// Lists the parts whose library footprint has changed and, without `dry_run`, exchanges them as one undo step.
@@ -46,7 +46,8 @@ pub fn update_footprints(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         .sum();
     let dry = args["dry_run"].as_bool().unwrap_or(false) || parts == 0;
     let text = if dry {
-        format!("{parts} parts of {doc} can take a changed library footprint")
+        let s = if parts == 1 { "" } else { "s" };
+        format!("{parts} part{s} of {doc} can take a changed library footprint")
     } else {
         let text = app.apply_update_footprints(&w).map_err(invalid)?;
         app.messages.push(text.clone());

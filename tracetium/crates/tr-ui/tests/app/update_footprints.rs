@@ -84,3 +84,44 @@ fn a_new_library_model_comes_to_the_part_on_the_board() {
     assert_eq!(place(&mut app), before);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A part under an angle lies between the units of the board file: the exchange puts it on them, or the board could
+/// not be saved.
+#[test]
+fn a_part_under_an_angle_is_saved_and_as_in_the_library_after_opening() {
+    for (n, (deg, bottom)) in [(45.0, false), (45.0, true), (37.3, false), (22.5, true)]
+        .into_iter()
+        .enumerate()
+    {
+        let (base, mut app, board) = sample(&format!("turned{n}"));
+        let prj = app.project.as_ref().unwrap().file.clone();
+        app.open_document(&board);
+        let p = app.project.as_mut().unwrap();
+        let ed = p.board_editor(&board).unwrap();
+        ed.edit_with("Turn", |b| {
+            let c = b.board().component_by_designator("R1").unwrap().clone();
+            if bottom {
+                b.flip_component(c.id, c.position.x);
+            }
+            b.rotate_component(c.id, c.position, deg);
+            tr_io_refeda::pcbwrite::snap_component_to_file_grid(b, c.id);
+        });
+        p.save_board(&board).unwrap();
+        let step = base.join("box.step");
+        std::fs::write(&step, tr_io_refeda::sample::SAMPLE_MODEL_STEP).unwrap();
+        let model = Model::open(&step).unwrap();
+        p.set_footprint_model(LIB, "R0603", Some((&model, ModelPlace::default())))
+            .unwrap();
+        let w = app.compare_footprints(&board).unwrap();
+        assert_eq!(w.groups[0].library, LIB);
+        app.apply_update_footprints(&w).unwrap();
+        let p = app.project.as_mut().unwrap();
+        p.save_board(&board)
+            .unwrap_or_else(|e| panic!("{deg} {bottom}: {e}"));
+        let mut app = TracetiumApp::new();
+        app.open_project(&prj).unwrap();
+        let w = app.compare_footprints(&board).unwrap();
+        assert!(w.groups.is_empty(), "{deg} {bottom}: {:?}", w.groups);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

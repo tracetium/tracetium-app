@@ -3,7 +3,7 @@
 //! Update is ONE undo step. The comparison and the exchange are [`tr_conn::footprint_update`].
 //!
 //! OUR choices, not compared with the reference tool: a part keeps its place, side, turn, strings and nets; settings of
-//! single pads on the board (masks, own clearance) are not compared and go with the old footprint.
+//! single pads on the board (masks, own clearance) go with the old footprint. Masks are compared, the clearance is not.
 use crate::{tab_name, TracetiumApp};
 use std::collections::BTreeMap;
 use tr_conn::footprint_update::{self, Comparison, FootprintPart};
@@ -18,6 +18,8 @@ const KICAD: &str = "Not possible in a KiCad project yet.";
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
     pub footprint: String,
+    /// The library file the footprint was found in.
+    pub library: String,
     pub designators: Vec<String>,
     components: Vec<ComponentId>,
     pub differences: Vec<FootprintPart>,
@@ -41,6 +43,7 @@ pub struct FootprintUpdate {
 pub fn title(p: FootprintPart) -> &'static str {
     match p {
         FootprintPart::Pads => "pads",
+        FootprintPart::Masks => "pad masks",
         FootprintPart::Vias => "vias",
         FootprintPart::Drawing => "drawing",
         FootprintPart::Model => "3D model",
@@ -51,7 +54,9 @@ fn groups(c: &Comparison) -> Vec<Group> {
     let mut out: Vec<Group> = Vec::new();
     for o in &c.outdated {
         let found = out.iter_mut().find(|g| {
-            g.footprint == o.footprint && g.differences == o.differences && g.blocked == o.blocked
+            (&g.footprint, &g.library) == (&o.footprint, &o.library)
+                && g.differences == o.differences
+                && g.blocked == o.blocked
         });
         match found {
             Some(g) => {
@@ -60,6 +65,7 @@ fn groups(c: &Comparison) -> Vec<Group> {
             }
             None => out.push(Group {
                 footprint: o.footprint.clone(),
+                library: o.library.clone(),
                 designators: vec![o.designator.clone()],
                 components: vec![o.component],
                 differences: o.differences.clone(),
@@ -167,7 +173,14 @@ impl TracetiumApp {
                 "the board has changed since the list was made – open the list again".into(),
             );
         }
-        let new = ed.edit_with(LABEL, |b| footprint_update::update(b, &ids, &src));
+        let new = ed.edit_with(LABEL, |b| {
+            let new = footprint_update::update(b, &ids, &src);
+            for id in &new {
+                // a turned part lies between the units of the file, which the save refuses
+                tr_io_refeda::pcbwrite::snap_component_to_file_grid(b, *id);
+            }
+            new
+        });
         // the old parts are gone: what was selected of them is not there any more
         p.board_selection.remove(&w.doc);
         p.board_dim_selection.remove(&w.doc);
@@ -212,8 +225,9 @@ impl TracetiumApp {
                             let what: Vec<&str> =
                                 g.differences.iter().map(|d| title(*d)).collect();
                             let text = format!(
-                                "{} – new {} – {}",
+                                "{} ({}) – new {} – {}",
                                 g.footprint,
+                                g.library,
                                 what.join(", "),
                                 few(&g.designators)
                             );
@@ -236,7 +250,7 @@ impl TracetiumApp {
                         }
                     });
                 ui.weak(
-                    "A part keeps its place, side, designator and nets. Masks and clearances set on single pads of the board are lost.",
+                    "A part keeps its place, side, designator and nets. Masks and clearances set on single pads of the board are replaced by those of the library.",
                 );
                 ui.add_space(4.0);
                 let n: usize = w

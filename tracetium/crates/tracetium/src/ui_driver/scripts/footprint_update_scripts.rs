@@ -66,7 +66,7 @@ fn footprint_update(arg: &str) -> Vec<(String, Step)> {
         k(command, Step::Click(c(command))),
         k(
             "R1 is listed",
-            Step::WaitLabel(c("R0603 – new drawing, 3D model – R1"), 1),
+            Step::WaitLabel(c("R0603 (Sample.PcbLib) – new drawing, 3D model – R1"), 1),
         ),
         k("MH1 is not compared", Step::WaitContains(c("MH1 – "))),
         k(

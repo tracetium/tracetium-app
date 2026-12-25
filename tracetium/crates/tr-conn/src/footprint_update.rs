@@ -3,8 +3,10 @@
 //! schematic gives it another footprint.
 use crate::sync::{swap_footprint, Footprint, FootprintSource};
 use std::collections::{BTreeMap, HashMap};
+use tr_model::pcb::{HoleKind, Pad, PadShape, PadShapeKind};
+use tr_model::shape::{arc_sweep, Contour, Shape};
 use tr_model::units::{Coord, UNITS_PER_MM};
-use tr_model::{Board, BoardBuilder, BodyModel, ComponentId, PadStack, Rect, TextRole};
+use tr_model::{Board, BoardBuilder, BodyModel, ComponentId, PadStack, Point, Rect, TextRole};
 
 /// Two lengths this close are the same: a turned part is rounded to the length grid of its file.
 const SAME: Coord = UNITS_PER_MM / 300;
@@ -13,6 +15,8 @@ const SAME: Coord = UNITS_PER_MM / 300;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FootprintPart {
     Pads,
+    /// Solder mask and paste of the pads.
+    Masks,
     Vias,
     /// Lines, arcs, fills, regions and free texts.
     Drawing,
@@ -26,6 +30,8 @@ pub struct Outdated {
     pub component: ComponentId,
     pub designator: String,
     pub footprint: String,
+    /// The library the footprint was found in: another one than the part names when that one is not there.
+    pub library: String,
     /// What differs, in order, each kind once.
     pub differences: Vec<FootprintPart>,
     /// Why the footprint cannot be exchanged (`None`: it can).
@@ -42,35 +48,173 @@ pub struct Comparison {
     pub missing: BTreeMap<String, Vec<String>>,
 }
 
-/// One object of a footprint: what must be equal, and the lengths that may differ by [`SAME`].
-type Item = (FootprintPart, String, Vec<Coord>);
+/// One object of a footprint.
+#[derive(Debug, Clone)]
+struct Item {
+    part: FootprintPart,
+    /// What must be equal.
+    key: String,
+    /// The lengths that may differ by [`SAME`].
+    at: Vec<Coord>,
+    /// Outlines, whose points may differ by [`SAME`]; an outline may start at any of its corners and run either way.
+    outlines: Vec<Vec<Point>>,
+}
 
 fn lengths(r: Rect) -> Vec<Coord> {
     vec![r.min.x, r.min.y, r.max.x, r.max.y]
 }
 
+/// An angle as two lengths, so that 0° and 360° are the same: a hundredth of a degree is [`SAME`].
+fn direction(degrees: f64) -> [Coord; 2] {
+    let r = SAME as f64 * 18_000.0 / std::f64::consts::PI;
+    let (s, c) = degrees.to_radians().sin_cos();
+    [(r * c).round() as Coord, (r * s).round() as Coord]
+}
+
+/// The corners of a closed outline, with the point halfway along every arc.
+fn corners(c: &Contour) -> Vec<Point> {
+    let v = &c.vertices;
+    let mut out = Vec::with_capacity(v.len());
+    for (i, a) in v.iter().enumerate() {
+        out.push(a.p);
+        if let Some(arc) = a.arc {
+            let half = arc_sweep(arc.center, a.p, v[(i + 1) % v.len()].p, arc.ccw) / 2.0;
+            out.push(a.p.rotated(arc.center, half.to_degrees()));
+        }
+    }
+    out
+}
+
+fn outlines(s: &Shape) -> Vec<Vec<Point>> {
+    let all = std::iter::once(&s.outer).chain(&s.holes);
+    all.map(corners).collect()
+}
+
+/// The shape of a pad on one layer, turned as the pad is.
+fn add_shape(item: &mut Item, layer: &str, shape: &PadShape, rotation: f64) {
+    match shape {
+        PadShape::Simple {
+            kind,
+            size_x,
+            size_y,
+            offset,
+        } => {
+            item.key += &format!(" {layer} {kind:?}");
+            let o = offset.rotated(Point::ORIGIN, rotation);
+            item.at.extend([*size_x, *size_y, o.x, o.y]);
+            // half a turn gives the same shape, unless single corners are cut
+            item.at.extend(match kind {
+                PadShapeKind::Round if size_x == size_y => [0, 0],
+                PadShapeKind::Chamfered { .. } => direction(rotation),
+                _ => direction(2.0 * rotation),
+            });
+        }
+        PadShape::Custom { shape } => {
+            item.key += &format!(" {layer} custom");
+            let turn = |p: Point| p.rotated(Point::ORIGIN, rotation);
+            let all = outlines(shape).into_iter();
+            item.outlines
+                .extend(all.map(|o| o.into_iter().map(turn).collect()));
+        }
+    }
+}
+
+fn pad_item(p: &Pad) -> Item {
+    let mut item = Item {
+        part: FootprintPart::Pads,
+        key: p.name.clone(),
+        at: vec![p.position.x, p.position.y],
+        outlines: Vec::new(),
+    };
+    match &p.stack {
+        PadStack::Smd { layer, shape } => {
+            add_shape(&mut item, &format!("{layer:?}"), shape, p.rotation);
+        }
+        PadStack::Through {
+            top,
+            mid,
+            bottom,
+            per_layer,
+            ..
+        } => {
+            for (layer, shape) in [("top", top), ("mid", mid), ("bottom", bottom)] {
+                add_shape(&mut item, layer, shape, p.rotation);
+            }
+            for (layer, shape) in per_layer {
+                add_shape(&mut item, &layer.to_string(), shape, p.rotation);
+            }
+        }
+    }
+    if let Some(h) = &p.hole {
+        let o = h.offset.rotated(Point::ORIGIN, p.rotation);
+        item.at.extend([h.diameter, o.x, o.y]);
+        let kind = match h.kind {
+            HoleKind::Round => "round",
+            HoleKind::Square => "square",
+            HoleKind::Slot { length, rotation } => {
+                item.at.push(length);
+                item.at.extend(direction(2.0 * (p.rotation + rotation)));
+                "slot"
+            }
+        };
+        item.key += &format!(" hole {kind} plated {}", h.plated);
+    }
+    item
+}
+
 /// The objects of every component of `b`. The designator and comment strings belong to the board, not to the footprint.
 fn items(b: &Board) -> HashMap<ComponentId, Vec<Item>> {
     let mut out: HashMap<ComponentId, Vec<Item>> = HashMap::new();
-    let mut add = |c: Option<ComponentId>, part, key: String, at: Vec<Coord>| {
+    let mut put = |c: Option<ComponentId>, item: Item| {
         if let Some(c) = c {
-            out.entry(c).or_default().push((part, key, at));
+            out.entry(c).or_default().push(item);
         }
     };
     for p in b.pads().iter() {
-        let side = match &p.stack {
-            PadStack::Smd { .. } => "smd",
-            PadStack::Through { .. } => "through",
+        put(p.component, pad_item(p));
+        let mask = Item {
+            part: FootprintPart::Masks,
+            key: format!(
+                "{} {:?} {:?} {:?}",
+                p.name,
+                p.solder_mask,
+                p.paste_mask,
+                p.mask_sides()
+            ),
+            at: Vec::new(),
+            outlines: Vec::new(),
         };
-        let mut at = lengths(p.bbox());
-        at.extend([p.position.x, p.position.y]);
-        at.push(p.hole.as_ref().map_or(0, |h| h.diameter));
-        let key = format!("{} {side}", p.name);
-        add(p.component, FootprintPart::Pads, key, at);
+        put(p.component, mask);
     }
+    for r in b.regions().iter() {
+        let region = Item {
+            part: FootprintPart::Drawing,
+            key: format!("region {:?} {:?}", r.layer, r.kind),
+            at: vec![r.cavity_height],
+            outlines: outlines(&r.shape),
+        };
+        put(r.component, region);
+    }
+    let mut add = |c, part, key: String, at: Vec<Coord>| {
+        let outlines = Vec::new();
+        put(
+            c,
+            Item {
+                part,
+                key,
+                at,
+                outlines,
+            },
+        );
+    };
     for v in b.vias().iter() {
-        let key = String::new();
-        add(v.component, FootprintPart::Vias, key, lengths(v.bbox()));
+        let key = format!(
+            "{}-{} {:?} {} {}",
+            v.from, v.to, v.solder_mask, v.tented_top, v.tented_bottom
+        );
+        let mut at = vec![v.position.x, v.position.y, v.diameter, v.hole];
+        at.extend(v.per_layer.values());
+        add(v.component, FootprintPart::Vias, key, at);
     }
     for t in b.tracks().iter() {
         let at = vec![t.start.x, t.start.y, t.end.x, t.end.y, t.width];
@@ -88,14 +232,10 @@ fn items(b: &Board) -> HashMap<ComponentId, Vec<Item>> {
         let at = lengths(f.contour().bbox());
         add(f.component, FootprintPart::Drawing, key, at);
     }
-    for r in b.regions().iter() {
-        let key = format!("region {:?} {:?}", r.layer, r.kind);
-        let at = lengths(r.shape.bbox());
-        add(r.component, FootprintPart::Drawing, key, at);
-    }
     for t in b.texts().iter().filter(|t| t.role == TextRole::Free) {
         let key = format!("text {:?} {}", t.layer, t.text);
-        let at = vec![t.position.x, t.position.y, t.height];
+        let mut at = vec![t.position.x, t.position.y, t.height, t.stroke_width];
+        at.extend(direction(t.rotation));
         add(t.component, FootprintPart::Drawing, key, at);
     }
     for x in b.bodies().iter() {
@@ -116,29 +256,53 @@ fn items(b: &Board) -> HashMap<ComponentId, Vec<Item>> {
     out
 }
 
+fn near(a: Coord, b: Coord) -> bool {
+    a.abs_diff(b) <= SAME as u64
+}
+
+/// The same outline, wherever it starts and whichever way it runs.
+fn same_outline(a: &[Point], b: &[Point]) -> bool {
+    let n = a.len();
+    let at = |p: &Point, q: &Point| near(p.x, q.x) && near(p.y, q.y);
+    n == b.len()
+        && (n == 0
+            || (0..n).any(|s| {
+                (0..n).all(|i| at(&a[i], &b[(s + i) % n]))
+                    || (0..n).all(|i| at(&a[i], &b[(s + n - i) % n]))
+            }))
+}
+
+fn same_item(a: &Item, b: &Item) -> bool {
+    (a.part, &a.key) == (b.part, &b.key)
+        && a.at.len() == b.at.len()
+        && a.at.iter().zip(&b.at).all(|(x, y)| near(*x, *y))
+        && a.outlines.len() == b.outlines.len()
+        && a.outlines
+            .iter()
+            .zip(&b.outlines)
+            .all(|(x, y)| same_outline(x, y))
+}
+
 /// The kinds in which two footprints differ.
 fn differences(old: &[Item], new: &[Item]) -> Vec<FootprintPart> {
-    let same = |a: &Item, b: &Item| {
-        (a.0, &a.1) == (b.0, &b.1)
-            && a.2.len() == b.2.len()
-            && a.2
-                .iter()
-                .zip(&b.2)
-                .all(|(x, y)| x.abs_diff(*y) <= SAME as u64)
-    };
     let mut left: Vec<&Item> = new.iter().collect();
     let mut out = Vec::new();
     for a in old {
-        match left.iter().position(|b| same(a, b)) {
+        match left.iter().position(|b| same_item(a, b)) {
             Some(k) => {
                 left.swap_remove(k);
             }
-            None => out.push(a.0),
+            None => out.push(a.part),
         }
     }
-    out.extend(left.into_iter().map(|b| b.0));
+    out.extend(left.into_iter().map(|b| b.part));
     out.sort();
     out.dedup();
+    // the mask of a pad that came or went is no change of its own
+    let pads = |v: &[Item]| v.iter().filter(|i| i.part == FootprintPart::Pads).count();
+    if pads(old) != pads(new) {
+        out.retain(|p| *p != FootprintPart::Masks);
+    }
     out
 }
 
@@ -187,13 +351,14 @@ pub fn compare(board: &Board, lib: &dyn FootprintSource) -> Comparison {
             let list = gone.join(", ");
             format!("the library footprint has no pad {list}, which has a net on the board")
         });
+        let library = fp.component.library.clone();
         if let Some(id) = swap_footprint(&mut b, c.id, fp, &c.footprint, &c.library) {
-            swapped.push((c, id, blocked));
+            swapped.push((c, id, blocked, library));
         }
     }
     let (old, new) = (items(board), items(&b.build()));
     let of = |m: &'_ HashMap<ComponentId, Vec<Item>>, c| m.get(&c).cloned().unwrap_or_default();
-    for (c, id, blocked) in swapped {
+    for (c, id, blocked, library) in swapped {
         let differences = differences(&of(&old, c.id), &of(&new, id));
         if differences.is_empty() {
             out.same += 1;
@@ -203,6 +368,7 @@ pub fn compare(board: &Board, lib: &dyn FootprintSource) -> Comparison {
             component: c.id,
             designator: c.designator.clone(),
             footprint: c.footprint.clone(),
+            library,
             differences,
             blocked,
         });
