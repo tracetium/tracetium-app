@@ -7,6 +7,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use tr_model::our_id::OurId;
 use tr_pdn::{CancelToken, PinRef, Point};
 use tr_pdn_report::{LimitBases, LimitBasis, ReportInfo};
 use tr_pdn_tree::settings::{Detail, Limit, LimitEstimate, PowerNetwork};
