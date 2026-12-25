@@ -214,6 +214,8 @@ pub struct AssemblyDoc {
     pub canvas: crate::assembly_canvas::CanvasState,
     /// Camera and scenes of the 3D view (Q-215 ph5 c).
     pub view3d: crate::assembly_3d::Assembly3d,
+    /// The running Export STEP of this assembly.
+    pub step_job: Option<crate::assembly_step::StepJob>,
     /// The selected row still has to be scrolled into view (a Messages row took the user to it).
     reveal: bool,
     status: BTreeMap<OurId, BoardStatus>,
@@ -396,6 +398,7 @@ impl AssemblyDoc {
             view_mode: Default::default(),
             canvas: Default::default(),
             view3d: Default::default(),
+            step_job: None,
             reveal: false,
             status: BTreeMap::new(),
             read: BTreeMap::new(),
@@ -1430,6 +1433,8 @@ pub enum MenuCmd {
     ImportConnectors,
     /// Assembly › Reload Boards
     ReloadBoards,
+    /// Assembly › Export STEP
+    ExportStep,
     /// Assembly › Board Placement… / right-click a block › Placement…: the Properties panel comes to the front
     /// with the Placement section of the selected board entry (Q-215 ph5 b).
     Placement,
@@ -1482,6 +1487,26 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             .clicked()
         {
             out.push(DocReply::Check);
+        }
+        let export = crate::assembly_cmds::AsmCmd::ExportStep;
+        if ui
+            .add_enabled(export.enabled(doc), egui::Button::new(export.label()))
+            .on_hover_text(export.hover())
+            .on_disabled_hover_text(export.needs())
+            .clicked()
+        {
+            out.push(DocReply::Menu(MenuCmd::ExportStep));
+        }
+        if let Some(job) = &doc.step_job {
+            ui.spinner();
+            ui.label(job.progress());
+            if ui
+                .button("Cancel Export")
+                .on_hover_text("Stop the STEP export; no file is written")
+                .clicked()
+            {
+                job.cancel();
+            }
         }
         if ui
             .checkbox(&mut doc.show_system_nets, "System Nets")
