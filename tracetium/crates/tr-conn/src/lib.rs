@@ -660,6 +660,9 @@ pub fn board_designators_text(map: &BTreeMap<String, String>) -> String {
     s
 }
 
+/// Key of [`Netlist::unsupported`] for sheet symbols that name several files.
+const SHARED_SYMBOLS: &str = "entries and channels of a sheet symbol with several files";
+
 /// A component's designator in channel `idx` (0-based) of room `room` by the project's designator format
 /// (`$Component`, `$RoomName`, `$ChannelAlpha`, `$ChannelIndex`; Project Options › Multi-Channel previews it).
 pub fn channel_designator(fmt: &str, des: &str, room: &str, idx: usize) -> String {
@@ -684,9 +687,18 @@ pub fn channel_designator(fmt: &str, des: &str, room: &str, idx: usize) -> Strin
 /// Compile the project's sheets into nets. Objects under an active Compile Mask are not part of the design
 /// ([`mask`], Q-092).
 pub fn compile(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
+    compile_placed(sheets, opts, None)
+}
+
+/// [`compile`]; `placed` takes every placement of a sheet with the names its objects have there.
+pub(crate) fn compile_placed(
+    sheets: &[SheetIn<'_>],
+    opts: &Options,
+    placed: Option<&mut Vec<sheet_pages::Placed>>,
+) -> Netlist {
     let copies: Vec<Option<Sheet>> = sheets.iter().map(|s| mask::masked(s.sheet)).collect();
     if copies.iter().all(Option::is_none) {
-        return compile_unmasked(sheets, opts);
+        return compile_unmasked(sheets, opts, placed);
     }
     let ins: Vec<SheetIn<'_>> = sheets
         .iter()
@@ -696,10 +708,14 @@ pub fn compile(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             sheet: c.as_ref().unwrap_or(s.sheet),
         })
         .collect();
-    compile_unmasked(&ins, opts)
+    compile_unmasked(&ins, opts, placed)
 }
 
-fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
+fn compile_unmasked(
+    sheets: &[SheetIn<'_>],
+    opts: &Options,
+    placements: Option<&mut Vec<sheet_pages::Placed>>,
+) -> Netlist {
     let mut nl = Netlist::default();
     let mut d = Dsu(Vec::new());
     let mut pins: Vec<(usize, PinRef)> = Vec::new();
@@ -828,10 +844,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     };
     let mut off_sheet_links = off_sheet::Links::default();
     if !shared_symbols.is_empty() {
-        nl.unsupported.insert(
-            "entries and channels of a sheet symbol with several files".into(),
-            shared_symbols.len(),
-        );
+        nl.unsupported
+            .insert(SHARED_SYMBOLS.into(), shared_symbols.len());
     }
     let mut inst_ports: Vec<HashMap<String, Vec<usize>>> = vec![HashMap::new(); insts.len()];
     let mut entry_links: Vec<(usize, String, usize)> = Vec::new(); // (child instance, entry name, node)
@@ -919,6 +933,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     let mut touch_nodes: Vec<usize> = Vec::new();
     let mut first_inst_of_sheet: std::collections::HashSet<usize> = Default::default();
     let mut wire_uids: Vec<(String, usize)> = Vec::new();
+    // the net labels and ports of every placement: (instance, object, node)
+    let mut label_or_port: Vec<(usize, SchId, usize)> = Vec::new();
     // Q-054: Parameter Set directives – (node of what they touch, instance, object, parameters, labelled bus) –
     // and the labelled buses: (label as drawn, member net names of that placement)
     type DirRaw = (
@@ -1170,6 +1186,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             attach(&mut d, n, o.location, true);
             label_nodes.push((n, o.id, o.text.clone()));
             own_labels.push((n, o.text.as_str()));
+            label_or_port.push((ii, o.id, n));
             ident(&mut join, &mut names, ii, n, 1, &local(&o.text));
             knames.push((n, (2, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
             idents.push((n, "Net Label", o.text.clone()));
@@ -1197,6 +1214,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             ident(&mut join, &mut names, ii, n, 3, &local(&o.name));
             knames.push((n, (3, kdepth), format!("{kpath}{}", kicad_escape(&o.name))));
             idents.push((n, "Port", o.name.clone()));
+            label_or_port.push((ii, o.id, n));
             net_objects.push((n, si, o.id));
             off_sheet_links.port(connector_group[ii], &o.name, n);
             match scope {
@@ -2022,7 +2040,41 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             bus: true,
         });
     }
+    let compiled: Vec<String> = match &placements {
+        Some(_) => nl.components.iter().map(|c| c.designator.clone()).collect(),
+        None => Vec::new(),
+    };
     apply_board_designators(&mut nl, &opts.board_designators);
+    if let Some(out) = placements {
+        let on_board: HashMap<&str, &str> = compiled
+            .iter()
+            .zip(&nl.components)
+            .map(|(was, c)| (was.as_str(), c.designator.as_str()))
+            .collect();
+        out.extend(insts.iter().map(|inst| {
+            let sh = sheets[inst.sheet].sheet;
+            let mut p = sheet_pages::Placed::new(inst.sheet, &inst.names);
+            for c in sh.of_kind(SchKind::Component) {
+                let des = inst_des(inst, sh, c);
+                let shown = on_board.get(des.as_str()).map_or(des.as_str(), |b| *b);
+                let texts = sh.children(c.id);
+                for o in texts.filter(|o| o.kind == SchKind::Designator && !o.text.is_empty()) {
+                    p.designators.insert(o.id, shown.to_string());
+                }
+            }
+            p
+        }));
+        for (ii, inst) in insts.iter().enumerate() {
+            for ci in inst.children.values().flatten() {
+                out[*ci].parent = Some(ii);
+            }
+        }
+        for (ii, id, n) in label_or_port {
+            if let Some(name) = name_of_root.get(&d.find(n)) {
+                out[ii].nets.insert(id, name.clone());
+            }
+        }
+    }
     let mut sorted: Vec<(usize, CompiledComponent)> = std::mem::take(&mut nl.components)
         .into_iter()
         .enumerate()
@@ -2368,6 +2420,7 @@ pub mod protel;
 mod rule_compare;
 pub mod same_name;
 mod sheet_number;
+pub mod sheet_pages;
 pub mod sync;
 
 pub use harness::harness_entry_points;
