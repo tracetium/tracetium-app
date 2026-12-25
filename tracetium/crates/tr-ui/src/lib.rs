@@ -1281,7 +1281,7 @@ fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_
             let file_grid = kicad::kicad_ext(doc).is_none();
             lb.ed.amend_last(|b| {
                 for (c, p, d, a) in &turns {
-                    b.rotate_component(*c, *p, *d);
+                    b.turn_component(*c, *p, *d);
                     if let Some(x) = b.component_mut(*c) {
                         x.rotation = *a;
                     }
