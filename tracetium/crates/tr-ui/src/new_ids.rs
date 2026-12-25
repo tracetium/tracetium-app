@@ -100,9 +100,7 @@ impl NewIds {
 /// again. The caller hands the result to [`OpenProject::follow_new_ids`].
 pub(crate) fn read_again(lb: &mut LoadedBoard, board: Board) -> NewIds {
     let ids = NewIds::between(&lb.ed.board, &board);
-    let rev = lb.ed.revision + 1;
-    lb.ed = tr_edit::BoardEditor::new(board);
-    lb.ed.revision = rev;
+    lb.ed.read_again(board);
     let waiting = lb.modified_pours.iter();
     lb.modified_pours = waiting.filter_map(|p| ids.polygon(*p)).collect();
     // the cutouts of the file are what the watch starts from, not a change

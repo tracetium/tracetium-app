@@ -513,7 +513,6 @@ impl OpenProject {
             let (board, rs) =
                 tr_io_refeda::pcbdoc::read_pcbdoc_bytes(lb.ed.board.name(), &bytes)
                     .map_err(|e| format!("re-read after save – {}: {e}", path.display()))?;
-            lb.ed.read_again(board);
             let ids = crate::new_ids::read_again(lb, board);
             lb.stats = rs;
             self.follow_new_ids(doc, ids);
