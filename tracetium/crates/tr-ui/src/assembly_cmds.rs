@@ -26,12 +26,13 @@ pub enum AsmCmd {
     RemoveConnector,
     CheckAssembly,
     ExportStep,
+    ExportBom,
     SystemNets,
 }
 
 impl AsmCmd {
     /// Every command, in menu order.
-    pub const ALL: [AsmCmd; 13] = [
+    pub const ALL: [AsmCmd; 14] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -44,11 +45,12 @@ impl AsmCmd {
         AsmCmd::RemoveConnector,
         AsmCmd::CheckAssembly,
         AsmCmd::ExportStep,
+        AsmCmd::ExportBom,
         AsmCmd::SystemNets,
     ];
 
     /// The items of the Assembly menu (System Nets is listed under View).
-    pub const MENU: [AsmCmd; 12] = [
+    pub const MENU: [AsmCmd; 13] = [
         AsmCmd::AddBoard,
         AsmCmd::RemoveBoard,
         AsmCmd::OpenBoard,
@@ -61,6 +63,7 @@ impl AsmCmd {
         AsmCmd::RemoveConnector,
         AsmCmd::CheckAssembly,
         AsmCmd::ExportStep,
+        AsmCmd::ExportBom,
     ];
 
     /// The name of the command (the same on every button and menu item).
@@ -78,6 +81,7 @@ impl AsmCmd {
             AsmCmd::RemoveConnector => "Remove Connector",
             AsmCmd::CheckAssembly => "Check Assembly",
             AsmCmd::ExportStep => "Export STEP",
+            AsmCmd::ExportBom => "Assembly BOM",
             AsmCmd::SystemNets => "System Nets",
         }
     }
@@ -131,6 +135,9 @@ impl AsmCmd {
             AsmCmd::ExportStep => {
                 "Write all boards with their parts as one STEP file, placed as in the 3D view, for a mechanical CAD (into Project Outputs beside the assembly)"
             }
+            AsmCmd::ExportBom => {
+                "Write one bill of materials for all boards, equal parts on one line and named with their board (MB1:R5), as CSV and Excel (into Project Outputs beside the assembly)"
+            }
             AsmCmd::SystemNets => {
                 "List the board nets that the direct connections of the assembly join into one system net"
             }
@@ -148,7 +155,7 @@ impl AsmCmd {
                 "Select a board that a direct connection joins to another board first"
             }
             AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => "Add a board first",
-            AsmCmd::ExportStep => {
+            AsmCmd::ExportStep | AsmCmd::ExportBom => {
                 "Add a board first; while an export runs, wait or cancel it in the tab"
             }
             AsmCmd::ConnectDirect => "Select two connectors first (Ctrl+click adds the second)",
@@ -168,8 +175,8 @@ impl AsmCmd {
             AsmCmd::ImportConnectors | AsmCmd::CheckAssembly => {
                 doc.assembly().boards().next().is_some()
             }
-            AsmCmd::ExportStep => {
-                doc.step_job.is_none() && doc.assembly().boards().next().is_some()
+            AsmCmd::ExportStep | AsmCmd::ExportBom => {
+                doc.export_job.is_none() && doc.assembly().boards().next().is_some()
             }
             AsmCmd::ConnectDirect => doc.connect_pair().is_ok(),
             AsmCmd::Disconnect => doc.sel_connection.is_some(),
@@ -283,6 +290,9 @@ impl crate::TracetiumApp {
             AsmCmd::ExportStep => {
                 self.assembly_export_step(key);
             }
+            AsmCmd::ExportBom => {
+                self.assembly_export_bom(key);
+            }
             AsmCmd::SystemNets => {
                 self.assembly_toggle_system_nets(key);
             }
@@ -327,16 +337,16 @@ impl crate::TracetiumApp {
 }
 
 impl crate::TracetiumApp {
-    /// File › Export › Assembly STEP: [`AsmCmd::ExportStep`] where the exports of a board are.
-    pub(crate) fn export_assembly_item(&mut self, ui: &mut egui::Ui) {
-        let cmd = AsmCmd::ExportStep;
+    /// An export of the assembly as `label` where the same export of a board is: File › Export › Assembly STEP,
+    /// Reports › Assembly BOM.
+    pub(crate) fn export_assembly_item(&mut self, ui: &mut egui::Ui, cmd: AsmCmd, label: &str) {
         let target = self.assembly_target();
         let on = target
             .as_ref()
             .is_ok_and(|k| self.assembly_docs.get(k).is_some_and(|d| cmd.enabled(d)));
         let why = target.as_ref().err().copied().unwrap_or(cmd.needs());
         if ui
-            .add_enabled(on, egui::Button::new("Assembly STEP"))
+            .add_enabled(on, egui::Button::new(label))
             .on_hover_text(cmd.hover())
             .on_disabled_hover_text(why)
             .clicked()
@@ -404,6 +414,7 @@ mod tests {
                 AsmCmd::ImportConnectors,
                 AsmCmd::CheckAssembly,
                 AsmCmd::ExportStep,
+                AsmCmd::ExportBom,
                 AsmCmd::SystemNets
             ]
         );
@@ -451,6 +462,7 @@ mod tests {
                 "Remove Connector  Del",
                 "Check Assembly",
                 "Export STEP",
+                "Assembly BOM",
             ]
         );
         // every greyed state says what to do, unless the command is always enabled with a target

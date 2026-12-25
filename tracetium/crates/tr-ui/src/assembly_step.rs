@@ -15,8 +15,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tr_3d::assembly::SystemInstance;
 use tr_3d::from_model::{export_system_step, ModelExportOptions, SystemBoardModel};
@@ -26,11 +25,9 @@ use tr_model::assembly::ROTATION_ONE;
 use tr_model::units::to_mm;
 
 use crate::assembly_doc::{board_file, AssemblyDoc};
+use crate::assembly_job::{Done, ExportJob, CANCELLED};
 use crate::board_models::{without_text, BoardModels};
 use crate::toast::{Toast, ToastAction, ToastKind};
-
-/// The end of a message about an export the user stopped.
-const CANCELLED: &str = "cancelled, no file written";
 
 /// A board entry to export.
 #[derive(Debug, Clone)]
@@ -65,64 +62,6 @@ pub struct StepDone {
     /// What else the writer left out or changed (holes, cut-outs, damaged models), over all board entries.
     pub warnings: usize,
     pub cancelled: bool,
-}
-
-/// A running export of one assembly tab. Dropped with its tab, it stops.
-pub struct StepJob {
-    rx: Receiver<StepDone>,
-    cancel: Arc<AtomicBool>,
-    /// What the worker does now (`reading MB2`).
-    progress: Arc<Mutex<String>>,
-}
-
-impl StepJob {
-    fn start(plan: Plan) -> StepJob {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let progress = Arc::new(Mutex::new(String::from("reading boards")));
-        let (c, p) = (cancel.clone(), progress.clone());
-        std::thread::spawn(move || {
-            let say = |t: String| {
-                if let Ok(mut p) = p.lock() {
-                    *p = t;
-                }
-            };
-            let _ = tx.send(run(&plan, &c, &say));
-        });
-        StepJob {
-            rx,
-            cancel,
-            progress,
-        }
-    }
-
-    /// The text beside the spinner in the tab.
-    pub fn progress(&self) -> String {
-        let p = self.progress.lock().map(|p| p.clone()).unwrap_or_default();
-        format!("Exporting STEP: {p}…")
-    }
-
-    pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
-
-    /// The result, once.
-    fn poll(&self) -> Option<StepDone> {
-        match self.rx.try_recv() {
-            Ok(d) => Some(d),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(StepDone {
-                messages: vec!["[Error] STEP export stopped unexpectedly, no file written".into()],
-                ..Default::default()
-            }),
-        }
-    }
-}
-
-impl Drop for StepJob {
-    fn drop(&mut self) {
-        self.cancel();
-    }
 }
 
 /// The placement of a board entry as the 3D export has it: `rotation · p + origin`, millimetres.
@@ -428,7 +367,7 @@ impl crate::TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        if d.step_job.is_some() || d.assembly().boards().next().is_none() {
+        if d.export_job.is_some() || d.assembly().boards().next().is_none() {
             return false;
         }
         let p = plan(d);
@@ -440,7 +379,13 @@ impl crate::TracetiumApp {
                 ));
             }
         }
-        d.step_job = Some(StepJob::start(p));
+        d.export_job = Some(ExportJob::start("STEP", move |cancel, say| {
+            let r = run(&p, cancel, say);
+            Done {
+                toast: toast(&r),
+                messages: r.messages,
+            }
+        }));
         true
     }
 
@@ -454,25 +399,6 @@ impl crate::TracetiumApp {
             .filter(|d| p.is_dirty(d))
             .map(|d| p.resolve(d))
             .collect()
-    }
-
-    /// Takes the results of finished exports (every frame); asks for a new frame while one runs.
-    pub(crate) fn assembly_step_poll(&mut self, ctx: &egui::Context) {
-        let mut done = vec![];
-        for d in self.assembly_docs.values_mut() {
-            let Some(job) = &d.step_job else { continue };
-            match job.poll() {
-                Some(r) => {
-                    d.step_job = None;
-                    done.push(r);
-                }
-                None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
-            }
-        }
-        for r in done {
-            self.toast = Some(toast(&r));
-            self.messages.extend(r.messages);
-        }
     }
 }
 

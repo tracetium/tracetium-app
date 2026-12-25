@@ -11,10 +11,10 @@ use tr_3d::p21::{Param, StepFile};
 use tr_ui::TracetiumApp;
 
 /// Runs frames until the export of `k` has finished.
-fn wait_done(h: &mut Harness<'static, TracetiumApp>, k: &str) {
+pub(super) fn wait_done(h: &mut Harness<'static, TracetiumApp>, k: &str) {
     for _ in 0..600 {
         h.run_steps(2);
-        if h.state().assembly_docs[k].step_job.is_none() {
+        if h.state().assembly_docs[k].export_job.is_none() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
