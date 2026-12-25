@@ -45,6 +45,8 @@ const TH_TAIL: &str = concat!(
 const VIA_BOTTOM: usize = 241;
 /// (value, mode byte) offsets in the body of a via.
 const VIA_SOLDER: (usize, usize) = (54, 66);
+/// Switch "the solder value counts from the edge of the hole" of a via (measured, Q-284).
+const VIA_HOLE_EDGE: usize = 258;
 
 /// The changed mask settings of one record; `None` = that setting did not change.
 #[derive(Debug, Clone, Default)]
@@ -166,6 +168,33 @@ pub(super) fn plan_masks(
         }
     }
     Ok(())
+}
+
+/// The mask settings of the added via `v` of the board `b` in its framed record `r`, a copy of another via's: that one
+/// may have a manual mask where the new one follows the rules, or the other way round.
+pub(super) fn new_via_masks(r: &mut [u8], v: &tr_model::Via, b: &Board) -> crate::Result<()> {
+    let g = r.get_mut(5..).unwrap_or_default();
+    let ruled = v.solder_mask == Expansion::FromRules;
+    if ruled && g.get(VIA_SOLDER.1) != Some(&MODE_MANUAL) {
+        return Ok(());
+    }
+    let by_rule = tr_model::Via {
+        solder_mask: Expansion::FromRules,
+        tented_top: false,
+        tented_bottom: false,
+        ..v.clone()
+    };
+    let rule = |side| b.via_mask_expansion_on(&by_rule, side);
+    let sides = (rule(Side::Top), rule(Side::Bottom));
+    let mask = MaskPatch {
+        solder: Some(Setting::new(v.solder_mask, sides)?),
+        paste: None,
+        tented: Some((!ruled && v.tented_top, !ruled && v.tented_bottom)),
+    };
+    if let Some(x) = g.get_mut(VIA_HOLE_EDGE) {
+        *x = 0;
+    }
+    patch_via(g, &mask)
 }
 
 /// Write the changed masks into a framed `Pads6` / `Vias6` record. The record keeps its length – one too short to hold
