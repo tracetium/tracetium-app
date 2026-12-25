@@ -90,6 +90,7 @@ pub mod pdn;
 mod pick_prompt;
 pub mod pin_place;
 pub mod place;
+pub mod place_image;
 pub mod placedefs;
 mod placing_ui;
 pub mod polyops;
@@ -1106,6 +1107,9 @@ pub enum Tool {
     BoardArrange(Option<tr_model::units::Point>),
     /// Board: Tools › Component Placement › Reposition Selected Components (Q-482).
     BoardReposition(reposition::Session),
+    /// Board: Place › Image… (Q-504) – the areas of a picture at the pointer; a click places them (one undo step) and
+    /// leaves the tool, Space turns, Esc / right-click cancels.
+    BoardImage(place_image::Stamp),
     /// Sheet and board: Tools › Cross Probe (Q-233) – a click shows the counterpart in the other editor; Esc /
     /// right-click ends.
     CrossProbe,
@@ -1176,6 +1180,7 @@ impl Tool {
             Tool::BoardMeasure(_) => "Measure Distance",
             Tool::BoardArrange(_) => arrange::NAME,
             Tool::BoardReposition(_) => reposition::NAME,
+            Tool::BoardImage(_) => place_image::NAME,
             Tool::CrossProbe => cross_probe::NAME,
             Tool::Hierarchy => sheet_hierarchy::NAME,
             Tool::NetColour(_) => net_colours::NAME,
@@ -1223,6 +1228,7 @@ impl Tool {
                 | Tool::BoardMeasure(_)
                 | Tool::BoardArrange(_)
                 | Tool::BoardReposition(_)
+                | Tool::BoardImage(_)
         )
     }
 }
@@ -1896,6 +1902,11 @@ pub struct TracetiumApp {
     pub annotate_eco: Option<annotate::AnnotateEco>,
     /// Tools › Annotation › Back Annotate Schematics…: the open Choose WAS-IS File window (Q-106).
     pub back_annotate: Option<backannot::BackAnnotateWindow>,
+    /// Place › Image… window (Q-504).
+    pub place_image: Option<place_image::PlaceImageWindow>,
+    /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
+    pub image_picker: Option<FilePicker>,
+    pub(crate) image_picker_unavailable: Option<String>,
     /// Design › Update PCB Document / Import Changes: the open Engineering Change Order window (Q-044).
     pub eco: Option<eco::EcoDialog>,
     /// Project › Show Differences…: the open Differences window (Q-050).
@@ -2095,6 +2106,9 @@ impl TracetiumApp {
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
+            place_image: None,
+            image_picker: None,
+            image_picker_unavailable: None,
             eco: None,
             differences: None,
             differences_choose: None,
@@ -6241,6 +6255,7 @@ impl TracetiumApp {
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
+        self.place_image_window(ui);
         self.all_recent_window(ui);
         self.eco_window(ui);
         self.differences_window(ui);
@@ -9138,6 +9153,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                 }
+                self.place_image_item(ui);
                 // Q-053 spec §4.1: a region of kind Polygon Cutout on the current copper layer
                 {
                     let doc = self.active_board.clone().unwrap_or_default();
@@ -16541,6 +16557,10 @@ impl Viewer<'_> {
                             exit = true;
                         }
                     }
+                    Some(Tool::BoardImage(stamp)) => {
+                        let input = (cursor, click || outline_enter, esc);
+                        exit = place_image::tool_input(ui, stamp, lb, doc, input, self.actions);
+                    }
                     Some(Tool::BoardMoveBoard) => {
                         // Q-109: click / Enter puts the board down, right-click / Esc cancels
                         let enter =
@@ -18927,6 +18947,7 @@ impl Viewer<'_> {
                                 | Tool::BoardMoveBoard
                                 | Tool::BoardArrange(_)
                                 | Tool::BoardReposition(_)
+                                | Tool::BoardImage(_)
                                 | Tool::BoardModifyShape(_)
                                 | Tool::WorkGuide(_)
                                 | Tool::BoardPairRoute
@@ -20311,6 +20332,9 @@ impl Viewer<'_> {
             if let Tool::BoardReposition(s) = t {
                 reposition::paint(pt, view, doc, lb.board(), s);
             }
+            if let Tool::BoardImage(stamp) = t {
+                stamp.draw(pt, view, c, col);
+            }
             if let Tool::BoardFill(Some(a)) | Tool::BoardArrange(Some(a)) = t {
                 let r = egui::Rect::from_two_pos(view.to_screen(*a), view.to_screen(c));
                 pt.rect_filled(r, 0.0, col.gamma_multiply(0.35));
@@ -21499,6 +21523,9 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
         }
         Tool::BoardReposition(s) => s.status(),
+        Tool::BoardImage(_) => {
+            "Place Image · click sets the middle · Space / Shift+Space turn · right-click / Esc cancel".into()
+        }
         Tool::BoardFill(_) => "Fill · two corner clicks · Tab properties · Esc finish".into(),
         Tool::BoardArc(..) => {
             "Arc · centre, radius + start, end · Tab properties · Esc finish".into()

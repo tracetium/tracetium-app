@@ -8,6 +8,7 @@ use super::*;
 mod cursor_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
+mod image_scripts;
 mod lib_update_scripts;
 mod net_colour_scripts;
 mod report_scripts;
@@ -28,6 +29,7 @@ pub(super) const MODULES: &[Lookup] = &[
     eco_scripts::script,
     guide_scripts::script,
     hierarchy_scripts::script,
+    image_scripts::script,
     kicad_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,

@@ -1580,6 +1580,14 @@ $rp482Saved = $rp482Text.Contains("|X=901.5748mil|Y=700.7874mil|PATTERN=R0603|RO
 $repositionOk = $rp482Saved -and ($urp482.ok -eq $true) -and ($urp482.steps_done -eq $urp482.steps_total)
 $sheetsOk = $sheetsOk -and $repositionOk; Note-Sheets 'install_test.ps1 Q-482 repositionOk'
 Write-Host "Q-482 reposition saved=$rp482Saved $($urp482.steps_done) / $($urp482.steps_total)"
+# QUEUE Q-504: placeimage - Place > Image...: the saved Demo.PcbDoc has two regions on Bottom Overlay, in both region streams,
+# one of them with one hole (the u16 eight bytes before the text of the record)
+$upi504 = Read-Json (Join-Path $Out "ui_script_placeimage.json")
+$pi504Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_placeimage") "Demo.PcbDoc")))
+$pi504Holes = @([regex]::Matches($pi504Text, 'V7_LAYER=BOTTOMOVERLAY\|') | ForEach-Object { [int]$pi504Text[$_.Index - 8] } | Sort-Object) -join ','
+$placeimageOk = ($pi504Holes -eq '0,0,1,1') -and ($upi504.ok -eq $true) -and ($upi504.steps_done -eq $upi504.steps_total)
+$sheetsOk = $sheetsOk -and $placeimageOk; Note-Sheets 'install_test.ps1 Q-504 placeimageOk'
+Write-Host "Q-504 placeimage holes=$pi504Holes $($upi504.steps_done) / $($upi504.steps_total)"
 # QUEUE Q-395: boardorigin - Edit > Origin > Set: the board record of the saved Demo.PcbDoc has the clicked origin
 $uo395 = Read-Json (Join-Path $Out "ui_script_boardorigin.json")
 $o395Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_boardorigin") "Demo.PcbDoc")))
