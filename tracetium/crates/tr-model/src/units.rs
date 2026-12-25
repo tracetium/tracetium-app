@@ -244,14 +244,14 @@ impl Rect {
         }
         self
     }
-    /// Grow by `d` on every side.
+    /// Grow by `d` on every side; held at the ends of `i64`.
     pub fn inflate(self, d: Coord) -> Rect {
         if self.is_empty() {
             return self;
         }
         Rect {
-            min: Point::new(self.min.x - d, self.min.y - d),
-            max: Point::new(self.max.x + d, self.max.y + d),
+            min: Point::new(self.min.x.saturating_sub(d), self.min.y.saturating_sub(d)),
+            max: Point::new(self.max.x.saturating_add(d), self.max.y.saturating_add(d)),
         }
     }
     pub fn width(&self) -> Coord {

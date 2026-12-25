@@ -479,7 +479,7 @@ impl GeomBoard {
 
 /// Translate a shape by (dx, dy).
 pub fn translate(s: &Shape, dx: Coord, dy: Coord) -> Shape {
-    let m = |p: Pt| Pt::new(p.x + dx, p.y + dy);
+    let m = |p: Pt| Pt::new(p.x.saturating_add(dx), p.y.saturating_add(dy));
     match s {
         Shape::Circle { c, r } => Shape::Circle { c: m(*c), r: *r },
         Shape::Capsule { a, b, hw } => Shape::Capsule {
