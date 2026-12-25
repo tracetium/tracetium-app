@@ -2305,9 +2305,8 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
     dimension_difference(a, b)
 }
 
-/// Body of a `Rules6` record from its key / value pairs: `|K=V|K=V…` + NUL (every corpus record has exactly this
-/// form – 286 of 286 rebuild byte for byte). A text the single-byte code page or the record syntax cannot hold is
-/// refused.
+/// Body of the rule checker options record from its key / value pairs: `|K=V|K=V…` + NUL. A text the single-byte code
+/// page or the record syntax cannot hold is refused.
 fn rule_body(raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
     let mut out = Vec::new();
     for (k, v) in raw {
@@ -2329,9 +2328,9 @@ fn rule_body(raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// One `Rules6` record: u16 kind ordinal, u32 body length, body.
-fn rule_record(ordinal: u16, raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
-    let body = rule_body(raw)?;
+/// One `Rules6` record: u16 kind ordinal, u32 body length, body. `old` = the body the file has for the rule, if any.
+fn rule_record(ordinal: u16, old: &[u8], raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
+    let body = crate::unicode_keys::body(old, raw)?;
     let mut out = ordinal.to_le_bytes().to_vec();
     out.extend((body.len() as u32).to_le_bytes());
     out.extend(body);
@@ -2397,13 +2396,14 @@ fn patch_rules(
             }
             Some(e) => {
                 // the record must be one this writer can reproduce, else an edit could change bytes nobody touched
-                if rule_body(&o.raw).ok().as_deref() != Some(&rec[6..]) {
+                let (kind, was) = (u16::from_le_bytes([rec[0], rec[1]]), &rec[6..]);
+                if crate::unicode_keys::body(was, &o.raw).ok().as_deref() != Some(was) {
                     return Err(err(format!(
                         "rule \"{}\": its record has a form this version cannot rewrite – the edit is not saved",
                         o.name
                     )));
                 }
-                out.extend(rule_record(u16::from_le_bytes([rec[0], rec[1]]), &e.raw)?);
+                out.extend(rule_record(kind, was, &e.raw)?);
                 stats.patched += 1;
                 count += 1;
             }
@@ -2426,7 +2426,7 @@ fn patch_rules(
             taken.insert(r.unique_id.clone());
         }
         let to = if k < front.len() { &mut head } else { &mut out };
-        to.extend(rule_record(ordinal, &raw)?);
+        to.extend(rule_record(ordinal, &[], &raw)?);
         stats.added += 1;
         count += 1;
     }
@@ -5455,10 +5455,7 @@ fn write_pcbdoc_on(
                         set_or_add_key(&mut t, k, if *on { "TRUE" } else { "FALSE" });
                     }
                     for (k, v) in kv.into_iter().flatten() {
-                        if v.contains('|') {
-                            return Err(err(format!("{k}: a value may not contain '|'")));
-                        }
-                        set_or_add_key(&mut t, k, v);
+                        crate::unicode_keys::set(&mut t, k, Some(v))?;
                     }
                     r.truncate(4);
                     r.extend_from_slice(&t);

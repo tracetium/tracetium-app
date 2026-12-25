@@ -12,41 +12,24 @@
 //! them back exactly (the writer's self-check).
 use tr_model::ComponentClass;
 
-/// Key / value pairs of a text record body (bytes taken as Latin-1, so every byte survives a rebuild).
-pub(crate) fn parse_kv(body: &[u8]) -> Vec<(String, String)> {
-    let end = body.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
-    let text: String = body[..end].iter().map(|&b| b as char).collect();
-    text.split('|')
-        .filter(|s| !s.is_empty())
-        .map(|kv| match kv.split_once('=') {
-            Some((k, v)) => (k.to_string(), v.to_string()),
-            None => (kv.to_string(), String::new()),
-        })
-        .collect()
+/// Key / value pairs of a text record body as the file means them (see [`crate::unicode_keys`]).
+pub(crate) use crate::unicode_keys::pairs as parse_kv;
+
+/// A new text record (`u32 len | body`) from key / value pairs; a `|` in a value is refused.
+pub(crate) fn build_record(kv: &[(String, String)]) -> crate::Result<Vec<u8>> {
+    rebuild_record(&[], kv)
 }
 
-/// A text record (`u32 len | body`) from key / value pairs; a character outside Latin-1 or a `|` in a value is refused.
-pub(crate) fn build_record(kv: &[(String, String)]) -> crate::Result<Vec<u8>> {
-    let mut body: Vec<u8> = Vec::new();
-    for (k, v) in kv {
-        if v.contains('|') || k.contains('|') {
-            return Err(err(format!("{k}: a value may not contain '|'")));
-        }
-        body.push(b'|');
-        for c in k.chars().chain(std::iter::once('=')).chain(v.chars()) {
-            let n = c as u32;
-            if n > 0xff {
-                return Err(err(format!(
-                    "{k}: the character {c:?} cannot be stored in the board file"
-                )));
-            }
-            body.push(n as u8);
-        }
-    }
-    body.push(0);
+/// The record that had the body `old`, with the values of `kv`; what did not change keeps its bytes.
+fn rebuild_record(old: &[u8], kv: &[(String, String)]) -> crate::Result<Vec<u8>> {
+    Ok(framed(&crate::unicode_keys::body(old, kv)?))
+}
+
+/// `u32 len | body`.
+fn framed(body: &[u8]) -> Vec<u8> {
     let mut out = (body.len() as u32).to_le_bytes().to_vec();
-    out.extend(body);
-    Ok(out)
+    out.extend_from_slice(body);
+    out
 }
 
 fn err(m: impl Into<String>) -> crate::Error {
@@ -144,19 +127,22 @@ pub(crate) fn rename_nets(
         return Ok(false);
     }
     let data = stream_mut(streams, "Nets6/Data");
-    let old: Vec<Vec<(String, String)>> = records(data).iter().map(|r| parse_kv(r)).collect();
+    let old = records(data);
     if let Some((ix, _)) = names.iter().find(|(ix, _)| **ix >= old.len()) {
         return Err(err(format!("the file has no net record {ix}")));
     }
     let mut out = Vec::new();
-    for (ix, mut kv) in old.into_iter().enumerate() {
-        if let Some(n) = names.get(&ix) {
-            if n.is_empty() {
-                return Err(err("a renamed net needs a name"));
-            }
-            set(&mut kv, "NAME", n);
+    for (ix, rec) in old.into_iter().enumerate() {
+        let Some(n) = names.get(&ix) else {
+            out.extend(framed(rec));
+            continue;
+        };
+        if n.is_empty() {
+            return Err(err("a renamed net needs a name"));
         }
-        out.extend(build_record(&kv)?);
+        let mut kv = parse_kv(rec);
+        set(&mut kv, "NAME", n);
+        out.extend(rebuild_record(rec, &kv)?);
     }
     *data = out;
     Ok(true)
@@ -173,19 +159,24 @@ pub(crate) fn patch_net_keys(
         return Ok(false);
     }
     let data = stream_mut(streams, "Nets6/Data");
-    let old: Vec<Vec<(String, String)>> = records(data).iter().map(|r| parse_kv(r)).collect();
+    let old = records(data);
     if let Some((ix, _)) = keys.iter().find(|(ix, _)| **ix >= old.len()) {
         return Err(err(format!("the file has no net record {ix}")));
     }
     let mut out = Vec::new();
-    for (ix, mut kv) in old.into_iter().enumerate() {
-        for (k, v) in keys.get(&ix).into_iter().flatten() {
+    for (ix, rec) in old.into_iter().enumerate() {
+        let Some(change) = keys.get(&ix) else {
+            out.extend(framed(rec));
+            continue;
+        };
+        let mut kv = parse_kv(rec);
+        for (k, v) in change {
             match v {
                 Some(v) => set(&mut kv, k, v),
                 None => kv.retain(|(key, _)| !key.eq_ignore_ascii_case(k)),
             }
         }
-        out.extend(build_record(&kv)?);
+        out.extend(rebuild_record(rec, &kv)?);
     }
     *data = out;
     Ok(true)
@@ -455,25 +446,17 @@ pub(crate) fn write_classes(
         out_recs.push(with_members(&kv, &c.members));
     }
     // unchanged records keep their bytes (a rebuild of an untouched record is not guaranteed byte-identical)
-    let old: Vec<Vec<u8>> = records(data)
-        .into_iter()
-        .map(|r| {
-            let mut v = (r.len() as u32).to_le_bytes().to_vec();
-            v.extend_from_slice(r);
-            v
-        })
-        .collect();
     let mut merged = Vec::new();
     let mut rebuilt = out_recs.iter();
-    for (i, o) in old.into_iter().enumerate() {
+    for (i, o) in records(data).into_iter().enumerate() {
         let kv = rebuilt.next().expect("same count");
         if dropped.contains(&i) {
             continue;
         }
         if *kv == recs[i] {
-            merged.extend(o);
+            merged.extend(framed(o));
         } else {
-            merged.extend(build_record(kv)?);
+            merged.extend(rebuild_record(o, kv)?);
         }
     }
     for kv in rebuilt {
@@ -569,14 +552,7 @@ pub(crate) fn write_diff_pairs(
     }
     let data = stream_mut(streams, "DifferentialPairs6/Data");
     let recs: Vec<Vec<(String, String)>> = records(data).iter().map(|r| parse_kv(r)).collect();
-    let old: Vec<Vec<u8>> = records(data)
-        .into_iter()
-        .map(|r| {
-            let mut v = (r.len() as u32).to_le_bytes().to_vec();
-            v.extend_from_slice(r);
-            v
-        })
-        .collect();
+    let old = records(data);
     // the records the reader made pairs of
     let read_ix: Vec<usize> = recs
         .iter()
@@ -594,7 +570,7 @@ pub(crate) fn write_diff_pairs(
         ));
     }
     let (mut patched, mut dropped) = (0usize, 0usize);
-    let mut keep: Vec<Option<Vec<u8>>> = old.into_iter().map(Some).collect();
+    let mut keep: Vec<Option<Vec<u8>>> = old.iter().map(|r| Some(framed(r))).collect();
     for (p, ix) in orig.diff_pairs().iter().zip(&read_ix) {
         match edited.diff_pairs().get(p.id) {
             None => {
@@ -613,7 +589,7 @@ pub(crate) fn write_diff_pairs(
                     set(&mut kv, "NAME", &name);
                     set(&mut kv, "POSITIVENETNAME", &pos);
                     set(&mut kv, "NEGATIVENETNAME", &neg);
-                    keep[*ix] = Some(build_record(&kv)?);
+                    keep[*ix] = Some(rebuild_record(old[*ix], &kv)?);
                     patched += 1;
                 }
             }
