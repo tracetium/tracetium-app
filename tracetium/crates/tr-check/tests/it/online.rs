@@ -6,7 +6,7 @@ use common::*;
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 use tr_check::{run_batch, BatchOptions, OnlineState, Violation, ViolationKind};
-use tr_model::{Board, BoardBuilder, Change, Layer, ObjKind, RuleType};
+use tr_model::{Board, BoardBuilder, Change, Contour, Layer, ObjKind, Rect, RuleType};
 
 fn batch(b: &Board, types: &BTreeSet<RuleType>) -> Vec<Violation> {
     run_batch(
@@ -484,4 +484,38 @@ fn a_plane_layer_follows_the_edits() {
         e.remove(va);
     });
     assert_eq!(n, n0);
+}
+
+/// A region without a net that is moved onto a track is a clearance violation and a short circuit (measured in
+/// RefEDA), and both go when it is moved away.
+#[test]
+fn a_region_without_a_net_on_a_track_is_a_short() {
+    let types: BTreeSet<RuleType> = [RuleType::Clearance, RuleType::ShortCircuit].into();
+    let top = Layer::Copper(0);
+    let mut e = BoardBuilder::from_board(clean_board());
+    let n = e.net("A");
+    e.add_track(top, p(20_000, 15_000), p(30_000, 15_000), 250 * UM, Some(n));
+    let area = Rect::new(p(24_000, 18_000), p(26_000, 20_000));
+    let shape = tr_model::Shape::new(Contour::rect(area));
+    let region = e.add_region(top, shape, tr_model::RegionKind::Copper, None);
+    let mut b = e.build();
+    let mut s = OnlineState::new(&b, &types);
+    let mut moved = |dy: i64| {
+        let (nb, c) = edit(&b, |e| {
+            e.translate(region, p(0, dy));
+        });
+        b = nb;
+        s.update(&b, Some(&c), &types);
+        same(&s, &b, "region moved");
+        let rows = s
+            .violations()
+            .into_iter()
+            .filter(|v| v.objects.contains(&region.into()));
+        rows.map(|v| v.detail).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        moved(-4_000),
+        [ViolationKind::Short, ViolationKind::Clearance]
+    );
+    assert_eq!(moved(4_000), []);
 }

@@ -1,5 +1,5 @@
-//! Shorts between touching pads with a missing net (Q-285): the measured cases, and random boards. The expected pairs come from [`expected`]: every pair of
-//! copper pieces of the MODEL, an exact integer distance test of axis-parallel rectangles and circles, and the pin
+//! Shorts between touching pads with a missing net (Q-285) and of other copper without a net (Q-520): the measured cases,
+//! and random boards. The expected pairs come from [`expected`]: every pair of copper pieces of the MODEL, an exact integer distance test of axis-parallel rectangles and circles, and the pin
 //! matrix written out in [`is_short`] – no call into the production predicate, index or distance code. Compared with
 //! it: the fresh connectivity, the online graph and report after every edit, and `check_all` with the clearance check
 //! on / off, serial / parallel.
@@ -58,7 +58,7 @@ fn touches(a: Form, b: Form) -> bool {
     }
 }
 
-/// The measured policy, spelled out per case (surface-mount pads; everything else as before Q-285).
+/// The measured policy, spelled out per case.
 fn is_short(a: &Copper, b: &Copper) -> bool {
     match (a.net, b.net, &a.pin, &b.pin) {
         (Some(x), Some(y), ..) => x != y,
@@ -68,8 +68,9 @@ fn is_short(a: &Copper, b: &Copper) -> bool {
             _ => true,
         },
         (_, _, Some(p), Some(q)) => p.pad != q.pad,
-        // a track, via, region or drilled pad joins the other copper
-        _ => false,
+        // other copper without a net is a net of its own, and nothing to other copper without one
+        (None, None, ..) => false,
+        _ => true,
     }
 }
 
@@ -324,6 +325,69 @@ fn measured_cases() {
     }
 }
 
+/// Copper without a net over copper with one is a short, over other copper without one it is none (measured in RefEDA:
+/// track, arc, via, fill, drilled pad and region, also a region of a component). Exact edge contact counts.
+#[test]
+fn copper_without_a_net_shorts_every_net_and_no_other_copper() {
+    type Place = fn(&mut BoardBuilder, Option<NetId>, i64);
+    let kinds: [(&str, Place); 7] = [
+        ("track", |b, n, x| {
+            b.add_track(TOP, at(x, 4_000), at(x, 6_000), 200 * UM, n);
+        }),
+        ("arc", |b, n, x| {
+            b.add_arc(TOP, at(x - 800, 5_000), 800 * UM, -45.0, 45.0, 200 * UM, n);
+        }),
+        ("via", |b, n, x| {
+            b.add_via(at(x - 200, 5_000), 600 * UM, 300 * UM, n);
+        }),
+        ("fill", |b, n, x| {
+            b.add_fill(TOP, at(x - 900, 4_600), at(x + 100, 5_400), 0.0, n);
+        }),
+        ("drilled pad", |b, n, x| {
+            let hole = Hole::round(500 * UM, true);
+            b.add_th_pad(
+                None,
+                "1",
+                at(x - 400, 5_000),
+                PadShape::rect(MM, MM),
+                hole,
+                n,
+            );
+        }),
+        ("region", |b, n, x| {
+            let r = square(b, x - 400, 5_000, None);
+            b.region_mut(r).unwrap().net = n;
+        }),
+        ("region of U1", |b, n, x| {
+            let c = comp(b, "U1");
+            let r = square(b, x - 400, 5_000, None);
+            let r = b.region_mut(r).unwrap();
+            (r.net, r.component) = (n, Some(c));
+        }),
+    ];
+    // the right edge of every object is at x + 100 µm, the left edge of the track at 9 900 µm
+    for (x, contact) in [(9_900, true), (9_800, true), (9_700, false)] {
+        for (name, place) in &kinds {
+            for (mine, other) in [(false, true), (true, false), (false, false)] {
+                let mut b = board();
+                let n = b.net("N1");
+                place(&mut b, mine.then_some(n), x);
+                b.add_track(
+                    TOP,
+                    at(10_000, 4_000),
+                    at(10_000, 6_000),
+                    200 * UM,
+                    other.then_some(n),
+                );
+                let g = from_model(b.board());
+                let (_, pairs) = Connectivity::build_with_shorts(&g);
+                let want = usize::from(contact && (mine || other));
+                assert_eq!(pairs.len(), want, "{name} {mine} on a track {other}, x {x}");
+            }
+        }
+    }
+}
+
 /// Copper without a net that is no pin joins a pin: no short.
 #[test]
 fn a_track_a_via_and_a_region_without_a_net_do_not_short_a_pin() {
@@ -338,7 +402,7 @@ fn a_track_a_via_and_a_region_without_a_net_do_not_short_a_pin() {
     assert_eq!(Connectivity::build_with_shorts(&g).1, vec![]);
 }
 
-/// Drilled pads without a net are not measured: no short, as before. Surface-mount pads on opposite sides never meet.
+/// Drilled pads short nothing else without a net. Surface-mount pads on opposite sides never meet.
 #[test]
 fn drilled_pads_and_opposite_sides_do_not_short() {
     let mut b = board();
@@ -391,9 +455,10 @@ fn custom_pad_shapes_are_their_own_pad() {
             fresh(b.board(), "arm on the pad of U2"),
             vec![(0, arm.0.min(other.0), arm.0.max(other.0))]
         );
-        // unlinked, the region is plain copper
+        // unlinked, the region is plain copper: with a net it shorts the pad of U2 and the other shape
         b.region_mut(arm).unwrap().pad = None;
-        assert_eq!(fresh(b.board(), "arm unlinked"), vec![]);
+        let rows = if netted { 2 } else { 0 };
+        assert_eq!(fresh(b.board(), "arm unlinked").len(), rows);
     }
 }
 

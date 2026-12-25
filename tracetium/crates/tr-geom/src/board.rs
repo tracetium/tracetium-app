@@ -210,28 +210,12 @@ impl Obj {
     }
 }
 
-/// Is a touching pair a short circuit? Two different nets; or (probe T1e,
-/// RefEDA R20261106T0407: "Short-Circuit Text – Via") a copper text – which
-/// has no net – touching copper of any net. `ta` / `tb`: the object is a
-/// [`Kind::Text`]. Two no-net objects never short by their nets; surface-mount
-/// pads with a missing net have their own rule in [`ShortKey::shorts`].
-#[inline]
-pub fn shorts(na: Option<NetId>, ta: bool, nb: Option<NetId>, tb: bool) -> bool {
-    match (na, nb) {
-        (Some(p), Some(q)) => p != q,
-        (None, Some(_)) => ta,
-        (Some(_), None) => tb,
-        (None, None) => false,
-    }
-}
-
 /// What [`obj_shorts`] reads of an object, for callers that test many pairs
 /// and look the objects up once.
 #[derive(Clone, Copy, Debug)]
 pub struct ShortKey {
     net: Option<NetId>,
-    text: bool,
-    /// Surface-mount pads only: drilled pads without a net are not measured.
+    /// Surface-mount pads only: for drilled pads the net alone counts.
     pin: Option<Pin>,
 }
 
@@ -239,22 +223,24 @@ impl ShortKey {
     pub fn of(o: &Obj) -> Self {
         ShortKey {
             net: o.net,
-            text: o.kind == Kind::Text,
             pin: o.pin.filter(|_| o.smd),
         }
     }
-    /// Is a touching pair a short circuit? [`shorts`], and for two
-    /// surface-mount pads with a missing net the measured rule (Q-285): both
+    /// Is a touching pair a short circuit? Copper without a net counts as a
+    /// net of its own (measured with tracks, arcs, vias, fills, texts,
+    /// regions and drilled pads; poured copper without a net alike:
+    /// UNVERIFIED): it shorts copper of any net and nothing else without
+    /// one. Two surface-mount pads have the measured rule of Q-285: both
     /// without a net short when their owners differ (two components, or a
     /// component and a free pad) – two pads of one component do not, whatever
-    /// their names, nor do two free pads; a pad with a net shorts any other
-    /// pad without one. The copper of one pad never shorts itself here.
+    /// their names, nor do two free pads. The copper of one pad never shorts
+    /// itself.
     #[inline]
     pub fn shorts(&self, o: &ShortKey) -> bool {
         match (self.pin, o.pin) {
             (Some(a), Some(b)) if self.net.is_none() && o.net.is_none() => a.comp != b.comp,
             (Some(a), Some(b)) if self.net.is_none() || o.net.is_none() => a.pad != b.pad,
-            _ => shorts(self.net, self.text, o.net, o.text),
+            _ => self.net != o.net,
         }
     }
 }

@@ -9,7 +9,7 @@
 //! | `BoardEdge` | copper layer | copper object, outline ([`OUTLINE_ID`]) or cut-out id | gap / rule (0 = outside) |
 //! | `HoleToHole` | first shared copper layer | the two drilled pads / vias | gap / rule |
 //! | `AnnularRing` | copper layer | the pad / via | ring / rule (0 = breakout) |
-//! | `Short` | copper layer | two touching objects of different nets, a copper text (no net) touching netted copper (probe T1e), or two SMD pads with a missing net ([`crate::board::ShortKey::shorts`]) | 0 / 0 |
+//! | `Short` | copper layer | two touching objects of different nets, copper without a net touching netted copper, or two SMD pads without a net of different owners ([`crate::board::ShortKey::shorts`]) | 0 / 0 |
 //! | `Open` | – | smallest object id of every island of the net, ascending | islands / 1 |
 //! | `StarvedThermal` | pour layer | pad / via, polygon | spokes connected / asked |
 //! | `Width` | copper layer | the track / arc | width / violated bound of its `Width` rule |
@@ -655,8 +655,8 @@ fn neck_polygons(b: &Board, override_width: Coord) -> Vec<tr_model::PolygonId> {
         .collect()
 }
 
-/// Every short-circuit pair ([`crate::board::obj_shorts`]: different nets, a
-/// copper text touching netted copper, or pads with a missing net), per layer, located at the closest-approach witness.
+/// Every short-circuit pair ([`crate::board::obj_shorts`]: different nets, or
+/// a missing net), per layer, located at the closest-approach witness.
 fn shorts(g: &GeomBoard, pairs: &[(LayerId, ObjId, ObjId)]) -> Vec<Finding> {
     pairs
         .iter()
@@ -672,7 +672,7 @@ fn shorts(g: &GeomBoard, pairs: &[(LayerId, ObjId, ObjId)]) -> Vec<Finding> {
 /// clearance violation of the same pair, same order, has it).
 fn short_finding(g: &GeomBoard, l: LayerId, a: ObjId, b: ObjId, at: Pt) -> Finding {
     let (oa, ob) = (g.get(a).unwrap(), g.get(b).unwrap());
-    // a copper text has no net (probe T1e short): only the other's
+    // copper without a net: only the other's
     let mut nets: Vec<NetId> = [oa.net, ob.net].into_iter().flatten().collect();
     nets.sort_unstable();
     Finding {
