@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 mod power;
-pub use power::{write_power_pcbdoc, write_power_project};
+pub use power::{write_power_pcbdoc, write_power_project, write_power_sheets_project};
 
 fn rec(s: &str) -> Vec<u8> {
     let mut b = s.as_bytes().to_vec();
@@ -142,6 +142,8 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     write_harness_project(dir)?;
     // a sixth one: a supplied load whose voltage drop is known (power analysis)
     write_power_project(dir)?;
+    // the same board with its schematic
+    write_power_sheets_project(dir)?;
     let prj = dir.join("Demo.PrjPcb");
     std::fs::write(
         &prj,

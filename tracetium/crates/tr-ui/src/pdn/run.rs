@@ -71,6 +71,8 @@ pub struct Inputs {
     /// The analysed nets of the board, by the name they have in the problem.
     nets: BTreeMap<NetKey, NetId>,
     devices: Vec<Device>,
+    /// Pads of the devices on an analysed net that carry no current ([`left_out`]).
+    left_out: Vec<Assumption>,
     limits: Limits,
     copper: Copper,
     pub detail: Detail,
@@ -89,6 +91,7 @@ impl Inputs {
             .map_err(|e| in_words(&e, &[]))?;
         name_devices(doc, netlist, &mut devices);
         Ok(Inputs {
+            left_out: left_out(&nets, &devices, netlist, board),
             nets,
             devices,
             limits: doc.limits,
@@ -105,6 +108,61 @@ impl Inputs {
     pub fn temperature_assumed(&self) -> bool {
         self.copper.temperature_mc.is_none()
     }
+}
+
+/// The pads of the devices that lie on an analysed net and take no part of the current: the schematic, which gives the
+/// pins of a device, has theirs elsewhere, or the pad has no name and so belongs to no pin.
+fn left_out(
+    nets: &BTreeMap<NetKey, NetId>,
+    devices: &[Device],
+    netlist: &Netlist,
+    board: &Board,
+) -> Vec<Assumption> {
+    let terminals = devices.iter().flat_map(|d| d.kind.terminals());
+    let parts: BTreeSet<&str> = terminals
+        .flat_map(|t| t.pins.iter().map(|p| p.component.as_str()))
+        .collect();
+    let mut drawn = BTreeMap::new();
+    for n in &netlist.nets {
+        for p in n.pins.iter().filter(|p| parts.contains(&*p.designator)) {
+            drawn.insert((p.designator.as_str(), p.pin.as_str()), n.name.as_str());
+        }
+    }
+    let names: BTreeMap<NetId, &str> = nets.iter().map(|(k, id)| (*id, k.0.as_str())).collect();
+    let (mut differ, mut unnamed) = (BTreeSet::new(), BTreeSet::new());
+    for pad in board.pads().iter() {
+        let part = pad.component.and_then(|c| board.component(c));
+        let net = pad.net.and_then(|n| names.get(&n));
+        let (Some(part), Some(net)) = (part, net) else {
+            continue;
+        };
+        if !parts.contains(part.designator.as_str()) {
+            continue;
+        }
+        if pad.name.is_empty() {
+            unnamed.insert(format!(
+                "{net}: a pad of {} has no name; it belongs to no pin and carries no current here",
+                part.designator
+            ));
+            continue;
+        }
+        let there = match drawn.get(&(part.designator.as_str(), pad.name.as_str())) {
+            Some(n) if n == net => continue,
+            Some(n) => format!("on {n}"),
+            None => "on no net".into(),
+        };
+        differ.insert(format!(
+            "{}.{} is on {net} on the board and {there} in the schematic; it carries no current here",
+            part.designator, pad.name
+        ));
+    }
+    let as_code = |code| move |text| Assumption::new(code, text);
+    let differ = differ.into_iter();
+    let unnamed = unnamed.into_iter();
+    differ
+        .map(as_code(tr_pdn_report::SCHEMATIC_DIFFERS))
+        .chain(unnamed.map(as_code(tr_pdn_report::COPPER_NOTE)))
+        .collect()
 }
 
 /// Gives every device the designator the user knows: `U1`, `U1 pin 3` for a current per pin, with the net where a
@@ -211,6 +269,10 @@ pub fn analyse(
     };
     stage(Stage::Tables);
     result.assumptions.extend(notes);
+    // these may mean that the result is about another circuit: they come first
+    result
+        .assumptions
+        .splice(..0, inputs.left_out.iter().cloned());
     let mut done = Analysis {
         layers: layer_names(&board),
         board,
