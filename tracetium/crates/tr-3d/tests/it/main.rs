@@ -8,6 +8,7 @@
 
 mod angles;
 mod cbs;
+mod face_colours;
 mod freecad_blackbox;
 mod from_model;
 mod models;

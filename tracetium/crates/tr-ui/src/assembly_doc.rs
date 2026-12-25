@@ -208,6 +208,10 @@ pub struct AssemblyDoc {
     pub sel_pair: Option<(OurId, String, String)>,
     /// A text typed into Properties › Placement that was not taken (Q-215 ph5 b, [`crate::assembly_props`]).
     pub placement_refused: Option<crate::assembly_props::Refused>,
+    /// A board that is placed stops in front of the others (a choice of the window, not kept in the file).
+    pub stop_at_collisions: bool,
+    /// Why the last placement is not the one asked for.
+    pub placement_note: Option<crate::assembly_props::Note>,
     /// What the last Put on … said ([`crate::assembly_mate`]).
     pub(crate) mate_note: Option<crate::assembly_mate::Note>,
     /// The System Nets list is shown in the tab (View › System Nets).
@@ -399,6 +403,8 @@ impl AssemblyDoc {
             confirm_remove: None,
             sel_pair: None,
             placement_refused: None,
+            stop_at_collisions: true,
+            placement_note: None,
             mate_note: None,
             show_system_nets: false,
             sel_system_net: None,

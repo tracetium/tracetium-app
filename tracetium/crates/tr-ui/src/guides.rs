@@ -334,7 +334,9 @@ pub const GROUPS: &[Group] = &[
                             &["Assembly", "Put on Connected Board"],
                         ),
                         s(
-                            "Correct the distance in Z, or set the whole placement of a board joined by a cable.",
+                            "Correct the distance in Z, or set the whole placement of a board joined by a cable. It \
+                             stops in front of another board, and the line under the view names everything that \
+                             collides.",
                             &["Assembly", "Board Placement…"],
                         ),
                         s(
