@@ -3,13 +3,20 @@
 //! lost with the next save there (Q-137, measured).
 use crate::board::BoardBuilder;
 use crate::ids::ComponentId;
-use crate::pcb::TextRole;
+use crate::pcb::{Text, TextRole};
 use crate::units::{file_len, mil, Point};
 use crate::{Layer, Side};
 
+impl Text {
+    /// The designator or comment string of a component. A footprint's special strings (`.Designator`, `.Comment`) are
+    /// free strings of the footprint and do not count.
+    pub fn is_component_string(&self) -> bool {
+        self.component.is_some() && self.role != TextRole::Free && !self.text.starts_with('.')
+    }
+}
+
 impl BoardBuilder {
     /// Give component `c` the designator and comment strings it does not have: hidden, at the component's position.
-    /// A footprint's special strings (`.Designator`, `.Comment`) are free strings of the footprint and do not count.
     pub fn complete_component_texts(&mut self, c: ComponentId) {
         let Some(comp) = self.board().component(c).cloned() else {
             return;
@@ -18,7 +25,7 @@ impl BoardBuilder {
             self.board()
                 .texts()
                 .iter()
-                .any(|t| t.component == Some(c) && t.role == role && !t.text.starts_with('.'))
+                .any(|t| t.component == Some(c) && t.role == role && t.is_component_string())
         };
         let (designator, comment) = (has(TextRole::Designator), has(TextRole::Comment));
         let at = Point::new(file_len(comp.position.x), file_len(comp.position.y));

@@ -5355,6 +5355,8 @@ fn patch_record(
 mod text_flags;
 use text_flags::TextFlags;
 
+#[path = "pcbwrite_added_texts.rs"]
+mod added_texts;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
@@ -5374,11 +5376,11 @@ pub fn write_pcbdoc(
     // writer v9 (QUEUE Q-096): components and nets the edited board no longer has are taken out of the raw streams
     // first (`pcbwrite_remove`); everything below then works on a file that never held them
     let removal = crate::pcbwrite_remove::Removal::find(&orig, edited, &map)?;
+    let named = added_texts::of_added_components(&orig, edited);
+    let edited = named.as_ref().unwrap_or(edited);
     if removal.is_empty() {
         return write_pcbdoc_on(edited, template, path, orig, map, None, 0);
     }
-    let renewed = renew_moved_texts(&orig, edited);
-    let edited = renewed.as_ref().unwrap_or(edited);
     let mut streams = crate::pcbwrite_remove::read_streams(template)?;
     let dropped = crate::pcbwrite_remove::remove_from_streams(&mut streams, &removal)?;
     let (reduced, reduced_map) = removal.reduce(&orig, &map, &dropped);
@@ -5414,45 +5416,6 @@ pub fn write_pcbdoc(
         Some(&orig),
         removal.count() + dropped.count(),
     )
-}
-
-/// Change Component Footprint moves the placed designator / comment strings of the old component to the new one:
-/// they keep their object ids, but their records go with the old component and are written again with the new one,
-/// after every string of the file. The board handed to the writer gets them in that order – every string of every
-/// added component anew (same values, new ids), component by component. `None` = no string moved.
-fn renew_moved_texts(orig: &Board, edited: &Board) -> Option<Board> {
-    let added =
-        |c: Option<tr_model::ComponentId>| c.is_some_and(|c| orig.components().get(c).is_none());
-    if !edited
-        .texts()
-        .iter()
-        .any(|t| added(t.component) && orig.texts().get(t.id).is_some())
-    {
-        return None;
-    }
-    let mut b = BoardBuilder::from_board(edited.clone());
-    let comps: Vec<tr_model::ComponentId> = edited
-        .components()
-        .iter()
-        .filter(|c| added(Some(c.id)))
-        .map(|c| c.id)
-        .collect();
-    for c in comps {
-        let texts: Vec<tr_model::Text> = edited
-            .texts()
-            .iter()
-            .filter(|t| t.component == Some(c))
-            .cloned()
-            .collect();
-        for t in texts {
-            b.remove(t.id);
-            let id = b.add_text(t.layer, t.position, t.height, &t.text);
-            if let Some(x) = b.text_mut(id) {
-                *x = tr_model::Text { id, ..t };
-            }
-        }
-    }
-    Some(b.build())
 }
 
 /// Why a component or a net cannot be removed from this board file (the name of the stream in the way), if so –
