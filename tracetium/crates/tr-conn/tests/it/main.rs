@@ -17,6 +17,7 @@ mod erc_offgrid;
 mod erc_places;
 mod erc_unconnected;
 mod geometry_and_names;
+mod hidden_pins;
 mod measured_differences;
 mod net_names;
 mod off_sheet;

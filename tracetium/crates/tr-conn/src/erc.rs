@@ -450,6 +450,7 @@ pub fn connection_problems(
     sheets: &[(&str, &Sheet)],
     prj_text: &str,
 ) -> Vec<Violation> {
+    use crate::hidden_pins::same_case;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use tr_model::sch::SchKind;
     use tr_model::units::Point;
@@ -465,6 +466,8 @@ pub fn connection_problems(
         Label(usize, String),
         /// The sheet of a local power port; `None` = the port joins every sheet.
         Power(Option<usize>, String),
+        /// A net that hidden pins name, in [`same_case`]; the sheet as for a power port.
+        Hidden(Option<usize>, String),
     }
     let local_power = crate::stored_hierarchy_mode(prj_text).and_then(crate::Scope::of_stored)
         == Some(crate::Scope::StrictHierarchical);
@@ -488,6 +491,15 @@ pub fn connection_problems(
             par.insert(ra, rb);
         }
     }
+    let named_by_hidden_pins: BTreeSet<Key> = sheets
+        .iter()
+        .enumerate()
+        .flat_map(|(si, (_, sh))| {
+            let pins = sh.of_kind(SchKind::Pin).filter(|p| p.hidden);
+            let nets = pins.filter_map(|p| crate::hidden_pins::net(sh, p));
+            nets.map(move |net| Key::Hidden(local_power.then_some(si), same_case(net)))
+        })
+        .collect();
     // (key, object name, matrix column)
     let mut objs: Vec<(Key, String, usize)> = Vec::new();
     // the sheet object behind `objs[i]` (same index)
@@ -534,11 +546,12 @@ pub fn connection_problems(
         }
         for o in sh.power_ports() {
             let k = raw(&mut isl, o.location);
-            union(
-                &mut par,
-                &k,
-                &Key::Power(local_power.then_some(si), o.text.clone()),
-            );
+            let on = local_power.then_some(si);
+            union(&mut par, &k, &Key::Power(on, o.text.clone()));
+            let hidden = Key::Hidden(on, same_case(&o.text));
+            if named_by_hidden_pins.contains(&hidden) {
+                union(&mut par, &k, &hidden);
+            }
         }
         for c in sh.of_kind(SchKind::Component) {
             let des = sh
@@ -550,9 +563,20 @@ pub fn connection_problems(
                 .children(c.id)
                 .filter(|o| o.kind == SchKind::Pin && sh.child_visible(o))
             {
-                let k = match crate::hidden_net(sh, p) {
-                    Some(net) => Key::Power(local_power.then_some(si), net.to_string()),
-                    None => raw(&mut isl, p.pin_end()),
+                // (a KiCad project has no matrix and does not come here)
+                let k = match crate::hidden_pins::net(sh, p) {
+                    _ if !p.hidden => raw(&mut isl, p.pin_end()),
+                    None => continue, // on no net
+                    Some(net) => {
+                        let net = same_case(net);
+                        let key = Key::Hidden(local_power.then_some(si), net.clone());
+                        for o in sh.of_kind(SchKind::NetLabel) {
+                            if same_case(&o.text) == net {
+                                union(&mut par, &key, &Key::Label(si, o.text.clone()));
+                            }
+                        }
+                        key
+                    }
                 };
                 objs.push((k, format!("Pin {des}-{}", p.text), pin_col(p.electrical)));
                 obj_place.push(child_place(doc, sh, p.id));

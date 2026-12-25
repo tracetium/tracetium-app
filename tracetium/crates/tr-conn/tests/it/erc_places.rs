@@ -20,7 +20,7 @@ fn sample() -> (Vec<&'static str>, Vec<Sheet>) {
     (names, sheets)
 }
 
-fn matrix(cell: char) -> String {
+pub(crate) fn matrix(cell: char) -> String {
     let mut t = String::from("[Design]\nAllowPortNetNames=0\n[ERC Connection Matrix]\n");
     for k in 1..=17 {
         t += &format!("L{k}={}\n", cell.to_string().repeat(17));
