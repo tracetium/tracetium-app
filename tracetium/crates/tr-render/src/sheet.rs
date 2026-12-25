@@ -2477,7 +2477,7 @@ mod special_string_tests {
         use TitleBlock::*;
         for style in -1..20 {
             let n = style.to_string();
-            let measured = (0..=13).contains(&style) || style == 17;
+            let measured = (0..=17).contains(&style);
             for (key, block) in [("0", Standard), ("1", Ansi)] {
                 let got = form(true, &[("SheetStyle", &n), ("DocumentBorderStyle", key)]);
                 assert_eq!(got, if measured { block } else { Unmeasured }, "{n}");
@@ -2501,7 +2501,7 @@ mod special_string_tests {
         // painted: a measured form once, another one as the placeholder
         let (_, st) = inventory_headless(&s, None);
         assert_eq!((st.title_block, st.title_block_placeholder), (1, 0));
-        s.objects[0].props.set("SheetStyle", "14");
+        s.objects[0].props.set("SheetStyle", "18");
         let (_, st) = inventory_headless(&s, None);
         assert_eq!((st.title_block, st.title_block_placeholder), (0, 1));
     }

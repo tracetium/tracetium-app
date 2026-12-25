@@ -18,6 +18,8 @@ mod erc_places;
 mod erc_unconnected;
 mod geometry_and_names;
 mod measured_differences;
+mod net_names;
 mod off_sheet;
 mod protel;
+mod repeat;
 mod sync;

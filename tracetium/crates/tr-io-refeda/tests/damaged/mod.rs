@@ -1,7 +1,7 @@
 //! Damage of ONE field of ONE record in a valid file, for the reader tests (shared by the test binaries that include
 //! it). Every case is a pure function of (file, seed, number), so a failure message names the exact input.
 //!
-//! Short run (default): [`SHORT_CASES`] cases per stream. Long run: `TR_DAMAGED_CASES=<n>` cases per stream.
+//! Short run (default): the number of cases per stream its test names. Long run: `TR_DAMAGED_CASES=<n>` cases per stream.
 //! `TR_DAMAGED_SEED=<n>` starts another series.
 #![allow(dead_code)] // each test binary uses its own part
 
@@ -10,8 +10,6 @@ use std::cell::Cell;
 use std::io::{Cursor, Read, Write};
 use std::time::Duration;
 
-/// Cases per damaged stream in an ordinary run.
-const SHORT_CASES: usize = 150;
 const SEED: u64 = 0x25DA_4A6E;
 /// A read that takes longer is an endless (or useless) loop. The valid files read in milliseconds.
 const TIME_LIMIT: Duration = Duration::from_secs(20);
@@ -101,23 +99,24 @@ pub fn with_stream(bytes: &[u8], name: &str, data: &[u8]) -> Vec<u8> {
 }
 
 /// How many cases to run for each stream, and the seed of the series.
-fn series() -> (usize, u64) {
+fn series(short: usize) -> (usize, u64) {
     let of = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
     (
-        of("TR_DAMAGED_CASES").map_or(SHORT_CASES, |n| n as usize),
+        of("TR_DAMAGED_CASES").map_or(short, |n| n as usize),
         of("TR_DAMAGED_SEED").unwrap_or(SEED),
     )
 }
 
-/// Damages stream `name` of `file` once per case with `damage` (new stream bytes and what was changed) and gives the
+/// Damages stream `name` of `file` once per case (`short` cases, or the long run) with `damage` (new stream bytes and what was changed) and gives the
 /// file to `check`. Fails on a panic, on a read above the memory limit and on one above the time limit.
 pub fn run(
+    short: usize,
     file: &[u8],
     name: &str,
     damage: impl Fn(&[u8], &mut Rng) -> (Vec<u8>, String) + Send + Sync + 'static,
     check: impl Fn(&[u8], &[u8]) -> Result<(), String> + Send + Sync + 'static,
 ) {
-    let (cases, seed) = series();
+    let (cases, seed) = series(short);
     let whole = stream(file, name);
     let file = file.to_vec();
     let stream_name = name.to_string();
@@ -348,4 +347,137 @@ pub fn damage_binary(body: &[u8], rng: &mut Rng) -> (Vec<u8>, String) {
     };
     b[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
     (b, format!("bytes {at}..{} -> {v:#x}", at + n))
+}
+
+/// How the records of one stream of a board or footprint library are framed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Framing {
+    /// `u8 kind`, then 6 blocks (pad), 2 blocks (text) or 1 block of `u32 length | bytes`.
+    Blocks,
+    /// `u32 length | text`.
+    Text,
+    /// `u16 kind | u32 length | text`.
+    KindText,
+}
+
+/// The records of a stream: (start, end) of each, and of every block body in it. `None` when one runs past the end.
+/// Written for the tests, not shared with the reader.
+#[allow(clippy::type_complexity)]
+pub fn walk_framed(
+    data: &[u8],
+    framing: Framing,
+) -> Option<Vec<((usize, usize), Vec<(usize, usize)>)>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        let start = at;
+        let (head, blocks) = match framing {
+            Framing::Blocks => (
+                1,
+                match data[at] {
+                    2 => 6,
+                    5 => 2,
+                    _ => 1,
+                },
+            ),
+            Framing::Text => (0, 1),
+            Framing::KindText => (2, 1),
+        };
+        at += head;
+        let mut bodies = Vec::new();
+        for _ in 0..blocks {
+            let len = data.get(at..at + 4)?;
+            let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
+            data.get(at + 4..at + 4 + len)?;
+            bodies.push((at + 4, at + 4 + len));
+            at += 4 + len;
+        }
+        out.push(((start, at), bodies));
+    }
+    Some(out)
+}
+
+/// Changes one field of one record of a framed stream; `skip` bytes in front of the first record stay.
+pub fn damage_framed(
+    framing: Framing,
+    skip: usize,
+    data: &[u8],
+    rng: &mut Rng,
+) -> (Vec<u8>, String) {
+    let recs = walk_framed(&data[skip..], framing).expect("the input is a valid stream");
+    let ix = rng.below(recs.len());
+    let ((start, _), bodies) = &recs[ix];
+    if framing != Framing::Text && rng.below(12) == 0 {
+        let mut out = data.to_vec();
+        let kind = *rng.pick(&[0u8, 1, 2, 3, 5, 11, 12, 0xFF]);
+        out[skip + start] = kind;
+        return (out, format!("record {ix}, kind -> {kind}"));
+    }
+    // the largest block has most of the fields
+    let most = (0..bodies.len())
+        .max_by_key(|b| bodies[*b].1 - bodies[*b].0)
+        .unwrap();
+    let block = if rng.below(2) == 0 {
+        most
+    } else {
+        rng.below(bodies.len())
+    };
+    let (from, to) = (skip + bodies[block].0, skip + bodies[block].1);
+    let body = &data[from..to];
+    let len = body.len() as u32;
+    let (length, body, what) = match rng.below(8) {
+        0 => {
+            let wrong = *rng.pick(&[
+                0,
+                1,
+                len.saturating_sub(1),
+                len + 1,
+                len / 2,
+                i32::MAX as u32,
+                u32::MAX,
+            ]);
+            (wrong, body.to_vec(), format!("length {len} -> {wrong}"))
+        }
+        1 => {
+            let keep = rng.below(body.len());
+            (
+                keep as u32,
+                body[..keep].to_vec(),
+                format!("cut to {keep} bytes"),
+            )
+        }
+        _ => {
+            let (b, what) = match framing {
+                Framing::Blocks => damage_primitive(body, rng),
+                _ => damage_text(body, rng),
+            };
+            (b.len() as u32, b, what)
+        }
+    };
+    let mut out = data[..from - 4].to_vec();
+    out.extend(length.to_le_bytes());
+    out.extend(body);
+    out.extend(&data[to..]);
+    (out, format!("record {ix}, block {block}, {what}"))
+}
+
+/// A binary body; a region or 3D body holds a text part behind its 18-byte head (`u32 length | text`), which is
+/// changed as text half of the time.
+fn damage_primitive(body: &[u8], rng: &mut Rng) -> (Vec<u8>, String) {
+    if let Some((head, rest)) = body.split_at_checked(18) {
+        if let Some((len, rest)) = rest.split_first_chunk::<4>() {
+            let len = u32::from_le_bytes(*len) as usize;
+            if let Some((text, ring)) = rest.split_at_checked(len) {
+                if text.contains(&b'=') && text.is_ascii() && rng.below(2) == 0 {
+                    let (text, what) = damage_text(text, rng);
+                    let mut out = head.to_vec();
+                    out.extend((text.len() as u32).to_le_bytes());
+                    out.extend(text);
+                    out.extend(ring);
+                    return (out, what);
+                }
+            }
+        }
+    }
+    damage_binary(body, rng)
 }
