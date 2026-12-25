@@ -899,6 +899,8 @@ fn a_pad_with_its_hole_off_the_middle_is_drawn_so() {
         seen += 1;
     }
     assert!(seen > 0, "the pad is drawn");
+}
+
 /// An elliptical arc ended beside its place: its angles are the directions of its ends from the centre, not the
 /// parameter of the ellipse. Measured with the radii 400 and 250: the end at 30 degrees is 294 right of the centre
 /// and 170 above it.
