@@ -263,6 +263,8 @@ struct Tag {
     nets: Vec<(tr_model::NetId, String)>,
     classes: tr_model::Store<tr_model::NetClass>,
     diff_pairs: tr_model::Store<tr_model::DiffPair>,
+    component_classes: Vec<tr_model::ComponentClass>,
+    diff_pair_classes: Vec<tr_model::DiffPairClass>,
     shape: tr_model::BoardShape,
     keepouts: usize,
 }
@@ -280,6 +282,8 @@ impl Tag {
             nets: net_names(b),
             classes: b.net_classes().clone(),
             diff_pairs: b.diff_pairs().clone(),
+            component_classes: b.component_classes().to_vec(),
+            diff_pair_classes: b.diff_pair_classes().to_vec(),
             shape: b.shape().clone(),
             keepouts: b.keepouts().len(),
         }
@@ -291,6 +295,8 @@ impl Tag {
             && self.nets == net_names(b)
             && self.classes == *b.net_classes()
             && self.diff_pairs == *b.diff_pairs()
+            && self.component_classes == b.component_classes()
+            && self.diff_pair_classes == b.diff_pair_classes()
             && self.shape == *b.shape()
             && self.keepouts == b.keepouts().len()
     }
@@ -331,7 +337,9 @@ pub struct OnlineState {
     keepout_prims: BTreeSet<u64>,
     /// Net and component of every pad (a change moves rule scopes of other objects: rebuild).
     pads: HashMap<u64, (Option<NetId>, Option<ComponentId>)>,
-    designators: HashMap<u64, String>,
+    /// Designator and footprint of every component.
+    components: HashMap<u64, (String, String)>,
+    vias_span_all: bool,
     /// End points of every track and arc (Un-Connected Pin: which pads an edited track end touched before).
     ends: HashMap<u64, [Point; 2]>,
     /// The Q-052 checks kept online.
@@ -473,10 +481,11 @@ impl OnlineState {
                 .iter()
                 .map(|p| (p.id.0, (p.net, p.component)))
                 .collect(),
-            designators: board
+            vias_span_all: board.vias_span_all(),
+            components: board
                 .components()
                 .iter()
-                .map(|c| (c.id.0, c.designator.clone()))
+                .map(|c| (c.id.0, (c.designator.clone(), c.footprint.clone())))
                 .collect(),
             ends: HashMap::new(),
             more: More::default(),
@@ -611,6 +620,10 @@ impl OnlineState {
         if !self.tag.matches(board) {
             return Some("rules, nets, classes, layers, board shape or keep-outs changed");
         }
+        let vias = ids.iter().any(|(_, k)| *k == ObjKind::Via);
+        if vias && self.vias_span_all != board.vias_span_all() {
+            return Some("the first blind via was added or the last one removed");
+        }
         for (id, kind) in ids {
             let now_keepout = tr_geom::model::is_keepout_prim(board, *id);
             if now_keepout || self.keepout_prims.contains(&id.0) {
@@ -630,9 +643,12 @@ impl OnlineState {
                 ObjKind::Component => {
                     let now = board
                         .component(ComponentId(id.0))
-                        .map(|c| c.designator.as_str());
-                    if now != self.designators.get(&id.0).map(String::as_str) {
-                        return Some("a component was added, removed or renamed");
+                        .map(|c| (c.designator.as_str(), c.footprint.as_str()));
+                    let seen = self.components.get(&id.0);
+                    if now != seen.map(|(d, f)| (d.as_str(), f.as_str())) {
+                        return Some(
+                            "a component was added, removed, renamed or got another footprint",
+                        );
                     }
                 }
                 ObjKind::Region => {

@@ -373,7 +373,10 @@ fn seeded_drills_geometry_spans_and_rules() {
         assert_eq!(rule.max_rule(), 100 * UM);
         for _ in 0..2 {
             assert_eq!(rule.gap(None, None), Some(100 * UM));
-            assert_eq!(rule.gap_kinds((None, true), (None, false)), Some(100 * UM));
+            assert_eq!(
+                rule.gap_kinds((None, "Via", None), (None, "Pad", None)),
+                Some(100 * UM)
+            );
         }
         assert!(check_annular_ring(&board).is_empty(), "{ctx}");
         assert!(check_hole_to_hole(&board).is_empty(), "{ctx}");
@@ -530,7 +533,10 @@ fn rotated_pad_offsets_disabled_rules_and_breakout() {
         let mut rules = HoleRule::new(&board);
         assert_eq!(rules.max_rule(), 0);
         assert_eq!(rules.gap(None, None), None);
-        assert_eq!(rules.gap_kinds((None, true), (None, false)), None);
+        assert_eq!(
+            rules.gap_kinds((None, "Via", None), (None, "Pad", None)),
+            None
+        );
         assert!(check_hole_to_hole(&board).is_empty());
     }
     // Deliberate outside hole: ring must report zero, not a positive land width.

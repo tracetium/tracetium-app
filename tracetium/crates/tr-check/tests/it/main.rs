@@ -22,6 +22,7 @@ mod pad_options;
 mod padexit;
 mod report;
 mod rule_limit_rounding;
+mod rule_scope_reference;
 mod ruleset;
 mod shared_geometry;
 mod surface;

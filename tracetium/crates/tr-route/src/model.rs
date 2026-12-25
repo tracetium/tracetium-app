@@ -1467,7 +1467,7 @@ impl<'b> BoardRules<'b> {
 
     /// The clearance rule `Board::clearance_for` resolves for the pair (same matching).
     fn winning_rule(&self, a: &ObjDesc, b: &ObjDesc, l: u8) -> Option<&ClrRule<'b>> {
-        use tr_model::rules::{scope_matches_kind, ObjCtx};
+        use tr_model::rules::{NetScope, ObjCtx};
         let comp = |c: Option<tr_model::ComponentId>| {
             c.and_then(|c| self.board.component(c))
                 .map(|c| c.designator.as_str())
@@ -1494,13 +1494,21 @@ impl<'b> BoardRules<'b> {
             diff_pair: bd,
         };
         let (qa, qb) = (a.query_kind(), b.query_kind());
+        let same_net = a.net.is_some() && a.net == b.net;
         for t in &self.tables {
             let r = t.rule;
-            let ab = scope_matches_kind(&r.scope1, &ca, Some(qa))
-                .zip(scope_matches_kind(&r.scope2, &cb, Some(qb)))
+            if r.net_scope == NetScope::SameNet && !same_net {
+                continue;
+            }
+            let ab = self
+                .board
+                .scope_holds(&r.scope1, &ca, Some(qa))
+                .zip(self.board.scope_holds(&r.scope2, &cb, Some(qb)))
                 .map(|(x, y)| x && y);
-            let ba = scope_matches_kind(&r.scope1, &cb, Some(qb))
-                .zip(scope_matches_kind(&r.scope2, &ca, Some(qa)))
+            let ba = self
+                .board
+                .scope_holds(&r.scope1, &cb, Some(qb))
+                .zip(self.board.scope_holds(&r.scope2, &ca, Some(qa)))
                 .map(|(x, y)| x && y);
             match (ab, ba) {
                 (Some(true), _) | (_, Some(true)) => return Some(t),

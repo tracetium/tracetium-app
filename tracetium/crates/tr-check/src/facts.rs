@@ -47,6 +47,10 @@ pub struct BoardFacts<'b> {
     /// Layer names of the copper stack, by index.
     copper_names: Vec<String>,
     layer_names: HashMap<Layer, String>,
+    /// Classes by designator / by pair name, and the classes without a list of members.
+    component_classes: HashMap<&'b str, Vec<&'b str>>,
+    diff_pair_classes: HashMap<&'b str, Vec<&'b str>>,
+    unlisted_classes: Vec<&'b str>,
 }
 
 fn blank_row(id: ObjectId, obj_kind: ObjKind, kind: &'static str) -> ObjRow {
@@ -287,6 +291,9 @@ impl<'b> BoardFacts<'b> {
             comp_pins,
             copper_names,
             layer_names,
+            component_classes: board.component_class_map(),
+            diff_pair_classes: board.diff_pair_class_map(),
+            unlisted_classes: board.unlisted_class_names(),
         }
     }
 
@@ -340,14 +347,18 @@ impl<'b> BoardFacts<'b> {
             ObjKind::Component => comp.map(|c| c.designator.as_str()),
             _ => None,
         };
+        let component_classes = comp
+            .and_then(|c| self.component_classes.get(c.designator.as_str()))
+            .unwrap_or(&no_classes);
+        let pair = r.net.and_then(|n| b.diff_pair_of(n));
+        let diff_pair_classes = pair
+            .and_then(|d| self.diff_pair_classes.get(d.name.as_str()))
+            .unwrap_or(&no_classes);
         let facts = Facts {
             net: net_name,
             net_classes: classes,
             component: comp.map(|c| c.designator.as_str()),
-            diff_pair: r
-                .net
-                .and_then(|n| b.diff_pair_of(n))
-                .map(|d| d.name.as_str()),
+            diff_pair: pair.map(|d| d.name.as_str()),
             kind: Some(r.kind),
             layer: r.layer,
             copper_count: Some(b.copper_count()),
@@ -357,16 +368,17 @@ impl<'b> BoardFacts<'b> {
                 .map(String::as_str),
             exists_on: Some(&exists),
             footprint: comp.map(|c| c.footprint.as_str()),
-            // component classes, pad classes and differential-pair classes are not in the model yet: unknown
-            component_classes: None,
+            component_classes: Some(component_classes),
+            unlisted_classes: &self.unlisted_classes,
             pad_name: r.pad_name.as_deref(),
+            // pad classes are not in the model yet: unknown
             pad_classes: None,
             polygon: match (r.obj_kind, r.in_fill) {
                 (ObjKind::Polygon, _) => Some(r.polygon.as_deref()),
                 (_, true) => None,
                 _ => Some(None),
             },
-            diff_pair_classes: None,
+            diff_pair_classes: Some(diff_pair_classes),
             keepout: Some(r.keepout),
             locked: Some(r.locked),
             name,
