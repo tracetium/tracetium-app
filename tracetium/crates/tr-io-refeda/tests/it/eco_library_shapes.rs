@@ -124,7 +124,7 @@ fn append_records(path: &std::path::Path, name: &str, records: &[Vec<u8>]) {
 /// The library of this file: `OFFGRID` (two SMD pads, a silkscreen track whose half width is half a file unit, an
 /// arc, a fill), `CUSTOM` (two SMD pads; pad 2 has a custom shape region), `SLOT` (two SMD pads and two through
 /// pads with slots at 90° and 30°).
-fn library(dir: &std::path::Path) -> Vec<tr_io_refeda::pcblib::LibFootprint> {
+pub(crate) fn library(dir: &std::path::Path) -> Vec<tr_io_refeda::pcblib::LibFootprint> {
     let path = dir.join(LIB);
     tr_io_refeda::sample::write_sample_pcblib(&path).unwrap();
     let add = |name: &str, fp: &Board| {

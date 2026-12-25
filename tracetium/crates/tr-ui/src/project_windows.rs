@@ -145,6 +145,7 @@ impl TracetiumApp {
             replace_text,
             prj_end,
             entry_sync,
+            make_pcblib,
             param_manager,
             // what stays: `STAYS` in the test below
             ..
@@ -253,6 +254,7 @@ impl TracetiumApp {
         replace_text.project_changed();
         *prj_end = None;
         *entry_sync = None;
+        *make_pcblib = None;
         *param_manager = None;
     }
 
