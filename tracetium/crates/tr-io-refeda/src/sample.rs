@@ -914,7 +914,7 @@ pub fn write_sample_outjob(path: &Path) -> std::io::Result<()> {
     let t = "[OutputJobFile]\r\nVersion=1.0\r\n\r\n[OutputGroup1]\r\nName=Demo.OutJob\r\n\
 OutputType1=Gerber X2\r\nOutputName1=Gerber X2 Files\r\nOutputDocumentPath1=\r\nOutputVariantName1=\r\nOutputEnabled1=1\r\nOutputDefault1=0\r\n\
 OutputType2=Pick Place\r\nOutputName2=Generates pick and place files\r\nOutputDocumentPath2=\r\nOutputVariantName2=\r\nOutputEnabled2=1\r\nOutputDefault2=0\r\n\
-Configuration2_Name1=OutputConfigurationParameter1\r\nConfiguration2_Item1=Record=PickPlaceView|Units=Metric|GenerateCSVFormat=True|GenerateTextFormat=False|ShowUnits=True|Separator=.|ExcludeFilterParam=True|IncludeVariations=False|IncludeStandardNoBOM=False|Filter= |FilterActive=False|YFlip=False|DifferentFootprints=False|\
+Configuration2_Name1=OutputConfigurationParameter1\r\nConfiguration2_Item1=Record=PickPlaceView|Units=Metric|GenerateCSVFormat=True|GenerateTextFormat=True|ShowUnits=True|Separator=.|ExcludeFilterParam=True|IncludeVariations=False|IncludeStandardNoBOM=False|Filter= |FilterActive=False|YFlip=False|DifferentFootprints=False|\
 Column#1=Name:Designator,Fixed:True,Metric:False,Visible:True,Sort:None,Position:0|Column#2=Name:Comment,Fixed:True,Metric:False,Visible:True,Sort:None,Position:1|\
 Column#3=Name:Layer,Fixed:True,Metric:False,Visible:True,Sort:None,Position:6|Column#4=Name:Footprint,Fixed:True,Metric:False,Visible:True,Sort:None,Position:2|\
 Column#5=Name:Center-X,Fixed:True,Metric:True,Visible:True,Sort:None,Position:4|Column#6=Name:Center-Y,Fixed:True,Metric:True,Visible:True,Sort:None,Position:5|\
