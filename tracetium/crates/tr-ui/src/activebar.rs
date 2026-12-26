@@ -184,6 +184,24 @@ pub fn groups(kind: BarKind) -> Vec<Vec<BarTool>> {
                     Tool::LibRect(_),
                     Tool::LibRect(None)
                 ),
+                tool!(
+                    "Polygon  P, D, Y",
+                    "polygon",
+                    Tool::SchPolygon(_),
+                    Tool::SchPolygon(Vec::new())
+                ),
+                tool!(
+                    "Ellipse  P, D, E",
+                    "measure",
+                    Tool::SchEllipse(..),
+                    Tool::SchEllipse(None, None)
+                ),
+                tool!(
+                    "Arc  P, D, A",
+                    "measure",
+                    Tool::SchArc(..),
+                    Tool::SchArc(None, None, None)
+                ),
             ],
         ],
         BarKind::Board | BarKind::Footprint => {

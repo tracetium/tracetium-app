@@ -1182,6 +1182,20 @@ pub mod new {
             .map_or(0, |i| i + 1);
         p.0.insert(at, (KEY.into(), "T".into()));
     }
+    /// A drawing of Place › Drawing Tools as a part of the symbol that is open in the library editor: the keys of a
+    /// symbol body and its line colour; a filled shape is filled with the line colour (an arrow head, a diode).
+    pub fn in_symbol(mut o: SchObject) -> SchObject {
+        let mut p = std::mem::take(&mut o.props);
+        p.set("OwnerPartId", "1");
+        symbol_body(&mut p);
+        if p.get("RECORD") != Some("14") {
+            p.set("Color", "8388608");
+            if p.get("AreaColor").is_some() {
+                p.set("AreaColor", "8388608");
+            }
+        }
+        object(0, p)
+    }
     /// Library graphics (R5 library editor): a line (record 13) from `a` to `b`, keys as in the corpus library lines.
     pub fn lib_line(a: Point, b: Point) -> SchObject {
         let mut p = Props(vec![
