@@ -1243,6 +1243,7 @@ pub fn read_pcbdoc_mapped(
                 x.tented_top = h.flags & VIA_TENTED_TOP != 0;
                 x.tented_bottom = h.flags & VIA_TENTED_BOTTOM != 0;
             }
+            crate::own_connect::read_via(x, r, &mut st.skipped);
         }
         if !manual {
             via_ids.push(id);
@@ -1380,6 +1381,7 @@ pub fn read_pcbdoc_mapped(
         if let Some(p) = b.pad_mut(id) {
             p.rotation = rot;
             p.flags = flags(&h);
+            crate::own_connect::read_pad(p, g, &copper, &mut st.skipped);
             // paste / solder-mask "no opening" (census R20261104T1108 on the RefEDA ODB++ oracle board, 553 pads):
             // geometry i32 @86 = paste-mask expansion, @90 = solder-mask expansion (internal units); a value
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,
