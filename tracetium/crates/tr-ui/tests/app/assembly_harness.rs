@@ -212,6 +212,53 @@ fn a_file_that_is_no_harness_is_refused_and_a_finding_selects_the_wire() {
     assert!(!doc.show_finding(&Target::Harness(w1)));
 }
 
+/// Q-530 (1): a finding of a harness or a wire, followed from Messages, selects it and says nothing about a lost row;
+/// a wire no longer in the harness file shows its harness.
+#[test]
+fn a_finding_of_a_harness_or_a_wire_followed_from_messages_selects_it() {
+    let (mut app, k, ends) = joined("hn-finding");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    let w1 = doc.sel_harness.as_ref().unwrap().harness;
+    let wire = doc.harness_read(w1).unwrap().wires[1].id;
+    doc.clear_selection();
+    let before = app.messages.len();
+    assert!(app.assembly_show_finding(&k, &Target::Wire { harness: w1, wire }));
+    let sel = app.assembly_docs[&k].sel_harness.clone().unwrap();
+    assert_eq!((sel.harness, sel.wires), (w1, vec![wire]));
+    assert!(app.assembly_show_finding(&k, &Target::Harness(w1)));
+    let sel = app.assembly_docs[&k].sel_harness.clone().unwrap();
+    assert_eq!((sel.harness, sel.wires), (w1, vec![]));
+    let gone = tr_model::our_id::mint(
+        tr_model::our_id::IdKind::Wire,
+        &mut tr_model::our_id::SeededIds::new(5),
+    );
+    assert!(app.assembly_show_finding(
+        &k,
+        &Target::Wire {
+            harness: w1,
+            wire: gone
+        }
+    ));
+    let sel = app.assembly_docs[&k].sel_harness.clone().unwrap();
+    assert_eq!((sel.harness, sel.wires), (w1, vec![]));
+    assert_eq!(app.messages.len(), before, "{:?}", &app.messages[before..]);
+}
+
+/// Q-530 (5): Take Lengths from 3D of a harness without wires says that it has no wires, not to show the 3D view.
+#[test]
+fn take_lengths_without_wires_says_the_harness_has_no_wires() {
+    let (mut app, k, ends) = joined("hn-nowires");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    let w1 = doc.sel_harness.as_ref().unwrap().harness;
+    let why = doc.take_lengths(w1, &[], "10").unwrap_err();
+    assert!(why.contains("no wires"), "{why}");
+    assert!(!why.contains("3D view"), "{why}");
+}
+
 /// The value of the text field `label`.
 fn value(h: &egui_kittest::Harness<'static, TracetiumApp>, label: &str) -> String {
     let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, label);

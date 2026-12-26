@@ -830,7 +830,13 @@ impl AssemblyDoc {
             }
             check::Target::Harness(id) if asm.harness(*id).is_some() => self.select_harness(*id),
             check::Target::Wire { harness, wire } if asm.harness(*harness).is_some() => {
-                self.select_wire(*harness, *wire)
+                // a wire taken out of the harness file since the check: its harness is shown
+                let read = self.harness_read(*harness);
+                if read.is_ok_and(|h| h.wires.iter().any(|w| w.id == *wire)) {
+                    self.select_wire(*harness, *wire)
+                } else {
+                    self.select_harness(*harness)
+                }
             }
             check::Target::SystemNet(name) => {
                 if !self.select_system_net(name) {

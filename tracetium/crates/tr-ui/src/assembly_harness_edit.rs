@@ -170,6 +170,20 @@ impl Selected {
 const SHOW_3D: &str =
     "Show the 3D view first: the lengths are those of the cables it lays for the assembly as it is now";
 
+/// Why Take Lengths from 3D has nothing to work on.
+const NO_WIRES: &str = "The harness has no wires yet – add wires first, then take their lengths";
+
+/// Why Take Lengths from 3D is not possible now (`None`: it is); `laid` = the 3D view lays the cables.
+fn why_no_lengths(laid: bool, wires: usize) -> Option<&'static str> {
+    if wires == 0 {
+        Some(NO_WIRES)
+    } else if !laid {
+        Some(SHOW_3D)
+    } else {
+        None
+    }
+}
+
 /// A number with at most three decimals, without trailing zeros; empty for 0 (not given).
 pub(crate) fn given(v: f64) -> String {
     if v == 0.0 {
@@ -282,6 +296,9 @@ impl AssemblyDoc {
         addition: &str,
     ) -> Result<usize, String> {
         let addition = to_mm(length(addition.trim())?);
+        if wires.is_empty() {
+            return Err(NO_WIRES.to_string());
+        }
         let ways = self.wire_ways(id).ok_or(SHOW_3D)?;
         let ways: BTreeMap<OurId, f64> = wires
             .iter()
@@ -862,13 +879,14 @@ fn length_buttons(ui: &mut Ui, doc: &mut AssemblyDoc, id: OurId, order: &[OurId]
     };
     let mut take = false;
     ui.horizontal(|ui| {
+        let why_not = why_no_lengths(laid, order.len());
         let button = ui
-            .add_enabled(laid && !order.is_empty(), Button::new("Take Lengths from 3D"))
+            .add_enabled(why_not.is_none(), Button::new("Take Lengths from 3D"))
             .on_hover_text(
                 "The length of the selected wires, else of all: their way in the 3D view and the addition for the \
                  ends, rounded up to whole millimetres",
             )
-            .on_disabled_hover_text(SHOW_3D);
+            .on_disabled_hover_text(why_not.unwrap_or(SHOW_3D));
         take = button.clicked();
         ui.label("+");
         let field = TextEdit::singleline(&mut sel.addition).desired_width(40.0);
@@ -1058,6 +1076,16 @@ mod tests {
         assert!(Col::Diameter.set(&mut w, "-1").is_err());
         Col::Area.set(&mut w, "").unwrap();
         assert_eq!((w.area, Col::Area.text(&w)), (0, String::new()));
+    }
+
+    /// Q-530 (5): a harness without wires is told so, also with the 3D view shown.
+    #[test]
+    fn take_lengths_of_a_harness_without_wires_says_it_has_no_wires() {
+        assert_eq!(why_no_lengths(true, 0), Some(NO_WIRES));
+        assert_eq!(why_no_lengths(false, 0), Some(NO_WIRES));
+        assert_eq!(why_no_lengths(false, 2), Some(SHOW_3D));
+        assert_eq!(why_no_lengths(true, 2), None);
+        assert!(!NO_WIRES.contains("3D view"));
     }
 
     #[test]
