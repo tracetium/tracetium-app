@@ -1066,3 +1066,123 @@ fn boards_of_an_assembly_do_not_share_bodies_of_one_name() {
     assert_ne!(ids[0], ids[1]);
     assert_eq!(ids[0], ids[2]);
 }
+
+/// A board that is no board document, or cannot be read, does not take the others with it.
+#[test]
+fn an_unreadable_board_leaves_the_others() {
+    use tr_mcad::snapshot::McadWarningKind::UnreadableBoard;
+    use tr_model::{assembly::Assembly, our_id::OsIds};
+    let tmp = TempDir::new("unreadable");
+    let prj = write_sample_project(tmp.path()).unwrap();
+    let mut asm = Assembly::new("Set", &mut OsIds).unwrap();
+    for board in ["Demo.PcbDoc", "Notes.txt", "Set.TrMbd"] {
+        asm.add_board(&mut OsIds, "Demo.PrjPcb", board).unwrap();
+    }
+    let file = tmp.path().join("Set.TrMbd");
+    std::fs::write(&file, asm.to_text().unwrap()).unwrap();
+    let left_out = |path: &Path| {
+        assert!(ProjectSource::open(path).unwrap().load_snapshot().is_err());
+        let s = ProjectSource::open(path).unwrap();
+        let s = s.skipping_unreadable_boards().load_snapshot().unwrap();
+        assert_eq!(s.boards.len(), 1);
+        let w = s.warnings.iter().filter(|w| w.kind == UnreadableBoard);
+        w.map(|w| {
+            w.path
+                .clone()
+                .unwrap()
+                .rsplit('/')
+                .next()
+                .unwrap()
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(left_out(&file), ["Notes.txt", "Set.TrMbd"]);
+
+    // a project with two boards
+    std::fs::write(tmp.path().join("Bad.PcbDoc"), "no board").unwrap();
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let n = text.matches("[Document").count() + 1;
+    let text = format!("{text}\r\n[Document{n}]\r\nDocumentPath=Bad.PcbDoc\r\n");
+    std::fs::write(&prj, text).unwrap();
+    assert_eq!(left_out(&prj), ["Bad.PcbDoc"]);
+
+    // nothing left: the reason, not an empty snapshot
+    std::fs::write(tmp.path().join("Demo.PcbDoc"), "no board").unwrap();
+    let s = ProjectSource::open(&prj).unwrap();
+    assert!(s.skipping_unreadable_boards().load_snapshot().is_err());
+}
+
+/// What may not be read is not opened, and the answer does not tell whether it is there.
+#[test]
+fn a_file_outside_is_not_opened() {
+    use tr_mcad::source::McadError;
+    let (tmp, away) = (TempDir::new("gate"), TempDir::new("gate_away"));
+    write_kicad_probe_with_models(tmp.path(), &[("U1", "unused.step", [0.0, 0.0])]);
+    let step = away.path().join("away.step");
+    std::fs::write(&step, tr_3d::synth::box_part(4.0, 2.0, 3.0).to_step()).unwrap();
+    let away_name = step.to_string_lossy().replace('\\', "/");
+    let kicad = write_kicad_probe_with_models(tmp.path(), &[("U1", &away_name, [0.0, 0.0])]);
+    let inside = |root: &Path, p: &Path| {
+        let real = p.parent().and_then(|d| d.canonicalize().ok());
+        real.is_some_and(|d| d.starts_with(root))
+    };
+    let root = tmp.path().canonicalize().unwrap();
+    let gated = |p: &Path| {
+        let root = root.clone();
+        let s = ProjectSource::open(p).unwrap().skipping_unreadable_boards();
+        s.reading_only(move |p| inside(&root, p)).load_with_models()
+    };
+    let (s, _, steps) = ProjectSource::open(&kicad)
+        .unwrap()
+        .load_with_models()
+        .unwrap();
+    assert_eq!(steps.len(), 1, "{:?}", s.boards[0].warnings);
+    let (s, watched, steps) = gated(&kicad).unwrap();
+    assert!(steps.is_empty());
+    assert!(!watched.contains(&step), "{watched:?}");
+    let said = &s.boards[0].warnings;
+    assert!(
+        said.iter().any(|w| w.message.contains("not opened")),
+        "{said:?}"
+    );
+
+    // a library and a board that a project names
+    write_sample_project(away.path()).unwrap();
+    let away_name = away.path().file_name().unwrap().to_string_lossy();
+    let doc = |file: &str| format!("../../{away_name}/{file}");
+    let sub = tmp.path().join("p");
+    let prj = write_sample_project(&sub).unwrap();
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let n = text.matches("[Document").count() + 1;
+    let with = |d: &str| {
+        let t = format!("{text}\r\n[Document{n}]\r\nDocumentPath={d}\r\n");
+        std::fs::write(&prj, t).unwrap();
+    };
+    with(&doc("Sample.PcbLib"));
+    let (s, watched, _) = gated(&prj).unwrap();
+    assert!(s.warnings.iter().any(|w| w.message.contains("not opened")));
+    assert!(watched.iter().all(|p| inside(&root, p)), "{watched:?}");
+    // there or not: the answer is the same
+    for file in ["Demo.PcbDoc", "Gone.PcbDoc"] {
+        with(&doc(file));
+        let e = gated(&prj).unwrap_err();
+        assert!(matches!(e, McadError::NotAllowed(_)), "{e}");
+    }
+}
+
+/// A board outside the project folder is listed with its full path.
+#[test]
+fn a_board_listed_with_its_full_path_is_read() {
+    let (tmp, away) = (TempDir::new("full"), TempDir::new("full_away"));
+    let prj = write_sample_project(tmp.path()).unwrap();
+    let board = away.path().join("Demo.PcbDoc");
+    std::fs::rename(tmp.path().join("Demo.PcbDoc"), &board).unwrap();
+    let doc = board.to_string_lossy().into_owned();
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let listed = text.replace("DocumentPath=Demo.PcbDoc", &format!("DocumentPath={doc}"));
+    assert_ne!(text, listed);
+    std::fs::write(&prj, listed).unwrap();
+    let s = ProjectSource::open(&prj).unwrap().load_snapshot().unwrap();
+    assert_eq!(s.boards.len(), 1);
+}

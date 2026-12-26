@@ -100,6 +100,40 @@ fn a_direct_connection_becomes_a_harness_with_its_pin_map() {
 }
 
 #[test]
+fn the_empty_table_has_buttons_for_a_new_harness_and_for_a_file() {
+    let (app, k, ends) = joined("hn-empty");
+    let mut h = harness(app);
+    let new = "Connect Selected with Harness";
+    let file = "+ Add Harness File…";
+    assert!(super::assembly_connect::disabled(&h, new));
+    h.get_by_label(file).click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Add Harness").is_some(), "the window");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    h.run_steps(3);
+    h.get_by_label(new).click();
+    h.run_steps(3);
+    assert_eq!(
+        h.state().messages.last().map(String::as_str),
+        Some("Harness W1 connects MB1:J1 and MB2:J2 with 2 wires, file Harnesses/W1.TrHar.")
+    );
+    assert!(h.query_by_label("Harnesses (1)").is_some());
+    assert!(h.query_by_label(new).is_none() && h.query_by_label(file).is_none());
+
+    // a harness stays when a board it is plugged into goes
+    let doc = &h.state().assembly_docs[&k];
+    let board = doc.assembly().connector(ends[0]).unwrap().board();
+    assert_eq!(
+        doc.remove_question(board),
+        "MB1 has 1 connector and 0 connections. They are removed with it (Undo brings them back). \
+         Harness W1 is unplugged from it and stays."
+    );
+}
+
+#[test]
 fn a_harness_is_picked_plugged_renamed_and_removed_in_the_window() {
     let (mut app, k, ends) = joined("hn-window");
     let doc = app.assembly_docs.get_mut(&k).unwrap();
@@ -296,6 +330,60 @@ fn wires_are_added_and_removed() {
     let mut back = doc.harness_read(w1).unwrap().wires.clone();
     back.sort_by_key(|w| w.signal != "VIN");
     assert_eq!(back, wires);
+}
+
+#[test]
+fn a_harness_with_an_added_wire_is_saved_again_and_again() {
+    let (mut app, k, ends) = joined("hn-again");
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = ends.to_vec();
+    doc.connect_with_harness().unwrap();
+    let w1 = doc.sel_harness.as_ref().unwrap().harness;
+    let first = doc.harness_read(w1).unwrap().wires[0].clone();
+    doc.remove_wires(w1, &[first.id]).unwrap();
+    doc.save().unwrap();
+    // the file lists the wires by their ID: the new one comes before the one that is there
+    let there = doc.harness_read(w1).unwrap().wires[0].id;
+    let mut tries = 0;
+    let new = loop {
+        let new = doc
+            .add_wire(w1, first.from.clone(), first.to.clone())
+            .unwrap();
+        if new < there {
+            break new;
+        }
+        doc.undo();
+        tries += 1;
+        assert!(tries < 5000, "no ID before {there:?}");
+    };
+    doc.save().unwrap();
+    let col = tr_ui::assembly_harness_edit::Col::Colour;
+    doc.set_wires(w1, &[new], col, "blue").unwrap();
+    doc.save().unwrap();
+    assert!(!doc.is_dirty());
+    // nothing was changed outside the tab: the steps stay
+    doc.refresh(true);
+    assert!(doc.undo_label().is_some());
+    doc.undo();
+    let h = doc.harness_read(w1).unwrap();
+    assert!(h.wires.iter().all(|w| w.colour != "blue"));
+    doc.save().unwrap();
+}
+
+#[test]
+fn a_save_of_a_harness_touches_no_file_but_its_own() {
+    let (mut app, k, ends) = joined("hn-temp");
+    let (w1, file, wire) = with_w1(&mut app, &k, ends);
+    let doc = app.assembly_docs.get_mut(&k).unwrap();
+    let mut other = file.clone().into_os_string();
+    other.push(".tracetium-tmp");
+    std::fs::write(&other, "not ours").unwrap();
+    let col = tr_ui::assembly_harness_edit::Col::Colour;
+    doc.set_wires(w1, &[wire], col, "blue").unwrap();
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "not ours");
+    let names = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
+    assert_eq!(names, 2, "nothing left behind");
 }
 
 #[test]

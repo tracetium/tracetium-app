@@ -9,9 +9,12 @@
 use crate::safety::inside_folder;
 use crate::session::{failed, no_project, ok, project_roots, ToolError, ToolResult};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use tr_mcad::snapshot::{export_models_dir, McadSnapshot, McadWarningKind};
-use tr_mcad::source::ProjectSource;
+use std::sync::Mutex;
+use tr_mcad::kicad_models::KicadFolders;
+use tr_mcad::snapshot::{export_models_dir, McadSnapshot};
+use tr_mcad::source::{McadError, ProjectSource};
 use tr_ui::TracetiumApp;
 
 /// Largest answer of `get_mcad_snapshot`, bytes of JSON.
@@ -73,7 +76,32 @@ pub fn command_line(args: &[String]) -> Result<String, String> {
         }
     }
     let written = match &r.models_dir {
-        Some(dir) => Some(export_models_dir(&snapshot, &steps, dir)?),
+        Some(dir) => {
+            // the files get names of their own there, which a model of the design may have too
+            let real = dir.canonicalize().ok();
+            let of_design = |w: &&PathBuf| {
+                w.is_file()
+                    && real.is_some()
+                    && w.parent().and_then(|p| p.canonicalize().ok()) == real
+            };
+            if let Some(w) = watched.iter().find(of_design) {
+                return Err(format!(
+                    "--models-dir {}: this folder has files of the design ({}); choose one for the STEP files alone",
+                    dir.display(),
+                    w.file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
+            let written = export_models_dir(&snapshot, &steps, dir)?;
+            let out = r.out.as_ref().and_then(|o| o.canonicalize().ok());
+            let is_out = |p: &&PathBuf| out.is_some() && p.canonicalize().ok() == out;
+            if let Some(p) = written.files.values().find(is_out) {
+                return Err(format!(
+                    "--out {}: this is a STEP file of --models-dir",
+                    p.display()
+                ));
+            }
+            Some(written)
+        }
         None => None,
     };
     if let Some(w) = &written {
@@ -175,20 +203,21 @@ pub(crate) fn get_mcad_snapshot(app: &mut TracetiumApp, args: &Value) -> ToolRes
         (None, Some((_, file))) => file.clone(),
         (None, None) => return Err(no_project()),
     };
+    // a project may name boards and libraries anywhere: nothing outside is opened. The 3D models KiCad boards share are
+    // in the folders set in KiCad.
+    let env = |n: &str| std::env::var(n).ok();
+    let mut readable = folders.clone();
+    readable.extend(KicadFolders::of_this_computer().model_folders(&env));
     let mut snapshot = ProjectSource::open(&path)
-        .and_then(|s| s.skipping_unreadable_boards().load_snapshot())
-        .map_err(|e| failed(e.to_string()))?;
-    // an assembly may name boards anywhere
-    let boards = snapshot.boards.iter().map(|b| &b.source_path);
-    let left_out = snapshot
-        .warnings
-        .iter()
-        .filter(|w| w.kind == McadWarningKind::UnreadableBoard)
-        .filter_map(|w| w.path.as_ref());
-    let mut files = boards.chain(left_out).map(Path::new);
-    if let Some(p) = files.find(|p| !allowed(p)) {
-        return Err(not_allowed(p, &folders));
-    }
+        .and_then(|s| {
+            s.skipping_unreadable_boards()
+                .reading_only(gate(folders.clone(), readable))
+                .load_snapshot()
+        })
+        .map_err(|e| match e {
+            McadError::NotAllowed(p) => not_allowed(&p, &folders),
+            e => failed(e.to_string()),
+        })?;
     let summary = summary(&snapshot);
     if let Some(id) = text_arg("board") {
         let known: Vec<String> = snapshot.boards.iter().map(|b| b.board_id.clone()).collect();
@@ -199,10 +228,27 @@ pub(crate) fn get_mcad_snapshot(app: &mut TracetiumApp, args: &Value) -> ToolRes
         }
     }
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let mut d = bounded(&snapshot, offset, MAX_ANSWER)
+    let d = bounded(&snapshot, app.dirty_documents(), offset, MAX_ANSWER)
         .map_err(|e| failed(e).hint("ask for one board, or use tracetium --mcad-snapshot"))?;
-    d["unsaved"] = json!(app.dirty_documents().iter().take(100).collect::<Vec<_>>());
     ok(summary, d)
+}
+
+/// May a file be read? A 3D model also from the folders in `for_models`. The boards of a project name the same few
+/// files again and again, so an answer is kept.
+fn gate(folders: Vec<PathBuf>, for_models: Vec<PathBuf>) -> impl Fn(&Path) -> bool + Send + Sync {
+    let known = Mutex::new(BTreeMap::<PathBuf, bool>::new());
+    move |p| {
+        let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(answer) = known.get(p) {
+            return *answer;
+        }
+        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase());
+        let model = ext.is_some_and(|e| ["step", "stp", "wrl"].contains(&e.as_str()));
+        let from = if model { &for_models } else { &folders };
+        let answer = from.iter().any(|f| inside_folder(f, p).is_ok());
+        known.insert(p.to_path_buf(), answer);
+        answer
+    }
 }
 
 fn not_allowed(given: &Path, folders: &[PathBuf]) -> ToolError {
@@ -226,14 +272,50 @@ fn size(v: &Value) -> usize {
     v.to_string().len()
 }
 
-/// The snapshot as JSON of at most `max` bytes, with the parts of every board from `offset` on. What does not fit is
-/// named in `left_out`; the outline and the parts matter most, so the lists of holes go first.
-fn bounded(s: &McadSnapshot, offset: usize, max: usize) -> Result<Value, String> {
-    // room for left_out and the unsaved documents
-    let max = max.saturating_sub(max / 16);
+/// The lines of `all` that fit into `max` bytes of JSON, and how many more there are.
+fn first_lines(all: Vec<String>, max: usize) -> Vec<String> {
+    // the last line says how many are not listed
+    let mut room = max.saturating_sub(40);
+    let n = all.len();
+    let mut v = Vec::new();
+    for line in all {
+        let need = size(&json!(line)) + 1;
+        if need <= room {
+            room -= need;
+            v.push(line);
+        }
+    }
+    if v.len() < n {
+        v.push(format!("and {} more", n - v.len()));
+    }
+    v
+}
+
+/// Empties the list `v` and says what was in it, or `None` when nothing was.
+fn take_list(v: &mut Value, what: &str) -> Option<String> {
+    let n = v.as_array().map_or(0, Vec::len);
+    (n > 0).then(|| {
+        *v = json!([]);
+        format!("{n} {what}")
+    })
+}
+
+/// The snapshot and the `unsaved` documents as JSON of at most `max` bytes, with the parts of every board from `offset`
+/// on. What does not fit is named in `left_out`; the outline and the parts matter most, so the lists of holes go first.
+fn bounded(
+    s: &McadSnapshot,
+    unsaved: Vec<String>,
+    offset: usize,
+    max: usize,
+) -> Result<Value, String> {
+    let too_long = || Err("the boards do not fit into one answer".to_string());
+    let line_room = max / 32;
     let mut v = serde_json::to_value(s).map_err(|e| e.to_string())?;
+    v["unsaved"] = json!(first_lines(unsaved, line_room));
+    v["left_out"] = json!([]);
+    let room_for_all = max.saturating_sub(line_room);
     let mut left_out: Vec<String> = Vec::new();
-    let mut parts: Vec<std::vec::IntoIter<Value>> = Vec::new();
+    let mut parts: Vec<std::iter::Skip<std::vec::IntoIter<Value>>> = Vec::new();
     for b in v["boards"].as_array_mut().into_iter().flatten() {
         let list = match b["parts"].take() {
             Value::Array(l) => l,
@@ -241,49 +323,44 @@ fn bounded(s: &McadSnapshot, offset: usize, max: usize) -> Result<Value, String>
         };
         b["parts_total"] = json!(list.len());
         b["parts"] = json!([]);
-        parts.push(
-            list.into_iter()
-                .skip(offset)
-                .collect::<Vec<_>>()
-                .into_iter(),
-        );
+        parts.push(list.into_iter().skip(offset));
     }
     // everything but the parts takes at most half of the answer
-    for keys in [
-        &["board_spec", "holes"][..],
-        &["warnings"],
-        &["board_spec", "slots"],
-        &["board_spec", "cutouts"],
-        &["board_spec", "outline"],
+    for (keys, what) in [
+        (&["board_spec", "holes"][..], "holes"),
+        (&["warnings"], "warnings"),
+        (&["board_spec", "slots"], "slots"),
+        (&["board_spec", "cutouts"], "cutouts"),
+        (&["board_spec", "outline", "segments"], "outline segments"),
     ] {
         if size(&v) <= max / 2 {
             break;
         }
-        for (b, entry) in v["boards"]
-            .as_array_mut()
-            .into_iter()
-            .flatten()
-            .zip(&s.boards)
-        {
-            let slot = keys.iter().fold(b, |v, k| &mut v[*k]);
-            let what = keys.last().unwrap_or(&"");
-            let n = match slot.as_array() {
-                Some(l) if l.is_empty() => continue,
-                Some(l) => format!("{} ", l.len()),
-                None => String::new(),
-            };
-            *slot = json!([]);
-            left_out.push(format!("{}: {n}{what}", entry.board_id));
+        let boards = v["boards"].as_array_mut().into_iter().flatten();
+        for (b, entry) in boards.zip(&s.boards) {
+            let list = keys.iter().fold(b, |v, k| &mut v[*k]);
+            left_out.extend(take_list(list, what).map(|t| format!("{}: {t}", entry.board_id)));
         }
     }
-    let mut room = max.saturating_sub(size(&v));
-    if size(&v) > max {
-        return Err("the boards do not fit into one answer".into());
+    if size(&v) > max / 2 {
+        left_out.extend(take_list(&mut v["warnings"], "warnings"));
     }
+    let Some(mut room) = room_for_all.checked_sub(size(&v)) else {
+        return too_long();
+    };
+    let one_board = s.boards.len() == 1;
+    // where to go on comes first in left_out
+    let mut next: Vec<String> = Vec::new();
     let boards = v["boards"].as_array_mut().into_iter().flatten();
     for ((b, rest), entry) in boards.zip(parts).zip(&s.boards) {
         let mut taken = Vec::new();
-        for p in rest {
+        for mut p in rest {
+            if size(&p) > max / 8 {
+                // one part must not stop the reading in parts
+                let models = take_list(&mut p["models"], "3D models");
+                let part = p["designator"].as_str().unwrap_or("?");
+                left_out.extend(models.map(|t| format!("{} {part}: {t}", entry.board_id)));
+            }
             let n = size(&p) + 1;
             if n > room {
                 room = 0;
@@ -294,7 +371,11 @@ fn bounded(s: &McadSnapshot, offset: usize, max: usize) -> Result<Value, String>
         }
         let end = offset.saturating_add(taken.len());
         if end < entry.parts.len() {
-            left_out.push(format!(
+            if one_board && taken.is_empty() {
+                // the same question would get the same answer
+                return too_long();
+            }
+            next.push(format!(
                 "{}: parts {end} to {} (board = {:?}, offset = {end})",
                 entry.board_id,
                 entry.parts.len() - 1,
@@ -303,8 +384,11 @@ fn bounded(s: &McadSnapshot, offset: usize, max: usize) -> Result<Value, String>
         }
         b["parts"] = Value::Array(taken);
     }
-    left_out.truncate(50);
-    v["left_out"] = json!(left_out);
+    next.append(&mut left_out);
+    v["left_out"] = json!(first_lines(next, line_room));
+    if size(&v) > max {
+        return too_long();
+    }
     Ok(v)
 }
 
@@ -340,13 +424,79 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_large_board_is_cut_and_can_be_read_in_parts() {
-        let dir = std::env::temp_dir().join(format!("tr-mcp-mcad-{}", std::process::id()));
+    fn sample(tag: &str) -> McadSnapshot {
+        let dir = std::env::temp_dir().join(format!("tr-mcp-mcad-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
-        let mut s = ProjectSource::open(&prj).unwrap().load_snapshot().unwrap();
+        let s = ProjectSource::open(&prj).unwrap().load_snapshot().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+        s
+    }
+
+    /// A long outline is cut inside its object, and long paths do not make the answer longer than it may be.
+    #[test]
+    fn the_answer_keeps_its_form_and_its_size() {
+        let mut s = sample("form");
+        let mut segments = s.boards[0].board_spec.outline.segments.clone();
+        while segments.len() < 8000 {
+            segments.extend_from_within(..);
+        }
+        s.boards[0].board_spec.outline.segments = segments;
+        s.boards[0].warnings.clear();
+        let long = "x".repeat(4000);
+        s.boards[0].board_id = long.clone();
+        let unsaved = (0..100).map(|i| format!("{long}{i}")).collect();
+        let v = bounded(&s, unsaved, 0, MAX_ANSWER).unwrap();
+        assert!(size(&v) <= MAX_ANSWER, "{}", size(&v));
+        let outline = &v["boards"][0]["board_spec"]["outline"];
+        assert_eq!(outline, &json!({"segments": []}));
+        let left = v["left_out"].to_string();
+        assert!(left.contains(" outline segments"), "{left}");
+        let last = v["unsaved"].as_array().unwrap().last().unwrap();
+        assert!(last.as_str().unwrap().ends_with(" more"), "{last}");
+        // the answer has the form of the snapshot
+        serde_json::from_value::<McadSnapshot>(v).unwrap();
+
+        // no answer rather than one that is too long
+        s.boards = vec![s.boards[0].clone(); 100];
+        assert!(bounded(&s, Vec::new(), 0, MAX_ANSWER).is_err());
+    }
+
+    #[test]
+    fn a_part_that_does_not_fit_does_not_stop_the_reading() {
+        let mut s = sample("part");
+        let b = &mut s.boards[0];
+        let model = tr_mcad::snapshot::McadModelRef {
+            model_id: "step:0123456789abcdef".into(),
+            source_path: "body.step".into(),
+            sha256: "0".repeat(64),
+            transform_4x4: tr_mcad::snapshot::IDENTITY_4X4,
+            bbox_mm: [0.0; 6],
+            kind: tr_mcad::snapshot::McadModelKind::EmbeddedStep,
+        };
+        let models = vec![model; 5000];
+        let mut part = b.parts[0].clone();
+        b.parts.clear();
+        for i in 0..3 {
+            part.designator = format!("U{i}");
+            part.models = models.clone();
+            b.parts.push(part.clone());
+        }
+        let v = bounded(&s, Vec::new(), 0, MAX_ANSWER).unwrap();
+        assert_eq!(v["boards"][0]["parts"].as_array().unwrap().len(), 3);
+        let left = v["left_out"].to_string();
+        assert!(left.contains("U1: 5000 3D models"), "{left}");
+
+        // a name nothing can be taken from: an error, not the same offset again
+        s.boards[0].parts[1].designator = "U".repeat(MAX_ANSWER);
+        let v = bounded(&s, Vec::new(), 0, MAX_ANSWER).unwrap();
+        assert!(v["left_out"].to_string().contains("offset = 1"));
+        assert!(bounded(&s, Vec::new(), 1, MAX_ANSWER).is_err());
+    }
+
+    #[test]
+    fn a_large_board_is_cut_and_can_be_read_in_parts() {
+        let mut s = sample("large");
         let b = &mut s.boards[0];
         let part = b.parts[0].clone();
         b.parts = (0..3000)
@@ -365,7 +515,7 @@ mod tests {
 
         let (mut seen, mut answers) = (Vec::new(), 0);
         while seen.len() < 3000 {
-            let v = bounded(&s, seen.len(), MAX_ANSWER).unwrap();
+            let v = bounded(&s, Vec::new(), seen.len(), MAX_ANSWER).unwrap();
             assert!(size(&v) <= MAX_ANSWER, "{}", size(&v));
             assert_eq!(v["boards"][0]["parts_total"], 3000);
             let got = v["boards"][0]["parts"].as_array().unwrap();

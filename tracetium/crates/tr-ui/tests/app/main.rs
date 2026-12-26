@@ -41,6 +41,7 @@ mod autosave_kicad;
 mod back_sync;
 mod board_layers_q227;
 mod board_reports;
+mod board_step;
 mod board_undrawn_q227;
 mod close_commands;
 mod close_prompt;

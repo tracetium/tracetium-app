@@ -4,7 +4,7 @@ use tr_io_refeda::pcblib_model::{
     footprint_model_bytes, write_footprint_model, ModelPlace, StepModel,
 };
 use tr_io_refeda::sample::SAMPLE_MODEL_STEP;
-use tr_model::units::mm;
+use tr_model::units::{mm, Coord};
 use tr_model::BodyModel;
 
 /// The sample library: R0603B with a box and a cylinder, C0603M with a STEP model, R0603V and R0603A with older bodies.
@@ -178,6 +178,21 @@ fn what_is_no_model_is_refused() {
     let mut turn = model(SAMPLE_MODEL_STEP);
     turn.place.rotation[1] = f64::NAN;
     assert!(text(turn).contains("not a number"));
+    for far in [mm(5001.0), Coord::MAX, Coord::MIN] {
+        let mut wide = model(SAMPLE_MODEL_STEP);
+        if far > 0 {
+            wide.outline.2 = far;
+        } else {
+            wide.outline.0 = far;
+        }
+        assert!(text(wide).contains("5000 mm"), "{far}");
+        let mut away = model(SAMPLE_MODEL_STEP);
+        away.place.offset[2] = far;
+        assert!(text(away).contains("5000 mm"), "{far}");
+        let mut high = model(SAMPLE_MODEL_STEP);
+        high.height = far;
+        assert!(text(high).contains("height"), "{far}");
+    }
     assert!(footprint_model_bytes(&lib, "NONE", None).is_err());
 }
 

@@ -114,3 +114,27 @@ fn a_relative_path_and_an_assembly_do_not_lead_outside() {
         assert_eq!(got.as_ref().err().map(|e| e.code), code);
     }
 }
+
+/// The library a project names outside the folder is not opened, and the answer says so.
+#[test]
+fn a_library_outside_is_named_and_not_opened() {
+    let (ours, other) = (Folder::new("lib-ours"), Folder::new("lib-other"));
+    let prj = tr_io_refeda::sample::write_sample_project(&ours.0).unwrap();
+    std::fs::write(other.0.join("Away.PcbLib"), "no library").unwrap();
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let n = text.matches("[Document").count() + 1;
+    let other_name = other.0.file_name().unwrap().to_str().unwrap();
+    let away = format!("[Document{n}]\r\nDocumentPath=../{other_name}/Away.PcbLib\r\n");
+    std::fs::write(&prj, format!("{text}\r\n{away}")).unwrap();
+    let mut app = TracetiumApp::new();
+    app.projects_dir = None;
+    app.mcp_project_roots.push(ours.0.clone());
+    let given = json!({"project": prj.display().to_string()});
+    let d = call(&mut app, "get_mcad_snapshot", &given).unwrap().data;
+    let said = d["warnings"].to_string();
+    assert!(
+        said.contains("Away.PcbLib") && said.contains("not opened"),
+        "{said}"
+    );
+    assert!(!said.contains("unparseable"), "{said}");
+}

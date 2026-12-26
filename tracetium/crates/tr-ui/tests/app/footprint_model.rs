@@ -77,3 +77,25 @@ fn a_model_that_cannot_be_used_leaves_the_library_as_it_was() {
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_model_of_senseless_size_is_refused_and_the_library_stays() {
+    let (base, mut app, _) = sample("huge");
+    let p = app.project.as_mut().unwrap();
+    let path = p.resolve(LIB);
+    let before = std::fs::read(&path).unwrap();
+    // the right side of the box far away: beyond the internal units, just over the limit, near the end of f32
+    for far in ["9.3E10", "6000.", "3.E38"] {
+        let text = tr_io_refeda::sample::SAMPLE_MODEL_STEP.replace("(0.8,", &format!("({far},"));
+        assert_ne!(text, tr_io_refeda::sample::SAMPLE_MODEL_STEP);
+        let step = base.join("huge.step");
+        std::fs::write(&step, text).unwrap();
+        let model = Model::open(&step).unwrap();
+        let e = p
+            .set_footprint_model(LIB, "R0603", Some((&model, ModelPlace::default())))
+            .unwrap_err();
+        assert!(e.contains("5000 mm"), "{far}: {e}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{far}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

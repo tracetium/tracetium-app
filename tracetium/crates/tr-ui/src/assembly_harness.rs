@@ -32,9 +32,11 @@ const SEARCH_FILES: usize = 20_000;
 /// Assembly › Add Harness File…: a path field and the harness files below the folder of the assembly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AddDialog {
+    /// The path as typed or picked.
     pub path: String,
     /// The files found, relative to the assembly.
     pub found: Vec<String>,
+    /// Why the file was refused.
     pub error: Option<String>,
 }
 
@@ -145,6 +147,25 @@ impl AssemblyDoc {
             map,
             instead,
         })
+    }
+
+    /// What the Remove Board prompt says about the harnesses plugged into `board`; empty without one.
+    pub(crate) fn unplugged_question(&self, board: OurId) -> String {
+        let asm = self.assembly();
+        let there = |c: &OurId| asm.connector(*c).is_some_and(|c| c.board() == board);
+        let names: Vec<&str> = asm
+            .harnesses()
+            .filter(|h| h.ends().values().any(there))
+            .map(|h| h.designator.as_str())
+            .collect();
+        match names.as_slice() {
+            [] => String::new(),
+            [one] => format!(" Harness {one} is unplugged from it and stays."),
+            all => format!(
+                " The harnesses {} are unplugged from it and stay.",
+                all.join(", ")
+            ),
+        }
     }
 
     /// Assembly › Connect with Harness is possible, or why not.
@@ -369,6 +390,30 @@ pub(crate) fn files_below(dir: &Path, endings: &[&str]) -> Vec<String> {
     found
 }
 
+/// The buttons of the empty Harnesses table: a new harness for what is selected, or a file that is there.
+fn empty_buttons(ui: &mut Ui, doc: &mut AssemblyDoc) -> Vec<DocReply> {
+    use crate::assembly_cmds::AsmCmd;
+    let button = |ui: &mut Ui, cmd: AsmCmd, text: &str| {
+        ui.add_enabled(cmd.enabled(doc), Button::new(text))
+            .on_hover_text(cmd.hover())
+            .on_disabled_hover_text(cmd.needs())
+            .clicked()
+    };
+    let (mut connect, mut add) = (false, false);
+    ui.horizontal_wrapped(|ui| {
+        connect = button(ui, AsmCmd::ConnectHarness, "Connect Selected with Harness");
+        add = button(ui, AsmCmd::AddHarness, "+ Add Harness File…");
+    });
+    if add {
+        doc.open_add_harness();
+    }
+    if !connect {
+        return Vec::new();
+    }
+    let line = doc.connect_with_harness().unwrap_or_else(|e| e);
+    vec![DocReply::Message(line)]
+}
+
 /// The Harnesses table and, under it, the selected harness.
 pub(crate) fn tables(ui: &mut Ui, doc: &mut AssemblyDoc) -> Vec<DocReply> {
     let rows = doc.harness_rows();
@@ -379,7 +424,7 @@ pub(crate) fn tables(ui: &mut Ui, doc: &mut AssemblyDoc) -> Vec<DocReply> {
             "No harnesses yet – select two connectors (Ctrl+click adds the second) or a connection, then Assembly › \
              Connect with Harness.",
         );
-        return Vec::new();
+        return empty_buttons(ui, doc);
     }
     let mut select = None;
     egui::Grid::new("assembly_harnesses")

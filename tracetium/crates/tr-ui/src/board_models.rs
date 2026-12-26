@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use tr_3d::mesh::Mesh;
 use tr_3d::p21::StepFile;
 use tr_mcad::kicad_models::{self, FootprintModel, KicadFolders};
-use tr_model::{Board, BodyModel, ComponentId, FootprintRecords};
+use tr_model::{Board, BodyModel, ComponentBody, ComponentId, FootprintRecords};
 use tr_out::assembly::natural_cmp;
 
 /// Most meshed model files kept in memory; past it the store starts again.
@@ -216,22 +216,33 @@ impl BoardModels {
     pub fn step_files(&self) -> (BTreeMap<String, StepFile>, Vec<String>) {
         let mut files = BTreeMap::new();
         let mut notes = Vec::new();
-        for (id, source) in &self.sources {
+        // a model that no body uses is not in the export and nothing is said about it
+        let used: BTreeSet<&str> = self.board.bodies().iter().filter_map(step_model).collect();
+        for id in used {
+            let Some(source) = self.sources.get(id) else {
+                let name = self.board.embedded_model(id).map_or("", |m| &m.name);
+                notes.push(format!(
+                    "3D model of {} has no data in the board file: {}",
+                    self.owners(id),
+                    if name.is_empty() { id } else { name }
+                ));
+                continue;
+            };
             let parsed = source
                 .text()
                 .and_then(|t| tr_3d::p21::parse(&t).map_err(|e| e.to_string()));
             match parsed {
                 Ok(f) => {
-                    files.insert(id.clone(), f);
+                    files.insert(id.to_string(), f);
                     if matches!(source, Source::File(f) if f.scale != [1.0; 3]) {
-                        let of = self.parts_with(id).join(", ");
+                        let of = self.owners(id);
                         notes.push(format!(
                             "3D model of {of} is scaled on the board, exported in its own size"
                         ));
                     }
                 }
                 Err(why) => {
-                    let of = self.parts_with(id).join(", ");
+                    let of = self.owners(id);
                     notes.push(format!("3D model of {of} could not be read: {why}"));
                 }
             }
@@ -268,12 +279,23 @@ impl BoardModels {
         Ok((text, said.into_iter().map(line).collect()))
     }
 
+    /// What the model `id` belongs to, for a message: `U1, U2`, or `the board itself` for a body of no part.
+    fn owners(&self, id: &str) -> String {
+        let mut v = self.parts_with(id);
+        let part = |b: &ComponentBody| b.component.and_then(|c| self.board.component(c));
+        let of_board = |b: &ComponentBody| part(b).is_none() && step_model(b) == Some(id);
+        if self.board.bodies().iter().any(of_board) {
+            v.push("the board itself");
+        }
+        v.join(", ")
+    }
+
     /// The parts that use the model `id`.
     fn parts_with(&self, id: &str) -> Vec<&str> {
         self.board
             .bodies()
             .iter()
-            .filter(|b| matches!(&b.model, BodyModel::Step { model_id } if model_id == id))
+            .filter(|b| step_model(b) == Some(id))
             .filter_map(|b| Some(self.board.component(b.component?)?.designator.as_str()))
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -301,6 +323,14 @@ impl BoardModels {
             .collect();
         v.sort_by(|a, b| natural_cmp(a, b));
         v
+    }
+}
+
+/// The `model_id` of a body that has a STEP model.
+fn step_model(body: &ComponentBody) -> Option<&str> {
+    match &body.model {
+        BodyModel::Step { model_id } => Some(model_id),
+        BodyModel::Extruded => None,
     }
 }
 

@@ -11,7 +11,7 @@ use tr_3d::geom::{v3, Transform};
 use tr_3d::mesh::Mesh;
 use tr_io_refeda::pcblib::{footprint_model_raw, LibFootprint};
 pub use tr_io_refeda::pcblib_model::ModelPlace;
-use tr_io_refeda::pcblib_model::{write_footprint_model, StepModel, MAX_STEP_BYTES};
+use tr_io_refeda::pcblib_model::{write_footprint_model, StepModel, MAX_REACH_MM, MAX_STEP_BYTES};
 use tr_model::units::{mm, to_mm, Coord, UNITS_PER_MM};
 use tr_model::BodyModel;
 
@@ -201,6 +201,15 @@ impl OpenProject {
                     return Err(why);
                 }
                 let (lo, hi) = m.bounds(place);
+                // before the conversion: a damaged file may hold any number
+                let near = |v: &f32| v.is_finite() && v.abs() <= MAX_REACH_MM as f32;
+                if !lo.iter().chain(&hi).all(near) {
+                    return Err(format!(
+                        "Not changed – {}: the model reaches more than {MAX_REACH_MM} mm from the origin of the \
+                         footprint, the file may be damaged",
+                        m.file_name
+                    ));
+                }
                 let side = |k: usize| {
                     let (a, b) = (mm(lo[k] as f64), mm(hi[k] as f64));
                     (a, b.max(a + THIN))
@@ -245,8 +254,9 @@ type Reading = mpsc::Receiver<Result<Model, String>>;
 
 /// The open window.
 pub struct FootprintModelWindow {
-    /// The library and the footprint it was opened for.
+    /// The library it was opened for.
     pub doc: String,
+    /// The name of the footprint in `doc`.
     pub footprint: String,
     /// The path field.
     path: String,

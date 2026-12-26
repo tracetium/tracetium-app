@@ -68,6 +68,11 @@ impl ExportJob {
         format!("Exporting {}: {p}…", self.what)
     }
 
+    /// Whether a save started it, not a command.
+    pub(crate) fn live(&self) -> bool {
+        self.live
+    }
+
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }

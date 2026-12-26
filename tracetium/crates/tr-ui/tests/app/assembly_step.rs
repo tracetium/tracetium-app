@@ -441,6 +441,48 @@ fn the_step_file_that_follows_says_what_is_wrong() {
     assert_eq!(tr_3d::scene::bodies(&f).len(), 1);
 }
 
+/// Update on Save switched off while the file is written: the export stops and leaves nothing. On again, it is written.
+#[test]
+fn a_running_update_stops_when_it_is_switched_off() {
+    let (mut app, k, _, _) = two_boards("step-live-off");
+    let d = app.assembly_docs.get_mut(&k).unwrap();
+    d.save().unwrap();
+    let doc = d.path.clone();
+    let mut h = harness(app);
+    let file = out_file(&h, &k);
+    let running = |a: &TracetiumApp| a.assembly_docs[&k].export_job.is_some();
+    let stopped = |a: &TracetiumApp| {
+        let line = |l: &String| l.contains("cancelled, no file written");
+        a.messages.iter().any(line)
+    };
+    // on a busy computer the file may be finished before the switch: then once more
+    for _ in 0..20 {
+        h.state_mut().toast = None;
+        h.state_mut().set_step_live(&doc, true);
+        wait_for(&mut h, running);
+        h.state_mut().set_step_live(&doc, false);
+        wait_done(&mut h, &k);
+        h.run_steps(3);
+        if stopped(h.state()) {
+            break;
+        }
+        let _ = std::fs::remove_file(&file);
+    }
+    let m = &h.state().messages;
+    assert!(stopped(h.state()) && !file.exists(), "{m:?}");
+    assert!(h.state().toast.is_none());
+    let left = std::fs::read_dir(file.parent().unwrap()).map_or(0, |d| d.count());
+    assert_eq!(left, 0);
+
+    // on, off and on again while it runs: the last choice counts
+    h.state_mut().set_step_live(&doc, true);
+    wait_for(&mut h, running);
+    h.state_mut().set_step_live(&doc, false);
+    h.state_mut().set_step_live(&doc, true);
+    wait_for(&mut h, |_| file.exists());
+    wait_done(&mut h, &k);
+}
+
 /// Two parts of one file, one painted, one with a file that is gone.
 #[test]
 fn mechanical_parts_are_in_the_file_and_what_is_left_out_is_named() {
