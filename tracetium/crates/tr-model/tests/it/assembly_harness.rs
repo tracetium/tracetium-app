@@ -1,6 +1,6 @@
 //! Harness entries of the assembly file: where they are written, what is refused, plugs and routes.
 use tr_model::assembly::{Assembly, ErrorKind};
-use tr_model::assembly_harness::{HarnessUse, MAX_VIA};
+use tr_model::assembly_harness::{check_point, HarnessUse, MAX_VIA};
 use tr_model::harness::HarnessConnector;
 use tr_model::our_id::{OurId, SeededIds};
 
@@ -117,6 +117,18 @@ fn a_refused_change_leaves_the_harness_as_it_was() {
         let e = asm.set_harness(h).unwrap_err();
         assert!(e.message.contains(message), "{e}");
         assert_eq!(asm, before);
+    }
+}
+
+#[test]
+fn a_route_point_out_of_range_is_called_outside_with_the_allowed_range() {
+    let limit = tr_model::assembly::PLACEMENT_LIMIT;
+    assert_eq!(check_point([limit, -limit, 0]), Ok(()));
+    for p in [[limit + 1, 0, 0], [0, -limit - 1, 0], [0, 0, i64::MIN]] {
+        let why = check_point(p).unwrap_err();
+        assert!(why.contains("outside"), "{why}");
+        assert!(why.contains("within ±10 000 mm"), "{why}");
+        assert!(!why.contains("passes within"), "{why}");
     }
 }
 
