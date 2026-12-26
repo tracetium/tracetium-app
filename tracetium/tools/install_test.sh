@@ -2581,9 +2581,9 @@ q349_ok = partprops_saved == [True] * 5 and uq349.get("ok") is True and uq349.ge
 sheets_ok = sheets_ok and q349_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q349_ok")
 print("Q-349 partprops", partprops_saved, f'{uq349.get("steps_done")}/{uq349.get("steps_total")}', file=sys.stderr)
-# Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
+# Q-250: damagedlibs - two damaged libraries and a board with an unusable rule length open and Messages names what could not be read (all patches hit once)
 uq250 = json.load(open(os.path.join(sys.argv[6], "ui_script_damagedlibs.json")))
-q250_ok = open(os.path.join(sys.argv[6], "patch_damagedlibs.txt")).read().split() == ["1", "1"] and uq250.get("ok") is True and uq250.get("steps_done") == uq250.get("steps_total")
+q250_ok = open(os.path.join(sys.argv[6], "patch_damagedlibs.txt")).read().split() == ["1"] * 3 and uq250.get("ok") is True and uq250.get("steps_done") == uq250.get("steps_total")
 sheets_ok = sheets_ok and q250_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q250_ok")
 print("Q-250 damagedlibs", q250_ok, f'{uq250.get("steps_done")}/{uq250.get("steps_total")}', file=sys.stderr)
