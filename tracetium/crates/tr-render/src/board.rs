@@ -367,19 +367,11 @@ pub(crate) fn pad_outline(shape: &PadShape, at: Point, rot: f64) -> Vec<[f64; 2]
                 PadShapeKind::RoundedRect { radius_pct } => {
                     corner(hx.min(hy) * *radius_pct as f64 / 100.0)
                 }
-                PadShapeKind::Octagon | PadShapeKind::Chamfered { .. } => {
-                    let cc = hx.min(hy) * 0.5;
-                    vec![
-                        (ox - hx + cc, oy - hy),
-                        (ox + hx - cc, oy - hy),
-                        (ox + hx, oy - hy + cc),
-                        (ox + hx, oy + hy - cc),
-                        (ox + hx - cc, oy + hy),
-                        (ox - hx + cc, oy + hy),
-                        (ox - hx, oy + hy - cc),
-                        (ox - hx, oy - hy + cc),
-                    ]
-                }
+                PadShapeKind::Octagon | PadShapeKind::Chamfered { .. } => kind
+                    .cut_rect(2.0 * hx, 2.0 * hy)
+                    .into_iter()
+                    .map(|(x, y)| (ox + x, oy + y))
+                    .collect(),
             }
         }
     };

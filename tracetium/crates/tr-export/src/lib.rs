@@ -195,19 +195,11 @@ fn pad_points(shape: &PadShape, at: Point, rot: f64) -> Vec<Point> {
                 PadShapeKind::RoundedRect { radius_pct } => {
                     rounded(hx.min(hy) * *radius_pct as f64 / 100.0)
                 }
-                PadShapeKind::Octagon | PadShapeKind::Chamfered { .. } => {
-                    let c = hx.min(hy) * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
-                    vec![
-                        (ox - hx + c, oy - hy),
-                        (ox + hx - c, oy - hy),
-                        (ox + hx, oy - hy + c),
-                        (ox + hx, oy + hy - c),
-                        (ox + hx - c, oy + hy),
-                        (ox - hx + c, oy + hy),
-                        (ox - hx, oy + hy - c),
-                        (ox - hx, oy - hy + c),
-                    ]
-                }
+                PadShapeKind::Octagon | PadShapeKind::Chamfered { .. } => kind
+                    .cut_rect(2.0 * hx, 2.0 * hy)
+                    .into_iter()
+                    .map(|(x, y)| (ox + x, oy + y))
+                    .collect(),
             }
         }
     };

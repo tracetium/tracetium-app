@@ -12,10 +12,6 @@ use crate::gerber::ApShape;
 /// Arc flattening tolerance for custom pad outlines (model units: 0.5 µm).
 pub const ARC_TOL: Coord = tr_model::units::UNITS_PER_UM / 2;
 
-/// Octagon chamfer as a fraction of the shorter side (regular octagon for a square pad: 1 − 1/√2 ≈ 0.2929 –
-/// lane assumption, MODEL_REQUESTS #11).
-pub const OCTAGON_CHAMFER: f64 = 0.292_893_218_813_452_5;
-
 /// Aperture of a pad on one layer before registration in a table.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PadAp {
@@ -194,27 +190,21 @@ pub fn pad_geom(shape: &PadShape, deg: Angle, grow: Coord) -> PadGeom {
                     PadAp::Std(std_aperture(StdKind::RoundRect, nm(w), nm(h), nm(r), rm))
                 }
                 PadShapeKind::Octagon | PadShapeKind::Chamfered { .. } => {
-                    let (c, corners) = match *kind {
-                        PadShapeKind::Octagon => (min as f64 * OCTAGON_CHAMFER, 0b1111),
-                        PadShapeKind::Chamfered {
-                            chamfer_pct,
-                            corners,
-                        } => (
-                            min as f64 / 2.0 * chamfer_pct.min(100) as f64 / 100.0,
-                            corners & 0b1111,
-                        ),
-                        _ => unreachable!(),
+                    // a mask or paste opening of an octagon is the octagon of its own size (measured in RefEDA's Gerber,
+                    // Q-438); a chamfer is offset with its corners mitred: the leg grows by g·(2 − √2)
+                    let (side, mitre) = match *kind {
+                        PadShapeKind::Octagon => (w.min(h), 0.0),
+                        _ => (min, grow as f64 * (2.0 - std::f64::consts::SQRT_2)),
                     };
-                    if c <= 0.0 || corners == 0 {
-                        PadAp::Std(std_aperture(StdKind::Rect, nm(w), nm(h), 0, rm))
-                    } else {
-                        // Mitred offset of a 45° chamfer: leg grows by g·(2 − √2).
-                        let c = (c + grow as f64 * (2.0 - std::f64::consts::SQRT_2)).max(0.0);
+                    if let Some((c, corners)) = kind.corner_cut(side as f64) {
+                        let c = (c + mitre).max(0.0);
                         let o = chamfer_outline(w as f64, h as f64, c, corners);
                         let pts = o
                             .into_iter()
                             .map(|(x, y)| Point::new(x.round() as Coord, y.round() as Coord));
                         PadAp::Outline(vec![to_nm_rotated(pts, deg)])
+                    } else {
+                        PadAp::Std(std_aperture(StdKind::Rect, nm(w), nm(h), 0, rm))
                     }
                 }
             };
@@ -416,18 +406,68 @@ mod t {
                 Pt::new(-1_000_000, 250_000),
             ]
         );
-        let g = pad_geom(&simple(PadShapeKind::Octagon, 1.0, 1.0), 90.0, 0);
+    }
+
+    /// The outlines RefEDA 26.10 writes for octagonal pads (`OCTAGOND…` macros, Q-438), in mil: size, rotation, mask
+    /// or paste expansion and the corner cut.
+    #[test]
+    fn octagon_outlines_are_the_measured_ones() {
+        for (x, y, deg, grow, cut) in [
+            (80.0, 80.0, 0.0, 0.0, 20.0),
+            (80.0, 80.0, 0.0, 4.0, 22.0),
+            (80.0, 80.0, 0.0, -3.0, 18.5),
+            (80.0, 80.0, 30.0, 0.0, 20.0),
+            (80.0, 80.0, 30.0, 4.0, 22.0),
+            (40.0, 40.0, 0.0, 0.0, 10.0),
+            (40.0, 40.0, 0.0, 4.0, 12.0),
+            (40.0, 40.0, 0.0, -3.0, 8.5),
+            (100.0, 60.0, 0.0, 0.0, 15.0),
+            (100.0, 60.0, 0.0, 4.0, 17.0),
+            (100.0, 60.0, 0.0, -3.0, 13.5),
+            (60.0, 100.0, 0.0, 0.0, 15.0),
+            (200.0, 40.0, 0.0, 0.0, 10.0),
+            (200.0, 40.0, 0.0, 4.0, 12.0),
+            (200.0, 40.0, 0.0, -3.0, 8.5),
+        ] {
+            let shape = PadShape::Simple {
+                kind: PadShapeKind::Octagon,
+                size_x: tr_model::mil(x),
+                size_y: tr_model::mil(y),
+                offset: Point::ORIGIN,
+            };
+            let PadAp::Outline(c) = pad_geom(&shape, deg, tr_model::mil(grow)).ap else {
+                panic!("{x} × {y}: not an outline")
+            };
+            let (hx, hy) = (x / 2.0 + grow, y / 2.0 + grow);
+            let (sin, cos) = f64::to_radians(deg).sin_cos();
+            assert_eq!(c[0].len(), 8);
+            for (px, py) in [(hx, hy - cut), (hx - cut, hy)] {
+                for (sx, sy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                    let (u, v) = (px * sx, py * sy);
+                    let (wx, wy) = (
+                        (u * cos - v * sin) * 25_400.0,
+                        (u * sin + v * cos) * 25_400.0,
+                    );
+                    assert!(
+                        c[0].iter()
+                            .any(|p| (p.x as f64 - wx).hypot(p.y as f64 - wy) < 2.0),
+                        "{x} × {y} at {deg}° grown {grow}: no corner at {u}, {v} mil in {c:?}"
+                    );
+                }
+            }
+        }
+        // the corners of the 30° pad as they stand in the file
+        let g = pad_geom(&simple(PadShapeKind::Octagon, 2.032, 2.032), 30.0, 0);
         let PadAp::Outline(c) = g.ap else { panic!() };
-        assert_eq!(c[0].len(), 8);
-        // Regular: all sides equal within 1 nm.
-        let s: Vec<f64> = (0..8)
-            .map(|i| {
-                let (a, b) = (c[0][i], c[0][(i + 1) % 8]);
-                ((b.x - a.x) as f64).hypot((b.y - a.y) as f64)
-            })
-            .collect();
-        for v in &s {
-            assert!((v - s[0]).abs() < 1.5, "{s:?}");
+        for (x, y) in [
+            (44.64, 2.68),
+            (24.64, 37.32),
+            (-2.68, 44.64),
+            (-37.32, 24.64),
+        ] {
+            assert!(c[0]
+                .iter()
+                .any(|p| (p.x as f64 / 25_400.0 - x).hypot(p.y as f64 / 25_400.0 - y) < 0.01));
         }
     }
 
