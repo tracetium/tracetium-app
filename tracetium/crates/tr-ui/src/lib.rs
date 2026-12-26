@@ -6823,6 +6823,15 @@ impl TracetiumApp {
                 alt_board = variant_board(board, v);
                 &alt_board
             }
+            // the ODB++ part name is the comment of the variant; its packages keep the pads and the name of the board's
+            Some(v) if kind == OutputKind::Odb && !v.params.is_empty() => {
+                let mut comments = v.clone();
+                for values in comments.params.values_mut() {
+                    values.retain(|name, _| name == "Comment");
+                }
+                alt_board = variant_board(board, &comments);
+                &alt_board
+            }
             _ => board,
         };
         let t0 = std::time::Instant::now();
@@ -15203,7 +15212,8 @@ pub fn parse_length(
 
 /// A copy of `board` with a project variant's parameter values applied (R4 alternate parts): `Comment` → the
 /// part's comment, `Footprint` → its footprint name, every other value replaces the part's parameter of the same
-/// name (names the part does not have are left out, so the BOM keeps its columns).
+/// name (names the part does not have are left out, so the BOM keeps its columns). The texts on the board stay as they
+/// are, a shown comment too: a variant changes no layer (measured in RefEDA 26).
 pub fn variant_board(
     board: &tr_model::Board,
     v: &tr_io_refeda::project::ProjectVariant,
@@ -15214,6 +15224,13 @@ pub fn variant_board(
         .iter()
         .map(|c| (c.id, c.designator.clone()))
         .collect();
+    for t in board.texts() {
+        let shown = tr_out::font::resolve(board, t);
+        if let Some(text) = b.text_mut(t.id) {
+            text.text = shown;
+            text.role = tr_model::TextRole::Free;
+        }
+    }
     for (id, des) in ids {
         let Some(ps) = v.params.get(&des) else {
             continue;
