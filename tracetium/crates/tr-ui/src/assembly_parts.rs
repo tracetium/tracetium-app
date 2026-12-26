@@ -50,8 +50,8 @@ pub struct State {
     refused: Option<Refused>,
     /// The next click in the 3D view is the place of a connector ([`crate::assembly_part_connectors`]).
     pub(crate) pick: Option<crate::assembly_part_connectors::Pick>,
-    /// Why the last change of a connector was not taken, at which revision.
-    pub(crate) connector_refused: Option<(u64, String)>,
+    /// Why the last change of a connector was not taken, and the text that stays in its field.
+    pub(crate) connector_refused: Option<crate::assembly_part_connectors::Refused>,
 }
 
 /// A field of a part in Properties.

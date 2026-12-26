@@ -189,6 +189,43 @@ fn name_pins_place_and_direction_are_typed_and_a_wrong_text_says_why() {
     assert!(names.contains(&"J1".to_string()), "{names:?}");
 }
 
+/// Q-530 (4): a refused text stays in its field with the reason, as in the fields of the placement and the part.
+#[test]
+fn a_refused_text_stays_in_its_field_until_the_assembly_changes() {
+    let (mut h, k, part, _) = case("pc-stays");
+    on_top(&mut h, &k);
+    let value = |h: &App, label: &str| {
+        let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, label);
+        field.value().unwrap_or_default()
+    };
+    let before = value(&h, "Connector J1 X");
+    type_into(&mut h, "Connector J1 X", "far");
+    h.run_steps(3);
+    assert_eq!(value(&h, "Connector J1 X"), "far");
+    assert!(h.query_by_label_contains("Not a length").is_some());
+    let c = connectors(&h, &k, part)[0].clone();
+    let doc = &h.state().assembly_docs[&k];
+    let (text, why) = doc
+        .connector_refusal(c.id(), tr_ui::assembly_part_connectors::Field::At(0))
+        .unwrap();
+    assert_eq!(text, "far");
+    assert!(why.starts_with("Not a length"), "{why}");
+
+    // a name used twice stays too
+    on_top(&mut h, &k);
+    type_into(&mut h, "Connector J2 name", "J1");
+    h.run_steps(3);
+    assert_eq!(value(&h, "Connector J2 name"), "J1");
+    assert!(h.query_by_label_contains("used twice").is_some());
+
+    // the next change of the assembly shows the stored values again
+    type_into(&mut h, "Connector J1 pins", "1 2 3");
+    h.run_steps(3);
+    assert_eq!(value(&h, "Connector J1 X"), before);
+    assert_eq!(value(&h, "Connector J2 name"), "J2");
+    assert!(h.query_by_label_contains("Not a length").is_none());
+}
+
 #[test]
 fn a_refused_text_is_told_when_ctrl_s_takes_it_and_nothing_is_saved() {
     let (mut h, k, part, _) = case("pc-save");
