@@ -41,22 +41,29 @@ fn check_tail(data: &[u8], end: usize) -> crate::Result<()> {
 }
 
 /// Whether `body` (of a record of `kind`) holds whole records behind its own data: its length is damaged and swallowed
-/// them. A text ends at its NUL; what follows a pin's names is not known, so the records may start anywhere there.
+/// them. A text ends at its NUL; what follows a pin's names is not known, so the records may start anywhere there. The
+/// numbers before the names can look like a record, so they are not searched when the names can be read.
 fn swallowed(kind: u8, body: &[u8]) -> bool {
     match kind {
         0 => body
             .iter()
             .position(|b| *b == 0)
             .is_some_and(|end| only_records(&body[end + 1..])),
-        1 => (1..body.len()).any(|at| only_records(&body[at..])),
+        1 => (crate::schlib::pin_names_end(body).unwrap_or(1)..body.len())
+            .any(|at| only_records(&body[at..])),
         _ => false,
     }
 }
 
-/// Whether `b` is one or more whole records (a text starts with `|`, a pin with its record number 2) and nothing else.
+/// Whether `b` is one or more records (a text starts with `|`, a pin with its record number 2) and nothing else but the
+/// zeros that may end a stream. The end mark of the last one may be missing: alone behind the damaged record it is a
+/// zero as well, which [`check_tail`] lets pass.
 fn only_records(mut b: &[u8]) -> bool {
-    let any = !b.is_empty();
+    let mut any = false;
     while let Some((head, rest)) = b.split_first_chunk::<4>() {
+        if any && b.iter().all(|b| *b == 0) {
+            return true;
+        }
         let len = u32::from_le_bytes([head[0], head[1], head[2], 0]) as usize;
         let start: &[u8] = match head[3] {
             0 => b"|",
@@ -64,11 +71,15 @@ fn only_records(mut b: &[u8]) -> bool {
             _ => return false,
         };
         match rest.split_at_checked(len) {
-            Some((body, next)) if body.starts_with(start) => b = next,
+            Some((body, next)) if body.starts_with(start) => {
+                any = true;
+                b = next;
+            }
+            None if len == rest.len() + 1 => return rest.starts_with(start),
             _ => return false,
         }
     }
-    any && b.is_empty()
+    any && b.iter().all(|b| *b == 0)
 }
 
 /// Split a stream into raw records: (type, full record bytes incl. the 4-byte header, payload range start). A record
