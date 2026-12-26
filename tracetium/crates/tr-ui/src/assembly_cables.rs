@@ -366,6 +366,16 @@ impl Cables {
 
     /// The harness whose cable is under `pos`, the one nearest to the viewer.
     pub fn pick(&self, cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<&Tube> {
+        self.pick_near(cam, rect, pos).map(|(_, t)| t)
+    }
+
+    /// [`Self::pick`] with how near to the viewer its middle line is there (the depth of [`Camera::project`]).
+    pub fn pick_near(
+        &self,
+        cam: &Camera,
+        rect: egui::Rect,
+        pos: egui::Pos2,
+    ) -> Option<(f32, &Tube)> {
         let mut best: Option<(f32, &Tube)> = None;
         for t in &self.tubes {
             let reach = (t.radius as f32 * cam.scale).max(SLACK);
@@ -384,7 +394,7 @@ impl Cables {
                 }
             }
         }
-        best.map(|(_, t)| t)
+        best
     }
 }
 
