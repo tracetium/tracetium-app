@@ -33,6 +33,8 @@ mod odbpp_custom_pad_openings;
 mod odbpp_full_circle;
 mod odbpp_none_net;
 mod odbpp_origin;
+mod odbpp_part_name;
+mod odbpp_rout;
 mod odbpp_surface_holes;
 mod odbpp_text_surfaces;
 mod origin_shift;
