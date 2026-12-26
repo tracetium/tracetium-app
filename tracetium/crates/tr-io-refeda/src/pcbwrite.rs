@@ -5964,7 +5964,14 @@ fn write_pcbdoc_on(
             };
             let g_len = u32_at(&data[*a..*b], 1)?;
             if g_len >= 119 {
-                let g = &data[a + 5..a + 5 + g_len];
+                let g = data[*a..*b]
+                    .get(5..)
+                    .and_then(|r| r.get(..g_len))
+                    .ok_or_else(|| {
+                        err(format!(
+                            "text record {ix} is damaged: its geometry runs past the record"
+                        ))
+                    })?;
                 wide_new.insert(
                     u32::from_le_bytes([g[115], g[116], g[117], g[118]]),
                     t.clone(),
