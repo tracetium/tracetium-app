@@ -199,6 +199,34 @@ fn the_step_export_of_a_board_has_the_models_and_names_the_parts_without_one() {
     assert_eq!(line("3D model of U10 not found: "), 1);
 }
 
+/// Q-530 (3): a model file that is there and cannot be used is not called "not found" in the STEP export.
+#[test]
+fn the_step_export_says_not_found_only_for_a_missing_file() {
+    let dir = Folder::new("step-unusable");
+    write_box(&dir.0.join("body.step"));
+    let project = write_project(&dir.0);
+    let board = dir.0.join("m.kicad_pcb");
+    let text = std::fs::read_to_string(&board).unwrap();
+    assert!(text.contains("other.step"));
+    std::fs::write(&board, text.replace("other.step", "other.wrl")).unwrap();
+    std::fs::write(dir.0.join("other.wrl"), "#VRML V2.0 utf8\n").unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&project).unwrap();
+    app.open_document("m.kicad_pcb");
+    let written = app.generate_outputs("m.kicad_pcb", tr_ui::OutputKind::Step);
+    assert_eq!(written.len(), 1, "{:?}", app.messages);
+    let line = |part: &str| app.messages.iter().filter(|m| m.contains(part)).count();
+    assert_eq!(line("3D model of R1 not found"), 0, "{:?}", app.messages);
+    assert_eq!(
+        line("3D model of R1 cannot be used: "),
+        1,
+        "{:?}",
+        app.messages
+    );
+    assert_eq!(line("not a STEP file"), 1, "{:?}", app.messages);
+    assert_eq!(line("3D model of U10 not found: "), 1, "{:?}", app.messages);
+}
+
 /// File › Export › Update STEP on Save for a board: written when switched on and again when the board file changes;
 /// Messages keeps what it holds.
 #[test]
