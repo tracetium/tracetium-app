@@ -5,7 +5,7 @@
 use std::io::Read;
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_io_refeda::pcbwrite::write_pcbdoc;
-use tr_model::{mm, Board, BoardBuilder, ComponentId, Point, TextRole};
+use tr_model::{mil, mm, Board, BoardBuilder, ComponentId, Point, TextRole};
 
 fn stream(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).ok()?;
@@ -265,4 +265,214 @@ fn edited_copy_is_refused() {
     assert!(e.to_string().contains("not a copy of a component"), "{e}");
     assert!(!out.exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The sample board as a file.
+fn sample_bytes() -> Vec<u8> {
+    let name = format!(
+        "tr_copy_src_{}_{:?}.PcbDoc",
+        std::process::id(),
+        std::thread::current().id()
+    );
+    let p = std::env::temp_dir().join(name);
+    tr_io_refeda::sample::write_sample_pcbdoc(&p).unwrap();
+    let bytes = std::fs::read(&p).unwrap();
+    let _ = std::fs::remove_file(p);
+    bytes
+}
+
+/// The `Components6` records of `bytes` changed by `f`.
+fn with_components(bytes: &[u8], f: impl Fn(&str) -> String) -> Vec<u8> {
+    crate::pad_via_mask_records::with_stream(bytes, "/Components6/Data", |d| {
+        let recs = text_recs(d);
+        d.clear();
+        for r in recs {
+            let r = f(r.trim_end_matches('\0')) + "\0";
+            d.extend((r.len() as u32).to_le_bytes());
+            d.extend(r.as_bytes());
+        }
+    })
+}
+
+fn key<'a>(rec: &'a str, k: &str) -> Option<&'a str> {
+    let kv = rec.trim_end_matches('\0').split('|');
+    kv.filter_map(|kv| kv.split_once('='))
+        .find_map(|(a, v)| (a == k).then_some(v))
+}
+
+/// Writes `edited` over `bytes` and reads it back; a second save of what was read has to work too.
+fn saved(edited: &Board, bytes: &[u8], tag: &str) -> (Vec<u8>, Board) {
+    let out = std::env::temp_dir().join(format!("tr_copy_{tag}_{}.PcbDoc", std::process::id()));
+    let mut last = Vec::new();
+    let mut board = edited.clone();
+    let mut src = bytes.to_vec();
+    for turn in ["first", "second"] {
+        write_pcbdoc(&board, &src, &out).unwrap_or_else(|e| panic!("{tag}, {turn} save: {e}"));
+        let written = std::fs::read(&out).unwrap();
+        board = read_pcbdoc_bytes("t", &written).unwrap().0;
+        if turn == "first" {
+            last = written.clone();
+        }
+        src = written;
+    }
+    let _ = std::fs::remove_file(out);
+    (last, board)
+}
+
+/// A component placed by hand in RefEDA has no `SOURCE…` key at all, only its designator text. Its copy has none
+/// either, and the other records stay as they are.
+#[test]
+fn a_copy_of_a_component_without_a_schematic_source_is_saved() {
+    let sample = sample_bytes();
+    let no_source = |r: &str| {
+        let keep = r.split('|').filter(|kv| !kv.starts_with("SOURCE"));
+        keep.collect::<Vec<_>>().join("|")
+    };
+    let bytes = with_components(&sample, no_source);
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let r1 = board.component_by_designator("R1").unwrap().clone();
+    assert!(r1.source.is_none());
+    let d = Point::new(mil(200.0), mil(700.0));
+    let (copy, id) = paste_copy(&board, r1.id, "R77", d);
+    let mut flipped = BoardBuilder::from_board(copy.clone());
+    flipped.flip_component(id, copy.component(id).unwrap().position.x);
+    let mut shown = BoardBuilder::from_board(copy.clone());
+    shown.component_mut(id).unwrap().comment = "10k".into();
+    let comment = |t: &&tr_model::Text| t.component == Some(id) && t.role == TextRole::Comment;
+    let text = copy.texts().iter().find(comment).map(|t| t.id);
+    if let Some(t) = text {
+        shown.text_mut(t).unwrap().text = "10k".into();
+    }
+    for (tag, edited) in [
+        ("plain", copy),
+        ("flipped", flipped.build()),
+        ("comment", shown.build()),
+    ] {
+        let (file, back) = saved(&edited, &bytes, tag);
+        let c = back.component_by_designator("R77").unwrap();
+        assert!(c.source.is_none(), "{tag}");
+        assert_eq!(c.comment, edited.component(id).unwrap().comment, "{tag}");
+        let recs = text_recs(&stream(&file, "/Components6/Data").unwrap());
+        let old = text_recs(&stream(&bytes, "/Components6/Data").unwrap());
+        assert_eq!(recs[..old.len()], old[..], "{tag}: records not copied");
+        let new = recs.last().unwrap();
+        for k in [
+            "SOURCEDESIGNATOR",
+            "SOURCEUNIQUEID",
+            "SOURCEHIERARCHICALPATH",
+        ] {
+            assert_eq!(key(new, k), None, "{tag}: {new}");
+        }
+        assert_eq!(key(new, "UNIQUEID").map(str::len), Some(8), "{tag}");
+    }
+}
+
+/// Two parts of the same footprint on different sheets: the copy of the second keeps the sheet path of the second, not
+/// that of the first one its records are alike with.
+#[test]
+fn a_copy_keeps_the_sheet_path_of_the_component_it_was_copied_from() {
+    let bytes = sample_bytes();
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let r1 = board.component_by_designator("R1").unwrap().id;
+    let d = |y: f64| Point::new(mil(200.0), mil(y));
+    let (two, _) = paste_copy(&board, r1, "R77", d(700.0));
+    let (bytes, _) = saved(&two, &bytes, "two");
+    let bytes = with_components(&bytes, |r| {
+        let sheet = if r.contains("DESIGNATOR=R77|") {
+            "TWO"
+        } else {
+            "ONE"
+        };
+        format!("{r}|SOURCEHIERARCHICALPATH={sheet}|SOURCECOMPONENTLIBRARY={sheet}.SchLib")
+    });
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    for (from, sheet) in [("R1", "ONE"), ("R77", "TWO")] {
+        let from = board.component_by_designator(from).unwrap().id;
+        let (edited, _) = paste_copy(&board, from, "R88", d(300.0));
+        let (_, back) = saved(&edited, &bytes, sheet);
+        let link = back.component_by_designator("R88").unwrap().source.clone();
+        let link = link.unwrap();
+        assert_eq!(link.hierarchical_path, sheet);
+        assert_eq!(link.component_library, format!("{sheet}.SchLib"));
+        assert_eq!(link.unique_id, "", "the copy is not the part on the sheet");
+    }
+}
+
+/// Text of a record is Windows-1252, what that cannot hold has a `%UTF8%` copy beside it. A copy of a component from
+/// such a sheet or library keeps the bytes; one whose twin comes from another sheet gets them in the same form.
+#[test]
+fn a_copy_from_a_sheet_or_library_with_accented_letters_is_saved() {
+    const AE: &[u8] = b"Netzger\xe4t";
+    const LIB: &[u8] = b"Bauger\xe4te.SchLib";
+    let cz: &[u8] = &[
+        b"Nap\xe1jen?|%UTF8%SOURCEHIERARCHICALPATH=".as_slice(),
+        "Napájeně".as_bytes(),
+    ]
+    .concat();
+    let bytes = sample_bytes();
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let r1 = board.component_by_designator("R1").unwrap().id;
+    let d = |y: f64| Point::new(mil(200.0), mil(y));
+    let (two, _) = paste_copy(&board, r1, "R77", d(700.0));
+    let (two, _) = saved(&two, &bytes, "accent_two");
+    let ascii: (&[u8], &[u8]) = (b"ONE", b"ONE.SchLib");
+    for (n, (one, second)) in [
+        ((AE, LIB), (AE, LIB)),
+        ((cz, LIB), (cz, LIB)),
+        (ascii, (AE, LIB)),
+        ((AE, LIB), ascii),
+        (ascii, (cz, LIB)),
+        ((cz, LIB), (AE, LIB)),
+        ((cz, LIB), ascii),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let field = |(sheet, lib): (&[u8], &[u8])| -> Vec<u8> {
+            let (a, b) = (b"|SOURCEHIERARCHICALPATH=", b"|SOURCECOMPONENTLIBRARY=");
+            [a, sheet, b, lib].concat()
+        };
+        let bytes = crate::pad_via_mask_records::with_stream(&two, "/Components6/Data", |data| {
+            let (old, mut at) = (std::mem::take(data), 0);
+            while at < old.len() {
+                let len = u32::from_le_bytes(old[at..at + 4].try_into().unwrap()) as usize;
+                let rec = old[at + 4..at + 4 + len].strip_suffix(b"\0").unwrap();
+                let is_second = rec.windows(15).any(|w| w == b"DESIGNATOR=R77|");
+                let of = field(if is_second { second } else { one });
+                data.extend(((rec.len() + of.len() + 1) as u32).to_le_bytes());
+                data.extend([rec, &of, b"\0"].concat());
+                at += 4 + len;
+            }
+        });
+        let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+        for (from, of) in [("R1", one), ("R77", second)] {
+            for comment in [None, Some("4k7")] {
+                let from = board.component_by_designator(from).unwrap();
+                let (mut edited, id) = paste_copy(&board, from.id, "R88", d(300.0));
+                if let Some(c) = comment {
+                    let mut b = BoardBuilder::from_board(edited);
+                    b.component_mut(id).unwrap().comment = c.into();
+                    let text = |t: &&tr_model::Text| {
+                        t.component == Some(id) && t.role == TextRole::Comment
+                    };
+                    if let Some(t) = b.board().texts().iter().find(text).map(|t| t.id) {
+                        b.text_mut(t).unwrap().text = c.into();
+                    }
+                    edited = b.build();
+                }
+                let tag = format!("accent_{n}_{}", from.designator);
+                let (file, back) = saved(&edited, &bytes, &tag);
+                let link = back.component_by_designator("R88").unwrap().source.clone();
+                let (link, want) = (link.unwrap(), from.source.clone().unwrap());
+                assert_eq!(link.hierarchical_path, want.hierarchical_path, "{tag}");
+                assert_eq!(link.component_library, want.component_library, "{tag}");
+                let count = |file: &[u8]| {
+                    let data = stream(file, "/Components6/Data").unwrap();
+                    let v = field(of);
+                    data.windows(v.len()).filter(|w| *w == v).count()
+                };
+                assert_eq!(count(&file), count(&bytes) + 1, "{tag}: bytes of the names");
+            }
+        }
+    }
 }
