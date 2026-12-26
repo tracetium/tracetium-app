@@ -312,6 +312,72 @@ fn legacy_layer_name(n: u32) -> String {
     }
 }
 
+/// The id of the layer stack of the sample board and of a new board; the board region of the sample names it.
+const STACK_ID: &str = "{5A3D0A11-0000-4000-8000-535441434B31}";
+
+/// The layer stack of a 2-layer board in the newer form of the board record (`…_V8` keys: the master stack, its one
+/// stack and the nine layers from paste to paste, as a new board of the reference has them). RefEDA draws neither the
+/// board nor its 3D models when a board region has no stack to belong to (measured, Q-493).
+pub(crate) fn v8_stack_2layer() -> String {
+    let id = |n: usize| format!("{{5A3D0A11-0000-4000-8000-5354414C{n:04X}}}");
+    let solder = "DIELTYPE=3|DIELCONST=3.500|DIELHEIGHT=0.4mil|DIELMATERIAL=Solder Resist|COVERLAY_EXPANSION=0mil";
+    let layers = [
+        ("Top Paste", 0x0103_0008, ""),
+        ("Top Overlay", 0x0103_0006, ""),
+        ("Top Solder", 0x0103_000A, solder),
+        (
+            "Top Layer",
+            0x0100_0001,
+            "COPTHICK=1.4mil|COMPONENTPLACEMENT=1",
+        ),
+        (
+            "Dielectric 1",
+            0x0104_0001,
+            "DIELTYPE=1|DIELCONST=4.800|DIELHEIGHT=59mil|DIELMATERIAL=FR-4",
+        ),
+        (
+            "Bottom Layer",
+            0x0100_FFFF,
+            "COPTHICK=1.4mil|COMPONENTPLACEMENT=2",
+        ),
+        ("Bottom Solder", 0x0103_000B, solder),
+        ("Bottom Overlay", 0x0103_0007, ""),
+        ("Bottom Paste", 0x0103_0009, ""),
+    ];
+    let shows = "SHOWTOPDIELECTRIC=FALSE|SHOWBOTTOMDIELECTRIC=FALSE|ISFLEX=FALSE";
+    let keys = |prefix: &str, list: &str| -> String {
+        let one = |kv: &str| format!("|{prefix}{kv}");
+        list.split('|')
+            .filter(|kv| !kv.is_empty())
+            .map(one)
+            .collect()
+    };
+    let mut t = keys(
+        "LAYERMASTERSTACK_V8",
+        &format!("STYLE=0|ID={}|NAME=Master layer stack|{shows}", id(0xff)),
+    );
+    t += &keys(
+        "LAYERSUBSTACK_V8_0",
+        &format!(
+            "ID={STACK_ID}|NAME=Board Layer Stack|{shows}|SERVICE=FALSE|USEDBYPRIMS=FALSE|TYPE=1"
+        ),
+    );
+    for (k, (name, layer, more)) in layers.into_iter().enumerate() {
+        t += &keys(
+            &format!("LAYER_V8_{k}_{STACK_ID}"),
+            "CONTEXT=0|USEDBYPRIMS=FALSE",
+        );
+        t += &keys(
+            &format!("LAYER_V8_{k}"),
+            &format!(
+                "ID={}|NAME={name}|LAYERID={layer}|USEDBYPRIMS=FALSE|{more}",
+                id(k)
+            ),
+        );
+    }
+    t
+}
+
 /// The legacy layer table of a 2-layer board (Top Layer → Bottom Layer, 59 mil core): every layer 1 ..= 82 with
 /// NAME / PREV / NEXT / MECHENABLED / COPTHICK / DIELTYPE / DIELCONST / DIELHEIGHT / DIELMATERIAL.
 /// RefEDA refuses a Board6 record with only the used layers ("exception whilst loading section … Catastrophic
@@ -350,7 +416,7 @@ pub fn pcbdoc_file_headers() -> [(&'static str, Vec<u8>); 2] {
 }
 
 pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
-    let board = format!("|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{}|ORIGINX=0mil|ORIGINY=0mil|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1574.8031mil|VY1=0mil|KIND2=0|VX2=1574.8031mil|VY2=1181.1024mil|KIND3=0|VX3=0mil|VY3=1181.1024mil|KIND4=0|VX4=0mil|VY4=0mil", legacy_layer_table_2layer());
+    let board = format!("|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{}|ORIGINX=0mil|ORIGINY=0mil|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1574.8031mil|VY1=0mil|KIND2=0|VX2=1574.8031mil|VY2=1181.1024mil|KIND3=0|VX3=0mil|VY3=1181.1024mil|KIND4=0|VX4=0mil|VY4=0mil", legacy_layer_table_2layer() + &v8_stack_2layer());
     // nets 2 / 3 = a differential pair (R3 Interactive Differential Pair Routing): free SMD pads left and right
     let nets = [
         text_rec("|NAME=GND"),
@@ -474,9 +540,10 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         b.extend([
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0,
         ]);
-        let props = b"V7_LAYER=MULTILAYER|NAME=Board Region|KIND=0|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE|OBJECTKIND=BoardRegion|BENDINGLINECOUNT=0\0";
+        let props = "V7_LAYER=MULTILAYER|NAME=Board Region|KIND=0|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE|OBJECTKIND=BoardRegion|BENDINGLINECOUNT=0";
+        let props = format!("{props}|LAYERSTACKID={STACK_ID}\0");
         b.extend((props.len() as u32).to_le_bytes());
-        b.extend(props);
+        b.extend(props.as_bytes());
         let ring = [
             (0.0, 0.0),
             (1574.8031, 0.0),
