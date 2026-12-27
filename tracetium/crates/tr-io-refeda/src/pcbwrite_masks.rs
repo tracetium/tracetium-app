@@ -452,3 +452,20 @@ fn no_source(p: &tr_model::Pad) -> crate::Error {
         mil(p.position.y)
     ))
 }
+
+/// The bytes of a pad designator. `Pads6` holds it as Windows-1252 only: the reference tool stores `Ž1` as `8E 31` and
+/// has no second place for the real text of `Ω1` (measured), so such a designator is refused instead of changed.
+pub(super) fn pad_name_bytes(name: &str) -> crate::Result<Vec<u8>> {
+    if let Some(c) = name.chars().find(|c| !crate::records::in_code_page(*c)) {
+        return Err(err(format!(
+            "pad designator \"{name}\": the file format has no place for the character {c:?}"
+        )));
+    }
+    let bytes: Vec<u8> = (name.chars())
+        .filter_map(crate::records::cp1252_encode)
+        .collect();
+    if bytes.len() > 255 {
+        return Err(err("pad designator too long"));
+    }
+    Ok(bytes)
+}

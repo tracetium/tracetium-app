@@ -453,6 +453,8 @@ pub struct TextLimits {
     pub no_dot: bool,
     /// only Latin-1 characters and no NUL (a font name stored as a byte string)
     pub latin1: bool,
+    /// only characters of Windows-1252 (a pad designator: the board file has no other place for it)
+    pub code_page: bool,
 }
 
 impl TextLimits {
@@ -463,11 +465,18 @@ impl TextLimits {
         no_pipe: false,
         no_dot: false,
         latin1: false,
+        code_page: false,
     };
     /// A name or designator of a record: not empty, at most 255 characters, no "|".
     pub const NAME: Self = Self {
         max: 255,
         no_pipe: true,
+        ..Self::NOT_EMPTY
+    };
+    /// A pad designator: not empty, at most 255 characters of Windows-1252.
+    pub const PAD_NAME: Self = Self {
+        max: 255,
+        code_page: true,
         ..Self::NOT_EMPTY
     };
     /// A string of a record: not empty, at most 255 characters ("|" is kept).
@@ -532,6 +541,10 @@ pub fn text_reason(text: &str, limits: TextLimits) -> Result<String, String> {
         Err("a text starting with \".\" is a special string (.Designator, .Comment …)".into())
     } else if limits.latin1 && text.chars().any(|c| c == '\0' || c as u32 > 0xFF) {
         Err("only Latin-1 characters can be stored".into())
+    } else if let Some(c) =
+        (text.chars()).find(|c| limits.code_page && !tr_io_refeda::records::in_code_page(*c))
+    {
+        Err(format!("{c:?} cannot be stored in a pad designator"))
     } else {
         Ok(text.to_string())
     }
@@ -733,5 +746,9 @@ mod tests {
             ..TextLimits::NAME
         };
         assert_eq!(text_reason("", class), Ok(String::new()));
+        let pad = TextLimits::PAD_NAME;
+        assert_eq!(text_reason("Ž1", pad), Ok("Ž1".into()));
+        let e = text_reason("Ω1", pad).unwrap_err();
+        assert_eq!(e, "'Ω' cannot be stored in a pad designator");
     }
 }
