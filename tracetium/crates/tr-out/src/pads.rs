@@ -190,13 +190,16 @@ pub fn pad_geom(shape: &PadShape, deg: Angle, grow: Coord) -> PadGeom {
                     PadAp::Std(std_aperture(StdKind::RoundRect, nm(w), nm(h), nm(r), rm))
                 }
                 PadShapeKind::Octagon | PadShapeKind::Chamfered { .. } => {
-                    // a mask or paste opening of an octagon is the octagon of its own size (measured in RefEDA's Gerber,
-                    // Q-438); a chamfer is offset with its corners mitred: the leg grows by g·(2 − √2)
+                    // a mask or paste opening of an octagon is the octagon of its own size (measured in RefEDA's
+                    // Gerber, Q-438); a chamfer is offset with its corners mitred: the leg grows by g·(2 − √2)
                     let (side, mitre) = match *kind {
                         PadShapeKind::Octagon => (w.min(h), 0.0),
                         _ => (min, grow as f64 * (2.0 - std::f64::consts::SQRT_2)),
                     };
-                    if let Some((c, corners)) = kind.corner_cut(side as f64) {
+                    if w <= 0 || h <= 0 {
+                        // the expansion swallows the whole pad: no opening (not an inverted outline)
+                        PadAp::Outline(Vec::new())
+                    } else if let Some((c, corners)) = kind.corner_cut(side as f64) {
                         let c = (c + mitre).max(0.0);
                         let o = chamfer_outline(w as f64, h as f64, c, corners);
                         let pts = o
@@ -406,6 +409,27 @@ mod t {
                 Pt::new(-1_000_000, 250_000),
             ]
         );
+    }
+
+    /// A mask or paste expansion that swallows a chamfered or octagonal pad leaves no opening, never an inverted
+    /// outline (review tracetium-app#37-r1-3).
+    #[test]
+    fn a_swallowed_cut_pad_has_no_opening() {
+        for kind in [
+            PadShapeKind::Chamfered {
+                chamfer_pct: 50,
+                corners: 0b1001,
+            },
+            PadShapeKind::Octagon,
+        ] {
+            for grow in [mm(-0.5), mm(-0.6)] {
+                let g = pad_geom(&simple(kind, 2.0, 1.0), 0.0, grow);
+                assert!(g.ap.is_empty(), "{kind:?} grow {grow}");
+            }
+            assert!(!pad_geom(&simple(kind, 2.0, 1.0), 0.0, -400_000)
+                .ap
+                .is_empty());
+        }
     }
 
     /// The outlines RefEDA 26.10 writes for octagonal pads (`OCTAGOND…` macros, Q-438), in mil: size, rotation, mask

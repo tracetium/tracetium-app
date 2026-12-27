@@ -6,8 +6,8 @@ use common::*;
 use std::sync::atomic::AtomicBool;
 use tr_check::{run_batch, BatchOptions, BatchResult, ViolationKind};
 use tr_model::{
-    Board, BoardBuilder, BodyModel, Contour, Expansion, Layer, PadShape, Rect, RuleKind, RuleType,
-    Scope, Side,
+    Board, BoardBuilder, BodyModel, Contour, Expansion, Layer, PadShape, PadShapeKind, Point, Rect,
+    RuleKind, RuleType, Scope, Side,
 };
 
 const TOP: Layer = Layer::Copper(0);
@@ -109,6 +109,75 @@ fn silk_to_mask_measures_to_the_opening_or_to_the_exposed_copper() {
     // a tented pad has no opening
     assert!(c(&silk_mask_board(150 * UM, false, true)).is_empty());
     assert!(c(&silk_mask_board(200 * UM, true, true)).is_empty());
+}
+
+/// A 1 mm pad of `shape` at (10, 10) mm with the mask expansion `expansion` and a 0.1 mm silk line `line`.
+fn cut_pad_board(shape: PadShape, expansion: i64, line: (Point, Point)) -> Board {
+    let mut b = empty_board();
+    rule(&mut b, RuleKind::SolderMaskExpansion { expansion });
+    rule(&mut b, RuleKind::SilkToSolderMask { gap: 300 * UM });
+    let a = b.net("A");
+    b.add_smd_pad(None, "1", p(10_000, 10_000), TOP, shape, Some(a));
+    b.add_track(SILK, line.0, line.1, 100 * UM, None);
+    b.build()
+}
+
+/// The opening of an octagonal pad is the octagon of the grown size, cut by a quarter of ITS shorter side (what the
+/// Gerber holds, Q-438), not a round offset of the copper octagon; a negative expansion shrinks the opening of a
+/// sharp pad too (review tracetium-app#37-r1-1).
+#[test]
+fn the_opening_of_a_sharp_or_octagonal_pad_is_the_written_shape() {
+    let c = |b: &Board| {
+        check(
+            b,
+            RuleType::SilkToSolderMaskClearance,
+            ViolationKind::SilkToMask,
+        )
+        .violations
+    };
+    let octagon = PadShape::Simple {
+        kind: PadShapeKind::Octagon,
+        size_x: MM,
+        size_y: MM,
+        offset: Point::ORIGIN,
+    };
+    // a line parallel to the top-right chamfer whose centre lies `d` µm from the pad centre on the diagonal
+    let diagonal = |d: f64| {
+        let m = d / std::f64::consts::SQRT_2;
+        let (x, y) = (10_000.0 + m, 10_000.0 + m);
+        (
+            p((x - 200.0).round() as i64, (y + 200.0).round() as i64),
+            p((x + 200.0).round() as i64, (y - 200.0).round() as i64),
+        )
+    };
+    // +100 µm: a 1.2 mm octagon cut by 0.3 mm, its chamfer 900 / √2 = 636.40 µm from the centre (a round offset of
+    // the copper octagon would be 750 / √2 + 100 = 630.33 µm away); the line edge is 100 µm beyond it
+    let v = c(&cut_pad_board(
+        octagon.clone(),
+        100 * UM,
+        diagonal(636.396 + 50.0 + 100.0),
+    ));
+    assert_eq!(v.len(), 1);
+    assert!(about(v[0].actual, 100 * UM), "{:?}", v[0].actual);
+    // −100 µm: a 0.8 mm octagon cut by 0.2 mm, its chamfer 600 / √2 = 424.26 µm from the centre (the copper chamfer
+    // is 530.33 µm away)
+    let v = c(&cut_pad_board(
+        octagon.clone(),
+        -100 * UM,
+        diagonal(424.264 + 50.0 + 150.0),
+    ));
+    assert_eq!(v.len(), 1);
+    assert!(about(v[0].actual, 150 * UM), "{:?}", v[0].actual);
+    // −100 µm on a rectangle: the opening edge is 0.4 mm from the centre, the line edge 0.65 mm
+    let v = c(&cut_pad_board(
+        PadShape::rect(MM, MM),
+        -100 * UM,
+        (p(9_000, 10_700), p(11_000, 10_700)),
+    ));
+    assert_eq!(v.len(), 1);
+    assert!(about(v[0].actual, 250 * UM), "{:?}", v[0].actual);
+    // a mask that covers the whole pad leaves no opening
+    assert!(c(&cut_pad_board(octagon, -500 * UM, diagonal(300.0))).is_empty());
 }
 
 #[test]

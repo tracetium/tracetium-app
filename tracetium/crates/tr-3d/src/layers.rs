@@ -798,7 +798,8 @@ pub fn layer_shapes(
 }
 
 /// Pad land grown by `e` mm, exact (with arcs) for round / obround, rect,
-/// rounded-rect and octagonal pads (the octagon of the grown size, as RefEDA); `None` for the other kinds (polygon offset instead).
+/// rounded-rect and octagonal pads (the octagon of the grown size, as RefEDA);
+/// `None` for the other kinds (polygon offset instead).
 fn grown_land(s: &PadShape, e: f64) -> Option<Profile> {
     let PadShape::Simple {
         kind,

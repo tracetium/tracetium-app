@@ -311,11 +311,89 @@ fn grown(id: u64, copper: Core, exp: Coord) -> Item {
     it
 }
 
+/// The mask opening of a pad with sharp or cut corners as the outputs write it (tr-out `pad_geom`): the same shape of
+/// the grown size – a rectangle with sharp corners, an octagon cut by a quarter of its own shorter side (measured in
+/// RefEDA's Gerber, Q-438), a chamfer with its legs mitred by g·(2 − √2) – not a round offset of the copper, which
+/// also could not shrink a sharp corner. `None` for round and rounded pads (their round offset is what is written);
+/// `Some(None)` when the mask covers the whole pad.
+fn cut_opening(shape: &tr_model::PadShape, pos: Pt, rot: f64, exp: Coord) -> Option<Option<Shape>> {
+    use tr_model::{PadShape, PadShapeKind};
+    let PadShape::Simple {
+        kind,
+        size_x,
+        size_y,
+        offset,
+    } = shape
+    else {
+        return None;
+    };
+    if !matches!(
+        kind,
+        PadShapeKind::Rect | PadShapeKind::Octagon | PadShapeKind::Chamfered { .. }
+    ) {
+        return None;
+    }
+    let (w, h) = (size_x + 2 * exp, size_y + 2 * exp);
+    if w <= 0 || h <= 0 {
+        return Some(None);
+    }
+    let cut = match kind {
+        PadShapeKind::Chamfered { .. } => kind.corner_cut((*size_x).min(*size_y) as f64),
+        _ => None,
+    };
+    let Some((c, corners)) = cut else {
+        let grown = PadShape::Simple {
+            kind: *kind,
+            size_x: w,
+            size_y: h,
+            offset: *offset,
+        };
+        return Some(Some(tr_geom::model::pad_shape(&grown, pos, rot)));
+    };
+    let c = (c + exp as f64 * (2.0 - std::f64::consts::SQRT_2)).clamp(0.0, w.min(h) as f64 / 2.0);
+    let (x, y) = (w as f64 / 2.0, h as f64 / 2.0);
+    // counter-clockwise from the bottom-left corner; bit 0 = top-left, 1 = top-right, 2 = bottom-left, 3 = bottom-right
+    let mut ring = Vec::with_capacity(8);
+    for (bit, corner, legs) in [
+        (2, (-x, -y), [(-x, -y + c), (-x + c, -y)]),
+        (3, (x, -y), [(x - c, -y), (x, -y + c)]),
+        (1, (x, y), [(x, y - c), (x - c, y)]),
+        (0, (-x, y), [(-x + c, y), (-x, y - c)]),
+    ] {
+        if corners & (1 << bit) != 0 {
+            ring.extend(legs);
+        } else {
+            ring.push(corner);
+        }
+    }
+    let centre = Pt::new(pos.x + offset.x, pos.y + offset.y).rotated(pos, rot);
+    let outer = ring
+        .into_iter()
+        .map(|(dx, dy)| {
+            Pt::new(
+                centre.x + dx.round() as Coord,
+                centre.y + dy.round() as Coord,
+            )
+            .rotated(centre, rot)
+        })
+        .collect();
+    Some(Some(Shape::Polygon(tr_geom::shape::Poly {
+        outer,
+        holes: Vec::new(),
+    })))
+}
+
 fn pad_opening(b: &Board, p: &tr_model::Pad, side: Side) -> Option<Item> {
     let shape = p.shape_on(outer_index(b, side), b.copper_count())?;
     let exp = b.mask_expansion_on(p, side)?;
     let s = tr_geom::model::pad_shape(shape, p.position, p.rotation);
-    Some(grown(p.id.0, core_of(&s, tol()), exp))
+    let copper = core_of(&s, tol());
+    if let Some(open) = cut_opening(shape, p.position, p.rotation, exp) {
+        let mut it = item(p.id.0, core_of(&open?, tol()));
+        it.exposed = Some(if exp >= 0 { copper } else { it.core.clone() });
+        return Some(it);
+    }
+    Some(grown(p.id.0, copper, exp))
 }
 
 fn via_opening(b: &Board, v: &tr_model::Via, side: Side) -> Option<Item> {

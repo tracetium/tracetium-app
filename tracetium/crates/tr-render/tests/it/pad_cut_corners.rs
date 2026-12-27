@@ -1,5 +1,5 @@
-//! The cut corners of pads in the 2D board view (Q-438): an octagon by a quarter of its shorter side, a chamfered pad by
-//! its own percentage and only at its own corners.
+//! The cut corners of pads in the 2D board view (Q-438): an octagon by a quarter of its shorter side, a chamfered pad
+//! by its own percentage and only at its own corners.
 use tr_model::{mm, Board, Layer, PadShape, PadShapeKind, Point};
 
 /// Corners of the drawn pad, in µm from its centre.
