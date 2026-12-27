@@ -14007,12 +14007,16 @@ impl Viewer<'_> {
                         Err(_) => None,
                     })
                     .unwrap_or(1);
-                let board = self
-                    .active_doc
-                    .as_deref()
-                    .is_some_and(|d| project::footprint_key(d).is_none());
+                // size and hole apply to a board pad and to the first pad of an empty footprint; a later pad of a
+                // footprint copies the last one
+                let sized = self.active_doc.as_deref().is_some_and(|d| {
+                    project::footprint_key(d).is_none()
+                        || self.project.as_deref().is_some_and(|p| {
+                            matches!(p.boards.get(d), Some(Ok(lb)) if lb.board().pads().is_empty())
+                        })
+                });
                 propfield::begin(ui.ctx(), &scope_doc, tool_name, 0);
-                placement_pad_ui(ui, self.board_defaults, next, self.placement_paused, board);
+                placement_pad_ui(ui, self.board_defaults, next, self.placement_paused, sized);
                 return;
             }
             // Place › Work Guides (Q-110): kind, colour and Enabled of the next guides
@@ -16201,24 +16205,30 @@ impl Viewer<'_> {
                                     .max()
                                     .unwrap_or(0)
                                     + 1;
-                                match tpl {
-                                    Some(t) => {
-                                        let name = match self.board_defaults.pad_designator.as_mut()
-                                        {
-                                            Some(nm) => {
-                                                let cur = nm.clone();
-                                                *nm = next_place_name(&cur);
-                                                cur
-                                            }
-                                            None => next.to_string(),
-                                        };
-                                        lb.ed.edit_with("Place Pad", |b| {
-                                            b.add_pad_like(&t, c, &name);
-                                        });
+                                let name = match self.board_defaults.pad_designator.as_mut() {
+                                    Some(nm) => {
+                                        let cur = nm.clone();
+                                        *nm = next_place_name(&cur);
+                                        cur
                                     }
-                                    None => self.actions.push(Action::Message(
-                                        "Place Pad: the footprint has no pad to copy yet".into(),
-                                    )),
+                                    None => next.to_string(),
+                                };
+                                match tpl {
+                                    Some(t) => lb.ed.edit_with("Place Pad", |b| {
+                                        b.add_pad_like(&t, c, &name);
+                                    }),
+                                    // the first pad of an empty footprint: a through-hole pad from the
+                                    // placement defaults, as on a board
+                                    None => {
+                                        place::free_pad(
+                                            &mut lb.ed,
+                                            c,
+                                            &name,
+                                            bdef.pad_size,
+                                            bdef.pad_hole,
+                                            None,
+                                        );
+                                    }
                                 }
                             }
                         }
