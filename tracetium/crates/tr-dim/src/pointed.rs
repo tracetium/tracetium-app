@@ -173,11 +173,21 @@ impl Leader {
         }
         if let [.., before, last] = path[..] {
             let label = Label::of_style(self.words.clone(), style, measure);
+            // a head that reaches the end of the only line leaves it without a way of its own: the stored line gives it
+            let along = if self.attached
+                && path.len() == 2
+                && (second - first).len() <= style.extension_pick_gap as f64
+            {
+                out.note(Finding::LeaderTipAtEnd);
+                dir
+            } else {
+                (last - before) * (1.0 / (last - before).len())
+            };
             // the way on from the end of the line, for the shape and the text
             let way = match style.text_position {
-                TextPosition::UniDirectional if last.x > before.x => V { x: 1.0, y: 0.0 },
+                TextPosition::UniDirectional if along.x > 0.0 => V { x: 1.0, y: 0.0 },
                 TextPosition::UniDirectional => V { x: -1.0, y: 0.0 },
-                _ => (last - before) * (1.0 / (last - before).len()),
+                _ => along,
             };
             let half = way * (self.shape_size as f64 / 2.0);
             if let Some(shape) = self.shape {

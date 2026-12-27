@@ -258,7 +258,8 @@ pub fn detach_dimension_refs(
 /// end the point sits on, else of its start; an arc by its centre's move), the line and the text point stay (RefEDA:
 /// the text follows in its alignment plane, the extension lines stretch), every style key is kept. A reference whose
 /// object is gone becomes a free point. A radius or a diameter without its arc shows 0; an angle between lines
-/// that became parallel in opposite directions keeps showing its last measure. A dimension that the edit itself changed is left as the edit made it. The index is the one in `after`.
+/// that became parallel in opposite directions keeps showing its last measure. A dimension that the edit itself
+/// changed is left as the edit made it. The index is the one in `after`.
 pub fn follow_associative(before: &Board, after: &Board) -> Vec<FollowedDimension> {
     let same = |j: usize, k: usize| {
         let record = |b: &Board, i: usize| {

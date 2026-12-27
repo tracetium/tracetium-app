@@ -230,6 +230,9 @@ pub enum Finding {
     ParallelLines,
     /// A datum point lies on the text row, so its line has no direction: line and text are left out.
     DatumPointOnRow,
+    /// The head of an attached leader reaches the end of its only line or passes it, so that line gives the way of
+    /// the shape and the text as stored: not measured.
+    LeaderTipAtEnd,
 }
 
 /// Why nothing can be drawn for a record.

@@ -257,6 +257,28 @@ fn a_leader_has_the_shape_and_the_dot_of_its_record() {
 
     let (other, skipped) = leader("TRIANGLE");
     assert_eq!((other.lines.len(), skipped.len()), (2, 1), "{skipped:?}");
+
+    // with a stored text place the shape along the last line was not measured: the messages say so
+    let bytes = sample("shape", &|keys| {
+        if !keys.iter().any(|(k, _)| k == "SHAPE") {
+            return;
+        }
+        keys.retain(|(k, _)| k != "TEXTPOSITION");
+        keys.push(("TEXTPOSITION".into(), "Manual".into()));
+        for (k, v) in keys {
+            if k == "SHAPE" {
+                *v = "ROUND".into();
+            }
+        }
+    });
+    let (_, stats) = read(&bytes);
+    let named = |m: &String| m.contains("leader shape with a stored text place was not measured");
+    assert_eq!(
+        stats.skipped.iter().filter(|m| named(m)).count(),
+        1,
+        "{:?}",
+        stats.skipped
+    );
 }
 
 #[test]

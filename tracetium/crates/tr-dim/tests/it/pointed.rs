@@ -323,6 +323,42 @@ fn a_leader_dot_is_a_full_disc_on_the_tip() {
 }
 
 #[test]
+fn an_attached_leader_whose_head_reaches_its_end_keeps_the_way_of_its_line() {
+    // the pick gap is 8: the head ends on the second point or beyond it
+    for end in [(0.0, 8.0), (0.0, 5.0)] {
+        let mut l = leader(&[(0.0, 0.0), end]);
+        l.shape = Some(LeaderShape::Square);
+        for position in [P::Auto, P::Center, P::UniDirectional] {
+            l.style.text_position = position;
+            l.attached = false;
+            let free = l.draw(&hundred_by_thirty).expect("a valid dimension");
+            l.attached = true;
+            let d = l.draw(&hundred_by_thirty).expect("a valid dimension");
+            assert_eq!(
+                d.findings,
+                [Finding::LeaderTipAtEnd],
+                "{end:?} {position:?}"
+            );
+            assert!(d.texts[0].angle.is_finite(), "{end:?} {position:?}");
+            // text and shape stand as for the same line without the pick gap
+            assert_eq!(d.texts, free.texts, "{end:?} {position:?}");
+            // the four sides of the square come last; a line of no length is not drawn
+            let square = |lines: &[tr_dim::Line]| lines[lines.len() - 4..].to_vec();
+            assert_eq!(
+                square(&d.lines),
+                square(&free.lines),
+                "{end:?} {position:?}"
+            );
+            assert!(
+                square(&d.lines).iter().all(|s| s.start != s.end),
+                "{:?}",
+                d.lines
+            );
+        }
+    }
+}
+
+#[test]
 fn a_leader_without_a_direction_is_an_error() {
     let same = leader(&[(1.0, 1.0), (1.0, 1.0)]);
     assert_eq!(same.draw(&hundred_by_thirty), Err(DimError::NoDirection));

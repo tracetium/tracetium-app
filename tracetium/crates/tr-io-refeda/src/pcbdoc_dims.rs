@@ -173,6 +173,12 @@ pub(crate) fn dimension_of_record(
     if matches!(kind, 3 | 9 | 10) && arc.is_none() && rec.word("REFERENCE0OBJECTSTRING") == "Arc" {
         missing.push("the arc it measures is not in the file, it shows 0");
     }
+    // a leader notes a stored text place only when it has a shape
+    if kind == 4 && drawn.findings.contains(&Finding::ManualText) {
+        missing.push(
+            "a leader shape with a stored text place was not measured, it runs along the last line",
+        );
+    }
     if kind == 4 && !matches!(rec.word("SHAPE"), "" | "NONE" | "ROUND" | "RECTANGLE") {
         missing.push("the shape around the text is unknown and not drawn");
     }
@@ -181,10 +187,14 @@ pub(crate) fn dimension_of_record(
     Ok((dimension, missing))
 }
 
-/// What the picture lacks for a finding; `None` when everything is drawn and only the exact place is unsure.
+/// What the picture lacks for a finding, or what of it was not measured; `None` when everything is drawn and only the
+/// exact place is unsure.
 fn missing(f: Finding) -> Option<&'static str> {
     Some(match f {
         Finding::ManualTextMissing => "the record has no place for its text, the text is left out",
+        Finding::LeaderTipAtEnd => {
+            "the head of the leader reaches the end of its line, the way of its shape and text was not measured"
+        }
         Finding::DatumPointOnRow => {
             "a measured point lies on the text row, its line and text are left out"
         }

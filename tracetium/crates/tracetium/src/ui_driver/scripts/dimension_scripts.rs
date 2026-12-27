@@ -13,7 +13,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 /// a record only. A click on the arc of the angular one and on the line of the radial one selects them (Properties
 /// names the kind), the leader is exploded into free primitives, another arc gets a radius
 /// in Properties that its diameter follows, the arc of the radial one is deleted and the radius
-/// stays as a free one, saved. The install tests look for the seven records that stay and for the leader's words among the texts.
+/// stays as a free one, saved. The install tests look for the seven records that stay and for the leader's words
+/// among the texts.
 fn dimension_kinds(arg: &str) -> Vec<(String, Step)> {
     let k = |name: &str, s: Step| (c(name), s);
     let pcb = c("DimensionKinds.PcbDoc");
