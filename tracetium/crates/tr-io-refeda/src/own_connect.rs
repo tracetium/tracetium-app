@@ -65,6 +65,8 @@ fn i32_at(b: &[u8], at: usize) -> Option<i32> {
 fn item_range(r: &[u8], place: &Place, plain: usize) -> Option<std::ops::Range<usize>> {
     let count = match r.get(place.count) {
         Some(n) if r.len() > plain => usize::from(*n),
+        // items announced in a record too short to hold them: damaged, never "no items"
+        Some(n) if *n != 0 => return None,
         _ => 0,
     };
     let from = place.size + 4;
@@ -206,6 +208,16 @@ pub(crate) fn pad_can_be_copied(record: &[u8]) -> bool {
         .ok()
         .and_then(|g| record.get(g..g + usize::try_from(i32_at(record, g - 4)?).ok()?))
         .is_some_and(|geometry| items(geometry, &PAD, PAD_PLAIN).is_some())
+}
+
+/// Whether the own connection of a pad geometry block can be read; a copy of an unreadable one is refused.
+pub(crate) fn pad_geometry_readable(geometry: &[u8]) -> bool {
+    items(geometry, &PAD, PAD_PLAIN).is_some()
+}
+
+/// Whether the own connection of a via record (without its frame) can be read.
+pub(crate) fn via_readable(record: &[u8]) -> bool {
+    via_connect(record).is_ok()
 }
 
 pub(crate) fn forget_moved_on_pad(geometry: &mut [u8]) {

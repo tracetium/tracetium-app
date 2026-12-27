@@ -1014,6 +1014,8 @@ pub(crate) fn fresh_pad_record_on(
     if p.rotation != 0.0
         || p.clearance.is_some()
         || p.connect.is_some()
+        || p.connect_detail != tr_model::ConnectDetail::default()
+        || p.layer_connects != tr_model::LayerConnects::default()
         || p.solder_mask != tr_model::Expansion::FromRules
     {
         return Err(err(
@@ -6337,9 +6339,22 @@ fn write_pcbdoc_on(
                     r[g + 7..g + 9].copy_from_slice(&(c.index as u16).to_le_bytes());
                     match rec {
                         Rec::Pads => {
-                            crate::own_connect::forget_moved_on_pad(masks::pad_geometry(&mut r)?)
+                            let geometry = masks::pad_geometry(&mut r)?;
+                            if !crate::own_connect::pad_geometry_readable(geometry) {
+                                return Err(err(
+                                    "a copied component has a pad whose own polygon connection cannot be read",
+                                ));
+                            }
+                            crate::own_connect::forget_moved_on_pad(geometry)
                         }
-                        Rec::Vias => crate::own_connect::forget_moved_on_via(&mut r[g..]),
+                        Rec::Vias => {
+                            if !crate::own_connect::via_readable(&r[g..]) {
+                                return Err(err(
+                                    "a copied component has a via whose own polygon connection cannot be read",
+                                ));
+                            }
+                            crate::own_connect::forget_moved_on_via(&mut r[g..])
+                        }
                         _ => {}
                     }
                     if let Some(n) = part_net(edited, rec, pid) {

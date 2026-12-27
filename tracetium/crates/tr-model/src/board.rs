@@ -1181,7 +1181,8 @@ impl Board {
 
     /// Plane connection of a pad (since 0.5.0, LOUT request 16b/d): the highest-priority `PlaneConnectFull` rule
     /// (else `PlaneConnect`) matching the pad's net / classes / component. `Pad::connect` is a POUR override only –
-    /// planes always follow the rules (measured in RefEDA, Q-438). Default when no rule matches: relief 10 mil spokes, 4 entries, 10 mil gap,
+    /// planes always follow the rules (measured in RefEDA, Q-438). Default when no rule matches: relief 10 mil spokes,
+    /// 4 entries, 10 mil gap,
     /// 20 mil expansion (RefEDA's default rule).
     pub fn plane_connection_pad(&self, pad: &Pad) -> PlaneConnection {
         let comp = pad

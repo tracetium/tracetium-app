@@ -322,16 +322,20 @@ pub struct ConnectDetail {
 /// A pour connection set on a pad itself for some of its layers.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LayerConnect {
+    /// Direct, relief or no connection.
     pub style: ConnectStyle,
+    /// Spoke angle, Conductors Auto and closed gap of that connection.
     pub detail: ConnectDetail,
 }
 
 /// Pour connections a pad with its own shape per layer has per layer (Q-438). A layer without one follows the rules.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct LayerConnects {
+    /// The top layer.
     pub top: Option<LayerConnect>,
     /// Every inner layer that `inner` does not name.
     pub mid: Option<LayerConnect>,
+    /// The bottom layer.
     pub bottom: Option<LayerConnect>,
     /// Copper index → connection.
     pub inner: BTreeMap<u8, LayerConnect>,

@@ -4,7 +4,7 @@ use crate::pad_via_mask_records::{
 };
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_model::units::mil;
-use tr_model::{BoardBuilder, ConnectDetail, ConnectStyle, Point};
+use tr_model::{BoardBuilder, ConnectDetail, ConnectStyle, LayerConnect, LayerConnects, Point};
 
 const VIAS: &str = "/Vias6/Data";
 
@@ -388,4 +388,79 @@ fn a_flipped_component_takes_its_layer_connections_along() {
     let style = |c: Option<tr_model::LayerConnect>| c.map(|c| c.style);
     assert_eq!(style(own.top), Some(ConnectStyle::Direct));
     assert_eq!((style(own.mid), style(own.bottom)), (relief(4), relief(4)));
+}
+
+#[test]
+fn a_short_record_that_announces_items_is_reported() {
+    let t = Tmp::new("own_connect_short");
+    let sample = t.sample();
+    // a pad geometry block of the length without items (202 bytes) that says it has one
+    let pad = with_stream(&sample, PADS, |d| {
+        let g = pad_at(d, SMD_PAD);
+        d.splice(g + 103..g + 103, [0; 202 - 103]);
+        d[g - 4..g].copy_from_slice(&202u32.to_le_bytes());
+        d[g + 176] = 1;
+    });
+    assert_eq!(of_pad(&pad, SMD_PAD), Own::default());
+    assert!(reports(&pad)[0].contains("cannot be read"));
+    // a via record without items (321 bytes) that says it has one
+    let via = with_stream(&sample, VIAS, |d| d[5 + 300] = 1);
+    assert_eq!(of_via(&via), Own::default());
+    assert!(reports(&via)[0].contains("cannot be read"));
+    // the same records saying no item stay silent
+    let plain = with_stream(&pad, PADS, |d| {
+        let g = pad_at(d, SMD_PAD);
+        d[g + 176] = 0;
+    });
+    assert!(reports(&plain).is_empty());
+}
+
+#[test]
+fn a_new_pad_with_connections_per_layer_needs_such_a_pad_in_the_file() {
+    let t = Tmp::new("own_connect_new_layers");
+    let file = t.sample();
+    let mut b = BoardBuilder::from_board(read(&file));
+    let like = b.board().pad(pad_id(b.board(), HOLE_PAD)).unwrap().clone();
+    let pad = b.add_pad_like(&like, Point::new(mil(300.0), mil(300.0)), "98");
+    b.pad_mut(pad).unwrap().layer_connects = LayerConnects {
+        top: Some(LayerConnect {
+            style: ConnectStyle::Direct,
+            detail: ConnectDetail::default(),
+        }),
+        ..LayerConnects::default()
+    };
+    let e = t.save(b.board(), &file).unwrap_err();
+    assert!(e.contains("a new pad with overrides"), "{e}");
+}
+
+#[test]
+fn a_copied_component_with_an_unreadable_connection_is_refused() {
+    let t = Tmp::new("own_connect_copy_component");
+    let file = on_pad(&t.sample(), 0, Setting { style: 3, ..RELIEF });
+    assert_eq!(reports(&file).len(), 1);
+    let orig = read(&file);
+    let id = orig.pad(pad_id(&orig, 0)).unwrap().component.unwrap();
+    let mut c = orig.component(id).unwrap().clone();
+    if let Some(s) = &mut c.source {
+        s.unique_id.clear();
+        s.hierarchical_path.clear();
+    }
+    let parts = orig.component_parts(c.id);
+    let mut b = BoardBuilder::from_board(orig);
+    let copy = b.add_component_copy(&c, &parts);
+    let name = format!("{}9", c.designator);
+    b.component_mut(copy).unwrap().designator = name.clone();
+    let texts: Vec<_> = b
+        .board()
+        .texts()
+        .iter()
+        .filter(|x| x.component == Some(copy) && x.text == c.designator)
+        .map(|x| x.id)
+        .collect();
+    for x in texts {
+        b.text_mut(x).unwrap().text = name.clone();
+    }
+    b.translate(copy, Point::new(mil(200.0), 0));
+    let e = t.save(b.board(), &file).unwrap_err();
+    assert!(e.contains("cannot be read"), "{e}");
 }
