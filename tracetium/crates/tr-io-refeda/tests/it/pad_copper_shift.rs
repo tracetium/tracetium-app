@@ -153,6 +153,75 @@ fn a_moved_turned_or_flipped_pad_keeps_its_shift() {
     assert_eq!(table(&back, 0), [(-120_000, 90_000); 32]);
 }
 
+/// The flip changes only a table that lies whole inside the block, the one the reader takes the shift from: a block
+/// that ends inside or before the table of y keeps its bytes and its length, and the pad is read as before the save.
+#[test]
+fn a_flip_stays_inside_a_short_block() {
+    let t = Tmp::new("shift-short");
+    let sample = t.sample();
+    let block = |file: &[u8]| {
+        let d = streams(file).remove(PADS).unwrap();
+        let g = pad_at(&d, 0);
+        let len_at = |i: usize| u32::from_le_bytes(d[i..i + 4].try_into().unwrap()) as usize;
+        let per = g + len_at(g - 4);
+        d[per + 4..per + 4 + len_at(per)].to_vec()
+    };
+    for len in [531, 530, 404, 403, 402, 275, 0] {
+        let file = with_table(&sample, 0, len, |i| (50_000, 70_000 + i as i32));
+        let b = read(&file);
+        let c = b.pad(pad_id(&b, 0)).unwrap().component.unwrap();
+        let mut b = BoardBuilder::from_board(b);
+        assert!(b.flip_component(c, 0));
+        let saved = t
+            .save(&b.build(), &file)
+            .unwrap_or_else(|e| panic!("{len}: {e}"));
+        let (was, now) = (block(&file), block(&saved));
+        assert_eq!(now.len(), len);
+        let ys = |blk: &[u8]| blk.get(Y..).unwrap_or(&[]).to_vec();
+        if len == 531 {
+            let want: Vec<u8> = (0..32i32)
+                .flat_map(|i| (-70_000 - i).to_le_bytes())
+                .collect();
+            assert_eq!(ys(&now), want);
+            let b = read(&saved);
+            let unit = UNITS_PER_MIL / 10_000;
+            assert_eq!(
+                offsets(b.pad(pad_id(&b, 0)).unwrap()),
+                [Point::new(50_000 * unit, -70_031 * unit)]
+            );
+        } else {
+            assert_eq!(ys(&now), ys(&was), "{len}");
+        }
+        // the x of the shift is never touched
+        let xs = |blk: &[u8]| blk.get(X..Y.min(blk.len())).unwrap_or(&[]).to_vec();
+        assert_eq!(xs(&now), xs(&was), "{len}");
+    }
+}
+
+/// A y of the shift that has no opposite value (a damaged file) refuses the flip with a message that names the shift;
+/// the same value in x, or in a pad that is not flipped, is saved as it is.
+#[test]
+fn a_shift_without_an_opposite_value_refuses_the_flip() {
+    let t = Tmp::new("shift-min");
+    let sample = t.sample();
+    let flip = |file: &[u8]| {
+        let b = read(file);
+        let c = b.pad(pad_id(&b, 0)).unwrap().component.unwrap();
+        let mut b = BoardBuilder::from_board(b);
+        assert!(b.flip_component(c, 0));
+        t.save(&b.build(), file)
+    };
+    for bad in [0, 17, 31] {
+        let y = |i: usize| if i == bad { i32::MIN } else { 90_000 };
+        let e = flip(&with_table(&sample, 0, 651, |i| (-120_000, y(i)))).unwrap_err();
+        assert!(e.contains("copper shift"), "{bad}: {e}");
+    }
+    let saved = flip(&with_table(&sample, 0, 651, |_| (i32::MIN, i32::MAX))).unwrap();
+    assert_eq!(table(&saved, 0), [(i32::MIN, -i32::MAX); 32]);
+    let other = with_table(&sample, HOLE_PAD, 651, |_| (0, i32::MIN));
+    assert!(flip(&other).is_ok());
+}
+
 /// A copy takes the record of the pad it was made from, with its shift; a new pad of the same size without one does not
 /// get it; one with a shift no pad of the file has is refused, not written without it.
 #[test]

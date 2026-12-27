@@ -22,8 +22,8 @@ mod board_regions;
 mod pad_sides;
 
 use board_regions::{board_region_ring, wider_than};
+pub(crate) use pad_sides::flip_copper_shift;
 use pad_sides::{copper_shift, mask_sides, through_hole_paste};
-pub(crate) use pad_sides::{COPPER_SHIFT, SHIFT_ENTRIES};
 
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

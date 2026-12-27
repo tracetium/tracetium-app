@@ -1,6 +1,7 @@
 //! A pad whose copper stands beside its hole, in the manufacturing files. The centres of the copper were measured in
-//! the Gerber files of the reference tool (mil, against the hole): copper, solder mask and paste stand at the hole + the
-//! shift turned by the angle of the pad; the hole and the opening around it on an inner plane stay where the pad is.
+//! the Gerber files of the reference tool (mil, against the hole): copper, solder mask and paste stand at the hole +
+//! the shift turned by the angle of the pad; the hole and the opening around it on an inner plane stay where the pad
+//! is.
 use tr_model::units::{mil, mm};
 use tr_model::{
     Board, CopperKind, Hole, Layer, PadShape, PadShapeKind, Point, Rect, Side, StackEntry, Stackup,

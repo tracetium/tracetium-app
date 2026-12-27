@@ -52,9 +52,9 @@ pub(crate) const COPPER_SHIFT: [usize; 2] = [275, 403];
 pub(crate) const SHIFT_ENTRIES: usize = 32;
 
 /// How far the copper of a pad stands from its hole, in the axes of the pad; `per` = its per-layer block. Measured in
-/// the reference tool 26.10.1 on 36 pads (round, rectangular, SMD, all three stack modes, turned and flipped): one shift
-/// for all layers, written into every entry of the tables and read from the last one. A block that ends before the
-/// tables has none.
+/// the reference tool 26.10.1 on 36 pads (round, rectangular, SMD, all three stack modes, turned and flipped): one
+/// shift for all layers, written into every entry of the tables and read from the last one. A block that ends before
+/// the tables has none.
 pub(super) fn copper_shift(per: &[u8]) -> Point {
     let last = |table: usize| {
         let at = table + 4 * (SHIFT_ENTRIES - 1);
@@ -63,4 +63,22 @@ pub(super) fn copper_shift(per: &[u8]) -> Point {
     };
     let [x, y] = COPPER_SHIFT.map(|t| tr_model::units::from_refeda(last(t).into()));
     Point::new(x, y)
+}
+
+/// A flip mirrors the axes of the pad in y: the y of the shift changes its sign in every entry of its table. `per` =
+/// the per-layer block alone, as [`copper_shift`] takes it; a table that does not lie whole inside the block is left
+/// as it is (the reader takes no shift from it), so no byte after the block is touched. `false` = an entry has no
+/// opposite value (`i32::MIN`, only a damaged file).
+pub(crate) fn flip_copper_shift(per: &mut [u8]) -> bool {
+    let [_, y] = COPPER_SHIFT;
+    let Some(table) = per.get_mut(y..y + 4 * SHIFT_ENTRIES) else {
+        return true;
+    };
+    for b in table.chunks_exact_mut(4) {
+        let Some(v) = i32::from_le_bytes([b[0], b[1], b[2], b[3]]).checked_neg() else {
+            return false;
+        };
+        b.copy_from_slice(&v.to_le_bytes());
+    }
+    true
 }
