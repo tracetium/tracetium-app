@@ -5370,7 +5370,7 @@ use text_flags::TextFlags;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
-mod masks;
+pub(crate) mod masks;
 use bodies::{finish_extruded_body, old_form_to_board};
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
@@ -6337,26 +6337,7 @@ fn write_pcbdoc_on(
                         return Err(err("template record too short"));
                     }
                     r[g + 7..g + 9].copy_from_slice(&(c.index as u16).to_le_bytes());
-                    match rec {
-                        Rec::Pads => {
-                            let geometry = masks::pad_geometry(&mut r)?;
-                            if !crate::own_connect::pad_geometry_readable(geometry) {
-                                return Err(err(
-                                    "a copied component has a pad whose own polygon connection cannot be read",
-                                ));
-                            }
-                            crate::own_connect::forget_moved_on_pad(geometry)
-                        }
-                        Rec::Vias => {
-                            if !crate::own_connect::via_readable(&r[g..]) {
-                                return Err(err(
-                                    "a copied component has a via whose own polygon connection cannot be read",
-                                ));
-                            }
-                            crate::own_connect::forget_moved_on_via(&mut r[g..])
-                        }
-                        _ => {}
-                    }
+                    crate::own_connect::forget_moved_on_copy(rec, &mut r, g)?;
                     if let Some(n) = part_net(edited, rec, pid) {
                         r[g + 3..g + 5].copy_from_slice(&net_index(n, &map)?.to_le_bytes());
                     }

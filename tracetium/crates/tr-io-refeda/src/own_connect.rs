@@ -8,6 +8,7 @@
 //! Conductors moved by hand (Edit Points) are kept in the `CustomReliefs` stream; they are not read, the land gets
 //! the conductors of its other values and that is reported. A copy of such a land has no points of its own, so its
 //! record says that nothing was moved.
+use crate::pcbdoc::Rec;
 use std::collections::HashMap;
 use tr_model::units::from_refeda;
 use tr_model::{ConnectDetail, ConnectStyle, LayerConnect, LayerConnects};
@@ -210,14 +211,28 @@ pub(crate) fn pad_can_be_copied(record: &[u8]) -> bool {
         .is_some_and(|geometry| items(geometry, &PAD, PAD_PLAIN).is_some())
 }
 
-/// Whether the own connection of a pad geometry block can be read; a copy of an unreadable one is refused.
-pub(crate) fn pad_geometry_readable(geometry: &[u8]) -> bool {
-    items(geometry, &PAD, PAD_PLAIN).is_some()
-}
-
-/// Whether the own connection of a via record (without its frame) can be read.
-pub(crate) fn via_readable(record: &[u8]) -> bool {
-    via_connect(record).is_ok()
+/// A pad or via record of a copied component keeps no conductors moved by hand (`g` = where its head starts). One whose
+/// own connection cannot be read is refused, the copy would silently get it.
+pub(crate) fn forget_moved_on_copy(rec: Rec, r: &mut [u8], g: usize) -> crate::Result<()> {
+    let unreadable = |what: &str| {
+        crate::Error::Format(format!(
+            "a copied component has a {what} whose own polygon connection cannot be read"
+        ))
+    };
+    match rec {
+        Rec::Pads => {
+            let geometry = crate::pcbwrite::masks::pad_geometry(r)?;
+            items(geometry, &PAD, PAD_PLAIN).ok_or_else(|| unreadable("pad"))?;
+            forget_moved_on_pad(geometry);
+        }
+        Rec::Vias => {
+            let record = r.get_mut(g..).ok_or_else(|| unreadable("via"))?;
+            via_connect(record).map_err(|_| unreadable("via"))?;
+            forget_moved_on_via(record);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 pub(crate) fn forget_moved_on_pad(geometry: &mut [u8]) {
