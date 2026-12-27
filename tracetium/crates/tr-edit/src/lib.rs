@@ -1432,8 +1432,16 @@ pub fn entry_slot(sheet: &Sheet, p: Point, all_sides: bool) -> Option<(SchId, i3
     best.map(|b| (b.1, b.2, b.3))
 }
 
+/// The location of `o` is a place on the sheet. A wire is drawn from its points: its location is unused (the sheet origin)
+/// unless the reader set it to one of them, and moving an unused one would write a stray location into the file.
+fn has_location(o: &SchObject) -> bool {
+    !o.kind.is_drawn_by_points() || o.points.is_empty() || o.points.contains(&o.location)
+}
+
 pub fn translate(o: &mut SchObject, d: Point) {
-    o.location = o.location + d;
+    if has_location(o) {
+        o.location = o.location + d;
+    }
     if let Some(c) = o.corner {
         o.corner = Some(c + d);
     }
@@ -1449,7 +1457,9 @@ pub fn translate(o: &mut SchObject, d: Point) {
 pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
     let r1 = |p: Point| Point::new(center.x - (p.y - center.y), center.y + (p.x - center.x));
     let r = |p: Point| (0..turns).fold(p, |q, _| r1(q));
-    o.location = r(o.location);
+    if has_location(o) {
+        o.location = r(o.location);
+    }
     if let (Some(c), SchKind::BusEntry) = (o.corner, o.kind) {
         // a bus entry is a directed segment: both ends turn, no normalisation
         o.corner = Some(r(c));
@@ -1512,7 +1522,9 @@ pub fn mirror_object(o: &mut SchObject, center: Point, horizontal: bool) {
             Point::new(p.x, 2 * center.y - p.y)
         }
     };
-    o.location = f(o.location);
+    if has_location(o) {
+        o.location = f(o.location);
+    }
     if let (Some(c), SchKind::BusEntry) = (o.corner, o.kind) {
         o.corner = Some(f(c));
     } else if let Some(c) = o.corner {

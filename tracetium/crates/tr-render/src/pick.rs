@@ -37,7 +37,12 @@ pub fn top_level<'a>(sheet: &'a Sheet, mut o: &'a SchObject) -> SchId {
 
 /// Geometry box of one object (no children).
 pub fn own_box(o: &SchObject) -> Rect {
-    let mut r = Rect::new(o.location, o.location);
+    // a wire has no location of its own: the unused one (the sheet origin) is not part of it
+    let from = match o.points.first() {
+        Some(p) if o.kind.is_drawn_by_points() => *p,
+        _ => o.location,
+    };
+    let mut r = Rect::new(from, from);
     if let Some(c) = o.corner {
         r.include(c);
     }

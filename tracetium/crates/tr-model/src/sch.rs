@@ -185,6 +185,11 @@ impl SchKind {
             Other(n) => n,
         }
     }
+    /// Kinds drawn from their `points` alone: a file gives them no location of their own.
+    pub fn is_drawn_by_points(self) -> bool {
+        use SchKind::*;
+        matches!(self, Wire | Bus | Polyline | Polygon | Bezier)
+    }
     /// Objects that carry no graphics (model links, implementation lists).
     pub fn is_non_graphical(self) -> bool {
         use SchKind::*;
