@@ -92,6 +92,7 @@ mod kicad_stackup;
 mod label_on_wire;
 mod layer_sets;
 mod layout;
+mod library_add_named;
 mod library_comment;
 mod location_links;
 mod mcp_guide;

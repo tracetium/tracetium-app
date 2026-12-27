@@ -11287,6 +11287,8 @@ impl Viewer<'_> {
             .unwrap_or(0)
             .min(names.len().saturating_sub(1));
         let mut lib_op: Option<bool> = None;
+        let new_name_id = egui::Id::new(("library_new_name", doc));
+        let mut new_name: String = ui.data(|d| d.get_temp(new_name_id)).unwrap_or_default();
         let mut wizard = false;
         let filter = p.lib_filter.entry(doc.to_string()).or_default();
         egui::Panel::left(egui::Id::new(("pcblib_list", doc)))
@@ -11295,6 +11297,10 @@ impl Viewer<'_> {
             .show(ui, |ui| {
                 ui.strong(format!("PCB Library – {} footprints", names.len()));
                 if doc.to_ascii_lowercase().ends_with(".pcblib") {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut new_name)
+                            .hint_text("Name of a new footprint"),
+                    );
                     ui.horizontal(|ui| {
                         if ui.button("Add").clicked() {
                             lib_op = Some(true);
@@ -11325,9 +11331,19 @@ impl Viewer<'_> {
             self.actions.push(Action::FootprintWizard(doc.to_string()));
         }
         // PCB Library › Add / Delete (R5) – Delete asks once, both write the library at once
+        if lib_op != Some(true) {
+            ui.data_mut(|d| d.insert_temp(new_name_id, new_name.clone()));
+        }
         match lib_op {
             Some(true) => {
-                let m = p.add_footprint(doc).unwrap_or_else(|e| e);
+                let m = match p.add_footprint(doc, &new_name) {
+                    Ok(m) => {
+                        new_name.clear();
+                        m
+                    }
+                    Err(e) => e,
+                };
+                ui.data_mut(|d| d.insert_temp(new_name_id, new_name));
                 self.actions.push(Action::Message(m));
                 return;
             }
@@ -11439,6 +11455,8 @@ impl Viewer<'_> {
             .unwrap_or(0)
             .min(names.len().saturating_sub(1));
         let mut lib_op: Option<bool> = None;
+        let new_name_id = egui::Id::new(("library_new_name", doc));
+        let mut new_name: String = ui.data(|d| d.get_temp(new_name_id)).unwrap_or_default();
         let filter = p.lib_filter.entry(doc.to_string()).or_default();
         egui::Panel::left(egui::Id::new(("schlib_list", doc)))
             .resizable(true)
@@ -11446,6 +11464,10 @@ impl Viewer<'_> {
             .show(ui, |ui| {
                 ui.strong(format!("SCH Library – {} components", names.len()));
                 if doc.to_ascii_lowercase().ends_with(".schlib") {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut new_name)
+                            .hint_text("Name of a new component"),
+                    );
                     ui.horizontal(|ui| {
                         if ui.button("Add").clicked() {
                             lib_op = Some(true);
@@ -11473,9 +11495,19 @@ impl Viewer<'_> {
             });
         p.lib_pick.insert(doc.to_string(), pick);
         // SCH Library › Add / Delete (R5) – Delete asks once ("Confirm Delete"), both write the library at once
+        if lib_op != Some(true) {
+            ui.data_mut(|d| d.insert_temp(new_name_id, new_name.clone()));
+        }
         match lib_op {
             Some(true) => {
-                let m = p.add_lib_component(doc).unwrap_or_else(|e| e);
+                let m = match p.add_lib_component(doc, &new_name) {
+                    Ok(m) => {
+                        new_name.clear();
+                        m
+                    }
+                    Err(e) => e,
+                };
+                ui.data_mut(|d| d.insert_temp(new_name_id, new_name));
                 self.actions.push(Action::Message(m));
                 return;
             }
