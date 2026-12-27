@@ -803,7 +803,8 @@ pub(crate) fn component_properties(
     ui.label(&o.name);
     ui.end_row();
     // the footprint the part goes to the board with: the name of its current PCB model (Q-050 – the property that
-    // Design › Update Schematics takes back from a board); a part without a PCB model shows "–"
+    // Design › Update Schematics takes back from a board); a part without a PCB model shows an empty field that
+    // gives it one
     ui.label("Footprint");
     // read and written through place.rs – a caller without a pointer (the MCP tool set_footprint) does the same
     match place::current_footprint(&ed.sheet, o.id) {
@@ -812,9 +813,15 @@ pub(crate) fn component_properties(
                 place::change_footprint(ed, o.id, &t);
             }
         }
-        None => {
+        // the footprint of a .kicad_sch part is a field of the part, not a model
+        None if crate::kicad::is_kicad_document(&ed.sheet.file_name) => {
             ui.label("–")
                 .on_hover_text("The part has no PCB footprint model");
+        }
+        None => {
+            if let Some(t) = prop_text(ui, ("pfoot", o.id.0), "") {
+                place::add_footprint(ed, o.id, &t);
+            }
         }
     }
     ui.end_row();

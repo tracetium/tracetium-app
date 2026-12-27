@@ -807,6 +807,65 @@ pub fn change_footprint(ed: &mut SheetEditor, part: SchId, name: &str) -> Option
     Some(before)
 }
 
+/// The objects that give `part` its first PCB model, the footprint `name` of the library file `lib` (empty = not
+/// named): the part's implementation list, when it has none yet, and the model. `next` = the index the first of them
+/// gets in the sheet.
+pub(crate) fn footprint_model(
+    sheet: &tr_model::sch::Sheet,
+    part: SchId,
+    name: &str,
+    lib: &str,
+    next: u32,
+) -> Vec<SchObject> {
+    let mut out = Vec::new();
+    let list = sheet
+        .children(part)
+        .find(|o| !o.deleted && o.kind == SchKind::ImplementationList)
+        .map(|o| o.id);
+    let list = list.unwrap_or_else(|| {
+        let mut l = SchObject::new(SchId(0), SchKind::ImplementationList);
+        l.owner = Some(part);
+        l.props.set("RECORD", "44".to_string());
+        l.props.set("OwnerIndex", part.0.to_string());
+        out.push(l);
+        SchId(next)
+    });
+    let mut m = SchObject::new(SchId(0), SchKind::Implementation);
+    m.owner = Some(list);
+    m.props.set("RECORD", "45".to_string());
+    m.props.set("OwnerIndex", list.0.to_string());
+    m.props.set("ModelName", name.to_string());
+    m.props.set("ModelType", "PCBLIB".to_string());
+    m.props.set("DatafileCount", "1".to_string());
+    m.props.set("ModelDatafileKind0", "PCBLib".to_string());
+    if !lib.is_empty() {
+        m.props.set("ModelDatafileEntity0", lib.to_string());
+    }
+    m.props.set("IsCurrent", "T".to_string());
+    m.props.set(
+        "UniqueID",
+        crate::eco::new_unique_id(next as u64 + out.len() as u64),
+    );
+    out.push(m);
+    out
+}
+
+/// Accepting Properties › Footprint of a part without a PCB model: the part gets the footprint `name` (trimmed) as
+/// ONE undo step "Add Footprint". False when nothing changed – the part has a PCB model, the name is
+/// empty, too long or holds a `|`.
+pub fn add_footprint(ed: &mut SheetEditor, part: SchId, name: &str) -> bool {
+    let Some(name) = clip_text(name) else {
+        return false;
+    };
+    if current_footprint(&ed.sheet, part).is_some() {
+        return false;
+    }
+    let next = ed.sheet.objects.len() as u32;
+    let new = footprint_model(&ed.sheet, part, &name, "", next);
+    ed.change_and_add(Vec::new(), new, "Add Footprint");
+    true
+}
+
 /// Click of Place › Net Label.
 pub fn net_label(ed: &mut SheetEditor, at: Point, name: &str) -> SchId {
     let (o, label) = net_label_object(at, name);
