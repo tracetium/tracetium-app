@@ -1098,6 +1098,32 @@ pub(crate) fn board_properties(
             }
             Some(tr_model::ObjKind::Text) => {
                 if let Some(t) = board.texts().get(tr_model::TextId(id.0)) {
+                    if t.component.is_some() && t.role != tr_model::TextRole::Free {
+                        let designator = t.role == tr_model::TextRole::Designator;
+                        ui.strong(if designator { "Designator" } else { "Comment" });
+                        let tid = t.id;
+                        egui::Grid::new(("bp_owntext", id.0))
+                            .num_columns(2)
+                            .show(ui, |ui| {
+                                xy_rows(ui, id.0, t.position, vec![*id], &mut change);
+                                ui.label("Rotation");
+                                let shown = fmt_num(t.rotation);
+                                let typed = propfield::rotation(ui, ("bpowntrot", id.0), &shown);
+                                if let Some(a) = typed.map(|a| a.rem_euclid(360.0)) {
+                                    if a != t.rotation {
+                                        change = Some(BoardPropChange::edit(
+                                            "Change String Rotation",
+                                            move |b| {
+                                                if let Some(x) = b.text_mut(tid) {
+                                                    x.rotation = a;
+                                                }
+                                            },
+                                        ));
+                                    }
+                                }
+                                ui.end_row();
+                            });
+                    }
                     if t.component.is_none() {
                         // a free string (board Place › String) – UX baseline gap 8c slice 2: every field editable,
                         // one undo step each (X / Y relative to the board origin, any unit typed, snapped to the file

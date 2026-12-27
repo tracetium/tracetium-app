@@ -513,13 +513,20 @@ impl BoardEditor {
             }
         });
     }
-    /// The objects among `ids` a move takes: all but the pads of components and the free 3D bodies. Such a pad can be
+    /// The objects among `ids` a move takes: all but the pads of components, a designator / comment string that moves
+    /// with its component anyway, and the free 3D bodies. Such a pad can be
     /// selected on its own (Select Connected Copper, Find Similar), but it stays in its footprint and moves only with
     /// the component. The PcbDoc writer cannot save a changed free body: one moved body made the whole board
     /// unsaveable (Q-473).
     pub fn movable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         let part_of = |id: ObjectId| match self.board.kind_of(id)? {
             ObjKind::Pad => self.board.pad(tr_model::PadId(id.0))?.component,
+            // the designator / comment string moves on its own, but only once when its component moves as well
+            ObjKind::Text => {
+                let t = self.board.texts().get(tr_model::TextId(id.0))?;
+                let own = t.role != tr_model::TextRole::Free;
+                t.component.filter(|c| !own || ids.contains(&(*c).into()))
+            }
             _ => None,
         };
         ids.iter()
@@ -1544,6 +1551,30 @@ mod tests {
         assert!(e.undo() && e.undo());
         assert_eq!(at(&e), Point::mil(30.0, 0.0));
         assert_eq!(e.board.track(track).unwrap().start, Point::mil(30.0, 0.0));
+    }
+
+    /// The designator string of a component moves on its own, and once when its component is selected with it.
+    #[test]
+    fn a_designator_string_moves_alone_and_once_with_its_component() {
+        let mut b = BoardBuilder::new(2, 0);
+        let top = tr_model::Side::Top;
+        let comp = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, top);
+        let text = b.add_text(Layer::Overlay(top), Point::ORIGIN, mil(60.0), "R1");
+        let t = b.text_mut(text).unwrap();
+        (t.component, t.role) = (Some(comp), tr_model::TextRole::Designator);
+        let mut e = BoardEditor::new(b.build());
+        let at = |e: &BoardEditor| {
+            let part = e.board.component(comp).unwrap().position;
+            (part.x, e.board.texts().get(text).unwrap().position.x)
+        };
+        let d = Point::mil(5.0, 0.0);
+        e.move_by(&[text.into()], d, "Move");
+        assert_eq!(at(&e), (0, mil(5.0)));
+        e.move_by(&[text.into(), comp.into()], d, "Move");
+        assert_eq!(at(&e), (mil(5.0), mil(10.0)));
+        assert!(e.undo() && e.undo());
+        assert_eq!(at(&e), (0, 0));
+        assert_eq!(e.delete(&[text.into()], "Delete"), 0, "it stays");
     }
 
     /// Q-473: the PcbDoc writer refuses a board with a changed free 3D body, so a move leaves it, and says so.

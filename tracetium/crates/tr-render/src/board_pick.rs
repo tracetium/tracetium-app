@@ -216,8 +216,19 @@ fn in_ring(p: Point, ring: &[Point]) -> bool {
     inside
 }
 
+/// Is `p` on the box of the string `t` ([`text_box`] before it is turned)?
+fn text_hit(t: &tr_model::Text, p: Point, tol: Coord) -> bool {
+    let w = (t.text.chars().count().max(1) as f64 * t.height as f64 * 0.75) as i64;
+    let (s, co) = (-t.rotation).to_radians().sin_cos();
+    let (dx, dy) = ((p.x - t.position.x) as f64, (p.y - t.position.y) as f64);
+    let (lx, ly) = ((dx * co - dy * s) as i64, (dx * s + dy * co) as i64);
+    let lx = if t.mirrored { -lx } else { lx };
+    lx >= -tol && lx <= w + tol && ly >= -tol && ly <= t.height + tol
+}
+
 /// The object under `p` (free via > free track / arc > free pad > free text > free fill > component > edge of a free 3D
-/// body > free region, smallest component first) on visible layers.
+/// body > free region, smallest component first, a component above
+/// its own designator / comment string) on visible layers.
 pub fn pick_board(
     board: &Board,
     p: Point,
@@ -303,12 +314,7 @@ pub fn pick_board_where(
         .iter()
         .filter(|t| t.component.is_none() && !t.hidden && visible(t.layer) && on(ObjClass::Texts))
     {
-        let w = (t.text.chars().count().max(1) as f64 * t.height as f64 * 0.75) as i64;
-        let (s, co) = (-t.rotation).to_radians().sin_cos();
-        let (dx, dy) = ((p.x - t.position.x) as f64, (p.y - t.position.y) as f64);
-        let (lx, ly) = ((dx * co - dy * s) as i64, (dx * s + dy * co) as i64);
-        let lx = if t.mirrored { -lx } else { lx };
-        if lx >= -tol && lx <= w + tol && ly >= -tol && ly <= t.height + tol && allow(t.id.into()) {
+        if text_hit(t, p, tol) && allow(t.id.into()) {
             return Some(t.id.into());
         }
     }
@@ -335,6 +341,18 @@ pub fn pick_board_where(
         .map(|(c, _)| c.into());
     if comp.is_some() {
         return comp;
+    }
+    // the designator / comment string of a component beside its body: picked on its own, so it can be moved. Over a
+    // component the component is taken; the list of overlapping objects and the Selection Filter still reach the string
+    let own = |t: &&tr_model::Text| {
+        t.component.is_some() && t.role != tr_model::TextRole::Free && !t.hidden
+    };
+    for t in (board.texts().iter().filter(own))
+        .filter(|t| visible(t.layer) && on(ObjClass::Texts) && text_hit(t, p, tol))
+    {
+        if allow(t.id.into()) {
+            return Some(t.id.into());
+        }
     }
     // the edge of a free 3D body (Q-473; a body of a part is picked as its part above); its area is taken like a pour's
     if let Some(id) = body_edges_at(board, p, tol, visible)
