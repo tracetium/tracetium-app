@@ -626,7 +626,12 @@ pub fn sync_props(o: &mut SchObject) {
     if now.start_angle != o.start_angle {
         p.set("StartAngle", format!("{:.3}", o.start_angle));
     }
-    if now.end_angle != o.end_angle {
+    // only a curve has an end angle: a new object of another kind holds 0, where the reader takes 360 for a missing key
+    let curve = matches!(
+        o.kind,
+        SchKind::Arc | SchKind::EllipticalArc | SchKind::Piechart
+    );
+    if curve && now.end_angle != o.end_angle {
         p.set("EndAngle", format!("{:.3}", o.end_angle));
     }
 }
