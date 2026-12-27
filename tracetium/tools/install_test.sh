@@ -2487,7 +2487,7 @@ sheets_ok = sheets_ok and q353_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q353_ok")
 print("Q-353 newtmpl", q353_ok, _nt0, f'{uq353.get("steps_done")}/{uq353.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-354 step 4: addnewlib – Add New to Project › Schematic Library / PCB Library saved Schlib1.SchLib (Component_1)
-# and PcbLib1.PcbLib (PCBComponent_1) beside Demo.PrjPcb, both listed in it; kicadaddnew – Add New › Schematic on the KiCad
+# and PcbLib1.PcbLib (PCBComponent_1 and the drawn TESTPOINT) beside Demo.PrjPcb, both listed in it; kicadaddnew – Add New › Schematic on the KiCad
 # project wrote Sheet1.kicad_sch and the root demo.kicad_sch names it in its new sheet symbol
 uq354l = json.load(open(os.path.join(sys.argv[6], "ui_script_addnewlib.json")))
 uq354k = json.load(open(os.path.join(sys.argv[6], "ui_script_kicadaddnew.json")))
@@ -2498,9 +2498,9 @@ def _q354has(b, name):
     return name.encode() in b or name.encode("utf-16-le") in b
 _anl, _anp, _anj = _q354("sample_addnewlib", "Schlib1.SchLib"), _q354("sample_addnewlib", "PcbLib1.PcbLib"), _q354("sample_addnewlib", "Demo.PrjPcb")
 _ank, _anr = _q354("sample_kicadaddnew", "Sheet1.kicad_sch"), _q354("sample_kicadaddnew", "demo.kicad_sch")
-_an0 = [_q354has(_anl, "Component_1"), _q354has(_anp, "PCBComponent_1"), b"DocumentPath=Schlib1.SchLib\r\n" in _anj,
+_an0 = [_q354has(_anl, "Component_1"), _q354has(_anp, "PCBComponent_1"), _q354has(_anp, "TESTPOINT"), b"DocumentPath=Schlib1.SchLib\r\n" in _anj,
         b"DocumentPath=PcbLib1.PcbLib\r\n" in _anj, _ank.startswith(b"(kicad_sch"), b'"Sheet1.kicad_sch"' in _anr]
-q354_ok = _an0 == [True] * 6 and all(u.get("ok") is True and u.get("steps_done") == u.get("steps_total") for u in (uq354l, uq354k))
+q354_ok = _an0 == [True] * 7 and all(u.get("ok") is True and u.get("steps_done") == u.get("steps_total") for u in (uq354l, uq354k))
 sheets_ok = sheets_ok and q354_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q354_ok")
 print("Q-354 addnewlib/kicadaddnew", q354_ok, _an0, f'{uq354l.get("steps_done")}/{uq354l.get("steps_total")}', f'{uq354k.get("steps_done")}/{uq354k.get("steps_total")}', file=sys.stderr)

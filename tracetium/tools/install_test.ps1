@@ -3412,7 +3412,7 @@ $q353Ok = (@($nt0 | Where-Object { -not $_ }).Count -eq 0) -and ($uq353.ok -eq $
 $sheetsOk = $sheetsOk -and $q353Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q353Ok'
 Write-Host "Q-353 newtmpl $q353Ok $($nt0 -join ',') $($uq353.steps_done)/$($uq353.steps_total)"
 # QUEUE Q-354 step 4: addnewlib - Add New to Project > Schematic Library / PCB Library saved Schlib1.SchLib (Component_1)
-# and PcbLib1.PcbLib (PCBComponent_1) beside Demo.PrjPcb, both listed in it; kicadaddnew - Add New > Schematic on the KiCad
+# and PcbLib1.PcbLib (PCBComponent_1 and the drawn TESTPOINT) beside Demo.PrjPcb, both listed in it; kicadaddnew - Add New > Schematic on the KiCad
 # project wrote Sheet1.kicad_sch and the root demo.kicad_sch names it in its new sheet symbol
 $uq354l = Read-Json (Join-Path $Out "ui_script_addnewlib.json")
 $uq354k = Read-Json (Join-Path $Out "ui_script_kicadaddnew.json")
@@ -3421,7 +3421,7 @@ function Test-Q354([byte[]]$B, [string]$Name) { ([System.Text.Encoding]::GetEnco
 $anJ = $ntLatin.GetString((Read-Q354 "sample_addnewlib" "Demo.PrjPcb"))
 $anK = $ntLatin.GetString((Read-Q354 "sample_kicadaddnew" "Sheet1.kicad_sch"))
 $anR = $ntLatin.GetString((Read-Q354 "sample_kicadaddnew" "demo.kicad_sch"))
-$an0 = @((Test-Q354 (Read-Q354 "sample_addnewlib" "Schlib1.SchLib") "Component_1"), (Test-Q354 (Read-Q354 "sample_addnewlib" "PcbLib1.PcbLib") "PCBComponent_1"), $anJ.Contains("DocumentPath=Schlib1.SchLib`r`n"), $anJ.Contains("DocumentPath=PcbLib1.PcbLib`r`n"), $anK.StartsWith("(kicad_sch"), $anR.Contains('"Sheet1.kicad_sch"'))
+$an0 = @((Test-Q354 (Read-Q354 "sample_addnewlib" "Schlib1.SchLib") "Component_1"), (Test-Q354 (Read-Q354 "sample_addnewlib" "PcbLib1.PcbLib") "PCBComponent_1"), (Test-Q354 (Read-Q354 "sample_addnewlib" "PcbLib1.PcbLib") "TESTPOINT"), $anJ.Contains("DocumentPath=Schlib1.SchLib`r`n"), $anJ.Contains("DocumentPath=PcbLib1.PcbLib`r`n"), $anK.StartsWith("(kicad_sch"), $anR.Contains('"Sheet1.kicad_sch"'))
 $q354Ok = (@($an0 | Where-Object { -not $_ }).Count -eq 0) -and ($uq354l.ok -eq $true) -and ($uq354l.steps_done -eq $uq354l.steps_total) -and ($uq354k.ok -eq $true) -and ($uq354k.steps_done -eq $uq354k.steps_total)
 $sheetsOk = $sheetsOk -and $q354Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q354Ok'
 Write-Host "Q-354 addnewlib/kicadaddnew $q354Ok $($an0 -join ',') $($uq354l.steps_done)/$($uq354l.steps_total) $($uq354k.steps_done)/$($uq354k.steps_total)"
