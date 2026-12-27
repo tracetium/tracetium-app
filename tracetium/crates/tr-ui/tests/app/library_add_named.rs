@@ -8,7 +8,7 @@ use tr_ui::{Tab, TracetiumApp};
 fn add(h: &mut Harness<'static, TracetiumApp>, field: &str, name: &str) {
     if !name.is_empty() {
         h.query_all(by().role(Role::TextInput))
-            .find(|n| n.accesskit_node().placeholder().as_deref() == Some(field))
+            .find(|n| n.accesskit_node().placeholder() == Some(field))
             .unwrap_or_else(|| panic!("the field {field:?}"))
             .focus();
         h.run();
