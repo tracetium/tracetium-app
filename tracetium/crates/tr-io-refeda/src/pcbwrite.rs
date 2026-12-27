@@ -725,7 +725,9 @@ fn new_free_region_record(
         r.len() >= 5 + 22 && {
             let b = &r[5..];
             let pl = u32::from_le_bytes([b[18], b[19], b[20], b[21]]) as usize;
-            b[5..9] == [0xff; 4]
+            // head flag 0x02: an old keep-out without KEEPOUTRESTRICTIONS is no plain copper either
+            b[2] & 0x02 == 0
+                && b[5..9] == [0xff; 4]
                 && b.get(22..22 + pl).is_some_and(|p| {
                     let p = String::from_utf8_lossy(p);
                     p.split('|').any(|kv| kv == "KIND=0")

@@ -2237,12 +2237,15 @@ pub fn keepout_gap_for(
 
 /// One keep-out primitive of [`keepout_prims_all`].
 pub struct KeepoutPrim {
+    /// The track, arc, fill or region that is the keep-out.
     pub id: ObjId,
     /// Copper layer it restricts; `None` = every copper layer (Keep-Out layer).
     pub layer: Option<Layer>,
+    /// The area it keeps free.
     pub shape: Shape,
     /// Rule-query kind.
     pub kind: &'static str,
+    /// The component it belongs to, if any.
     pub comp: Option<tr_model::ComponentId>,
     /// Kinds of copper it forbids, a bit per code of the object kinds.
     forbids: u16,
