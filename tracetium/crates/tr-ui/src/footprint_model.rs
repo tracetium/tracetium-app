@@ -238,6 +238,8 @@ impl OpenProject {
             }
             _ => String::new(),
         };
+        // the model may be larger than what the preview was fitted to
+        self.views.remove(&format!("{doc}#{name}"));
         Ok(match model {
             Some((m, place)) => format!(
                 "{name} in {}: 3D model {} ({}) attached{}{taller} (saved)",

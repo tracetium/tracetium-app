@@ -138,3 +138,69 @@ fn a_model_of_senseless_size_is_refused_and_the_library_stays() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A connector of the kind whose pads take a small corner of it: a preview fitted to the copper cut the outline off.
+#[test]
+fn the_preview_and_the_editor_show_the_whole_outline_not_only_the_pads() {
+    use tr_model::{Layer, PadShape, Point, Side};
+    let (base, mut app, model) = sample("outline");
+    let path = app.project.as_ref().unwrap().resolve(LIB);
+    let mut fp = tr_model::Board::builder(2, mm(1.6));
+    for x in [-1.0, 1.0] {
+        let at = Point::mm(x, 0.0);
+        fp.add_smd_pad(
+            None,
+            "1",
+            at,
+            Layer::Copper(0),
+            PadShape::round(mm(1.0)),
+            None,
+        );
+    }
+    let corners =
+        [(-6.0, -2.0), (6.0, -2.0), (6.0, 9.0), (-6.0, 9.0)].map(|(x, y)| Point::mm(x, y));
+    for k in 0..4 {
+        let (a, b) = (corners[k], corners[(k + 1) % 4]);
+        fp.add_track(Layer::Overlay(Side::Top), a, b, mm(0.2), None);
+    }
+    let lib = std::fs::read(&path).unwrap();
+    let fp = fp.build();
+    tr_io_refeda::pcblib::add_pcblib_footprint_from(&lib, "CONN", "", 0, &fp, &path).unwrap();
+    app.open_document(LIB);
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.fplibs.remove(LIB);
+    let names = p.load_fplib(LIB).as_ref().unwrap();
+    let pick = names.iter().position(|f| f.name == "CONN").unwrap();
+    p.lib_pick.insert(LIB.into(), pick);
+    h.run();
+    let seen = |h: &egui_kittest::Harness<'_, TracetiumApp>, key: &str, points: &[Point]| {
+        let view = h.state().project.as_ref().unwrap().views[key];
+        points
+            .iter()
+            .all(|p| view.screen.contains(view.to_screen(*p)))
+    };
+    assert!(seen(&h, "Sample.PcbLib#CONN", &corners), "preview");
+    // a model that reaches over the outline is in the preview at once
+    let place = ModelPlace {
+        offset: [mm(30.0), 0, 0],
+        ..Default::default()
+    };
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.set_footprint_model(LIB, "CONN", Some((&model, place)))
+        .unwrap();
+    h.run();
+    let far = [corners[0], Point::mm(30.8, 0.4)];
+    assert!(
+        seen(&h, "Sample.PcbLib#CONN", &far),
+        "preview with the model"
+    );
+    h.state_mut().open_document("Sample.PcbLib|CONN");
+    h.run();
+    assert!(seen(&h, "Sample.PcbLib|CONN", &far), "editor");
+    let _ = std::fs::remove_dir_all(&base);
+}
