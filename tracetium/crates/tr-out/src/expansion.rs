@@ -29,8 +29,8 @@ pub fn pad_expansion(board: &Board, p: &tr_model::Pad, which: Mask, side: Side) 
     }
 }
 
-/// The opening of a pad on `side`: the pad whose land is opened (its own, or its hole for a solder mask that counts from
-/// the hole edge) and the growth of that land.
+/// The opening of a pad on `side`: the pad whose land is opened (its own, or its hole for a solder mask that counts
+/// from the hole edge) and the growth of that land.
 pub fn pad_opening<'a>(
     board: &Board,
     p: &'a tr_model::Pad,

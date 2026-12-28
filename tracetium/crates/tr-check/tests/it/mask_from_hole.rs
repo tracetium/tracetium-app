@@ -5,9 +5,11 @@ use common::{empty_board, p, MM, UM};
 use std::sync::atomic::AtomicBool;
 use tr_check::dfm::{run, DfmCheck, Limit, Limits, Profile};
 use tr_check::{run_batch, BatchOptions, ViolationKind};
+use tr_geom::dist::{core_of, CoreKind};
+use tr_model::shape::{ArcEdge, Vertex};
 use tr_model::{
-    Board, BoardBuilder, Expansion, Hole, HoleKind, Layer, PadShape, RuleKind, RuleType, Scope,
-    Side,
+    Board, BoardBuilder, Contour, Expansion, Hole, HoleKind, Layer, Pad, PadShape, PadShapeKind,
+    Point, RuleKind, RuleType, Scope, Shape, Side,
 };
 
 /// A 2 mm square pad with a 1 mm hole at (10, 10) mm and a 0.1 mm silk line `y` µm above its middle.
@@ -118,10 +120,15 @@ fn the_opening_is_compared_with_the_pad() {
         length: 2 * MM,
         rotation: 30.0,
     };
-    assert_eq!(growth(HoleKind::Round, 100), -400);
+    // a corner of the pad is 1.414 mm from the middle
+    assert_eq!(growth(HoleKind::Round, 100), -814);
+    // as wide as the pad: its sides are open, its corners are not
+    assert_eq!(growth(HoleKind::Round, 500), -414);
+    assert_eq!(growth(HoleKind::Round, 1_000), 85);
+    // the opening of a square hole keeps its corners
     assert_eq!(growth(HoleKind::Square, 600), 100);
-    // half a slot of 2 x 1 mm by 30 degrees is 0.933 x 0.75 mm
-    assert_eq!(growth(slot, 300), 50);
+    // the corner (1, -1) mm is 1.366 mm from the middle line of the slot
+    assert_eq!(growth(slot, 300), -566);
 
     let limits = Limits {
         mask_expansion: Some(Limit {
@@ -153,6 +160,149 @@ fn the_opening_is_compared_with_the_pad() {
         r
     };
     assert_eq!(found(100).len(), 2, "one on each side");
-    assert!(found(100)[0].contains("grows the pad by -0.400 mm"));
-    assert!(found(500).is_empty());
+    assert!(found(100)[0].contains("grows the pad by -0.814 mm"));
+    assert!(found(500)[0].contains("grows the pad by -0.414 mm"));
+    assert!(found(1_000).is_empty());
+}
+
+/// Silk over a corner that the mask covers is measured to the opening, not to the copper under it.
+#[test]
+fn silk_over_a_covered_corner_is_not_on_exposed_copper() {
+    let mut b = BoardBuilder::from_board(board(HoleKind::Round, 500, 5_000, true));
+    let old = b.board().tracks().iter().next().unwrap().id;
+    b.remove(old);
+    let (l, r) = (p(10_900, 10_900), p(10_950, 10_900));
+    b.add_track(Layer::Overlay(Side::Top), l, r, 100 * UM, None);
+    let o = BatchOptions {
+        types: [RuleType::SilkToSolderMaskClearance].into(),
+        polygon_necks: false,
+        ..BatchOptions::default()
+    };
+    let found = run_batch(&b.build(), &o, &AtomicBool::new(false), &mut |_| {}).violations;
+    assert_eq!(found.len(), 1);
+    // 0.9 mm in both directions is 1.2728 mm from the middle, less 1 mm of the opening and half the line
+    let gap = found[0].actual.unwrap();
+    assert!((gap - 222_792 * UM / 1_000).abs() <= UM, "{gap}");
+}
+
+/// How far `at` (mm from the pad centre, before its turn) is past the outline of the hole, counted here.
+fn past(hole: &Hole, at: (f64, f64)) -> f64 {
+    let mm = |v: i64| v as f64 / MM as f64;
+    let (x, y) = (at.0 - mm(hole.offset.x), at.1 - mm(hole.offset.y));
+    let r = mm(hole.diameter) / 2.0;
+    match hole.kind {
+        HoleKind::Round => x.hypot(y) - r,
+        HoleKind::Square => x.abs().max(y.abs()) - r,
+        HoleKind::Slot { length, rotation } => {
+            // along and across the slot
+            let (s, c) = rotation.to_radians().sin_cos();
+            let (u, v) = ((x * c + y * s).abs(), y * c - x * s);
+            (u - (mm(length) / 2.0 - r)).max(0.0).hypot(v) - r
+        }
+    }
+}
+
+/// Every shape of a pad with every hole against points all along the outline of the drawn pad.
+#[test]
+fn the_farthest_copper_decides_for_every_shape() {
+    let simple = |kind, x: i64, y: i64, off: Point| PadShape::Simple {
+        kind,
+        size_x: x * UM,
+        size_y: y * UM,
+        offset: off,
+    };
+    let chamfered = |chamfer_pct, corners| PadShapeKind::Chamfered {
+        chamfer_pct,
+        corners,
+    };
+    let rounded = PadShapeKind::RoundedRect { radius_pct: 60 };
+    let beside = p(150, -250);
+    // a D: straight on the left, half a circle on the right
+    let half = Some(ArcEdge {
+        center: p(100, 0),
+        ccw: true,
+    });
+    let d = Contour {
+        vertices: vec![
+            Vertex {
+                p: p(100, -900),
+                arc: half,
+            },
+            Vertex::line(p(100, 900)),
+            Vertex::line(p(-700, 900)),
+            Vertex::line(p(-700, -900)),
+        ],
+    };
+    let custom = |outer| PadShape::Custom {
+        shape: Shape {
+            outer,
+            holes: vec![],
+        },
+    };
+    let shapes = [
+        simple(PadShapeKind::Round, 2_000, 2_000, Point::ORIGIN),
+        simple(PadShapeKind::Round, 3_000, 1_600, beside),
+        simple(PadShapeKind::Rect, 2_400, 1_800, beside),
+        simple(rounded, 2_400, 1_800, Point::ORIGIN),
+        simple(PadShapeKind::Octagon, 2_000, 2_600, Point::ORIGIN),
+        simple(chamfered(80, 0xF), 2_000, 2_600, Point::ORIGIN),
+        simple(chamfered(80, 0b0001), 2_000, 2_600, beside),
+        simple(chamfered(80, 0b1010), 2_600, 2_000, Point::ORIGIN),
+        simple(chamfered(80, 0b1011), 2_600, 2_000, beside),
+        custom(d),
+        custom(Contour::circle(p(80, 60), 900 * UM)),
+    ];
+    let slot = |rotation| HoleKind::Slot {
+        length: 1_500 * UM,
+        rotation,
+    };
+    let kinds = [
+        HoleKind::Round,
+        HoleKind::Square,
+        slot(0.0),
+        slot(90.0),
+        slot(30.0),
+        slot(-65.0),
+    ];
+    for shape in &shapes {
+        for kind in kinds {
+            for offset in [Point::ORIGIN, p(200, 100)] {
+                let mut b = BoardBuilder::from_board(board(kind, 400, 5_000, false));
+                let id = b.board().pads().iter().next().unwrap().id;
+                let hole = Hole {
+                    kind,
+                    offset,
+                    ..Hole::round(800 * UM, true)
+                };
+                b.remove(id);
+                let id = b.add_th_pad(None, "1", Point::ORIGIN, shape.clone(), hole, None);
+                b.pad_mut(id).unwrap().solder_mask = Expansion::FromHole(400 * UM);
+                b.pad_mut(id).unwrap().rotation = 25.0;
+                let board = b.build();
+                let pad: &Pad = board.pad(id).unwrap();
+                let core = core_of(&tr_geom::model::pad_shape(shape, Point::ORIGIN, 0.0), 1);
+                let mut most = f64::NEG_INFINITY;
+                let points: Vec<Point> = match &core.kind {
+                    CoreKind::Point(q) => vec![*q],
+                    CoreKind::Seg(a, b) => vec![*a, *b],
+                    CoreKind::Polyline(line) => line.clone(),
+                    CoreKind::Arc(_) => unreachable!("no pad is an arc"),
+                    CoreKind::Area(rings) => rings.concat(),
+                };
+                for q in points {
+                    for step in 0..720 {
+                        let (s, c) = (f64::from(step) / 2.0).to_radians().sin_cos();
+                        let at = |v: i64, d: f64| (v as f64 + core.r * d) / MM as f64;
+                        most = most.max(past(&hole, (at(q.x, c), at(q.y, s))));
+                    }
+                }
+                let got = board.least_mask_growth(pad, Side::Top).unwrap() as f64 / MM as f64;
+                let want = 0.4 - most;
+                assert!(
+                    (got - want).abs() < 2e-4,
+                    "{shape:?} {hole:?}: {got} {want}"
+                );
+            }
+        }
+    }
 }

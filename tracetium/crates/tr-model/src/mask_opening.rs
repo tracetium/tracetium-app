@@ -62,7 +62,8 @@ impl Board {
         Some((land, grow))
     }
 
-    /// The solder-mask opening of a via on one side, like [`Board::pad_mask_opening`].
+    /// The solder-mask opening of a via on one side, like [`Board::pad_mask_opening`]. A via without a hole keeps
+    /// its own land too.
     pub fn via_mask_opening<'a>(&self, via: &'a Via, side: Side) -> Option<(Cow<'a, Via>, Coord)> {
         let tented = match side {
             Side::Top => via.tented_top,
@@ -73,7 +74,7 @@ impl Board {
         }
         let (grow, from_hole) =
             Self::mask_growth(via.solder_mask, || self.via_mask_rule_on(via, side))?;
-        let land = if from_hole {
+        let land = if from_hole && via.hole > 0 {
             Cow::Owned(Via {
                 diameter: via.hole,
                 per_layer: Default::default(),
@@ -85,8 +86,8 @@ impl Board {
         Some((land, grow))
     }
 
-    /// How far the opening reaches past the copper of the pad at least, along the pad's own axes (negative = mask on
-    /// the copper). For an opening that counts from the pad edge this is the expansion itself.
+    /// How far the opening reaches past the copper of the pad at least, corners included (negative = mask on the
+    /// copper). For an opening that counts from the pad edge this is the expansion itself.
     pub fn least_mask_growth(&self, pad: &Pad, side: Side) -> Option<Coord> {
         let opening = self.pad_mask_opening(pad, side)?;
         Some(self.mask_growth_past(pad, side, &opening))
@@ -109,21 +110,7 @@ impl Board {
         else {
             return grow;
         };
-        let r = hole.diameter / 2;
-        let (hx, hy) = match hole.kind {
-            HoleKind::Slot { length, rotation } => {
-                let half = (length / 2 - r).max(0) as f64;
-                let (s, c) = rotation.to_radians().sin_cos();
-                (
-                    (half * c.abs()).round() as Coord + r,
-                    (half * s.abs()).round() as Coord + r,
-                )
-            }
-            _ => (r, r),
-        };
-        let (cx, cy, at) = copper.half_extent();
-        let off = hole.offset - at;
-        grow + (hx - off.x.abs() - cx).min(hy - off.y.abs() - cy)
+        grow - crate::mask_reach::copper_past_hole(hole, copper)
     }
 }
 
