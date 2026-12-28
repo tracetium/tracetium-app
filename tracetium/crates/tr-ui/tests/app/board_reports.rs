@@ -536,6 +536,8 @@ fn export_writes_one_csv_for_every_table() {
     for t in &w.tables {
         let file = out.join(format!("Board Information - Demo - {}.csv", t.name));
         let text = std::fs::read_to_string(&file).unwrap();
+        // a spreadsheet reads the accents of a file with the UTF-8 mark
+        let text = text.strip_prefix('\u{feff}').expect("the UTF-8 mark");
         assert_eq!(text.lines().count(), t.rows.len() + 1, "{}", t.name);
         assert!(text.starts_with(&t.heads[0]));
     }
