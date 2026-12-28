@@ -272,6 +272,75 @@ fn a_manual_or_closed_solder_mask_goes_with_the_pad_to_its_new_layer() {
     }
 }
 
+/// A pad whose mask follows the rules goes to a layer where the rule closes the opening, and back.
+#[test]
+fn a_pad_moved_under_a_tenting_rule_and_back_is_saved() {
+    let t = Tmp::new("pad-tented");
+    let mut b = BoardBuilder::from_board(read(&t.sample()));
+    let raw =
+        "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
+        SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=1|EXPANSION=4mil|ISTENTINGBOTTOM=TRUE";
+    let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
+    let kv = kv.map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    b.add_rule_record(Some(13), kv);
+    b.refresh_rule_tenting();
+    let mut file = t.save(&b.build(), &t.sample()).unwrap();
+    let bottom = read(&file).copper_count() - 1;
+    let mask = |b: &Board| pad(b, SMD_PAD).solder_mask;
+    assert_eq!(mask(&read(&file)), Expansion::FromRules);
+    for (layer, want) in [
+        (Some(bottom), Expansion::None),
+        (Some(0), Expansion::FromRules),
+        (Some(bottom), Expansion::None),
+        (None, Expansion::FromRules), // a pad with a hole is closed only when both sides are
+        (Some(bottom), Expansion::None),
+    ] {
+        let mut b = BoardBuilder::from_board(read(&file));
+        let id = pad_id(b.board(), SMD_PAD);
+        let p = b.pad_mut(id).unwrap();
+        match (layer, &mut p.stack) {
+            (Some(l), PadStack::Smd { layer, .. }) => *layer = Layer::Copper(l),
+            (Some(l), _) => surface(p, l),
+            (None, _) => through(p, 20.0),
+        }
+        b.retent_by_rule(id);
+        let b = b.build();
+        assert_eq!(mask(&b), want, "{layer:?}");
+        file = t.save(&b, &file).unwrap();
+        assert_eq!(pad(&read(&file), SMD_PAD), pad(&b, SMD_PAD));
+        let (g, _) = blocks(&file, SMD_PAD);
+        assert_ne!(
+            g[102], 2,
+            "the rule's setting is not written as the pad's own"
+        );
+    }
+    // new pads there, also beside one that is closed by hand: the rule's setting stays the rule's
+    let own = edit_pad(&file, SMD_PAD, |p| p.solder_mask = Expansion::Manual(0));
+    let own = t.save(&own, &file).unwrap();
+    let closed = edit_pad(&own, SMD_PAD, |p| p.solder_mask = Expansion::None);
+    let closed = t.save(&closed, &own).unwrap();
+    assert_eq!(blocks(&closed, SMD_PAD).0[102], 2);
+    for file in [&file, &closed] {
+        let mut b = BoardBuilder::from_board(read(file));
+        let PadStack::Smd { shape: like, .. } = pad(b.board(), SMD_PAD).stack else {
+            panic!("a surface pad")
+        };
+        let layer = Layer::Copper(bottom);
+        for (n, s) in [(1.0, like), (2.0, shape(PadShapeKind::Octagon, 33.0, 22.0))] {
+            let at = Point::new(mil(300.0 * n), mil(200.0));
+            let id = b.add_smd_pad(None, "N", at, layer, s, None);
+            b.retent_by_rule(id);
+        }
+        let b = b.build();
+        let out = t.save(&b, file).unwrap();
+        let count = b.pads().iter().count();
+        for k in [count - 2, count - 1] {
+            assert_eq!(pad(&read(&out), k).solder_mask, Expansion::None);
+            assert_ne!(blocks(&out, k).0[102], 2);
+        }
+    }
+}
+
 #[test]
 fn several_changes_at_once_are_all_saved() {
     let t = Tmp::new("pad-many");
@@ -316,6 +385,22 @@ fn a_pad_with_other_shapes_inside_is_refused_not_flattened() {
     assert!(resize(&full_stack(700_000)).is_ok());
     let e = resize(&full_stack(500_000)).unwrap_err();
     assert!(e.contains("inner layers"), "{e}");
+    // a table or an entry that agrees with itself but not with the shape shown: per-layer block offset, bytes, value
+    for (at, n, v) in [
+        (232, 29, 2),  // the inner shapes
+        (640, 1, 1),   // shape,
+        (641, 1, 7),   // size and
+        (649, 1, 60),  // radius of the entry
+        (564, 32, 60), // the radii: shown, but the entry has another one
+    ] {
+        let file = with_stream(&full_stack(700_000), PADS, |d| {
+            let per = pad_at(d, HOLE_PAD) + FULL + 4;
+            assert!(d[per + at..per + at + n].iter().all(|b| *b != v));
+            d[per + at..per + at + n].fill(v);
+        });
+        let e = resize(&file).unwrap_err();
+        assert!(e.contains("inner layers"), "{at}: {e}");
+    }
     // its hole can be changed
     let file = full_stack(500_000);
     let b = edit_pad(&file, HOLE_PAD, |p| {

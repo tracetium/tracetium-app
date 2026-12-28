@@ -88,6 +88,16 @@ pub(super) fn own_solder(b: &Board, p: &tr_model::Pad) -> Expansion {
     }
 }
 
+/// The solder mask the pad `q` of the file must have to be the source of a new pad: its own setting when the new pad
+/// is closed by the rule (`ruled`, given as "from the rules"), else the opening it has.
+pub(super) fn source_solder(orig: &Board, q: &tr_model::Pad, ruled: bool) -> Expansion {
+    if ruled {
+        own_solder(orig, q)
+    } else {
+        q.solder_mask
+    }
+}
+
 /// Mask changes of the pads and vias of the file: `edited` against `expect`, the file's board with every other change
 /// (moves, flips, rules) already made. Records them in `props` and makes them in `expect`.
 pub(super) fn plan_masks(
@@ -496,9 +506,9 @@ pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Opti
 }
 
 /// The `Pads6` record a new pad is copied from, and whether its head must be patched (sources 1 and 2 of
-/// [`new_pad_record`]); `None` = the file has no such pad.
+/// [`new_pad_record`]); `None` = the file has no such pad. `ruled` as in [`source_solder`].
 pub(super) fn pad_source(
-    p: &tr_model::Pad,
+    (p, ruled): (&tr_model::Pad, bool),
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
@@ -509,13 +519,14 @@ pub(super) fn pad_source(
         a.position = p.position;
         a.name = p.name.clone();
         a.read_sides = p.read_sides; // compared below
+        a.solder_mask = source_solder(orig, q, ruled);
         &a == p
     };
     let similar = |q: &tr_model::Pad| {
         q.stack == p.stack
             && q.hole == p.hole
             && q.rotation == p.rotation
-            && q.solder_mask == p.solder_mask
+            && source_solder(orig, q, ruled) == p.solder_mask
             && q.paste_mask == p.paste_mask
             && q.clearance == p.clearance
             && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)

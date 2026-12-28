@@ -1234,6 +1234,8 @@ pub fn pad_like(
         if let Some(p) = b.pad_mut(id) {
             p.net = net;
         }
+        // a mask rule may close the opening on this layer, as it is when the saved board is read again
+        b.retent_by_rule(id);
         id
     })
 }

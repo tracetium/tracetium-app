@@ -26,8 +26,8 @@ fn retype(label: &str, value: &str) -> Vec<(String, Step)> {
     ]
 }
 
-/// A list of Properties that shows `shown` gets the entry `item`. An accessible click leaves the list open; the click on
-/// the list, which shows `item` by then, closes it.
+/// A list of Properties that shows `shown` gets the entry `item`. An accessible click leaves the list open; the click
+/// on the list, which shows `item` by then, closes it.
 fn pick(shown: &str, item: &str) -> Vec<(String, Step)> {
     vec![
         k(
@@ -47,7 +47,8 @@ fn pick(shown: &str, item: &str) -> Vec<(String, Step)> {
 
 /// A new footprint EDGEPAD in Sample.PcbLib: Place › Pad, Tab, a rectangular surface pad of 0.6 × 1.2 mm on the top
 /// layer; a second pad like it. The second one is selected and becomes a through-hole pad: rounded rectangle, 1.6 mm,
-/// hole 0.7 mm. File › Save; the install tests read both pads from the saved library. Screenshots padprops_place.png and padprops.png.
+/// hole 0.7 mm. File › Save; the install tests read both pads from the saved library. Screenshots
+/// padprops_place.png and padprops.png.
 fn pad_properties(arg: &str) -> Vec<(String, Step)> {
     let out = Path::new(arg).parent().and_then(Path::parent);
     let out = out.unwrap_or(Path::new("."));

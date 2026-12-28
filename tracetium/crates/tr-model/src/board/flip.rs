@@ -182,9 +182,10 @@ impl BoardBuilder {
         self.retent_by_rule(i);
     }
 
-    /// A "from rule" pad that went to the other side takes the tenting the rule gives that side (what a file reader
-    /// gives the pad when the saved file is read again): one pad of [`Self::refresh_rule_tenting`].
-    fn retent_by_rule(&mut self, i: PadId) {
+    /// A "from rule" pad that went to another layer takes the tenting the rule gives it there (what a file reader
+    /// gives the pad when the saved file is read again): one pad of [`Self::refresh_rule_tenting`]. A pad with a mask
+    /// of its own keeps it.
+    pub fn retent_by_rule(&mut self, i: PadId) {
         let Some(p) = self.b.pads.get(i) else {
             return;
         };

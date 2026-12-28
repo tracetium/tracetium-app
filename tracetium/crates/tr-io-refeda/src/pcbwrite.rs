@@ -649,19 +649,27 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    head net / polygon / component replaced as for new tracks (free, unlocked) – Place › Pad adopting a net;
 ///    in 1 and 2 only a record whose masks have the same sides ([`tr_model::Pad::mask_sides`], Q-284); a pad whose
 ///    sides differ is refused without one;
-/// 3. a fresh record for a pad with a simple Round / Rect / Octagon / rounded rectangle shape and a round hole (or an SMD pad) in the
-///    layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer block). Self-consistent
-///    with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same status as the fresh
-///    track record of an empty board);
+/// 3. a fresh record for a pad with a simple Round / Rect / Octagon / rounded rectangle shape and a round hole (or an
+///    SMD pad) in the layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer
+///    block). Self-consistent with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same
+///    status as the fresh track record of an empty board);
 /// 4. what the fresh form cannot hold (a turned pad, one with overrides): a copy of a pad record that differs in size,
 ///    shape, hole or layer only, with these replaced – a pad edited in Properties and then copied.
 fn new_pad_record(
     p: &tr_model::Pad,
+    edited: &Board,
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<Vec<u8>> {
-    let (tpl_ix, patch_head) = match masks::pad_source(p, recs, orig, map)? {
+    // an opening the mask rule closes is no setting of the pad
+    let own = masks::own_solder(edited, p);
+    let ruled = own != p.solder_mask;
+    let p = &tr_model::Pad {
+        solder_mask: own,
+        ..p.clone()
+    };
+    let (tpl_ix, patch_head) = match masks::pad_source((p, ruled), recs, orig, map)? {
         Some((ix, patch_head)) => (Some(ix), patch_head),
         None => (None, true),
     };
@@ -674,7 +682,7 @@ fn new_pad_record(
         None => {
             other = match fresh_pad_record(p, map) {
                 Ok(r) => r,
-                Err(e) => pads::from_other_size(p, recs, orig, map).ok_or(e)?,
+                Err(e) => pads::from_other_size((p, ruled), recs, orig, map).ok_or(e)?,
             };
             &other
         }
@@ -5525,7 +5533,7 @@ fn write_pcbdoc_on(
                 Rec::Pads => {
                     for id in &structure.add_pads {
                         let pd = edited.pads().get(*id).expect("added pad");
-                        tail.push((pd.id.0, new_pad_record(pd, &recs, &orig, &map)?));
+                        tail.push((pd.id.0, new_pad_record(pd, edited, &recs, &orig, &map)?));
                     }
                 }
                 // pour fill records are written in place (above); added free regions go at the end

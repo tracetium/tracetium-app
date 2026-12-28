@@ -126,21 +126,14 @@ fn set_layer(p: &mut Pad, to: Option<Layer>) {
     p.read_sides = Default::default();
 }
 
-/// Makes `edit` in the pads `ids`. An opening closed by a mask rule goes on following the rules.
+/// Makes `edit` in the pads `ids`. A mask that follows the rules goes on following them: the rule of the new layer or
+/// size may close an opening or give it back.
 pub fn edit_pads(b: &mut BoardBuilder, ids: &[PadId], edit: PadEdit) {
-    let mut by_rule = false;
     for id in ids {
-        let ruled = b.board().rule_tented_pads().contains(id);
         if let Some(p) = b.pad_mut(*id) {
             edit.apply(p);
-            if ruled {
-                p.solder_mask = Expansion::FromRules;
-                by_rule = true;
-            }
+            b.retent_by_rule(*id);
         }
-    }
-    if by_rule {
-        b.refresh_rule_tenting();
     }
 }
 

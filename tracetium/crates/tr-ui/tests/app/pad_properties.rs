@@ -383,3 +383,73 @@ fn a_pad_of_a_component_shows_its_size_as_text() {
     assert!(h.query_by_label("X Size").is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A rule that closes the solder mask of the bottom side: a pad placed there and a pad moved there are closed at once,
+/// a pad moved back is open again, and each state is saved.
+#[test]
+fn a_pad_edited_under_a_tenting_rule_is_saved() {
+    use tr_model::{BoardBuilder, Expansion};
+    use tr_ui::pad_edit::{edit_pads, PadEdit};
+    let dir = temp_dir("tented");
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let path = prj.with_file_name(BOARD);
+    let read = || tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap().0;
+    let write = |b: BoardBuilder| {
+        let b = b.build();
+        let old = std::fs::read(&path).unwrap();
+        tr_io_refeda::pcbwrite::write_pcbdoc(&b, &old, &path).unwrap();
+        b
+    };
+    let mut b = BoardBuilder::from_board(read());
+    let raw =
+        "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
+        SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=1|EXPANSION=4mil|ISTENTINGBOTTOM=TRUE";
+    let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
+    let kv = kv.map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    b.add_rule_record(Some(13), kv);
+    b.refresh_rule_tenting();
+    write(b);
+    let bottom = Layer::Copper(read().copper_count() - 1);
+    let free = |b: &tr_model::Board| {
+        let p = b
+            .pads()
+            .iter()
+            .find(|p| p.component.is_none() && p.is_smd());
+        p.unwrap().clone()
+    };
+    for (to, want) in [
+        (bottom, Expansion::None),
+        (Layer::Copper(0), Expansion::FromRules),
+    ] {
+        let mut b = BoardBuilder::from_board(read());
+        let id = free(b.board()).id;
+        edit_pads(&mut b, &[id], PadEdit::Layer(Some(to)));
+        let b = write(b);
+        assert_eq!(free(&b).solder_mask, want);
+        assert_eq!(free(&read()), free(&b));
+    }
+    // placed there: the drawn board and the saved one agree
+    let mut h = open(&prj);
+    h.state_mut().open_document(BOARD);
+    h.run();
+    let at =
+        h.state().project.as_ref().unwrap().views[BOARD].to_screen(Point::new(mm(8.0), mm(27.0)));
+    h.hover_at(at);
+    h.run();
+    for k in [egui::Key::P, egui::Key::P, egui::Key::Tab] {
+        h.key_press(k);
+        h.run();
+    }
+    set_field(&mut h, "Designator", "TP1");
+    pick(&mut h, "Multi-Layer", "Bottom Layer");
+    h.get_by_label("Resume placement").click();
+    h.run();
+    click(&mut h, at);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    let shown = pad_named(&board(&h, BOARD), "TP1").solder_mask;
+    save(&mut h, at, "Saved ");
+    assert_eq!(pad_named(&read(), "TP1").solder_mask, Expansion::None);
+    assert_eq!(shown, Expansion::None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

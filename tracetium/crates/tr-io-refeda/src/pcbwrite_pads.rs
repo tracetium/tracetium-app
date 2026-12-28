@@ -225,7 +225,6 @@ pub(super) fn plan_pads(
     map: &crate::pcbdoc::SourceMap,
     props: &mut HashMap<(Rec, usize), PropPatch>,
 ) -> crate::Result<()> {
-    let mut by_rule = false;
     for x in edited.pads().iter().filter(|x| x.component.is_none()) {
         let Some(o) = expect.board().pad(x.id) else {
             continue; // an added pad
@@ -240,9 +239,6 @@ pub(super) fn plan_pads(
             .copied()
             .ok_or_else(|| err("changed pad has no source record"))?;
         let crossed = patch.crossed.is_some();
-        // an opening the rule of the old side closed is asked for again on the new one
-        let ruled = masks::own_solder(expect.board(), o) != o.solder_mask;
-        by_rule |= ruled;
         props.entry(rec).or_default().pad = Some(patch);
         if let Some(p) = expect.pad_mut(x.id) {
             (p.stack, p.hole, p.rotation) = (x.stack.clone(), x.hole, x.rotation);
@@ -250,13 +246,9 @@ pub(super) fn plan_pads(
                 p.paste_mask = tr_model::Expansion::FromRules;
                 p.read_sides = Default::default();
             }
-            if ruled {
-                p.solder_mask = tr_model::Expansion::FromRules;
-            }
+            // the rule of the new side may close an opening or give it back
+            expect.retent_by_rule(x.id);
         }
-    }
-    if by_rule {
-        expect.refresh_rule_tenting();
     }
     Ok(())
 }
@@ -320,8 +312,9 @@ fn entries(per: &mut [u8]) -> crate::Result<Vec<&mut [u8]>> {
         .collect())
 }
 
-/// Whether a pad whose stack mode allows it has the same shape everywhere in its record. The editor shows the top, one
-/// inner and the bottom layer: a difference it cannot show must not be written over.
+/// Whether a pad whose stack mode allows it has the same shape everywhere in its record: the tables and entries of the
+/// per-layer block among themselves and against the outer shape. The editor shows the top, one inner and the bottom
+/// layer: a difference it cannot show must not be written over.
 fn same_everywhere(g: &[u8], per: &mut [u8]) -> crate::Result<bool> {
     let all_same = |b: &[u8], n: usize| b.chunks_exact(n).all(|c| c == &b[..n]);
     let mut same = all_same(&g[SIZES[0]..HOLE], 8) && all_same(&g[SHAPES], 1);
@@ -331,10 +324,20 @@ fn same_everywhere(g: &[u8], per: &mut [u8]) -> crate::Result<bool> {
             && per[..4] == g[SIZES[0]..SIZES[0] + 4]
             && per[INNER_Y..INNER_Y + 4] == g[SIZES[0] + 4..SIZES[0] + 8]
             && all_same(&per[INNER_SHAPES..INNER_SHAPES + INNER], 1)
+            && per[INNER_SHAPES] == g[SHAPES.start]
             && all_same(&per[ALL_SHAPES], 1)
             && all_same(&per[RADII], 1);
-        let list = entries(per)?;
-        same &= list.windows(2).all(|w| w[0] == w[1]);
+        let rounded = per[ALL_SHAPES.start] == ROUNDED_RECT;
+        let mut outer = vec![if rounded {
+            ROUNDED_RECT
+        } else {
+            g[SHAPES.start]
+        }];
+        outer.extend_from_slice(&g[SIZES[0]..SIZES[1]]);
+        // the radius of an entry without rounded corners has no meaning
+        let n = outer.len();
+        let radius = rounded.then_some(per[RADII.start]);
+        same &= (entries(per)?.iter()).all(|e| e[..n] == outer && radius.is_none_or(|r| e[n] == r));
     }
     Ok(same)
 }
@@ -415,7 +418,7 @@ pub(super) fn rounded(r: &mut Vec<u8>, p: &Pad) -> crate::Result<()> {
 /// A record of the file for the new pad `p` that no pad of the file equals: that of a pad of the same kind which
 /// differs in size, shape, hole or layer only, with these changed. `None` = the file has none.
 pub(super) fn from_other_size(
-    p: &Pad,
+    (p, ruled): (&Pad, bool),
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
@@ -423,7 +426,8 @@ pub(super) fn from_other_size(
     let like = |q: &&Pad| {
         q.is_smd() == p.is_smd()
             && q.rotation == p.rotation
-            && (q.solder_mask, q.paste_mask) == (p.solder_mask, p.paste_mask)
+            && masks::source_solder(orig, q, ruled) == p.solder_mask
+            && q.paste_mask == p.paste_mask
             && q.mask_sides() == p.mask_sides()
             && q.clearance == p.clearance
             && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)
