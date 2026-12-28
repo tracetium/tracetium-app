@@ -173,6 +173,34 @@ impl BoardBuilder {
                 }
             }
         }
+        self.retent_by_rule(i);
+    }
+
+    /// A "from rule" pad that went to the other side takes the tenting the rule gives that side (what a file reader
+    /// gives the pad when the saved file is read again): one pad of [`Self::refresh_rule_tenting`].
+    fn retent_by_rule(&mut self, i: PadId) {
+        let Some(p) = self.b.pads.get(i) else {
+            return;
+        };
+        let was = self.b.rule_tented_pads.contains(&i);
+        let by_rule =
+            p.solder_mask == Expansion::FromRules || p.solder_mask == Expansion::None && was;
+        let tented = self.b.pad_tented_by_rule(p);
+        if !by_rule || tented == was {
+            return;
+        }
+        if let Some(p) = self.b.pads.get_mut(i) {
+            p.solder_mask = if tented {
+                Expansion::None
+            } else {
+                Expansion::FromRules
+            };
+        }
+        if tented {
+            self.b.rule_tented_pads.insert(i);
+        } else {
+            self.b.rule_tented_pads.remove(&i);
+        }
     }
 
     fn flip_track(&mut self, i: TrackId, m: &Mirror) {

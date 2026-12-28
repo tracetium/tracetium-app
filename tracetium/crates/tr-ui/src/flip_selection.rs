@@ -92,7 +92,8 @@ fn primitives(b: &Board, id: ObjectId) -> ComponentParts {
 }
 
 /// The vertical line through the middle of the real edges of the objects, in the directions of the board. Unlike a
-/// layer change in Properties, a shown designator or comment counts. The line lies so that points on the grid of the file stay on it.
+/// layer change in Properties, a shown designator or comment counts. The line lies so that points on the grid of the
+/// file stay on it.
 pub fn selection_axis(board: &Board, ids: &[ObjectId]) -> Option<Coord> {
     let mut r = tr_model::Rect::EMPTY;
     for id in ids {

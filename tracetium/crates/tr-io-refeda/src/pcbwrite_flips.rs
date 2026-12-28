@@ -8,7 +8,7 @@ use tr_model::{
 };
 
 /// What a flip changes in an object besides its place.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Look {
     Track(Layer, Point),
     Arc(Layer, Coord, Angle, Angle),
@@ -17,6 +17,17 @@ enum Look {
     Text(Layer, Angle, bool),
     Pad(Angle, Box<PadStack>, Option<Hole>, MaskSides),
     Via((u8, u8), BTreeMap<u8, Coord>, (bool, bool)),
+}
+
+impl Look {
+    /// The look without the tenting of a via.
+    fn but_mask(&self) -> Look {
+        let mut l = self.clone();
+        if let Look::Via(_, _, tented) = &mut l {
+            *tented = (false, false);
+        }
+        l
+    }
 }
 
 /// The look and the place of a free object; `None` for a part of a component.
@@ -99,7 +110,9 @@ pub(super) fn flipped(orig: &Board, edited: &Board) -> Option<(Board, BTreeMap<O
         else {
             continue;
         };
-        if was != is {
+        // a via whose layers went over is a flipped one even when its mask was changed too (plan_masks writes that)
+        let layers_went = look(orig, id).is_some_and(|(o, _)| o.but_mask() != is.but_mask());
+        if was != is && !(layers_went && was.but_mask() == is.but_mask()) {
             continue;
         }
         let d = to - from;

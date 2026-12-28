@@ -69,8 +69,8 @@ fn outline_box(b: &Board, id: ComponentId) -> Rect {
 }
 
 /// How far the solder mask opening of a pad reaches beyond its land, on the side where it reaches further; a smaller
-/// opening counts as none. Measured with values of a rule, of the pad and with no rule at all (4 mil); not measured with
-/// a mask closed or different on one side, and for vias.
+/// opening counts as none. Measured with values of a rule, of the pad and with no rule at all (4 mil); not measured
+/// with a mask closed or different on one side, and for vias.
 fn opening(b: &Board, p: &Pad) -> Coord {
     let sides = p.mask_sides();
     let outer = |s: Side| match s {
