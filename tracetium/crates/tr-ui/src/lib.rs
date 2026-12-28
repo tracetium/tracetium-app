@@ -14433,15 +14433,21 @@ impl Viewer<'_> {
                         let at = o.anchor();
                         let x = fmt_mil(at.x);
                         if let Some(v) = prop_value(ui, ("px", o.id.0), &x, "Location X", len) {
-                            let d = tr_model::units::Point::new(v - at.x, 0);
-                            ed.move_by(&[o.id], d, "Move");
+                            // a damaged file can hold a place too far away to measure from
+                            if let Some(d) = v.checked_sub(at.x) {
+                                let d = tr_model::units::Point::new(d, 0);
+                                ed.move_by(&[o.id], d, "Move");
+                            }
                         }
                         ui.end_row();
                         ui.label("Location Y");
                         let y = fmt_mil(at.y);
                         if let Some(v) = prop_value(ui, ("py", o.id.0), &y, "Location Y", len) {
-                            let d = tr_model::units::Point::new(0, v - at.y);
-                            ed.move_by(&[o.id], d, "Move");
+                            // a damaged file can hold a place too far away to measure from
+                            if let Some(d) = v.checked_sub(at.y) {
+                                let d = tr_model::units::Point::new(0, d);
+                                ed.move_by(&[o.id], d, "Move");
+                            }
                         }
                         ui.end_row();
                         if o.kind == SchKindAlias::Component {
