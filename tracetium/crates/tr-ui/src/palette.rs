@@ -27,6 +27,7 @@ pub enum PaletteCmd {
     UpdatePcb,
     UpdateSchematics,
     ShowDifferences,
+    CompareVersions,
     ComponentLinks,
     DesignRuleCheck,
     RepourAll,
@@ -36,7 +37,7 @@ pub enum PaletteCmd {
 }
 
 impl PaletteCmd {
-    pub const ALL: [PaletteCmd; 27] = [
+    pub const ALL: [PaletteCmd; 28] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
@@ -58,6 +59,7 @@ impl PaletteCmd {
         PaletteCmd::UpdatePcb,
         PaletteCmd::UpdateSchematics,
         PaletteCmd::ShowDifferences,
+        PaletteCmd::CompareVersions,
         PaletteCmd::ComponentLinks,
         PaletteCmd::DesignRuleCheck,
         PaletteCmd::RepourAll,
@@ -89,6 +91,7 @@ impl PaletteCmd {
             PaletteCmd::UpdatePcb => "Design › Update PCB Document",
             PaletteCmd::UpdateSchematics => "Design › Update Schematics",
             PaletteCmd::ShowDifferences => "Project › Show Differences…",
+            PaletteCmd::CompareVersions => "Project › Compare Versions…",
             PaletteCmd::ComponentLinks => "Project › Component Links…",
             PaletteCmd::DesignRuleCheck => "Tools › Design Rule Check…",
             PaletteCmd::RepourAll => "Tools › Polygon Pours › Repour All",

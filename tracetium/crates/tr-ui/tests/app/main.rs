@@ -46,6 +46,7 @@ mod board_step;
 mod board_undrawn_q227;
 mod close_commands;
 mod close_prompt;
+mod compare_versions;
 mod compile_mask_q119;
 mod connections;
 mod connections_q093;

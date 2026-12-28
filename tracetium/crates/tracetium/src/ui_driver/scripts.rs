@@ -10,6 +10,7 @@ mod assembly_mate_scripts;
 mod assembly_parts_scripts;
 mod assembly_recovery_scripts;
 mod assembly_start_scripts;
+mod compare_scripts;
 mod cursor_scripts;
 mod dimension_scripts;
 mod flip_scripts;
@@ -44,6 +45,7 @@ pub(super) const MODULES: &[Lookup] = &[
     assembly_mate_scripts::script,
     assembly_recovery_scripts::script,
     assembly_scripts::script,
+    compare_scripts::script,
     assembly_start_scripts::script,
     cursor_scripts::script,
     design_sync_scripts::script,

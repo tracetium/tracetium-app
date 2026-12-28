@@ -19,6 +19,7 @@ mod contacts;
 pub mod junctions;
 pub mod libupdate;
 pub mod turning;
+pub mod versions;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};

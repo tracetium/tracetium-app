@@ -28,6 +28,8 @@ mod sheet_entry;
 mod slanted_lines;
 mod turn_sheet_symbol;
 mod undo_move_every_kind;
+mod versions_board;
+mod versions_sheet;
 mod wire_location;
 mod wire_vertex;
 mod wiring;
