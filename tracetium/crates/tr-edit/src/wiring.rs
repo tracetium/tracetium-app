@@ -13,10 +13,11 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
+use crate::{connection_points, on_segment};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::time::{Duration, Instant};
-use tr_model::sch::{SchKind, Sheet};
+use tr_model::sch::{SchKind, SchObject, Sheet};
 use tr_model::units::{Coord, Point, Rect};
 
 /// Wire / bus placement mode, cycled by Shift+Space while placing (status bar shows it).
@@ -120,6 +121,27 @@ pub fn click_points(
     }
     v.push(to);
     v
+}
+
+/// Does a click at `p` end the wire (`bus`: the bus) being placed? Measured in RefEDA (Q-477): a wire ends on every
+/// electrical point of another object – anywhere on a wire or bus, the end of a shown pin, a port end, sheet entry,
+/// power port, net label, No ERC marker, bus entry and harness entry; a bus ends on another bus, a bus label and a port
+/// with a bus name, not on a wire. The command itself goes on.
+pub fn ends_line(sheet: &Sheet, p: Point, bus: bool) -> bool {
+    let at = |o: &SchObject| connection_points(sheet, o).contains(&p);
+    let on = |o: &SchObject| o.points.windows(2).any(|w| on_segment(p, w[0], w[1]));
+    let many = |name: &str| !bus || tr_conn::bus_elements(name).is_some();
+    sheet.live().any(|o| match o.kind {
+        SchKind::Bus => on(o),
+        SchKind::Wire => !bus && on(o),
+        SchKind::NetLabel => at(o) && many(&o.text),
+        SchKind::Port => at(o) && many(&o.name),
+        SchKind::Pin | SchKind::SheetEntry | SchKind::PowerPort | SchKind::BusEntry => {
+            !bus && at(o)
+        }
+        SchKind::NoErc => !bus && o.location == p,
+        _ => false,
+    }) || (!bus && tr_conn::harness_entry_points(sheet).contains(&p))
 }
 
 /// Backspace while placing: drop the vertices of the last click (`marks` = vertex counts before each click). The
