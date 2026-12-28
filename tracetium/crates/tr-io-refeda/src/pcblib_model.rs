@@ -109,8 +109,40 @@ fn plain_name(name: &str) -> String {
         .collect()
 }
 
+/// The height the footprint `fp` gets with the model: the one the model reaches, when the library says none yet or says
+/// what the replaced STEP model reached. A height from elsewhere (the footprint wizard, a data sheet) stays, also when
+/// the model goes away. OUR choice, not compared with the reference tool.
+fn new_height(fp: &LibFootprint, model: Option<&StepModel>) -> Option<Coord> {
+    let m = model.filter(|m| m.height > 0)?;
+    let of_model = |b: &tr_model::pcb::ComponentBody| {
+        matches!(b.model, tr_model::BodyModel::Step { .. }) && same_length(b.overall, fp.height)
+    };
+    let ours = fp.height == 0 || fp.board.bodies().iter().any(of_model);
+    (ours && !same_length(fp.height, m.height)).then_some(m.height)
+}
+
+/// Equal on the length grid of the file.
+fn same_length(a: Coord, b: Coord) -> bool {
+    a.abs_diff(b) <= 254
+}
+
+/// The `Parameters` stream with another `HEIGHT`, every other byte as it was.
+fn with_height(stream: &[u8], height: Coord) -> crate::Result<Vec<u8>> {
+    let mut text = u32_at(stream, 0)
+        .and_then(|n| stream.get(4..4usize.checked_add(n)?))
+        .ok_or_else(|| err("the parameters of the footprint are damaged"))?
+        .to_vec();
+    let rest = &stream[4 + text.len()..];
+    crate::pcbwrite::set_or_add_key(&mut text, "HEIGHT", &crate::pcbwrite::mil_text(height));
+    let mut out = (text.len() as u32).to_le_bytes().to_vec();
+    out.extend(text);
+    out.extend_from_slice(rest);
+    Ok(out)
+}
+
 /// The library bytes `template` with `model` as the only 3D body of the footprint `name` (`None`: without a 3D body).
 ///
+/// A footprint without a height gets the one of the model ([`new_height`]).
 /// The bodies the footprint had go away, and with them their models unless another footprint uses them. The result is
 /// read back before it is returned: the footprint has the model where it should be, nothing else in it changed.
 pub fn footprint_model_bytes(
@@ -181,6 +213,13 @@ pub fn footprint_model_bytes(
     {
         h.copy_from_slice(&count.to_le_bytes());
     }
+    // a footprint without the stream says no height; the model does not make one
+    let params = format!("{}/Parameters", fp.storage);
+    let params = streams.iter().position(|(n, _)| *n == params);
+    let height = new_height(fp, model).filter(|_| params.is_some());
+    if let (Some(at), Some(h)) = (params, height) {
+        streams[at].1 = with_height(&streams[at].1, h)?;
+    }
     let mut used = Vec::new();
     for f in &before {
         let key = format!("{}/Data", f.storage);
@@ -209,7 +248,14 @@ pub fn footprint_model_bytes(
     }
     let out = crate::records::compound_like_bytes(Some(template), &streams)?;
     let after = read_pcblib_bytes(&out)?;
-    match read_back(&before, &after, fp, id.as_deref(), model) {
+    match read_back(
+        &before,
+        &after,
+        fp,
+        id.as_deref(),
+        model,
+        height.unwrap_or(fp.height),
+    ) {
         None => Ok(out),
         Some(what) => Err(err(format!(
             "the library did not read back as written ({what}) – not changed"
@@ -255,6 +301,7 @@ fn read_back(
     fp: &LibFootprint,
     id: Option<&str>,
     model: Option<&StepModel>,
+    height: Coord,
 ) -> Option<String> {
     if before.len() != after.len() {
         return Some("the number of footprints".into());
@@ -272,6 +319,15 @@ fn read_back(
         let (a_board, b_board) = (a_board.build(), b_board.build());
         if crate::pcbwrite::board_difference_by_value(&a_board, &b_board).is_some() {
             return Some(format!("footprint {}", a.name));
+        }
+        let expected = if a.storage == fp.storage {
+            height
+        } else {
+            a.height
+        };
+        let same = (&a.name, &a.description) == (&b.name, &b.description);
+        if !same || !same_length(b.height, expected) {
+            return Some(format!("parameters of footprint {}", a.name));
         }
     }
     let Some(now) = after.iter().find(|f| f.storage == fp.storage) else {
