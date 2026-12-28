@@ -421,3 +421,129 @@ fn an_edit_waiting_in_the_rules_editor_stays_with_its_rule_after_the_save() {
     want[0].1 = "edited".into();
     assert_eq!(names(&h), want);
 }
+
+fn record(name: &str, kind: &str, priority: u32, more: &[(&str, &str)]) -> Vec<(String, String)> {
+    let priority = priority.to_string();
+    let head = [
+        ("NAME", name),
+        ("RULEKIND", kind),
+        ("PRIORITY", priority.as_str()),
+        ("ENABLED", "TRUE"),
+    ];
+    let scopes = [("SCOPE1EXPRESSION", "All"), ("SCOPE2EXPRESSION", "All")];
+    let all = head.iter().chain(&scopes).chain(more);
+    all.map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+/// The rule `name` of the window: its edit still waits, and it is the rule of that name on the present board.
+fn waits_on(h: &App, name: &str, comment: &str) {
+    let w = h.state().rules_editor.as_ref().expect("the window stays");
+    let rule = w.rules.iter().find(|r| r.name() == name);
+    let rule = rule.unwrap_or_else(|| panic!("the rule {name} left the window"));
+    let on_board = board(h)
+        .rules()
+        .iter()
+        .find(|r| !r.is_derived() && r.name == name);
+    assert_eq!(rule.id, on_board.map(|r| r.id), "{name} names its own rule");
+    let found = rule.raw.iter().find(|(k, _)| k == "COMMENT");
+    assert_eq!(found.map(|(_, v)| v.as_str()), Some(comment));
+    assert!(w.pending() && !w.stale(board(h)));
+}
+
+/// Apply makes the extra view rules of a changed rule again, behind all the others; the file has them next to their
+/// rule. The rules behind it keep their place in the window, with the edit that waits.
+#[test]
+fn an_applied_rule_with_extra_views_does_not_take_the_others_out_of_the_rules_editor() {
+    let mut h = harness("rules-views");
+    let width = [
+        ("MINLIMIT", "10mil"),
+        ("PREFWIDTH", "10mil"),
+        ("MAXLIMIT", "100mil"),
+    ];
+    edit(&mut h, |b| {
+        b.add_rule_record(
+            Some(10),
+            record("Spokes", "PolygonConnect", 1, &[("CONNECTSTYLE", "Relief")]),
+        );
+        b.add_rule_record(Some(1), record("LaterWidth", "Width", 3, &width));
+    });
+    save(&mut h);
+    h.state_mut().open_rules_editor(DOC);
+    let w = h.state_mut().rules_editor.as_mut().unwrap();
+    let key = w.rules.iter().find(|r| r.name() == "Spokes").unwrap().key;
+    assert!(w.set_param(key, "COMMENT", "applied"));
+    assert!(h.state_mut().rules_apply(true, false));
+    let last = board(&h).rules().iter().last().unwrap();
+    assert!(
+        last.is_derived(),
+        "a view rule is the last one, not {}",
+        last.name
+    );
+    let w = h.state_mut().rules_editor.as_mut().unwrap();
+    let key = w
+        .rules
+        .iter()
+        .find(|r| r.name() == "LaterWidth")
+        .unwrap()
+        .key;
+    assert!(w.set_param(key, "COMMENT", "waits"));
+    delete_a_track(&mut h);
+    save(&mut h);
+    waits_on(&h, "LaterWidth", "waits");
+    assert!(h.state_mut().rules_apply(true, true));
+    let rule = board(&h)
+        .rules()
+        .iter()
+        .find(|r| r.name == "LaterWidth")
+        .unwrap();
+    assert_eq!(rule.param("COMMENT"), Some("waits"));
+    let spokes = board(&h)
+        .rules()
+        .iter()
+        .find(|r| r.name == "Spokes" && !r.is_derived());
+    assert_eq!(spokes.unwrap().param("COMMENT"), Some("applied"));
+}
+
+/// A new room rule is written in front of the rules the file had; they keep their place in the window.
+#[test]
+fn a_new_rule_written_in_front_does_not_take_the_others_out_of_the_rules_editor() {
+    let mut h = harness("rules-front");
+    h.state_mut().open_rules_editor(DOC);
+    let room = record(
+        "Room1",
+        "RoomDefinition",
+        1,
+        &[("DEFINEDBYLOGICALDOCUMENT", "TRUE")],
+    );
+    edit(&mut h, |b| b.add_rule_record(Some(14), room));
+    let w = h.state_mut().rules_editor.as_mut().unwrap();
+    let rule = w
+        .rules
+        .iter()
+        .find(|r| r.ty == tr_model::RuleType::Clearance)
+        .unwrap();
+    let (key, name) = (rule.key, rule.name().to_string());
+    assert!(w.set_param(key, "COMMENT", "waits"));
+    let last = |h: &App| board(h).rules().iter().last().map(|r| r.name.clone());
+    assert_eq!(last(&h).as_deref(), Some("Room1"));
+    save(&mut h);
+    assert_ne!(
+        last(&h).as_deref(),
+        Some("Room1"),
+        "the file has the new rule further up"
+    );
+    let w = h.state().rules_editor.as_ref().expect("the window stays");
+    let rule = w
+        .rules
+        .iter()
+        .find(|r| r.name() == name)
+        .expect("the rule stays in the window");
+    let on_board = board(&h)
+        .rules()
+        .iter()
+        .find(|r| !r.is_derived() && r.name == name);
+    assert_eq!(rule.id, on_board.map(|r| r.id));
+    let found = rule.raw.iter().find(|(k, _)| k == "COMMENT");
+    assert_eq!(found.map(|(_, v)| v.as_str()), Some("waits"));
+    assert!(w.pending());
+}

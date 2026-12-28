@@ -10,7 +10,9 @@ use crate::project::{LoadedBoard, OpenProject};
 use crate::TracetiumApp;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use tr_model::{Board, KeepoutGeom, NetId, ObjKind, ObjectId, Point, PolygonId, Rect, RuleId};
+use tr_model::{
+    Board, KeepoutGeom, NetId, ObjKind, ObjectId, Point, PolygonId, Rect, Rule, RuleId,
+};
 use tr_render::board_pick;
 
 /// Old id → id in the board read again (objects, nets and rules).
@@ -45,9 +47,74 @@ fn same_place(a: Option<Rect>, b: Option<Rect>) -> bool {
     a.zip(b).is_some_and(|(a, b)| same(a, b))
 }
 
+/// `a` paired with the rule of `new` that stands where `a` stands in `old`, among the rules `same` holds for. `None`
+/// when the two boards have another number of such rules.
+fn in_turn<'a>(
+    a: &Rule,
+    old: &[&Rule],
+    new: &[&'a Rule],
+    same: impl Fn(&Rule) -> bool,
+) -> Option<&'a Rule> {
+    let old = old.iter().filter(|r| same(r));
+    let new: Vec<_> = new.iter().filter(|r| same(r)).collect();
+    let at = old.clone().position(|r| r.id == a.id)?;
+    (old.count() == new.len()).then(|| *new[at])
+}
+
+/// The rules of `old` and where they are in `new`. The order of the rules says nothing: the extra view rules of a
+/// changed rule are made again behind all the others, and a saved file lists a new rule by its priority, not last.
+/// A rule with a record goes by its `UNIQUEID`, one without (or with an id the board has twice, or a new one that got
+/// its id in the save) by type and name; an extra view rule follows the rule it is generated from.
+fn rule_pairs(old: &Board, new: &Board) -> Vec<(RuleId, RuleId)> {
+    fn of_file(b: &Board) -> Vec<&Rule> {
+        b.rules().iter().filter(|r| !r.is_derived()).collect()
+    }
+    fn views(b: &Board, of: RuleId) -> Vec<&Rule> {
+        let views = b.rules().iter();
+        views.filter(|r| r.derived_from == Some(of)).collect()
+    }
+    let (mut left_old, mut left_new) = (of_file(old), of_file(new));
+    let mut pairs: Vec<(&Rule, &Rule)> = Vec::new();
+    for by_id in [true, false] {
+        let found = left_old.iter().filter_map(|a| {
+            let same = |r: &Rule| {
+                let key = if by_id {
+                    r.unique_id == a.unique_id
+                } else {
+                    r.name == a.name
+                };
+                key && r.rule_type() == a.rule_type()
+            };
+            let once = |rules: &[&Rule]| {
+                let with = rules.iter().filter(|r| r.unique_id == a.unique_id);
+                with.count() == 1
+            };
+            if by_id && (a.unique_id.is_empty() || !once(&left_old) || !once(&left_new)) {
+                return None;
+            }
+            Some((*a, in_turn(a, &left_old, &left_new, same)?))
+        });
+        let found: Vec<_> = found.collect();
+        left_old.retain(|r| found.iter().all(|(a, _)| a.id != r.id));
+        left_new.retain(|r| found.iter().all(|(_, b)| b.id != r.id));
+        pairs.extend(found);
+    }
+    let mut ids: Vec<_> = pairs.iter().map(|(a, b)| (a.id, b.id)).collect();
+    for (a, b) in pairs {
+        let (va, vb) = (views(old, a.id), views(new, b.id));
+        let pair = |v: &&Rule| {
+            let same = |r: &Rule| r.rule_type() == v.rule_type();
+            Some((v.id, in_turn(v, &va, &vb, same)?.id))
+        };
+        ids.extend(va.iter().filter_map(pair));
+    }
+    ids
+}
+
 impl NewIds {
     /// The objects of one kind come back in the same order. A kind with another number of objects, and an object that
-    /// is not at its place, get no new id: better forgotten than mistaken for another one. Nets and rules go by name.
+    /// is not at its place, get no new id: better forgotten than mistaken for another one. Nets go by name, rules by
+    /// their record (see [`rule_pairs`]).
     pub(crate) fn between(old: &Board, new: &Board) -> Self {
         let mut ids = BTreeMap::new();
         macro_rules! kinds {
@@ -67,11 +134,8 @@ impl NewIds {
             let same = same.filter(|(a, b)| a.name == b.name);
             ids.extend(same.map(|(a, b)| (ObjectId::from(a.id), ObjectId::from(b.id))));
         }
-        if old.rules().len() == new.rules().len() {
-            let same = old.rules().iter().zip(new.rules().iter());
-            let same = same.filter(|(a, b)| a.name == b.name && a.rule_type() == b.rule_type());
-            ids.extend(same.map(|(a, b)| (ObjectId::from(a.id), ObjectId::from(b.id))));
-        }
+        let rules = rule_pairs(old, new).into_iter();
+        ids.extend(rules.map(|(a, b)| (ObjectId::from(a), ObjectId::from(b))));
         NewIds(ids)
     }
 
