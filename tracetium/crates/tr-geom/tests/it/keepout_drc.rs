@@ -598,6 +598,35 @@ mod rule_areas {
         }
     }
 
+    /// An area with a hole far away (a damaged file) is checked like any other, beyond the range of the polygon overlay
+    /// too.
+    #[test]
+    fn an_area_with_a_hole_far_away_is_still_checked() {
+        let rect = |x: i64, w: i64| {
+            let (a, z) = (Point::new(x, x), Point::new(x + w, x + w));
+            Contour::rect(Rect::new(a, z))
+        };
+        for far in [30 * MM, 1_500 * MM, 3_000 * MM, 500_000 * MM] {
+            for (at, n) in [(5 * MM, 1), (20 * MM, 0)] {
+                let mut b = Board::builder(2, 1_600 * UM);
+                b.outline(square(60));
+                let s = PourSettings::default();
+                let p = b.add_polygon("P", Layer::Copper(0), square(60), None, s);
+                b.polygon_mut(p).unwrap().fill = Some(vec![Shape::new(rect(at, MM))]);
+                let holed = Shape {
+                    outer: rect(4 * MM, 5 * MM),
+                    holes: vec![rect(far, MM)],
+                };
+                b.add_keepout(
+                    LayerSet::One(Layer::Copper(0)),
+                    KeepoutGeom::Area(holed),
+                    KeepoutRestrict::default(),
+                );
+                assert_eq!(found(&b), n, "hole at {far}, copper at {at}");
+            }
+        }
+    }
+
     /// Random areas in random fills of several pieces, compared with the boolean intersection of the polygons.
     #[test]
     fn random_areas_agree_with_the_polygon_intersection() {

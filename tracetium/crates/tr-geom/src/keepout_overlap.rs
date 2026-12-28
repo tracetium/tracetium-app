@@ -2,8 +2,8 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
-use crate::board::Obj;
-use crate::boolean;
+use crate::board::{translate, Obj};
+use crate::boolean::{self, place_of, Place};
 use crate::dist::{core_of, segs_intersect, Core};
 use crate::model::{pour_tol, CONTOUR_TOL};
 use crate::shape::{BBox, Coord, Poly, Pt, Shape, NM, UM};
@@ -49,19 +49,26 @@ impl Overlap {
             return r - raw > tol as f64;
         }
         let shrunk = || {
-            let ko = boolean::to_polys(shape, CONTOUR_TOL, false);
+            let d = match place_of([core.bbox()]) {
+                Place::InRange => Pt::ORIGIN,
+                Place::Move(d) => d,
+                // a corner far away (a damaged file): cannot be shrunk, so touching it counts
+                Place::TooLarge => return vec![core.clone()],
+            };
+            let near = translate(shape, d.x, d.y);
+            let ko = boolean::to_polys(&near, CONTOUR_TOL, false);
             let inner = boolean::offset(&ko, -tol, boolean::Join::Miter(0.5));
-            inner.iter().filter_map(|s| area_core(s)).collect()
+            inner.iter().filter_map(|s| area_core(s, d)).collect()
         };
         let inner = self.inner.entry((k, tol)).or_insert_with(shrunk);
         inner.iter().any(|i| areas_meet(copper, i))
     }
 }
 
-fn area_core(rings: &[Vec<boolean::IP>]) -> Option<Core> {
-    let mut rings = rings
-        .iter()
-        .map(|r| r.iter().map(|p| boolean::pt(*p)).collect());
+/// The area of `rings`, which were moved by `d` to fit the overlay, at its own place.
+fn area_core(rings: &[Vec<boolean::IP>], d: Pt) -> Option<Core> {
+    let back = |p: &boolean::IP| boolean::pt(*p) - d;
+    let mut rings = rings.iter().map(|r| r.iter().map(back).collect());
     let outer: Vec<Pt> = rings.next().filter(|r: &Vec<Pt>| r.len() >= 3)?;
     let holes = rings.collect();
     Some(core_of(&Shape::Polygon(Poly { outer, holes }), CONTOUR_TOL))
