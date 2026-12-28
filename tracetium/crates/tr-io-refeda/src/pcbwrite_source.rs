@@ -12,7 +12,8 @@ const KEYS: [&str; 3] = [
     "SOURCEHIERARCHICALPATH",
 ];
 
-/// Sets `|key=value` in the record text `t` (see [`unicode_keys::set`]). A value the record already has keeps its bytes.
+/// Sets `|key=value` in the record text `t` (see [`unicode_keys::set`]). A value the record already has keeps its
+/// bytes.
 pub(super) fn set_text_key(t: &mut Vec<u8>, key: &str, value: &str) -> crate::Result<()> {
     let has = |(k, v): &(String, String)| k == key && v == value;
     if unicode_keys::props(t).0.iter().any(has) {
