@@ -20,6 +20,7 @@ mod electrical_grid;
 mod generated_io;
 mod grids_pads_write;
 mod mm_round_trip;
+mod negative_edge_distance;
 mod net_switches;
 mod nets_classes_write;
 mod new_dimension;

@@ -9,10 +9,25 @@ use crate::shape::{Coord, Pt};
 /// one gives the same copper, while sums of a few of them do not overflow.
 pub(crate) const MAX_GAP: Coord = 3 * LIM * GRID;
 
-/// A clearance, distance, air gap or conductor width of a rule as pours and planes use it: at most [`MAX_GAP`] either
-/// way.
+/// A clearance, distance or air gap of a rule as pours and planes use it: at most [`MAX_GAP`] either way.
 pub(crate) fn bounded_gap(v: Coord) -> Coord {
     v.clamp(-MAX_GAP, MAX_GAP)
+}
+
+/// Largest width of a relief conductor. The copper reaches half the width from the conductor's axis, so it is the
+/// half that has to be longer than the diagonal of the coordinate range. No length a board file can hold is wider.
+pub(crate) const MAX_WIDTH: Coord = 2 * MAX_GAP;
+
+/// The full width of a relief conductor as pours and planes use it: at most [`MAX_WIDTH`] either way.
+pub(crate) fn bounded_width(v: Coord) -> Coord {
+    v.clamp(-MAX_WIDTH, MAX_WIDTH)
+}
+
+/// A distance copper keeps from the board edge (rule or pull-back of a plane) as pours and planes use it: never
+/// negative, so the copper stays on the board, and at most [`MAX_GAP`]. The reader of a board file reports a negative
+/// one.
+pub(crate) fn edge_distance(v: Coord) -> Coord {
+    bounded_gap(v).max(0)
 }
 
 /// The part of `ring` inside the coordinate range (Sutherland-Hodgman); `ring` itself when all of it is. Empty when
@@ -94,5 +109,20 @@ mod tests {
         assert_eq!(all.len(), 4);
         assert!(all.iter().all(|p| p.x.abs() == m && p.y.abs() == m));
         assert!(clip_ring(square(2 * m, 3 * m)).is_empty());
+    }
+
+    #[test]
+    fn half_the_widest_conductor_spans_the_range_and_no_file_holds_a_wider_one() {
+        let diagonal = (2 * LIM * GRID) as f64 * std::f64::consts::SQRT_2;
+        assert!((MAX_WIDTH / 2) as f64 > diagonal);
+        assert!(MAX_GAP as f64 > diagonal);
+        let file = tr_model::units::MAX_REFEDA;
+        assert_eq!(bounded_width(file), file);
+        assert_eq!(bounded_width(-file), -file);
+        assert_eq!(bounded_width(Coord::MAX), MAX_WIDTH);
+        assert_eq!(edge_distance(-file), 0);
+        assert_eq!(edge_distance(-1), 0);
+        assert_eq!(edge_distance(7), 7);
+        assert_eq!(edge_distance(Coord::MAX), MAX_GAP);
     }
 }

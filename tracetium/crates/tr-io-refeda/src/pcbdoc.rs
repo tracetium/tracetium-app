@@ -1845,7 +1845,10 @@ pub fn read_pcbdoc_mapped(
             }
         }
     }
-    Ok((b.build(), st, map))
+    let board = b.build();
+    st.notes
+        .extend(crate::edge_notes::negative_edge_distances(&board));
+    Ok((board, st, map))
 }
 
 /// The lines RefEDA draws for a LINEAR dimension (`DIMENSIONKIND=1`), rules derived from the RefEDA lane's board dump

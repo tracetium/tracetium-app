@@ -12,7 +12,7 @@ use crate::check::{chord_slack, short_of, EDGE_SLACK};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
-use crate::range::bounded_gap;
+use crate::range::{bounded_gap, bounded_width, edge_distance};
 use crate::shape::*;
 use crate::spokes::{spoke_angle, AutoSpokes};
 use std::collections::HashMap;
@@ -143,7 +143,7 @@ pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
             air_gap,
         } => PadConnect::Thermal {
             gap: bounded_gap(air_gap),
-            spoke_hw: bounded_gap(conductor_width) / 2,
+            spoke_hw: bounded_width(conductor_width) / 2,
             spokes: entries,
             angle_deg: spoke_angle(entries, angle_deg),
         },
@@ -1963,7 +1963,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    let edge = bounded_gap(edge_clearance_for(b, p.net, p.layer, Some("Polygon")));
+    let edge = edge_distance(edge_clearance_for(b, p.net, p.layer, Some("Polygon")));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
