@@ -27,6 +27,7 @@ mod end_angle;
 mod flipped_masks;
 mod generated_io;
 mod grids_pads_write;
+mod library_item_names;
 mod mm_round_trip;
 mod moved_relief_conductors;
 mod net_switches;

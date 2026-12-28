@@ -12,6 +12,7 @@
 use crate::project::{plain_text, push_model, OpenProject, SymbolError};
 use std::path::Path;
 use tr_io_kicad::symbols::{Graphic, LibPin, LibSymbol};
+use tr_io_refeda::library_name::same_name;
 use tr_io_refeda::schlib::{comment_object, LibEdit};
 use tr_model::units::{mil, to_mil, Coord, Point};
 
@@ -390,7 +391,7 @@ impl OpenProject {
             }
             if let Some(d) = &doc {
                 let taken = match self.load_lib(d) {
-                    Ok(l) => l.iter().any(|c| c.name.eq_ignore_ascii_case(name)),
+                    Ok(l) => l.iter().any(|c| same_name(&c.name, name)),
                     Err(e) => return Err(Failed(e.clone())),
                 };
                 if taken {
