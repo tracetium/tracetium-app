@@ -160,8 +160,10 @@ impl HarnessUse {
 
 /// `Err(reason)` unless `p` is within the space of an assembly (every axis within ±10 m, as a board's origin).
 pub fn check_point(p: [Coord; 3]) -> Result<(), String> {
-    crate::assembly::check_origin(p)
-        .map_err(|_| "a cable passes within ±10 000 mm of the assembly's origin".to_string())
+    crate::assembly::check_origin(p).map_err(|_| {
+        "a route point lies outside the assembly: every axis has to stay within ±10 000 mm of the assembly's origin"
+            .to_string()
+    })
 }
 
 pub(crate) fn duplicate_designator(designator: &str) -> Fault {

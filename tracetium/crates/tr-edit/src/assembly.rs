@@ -361,7 +361,7 @@ impl AssemblyEditor {
         let label = format!("Rotate {name}");
         let rotation = Transform::rotation_of_angles(degrees).map_err(|why| AssemblyError {
             kind: ErrorKind::Value,
-            field: format!("boards[{id}].transform.rotation"),
+            field: self.transform_field(id, "rotation"),
             line: None,
             message: why,
         })?;
@@ -396,6 +396,16 @@ impl AssemblyEditor {
         self.asm.placed(id).ok_or_else(|| no_board(id))
     }
 
+    /// The field of `what` (origin, rotation) in the transform of board entry or mechanical part `id`, for an error.
+    fn transform_field(&self, id: OurId, what: &str) -> String {
+        let list = if self.asm.part(id).is_some() {
+            "parts"
+        } else {
+            "boards"
+        };
+        format!("{list}[{id}].transform.{what}")
+    }
+
     /// One transaction `label` that gives board entry `id` the transform `to` and the side up that follows from
     /// it. Nothing to change = no transaction; an origin out of range is refused.
     fn set_placement(
@@ -408,7 +418,7 @@ impl AssemblyEditor {
         if let Err(why) = check_origin(to.origin) {
             return Err(AssemblyError {
                 kind: ErrorKind::Value,
-                field: format!("boards[{id}].transform.origin"),
+                field: self.transform_field(id, "origin"),
                 line: None,
                 message: why,
             });

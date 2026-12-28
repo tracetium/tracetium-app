@@ -325,6 +325,20 @@ fn surface_at<'a>(
     hits.max_by(|a, b| a.0.total_cmp(&b.0))
 }
 
+/// The cable hit at depth `near` (of its middle line) unless the board or part hit at depth `front` is nearer to
+/// the viewer than the cable's surface.
+fn in_front(cable: Option<(f32, &Tube)>, front: Option<f64>) -> Option<&Tube> {
+    let (near, tube) = cable?;
+    let surface = f64::from(near) + tube.radius;
+    front.is_none_or(|d| d <= surface).then_some(tube)
+}
+
+/// Whether the line about collisions is shown under the view: something can collide (two boards or parts, a cable
+/// that runs into something), or the search for the ways of the cables failed, also with one board.
+fn collision_line_shown(drawn: bool, solids: usize, cable_hits: bool, cables_failed: bool) -> bool {
+    drawn && (solids > 1 || cable_hits || cables_failed)
+}
+
 /// What a drawn thing of the scene is: entry, placement, build serial, colour and opacity.
 type Stamp = (OurId, Transform, u64, Option<[u8; 3]>, u8);
 
@@ -349,6 +363,16 @@ impl Placed {
         });
         let hit = parts.chain(board).max_by(|a, b| a.0.total_cmp(&b.0));
         hit.map(|(_, id)| id)
+    }
+
+    /// How near to the viewer the drawn surface in front is under `pos` (the depth of [`Camera::project`]), to
+    /// compare with a cable there. Boards count by their surface too: the box of a board reaches up to its tallest
+    /// component everywhere.
+    fn front_depth(&self, cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<f64> {
+        let under = |b: &&BoardBox| pick_box(&[**b], cam, rect, pos, 0.0).is_some();
+        let hit = self.boxes.iter().filter(under);
+        hit.filter_map(|b| Some(surface_at(self.tris(b.id)?, cam, rect, pos)?.0))
+            .max_by(f64::total_cmp)
     }
 
     fn tris(&self, id: OurId) -> Option<&[Tri]> {
@@ -440,6 +464,14 @@ impl Assembly3d {
     /// The board or mechanical part drawn under `pos`.
     fn under(&self, cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<OurId> {
         self.placed.as_ref()?.pick(cam, rect, pos)
+    }
+
+    /// The cable under `pos`, unless a board or part is drawn in front of it there.
+    fn cable_at(&self, cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<&Tube> {
+        let cable = self.cables.pick_near(cam, rect, pos)?;
+        let placed = self.placed.as_ref();
+        let front = placed.and_then(|p| p.front_depth(cam, rect, pos));
+        in_front(Some(cable), front)
     }
 
     /// The boards and mechanical parts drawn last, in drawing order.
@@ -732,7 +764,12 @@ impl Assembly3d {
         });
         let notes = self.notes.clone();
         let mut size = ui.available_size();
-        let checked = drawn && (self.solids.len() > 1 || !self.cables.found().is_empty());
+        let checked = collision_line_shown(
+            drawn,
+            self.solids.len(),
+            !self.cables.found().is_empty(),
+            self.cables.failed(),
+        );
         for _ in 0..usize::from(!notes.is_empty()) + usize::from(checked) {
             size.y = (size.y - ui.text_style_height(&egui::TextStyle::Body) - 8.0).max(40.0);
         }
@@ -900,7 +937,7 @@ impl Assembly3d {
         if resp.secondary_clicked() {
             let at = resp.interact_pointer_pos();
             self.menu_at = at.and_then(|p| {
-                let tube = self.cables.pick(&cam, rect, p)?.clone();
+                let tube = self.cable_at(&cam, rect, p)?.clone();
                 let place = assembly_route::under(&tube, &cam, rect, p);
                 let of = Some(tube.id.harness);
                 let point = assembly_route::grip_at(self.cables.tubes(), of, &cam, rect, p);
@@ -1020,7 +1057,7 @@ impl Assembly3d {
             route = doc.connector_picked(spot);
         } else if resp.clicked() {
             let at = resp.interact_pointer_pos();
-            let cable = at.and_then(|p| self.cables.pick(&cam, rect, p));
+            let cable = at.and_then(|p| self.cable_at(&cam, rect, p));
             match at.and_then(|p| self.under(&cam, rect, p)) {
                 _ if cable.is_some() => {
                     if let Some(t) = cable {
@@ -1041,7 +1078,7 @@ impl Assembly3d {
             .then(|| resp.interact_pointer_pos())
             .flatten();
         if let Some(p) = twice {
-            let hit = self.cables.pick(&cam, rect, p).cloned();
+            let hit = self.cable_at(&cam, rect, p).cloned();
             let on_point = assembly_route::grip_at(self.cables.tubes(), chosen, &cam, rect, p);
             if let (Some(t), None) = (hit, on_point) {
                 route = doc.add_route_point(&t, assembly_route::under(&t, &cam, rect, p));
@@ -1058,7 +1095,7 @@ impl Assembly3d {
         let over = resp
             .hover_pos()
             .filter(|_| !resp.dragged() && !resp.context_menu_opened());
-        if let Some(t) = over.and_then(|p| self.cables.pick(&cam, rect, p)) {
+        if let Some(t) = over.and_then(|p| self.cable_at(&cam, rect, p)) {
             let long: f64 = t
                 .points
                 .windows(2)
@@ -1387,6 +1424,138 @@ mod tests {
             pick(&boxes, &turned, r, at([48.0, 18.0, 22.0]), 0.0),
             Some(hi)
         );
+    }
+
+    /// A cable along Y at `x`, level at `z`.
+    fn level_cable(x: f64, z: f64) -> Tube {
+        let mut ids = tr_model::our_id::SeededIds::new(9);
+        let mut id = |k| tr_model::our_id::mint(k, &mut ids);
+        Tube {
+            id: tr_model::assembly_tubes::RunId {
+                harness: id(IdKind::HarnessUse),
+                connectors: [id(IdKind::HarnessConnector), id(IdKind::HarnessConnector)],
+            },
+            name: "W1".into(),
+            ends: [id(IdKind::Connector), id(IdKind::Connector)],
+            points: vec![[x, -30.0, z], [x, 50.0, z]],
+            radius: 1.0,
+            via: Vec::new(),
+            free: true,
+        }
+    }
+
+    /// The top and bottom of a box from `min` to `max`, two triangles each.
+    fn lids(min: [f32; 3], max: [f32; 3]) -> Vec<Tri> {
+        let face = |z: f32| {
+            let [a, b] = [[min[0], min[1], z], [max[0], min[1], z]];
+            let [c, d] = [[max[0], max[1], z], [min[0], max[1], z]];
+            [[a, b, c], [a, c, d]].map(|p| Tri {
+                p,
+                color: [0.5; 3],
+                group: view3d::BOARD,
+                n: FLAT,
+            })
+        };
+        [face(min[2]), face(max[2])].concat()
+    }
+
+    /// Drawn boards that lie where their scenes have them.
+    fn drawn(boards: &[(OurId, Vec<Tri>)]) -> Placed {
+        let scenes = boards.iter().map(|(id, tris)| {
+            let mut s = Scene3d {
+                tris: tris.clone(),
+                ..Scene3d::default()
+            };
+            s.finish();
+            (*id, s)
+        });
+        let scenes: Vec<(OurId, Scene3d)> = scenes.collect();
+        let at = Transform::IDENTITY;
+        let parts: Vec<(Transform, &Scene3d)> = scenes.iter().map(|(_, s)| (at, s)).collect();
+        Placed {
+            key: scenes.iter().map(|(i, _)| (*i, at, 1, None, 255)).collect(),
+            scene: Arc::new(place(&parts)),
+            boxes: scenes
+                .iter()
+                .map(|(id, s)| BoardBox {
+                    id: *id,
+                    transform: at,
+                    min: s.min,
+                    max: s.max,
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether a click from above at `at` takes `cable`, with `placed` drawn.
+    fn takes(placed: &Placed, cable: &Tube, at: [f32; 2]) -> bool {
+        let r = rect();
+        let cam = Camera::fit(&placed.scene, r);
+        let z = cable.points[0][2] as f32;
+        let (pos, depth) = cam.project([at[0], at[1], z], r);
+        in_front(Some((depth, cable)), placed.front_depth(&cam, r, pos)).is_some()
+    }
+
+    /// Q-530 (7): a click on a board selects the board, not a cable hidden behind it; a cable in front is taken.
+    #[test]
+    fn a_cable_behind_a_board_is_not_picked_through_it() {
+        let mut ids = tr_model::our_id::SeededIds::new(3);
+        let board = tr_model::our_id::mint(IdKind::Board, &mut ids);
+        let placed = drawn(&[(board, lids([0.0; 3], [40.0, 20.0, 2.0]))]);
+        let r = rect();
+        let cam = Camera::fit(&placed.scene, r);
+        let on_board = cam.project([20.0, 10.0, 0.0], r).0;
+        assert_eq!(placed.pick(&cam, r, on_board), Some(board));
+        assert!(!takes(&placed, &level_cable(20.0, -5.0), [20.0, 10.0]));
+        assert!(takes(&placed, &level_cable(20.0, 5.0), [20.0, 10.0]));
+        // lying on the board, the cable is in front of it
+        assert!(takes(&placed, &level_cable(20.0, 3.0), [20.0, 10.0]));
+        // beside the board nothing hides it
+        assert!(takes(&placed, &level_cable(20.0, -5.0), [20.0, 30.0]));
+        assert_eq!(in_front(None, Some(0.0)), None);
+    }
+
+    /// Q-530 (7): the tallest component of a board hides a cable only where it is, not over the whole board.
+    #[test]
+    fn a_cable_lower_than_the_tallest_component_is_picked_beside_it() {
+        let mut ids = tr_model::our_id::SeededIds::new(3);
+        let mut board = || tr_model::our_id::mint(IdKind::Board, &mut ids);
+        let (tall, low) = (board(), board());
+        let mut tris = lids([0.0; 3], [40.0, 20.0, 2.0]);
+        tris.extend(lids([30.0, 5.0, 2.0], [38.0, 15.0, 15.0]));
+        let one = drawn(&[(tall, tris)]);
+        // beside the component
+        assert!(takes(&one, &level_cable(20.0, 5.0), [20.0, 10.0]));
+        assert!(!takes(&one, &level_cable(20.0, -5.0), [20.0, 10.0]));
+        // under its top and over it
+        assert!(!takes(&one, &level_cable(34.0, 5.0), [34.0, 10.0]));
+        assert!(takes(&one, &level_cable(34.0, 17.0), [34.0, 10.0]));
+        // along the same cable, before and behind the component
+        assert!(takes(&one, &level_cable(34.0, 5.0), [34.0, 2.0]));
+        assert!(takes(&one, &level_cable(34.0, 5.0), [34.0, 18.0]));
+
+        // the box of the first board is nearer beside its edge, but the other board is what hides the cable there
+        let mut open = lids([0.0; 3], [10.0, 20.0, 2.0]);
+        open.extend(lids([30.0, 5.0, 2.0], [38.0, 15.0, 15.0]));
+        let two = drawn(&[
+            (tall, open),
+            (low, lids([15.0, 0.0, 6.0], [25.0, 20.0, 8.0])),
+        ]);
+        assert!(!takes(&two, &level_cable(20.0, 4.0), [20.0, 10.0]));
+        assert!(takes(&two, &level_cable(20.0, 10.0), [20.0, 10.0]));
+        // through an opening of the board the cable behind it is seen
+        assert!(takes(&two, &level_cable(12.0, -5.0), [12.0, 10.0]));
+    }
+
+    /// Q-530 (8): with one board the line under the view says that the search of the cable ways failed.
+    #[test]
+    fn a_failed_cable_search_is_told_with_one_board() {
+        assert!(collision_line_shown(true, 1, false, true));
+        assert!(collision_line_shown(true, 0, false, true));
+        assert!(!collision_line_shown(true, 1, false, false));
+        assert!(collision_line_shown(true, 2, false, false));
+        assert!(collision_line_shown(true, 1, true, false));
+        assert!(!collision_line_shown(false, 2, true, true));
     }
 
     #[test]

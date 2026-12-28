@@ -76,6 +76,16 @@ impl Field {
     }
 }
 
+/// A change of a connector that was not taken. A typed text stays red in its field with the reason under it until
+/// the assembly changes, as in the fields of the placement and of the part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refused {
+    /// The connector, field and text typed; `None` for a click (direction, Remove).
+    typed: Option<(OurId, Field, String)>,
+    why: String,
+    revision: u64,
+}
+
 /// The six directions along the axes of the STEP file.
 const WAYS: [(&str, [i64; 3]); 6] = [
     ("+X", [1, 0, 0]),
@@ -176,13 +186,39 @@ impl AssemblyDoc {
         Ok(())
     }
 
-    /// The text typed into `field` of connector `id` of a part: one undo step, or the reason it is not taken.
+    /// The text typed into `field` of connector `id` of a part: one undo step, or the reason it is not taken (the
+    /// text then stays in the field with the reason, see [`Self::connector_refusal`]).
     pub fn set_connector_text(
         &mut self,
         id: OurId,
         field: Field,
         text: &str,
     ) -> Result<(), String> {
+        let done = self.take_connector_text(id, field, text);
+        self.parts.connector_refused = done.as_ref().err().map(|why| Refused {
+            typed: Some((id, field, text.to_string())),
+            why: why.clone(),
+            revision: self.ed.revision(),
+        });
+        done
+    }
+
+    /// The refused text of `field` of connector `id` that its field still shows, and why it was refused.
+    pub fn connector_refusal(&self, id: OurId, field: Field) -> Option<(&str, &str)> {
+        let r = self.connector_refused()?;
+        match &r.typed {
+            Some((c, f, text)) if *c == id && *f == field => Some((text.as_str(), r.why.as_str())),
+            _ => None,
+        }
+    }
+
+    /// The refusal of the last change of a connector, while the assembly has not changed since.
+    fn connector_refused(&self) -> Option<&Refused> {
+        let r = self.parts.connector_refused.as_ref();
+        r.filter(|r| r.revision == self.ed.revision())
+    }
+
+    fn take_connector_text(&mut self, id: OurId, field: Field, text: &str) -> Result<(), String> {
         let text = text.trim();
         let done = match field {
             Field::Name => self
@@ -227,19 +263,21 @@ pub(crate) fn take_typed(
             let fid = field_id(doc, c.id(), f);
             let typed = ctx.data_mut(|d| d.remove_temp::<String>(fid));
             if let Some(t) = typed.filter(|t| *t != f.text(&c)) {
-                let done = doc.set_connector_text(c.id(), f, &t);
-                said(doc, &done);
-                done?;
+                doc.set_connector_text(c.id(), f, &t)?;
             }
         }
     }
     Ok(())
 }
 
-/// Keeps why a change was refused; Properties shows it until the next change of the assembly.
+/// Keeps why a click on a connector was refused; Properties shows it until the next change of the assembly.
 fn said(doc: &mut AssemblyDoc, done: &Result<(), String>) {
     let revision = doc.ed.revision();
-    doc.parts.connector_refused = done.as_ref().err().map(|why| (revision, why.clone()));
+    doc.parts.connector_refused = done.as_ref().err().map(|why| Refused {
+        typed: None,
+        why: why.clone(),
+        revision,
+    });
 }
 
 /// Properties of a mechanical part: its connectors.
@@ -260,8 +298,9 @@ pub(crate) fn section(ui: &mut Ui, doc: &mut AssemblyDoc, part: OurId) {
             for (f, width) in [(Field::Name, 70.0), (Field::Pins, 110.0)] {
                 ui.label(if f == Field::Name { "Name" } else { "Pins" });
                 let (fid, name) = (field_id(doc, id, f), named(f.label()));
-                if let Some(t) = field(ui, fid, width, &f.text(c), &name, false) {
-                    done = Some(doc.set_connector_text(id, f, &t));
+                let (value, bad) = shown(doc, c, f);
+                if let Some(t) = field(ui, fid, width, &value, &name, bad) {
+                    let _ = doc.set_connector_text(id, f, &t);
                 }
             }
         });
@@ -271,8 +310,9 @@ pub(crate) fn section(ui: &mut Ui, doc: &mut AssemblyDoc, part: OurId) {
                 ui.label(f.label())
                     .on_hover_text("Where the cable ends, in the coordinates of the STEP file");
                 let (fid, name) = (field_id(doc, id, f), named(f.label()));
-                if let Some(t) = field(ui, fid, 58.0, &f.text(c), &name, false) {
-                    done = Some(doc.set_connector_text(id, f, &t));
+                let (value, bad) = shown(doc, c, f);
+                if let Some(t) = field(ui, fid, 58.0, &value, &name, bad) {
+                    let _ = doc.set_connector_text(id, f, &t);
                 }
             }
         });
@@ -339,9 +379,16 @@ pub(crate) fn section(ui: &mut Ui, doc: &mut AssemblyDoc, part: OurId) {
     if let Some(done) = done {
         said(doc, &done);
     }
-    let refused = doc.parts.connector_refused.as_ref();
-    if let Some((_, why)) = refused.filter(|r| r.0 == doc.ed.revision()) {
-        ui.colored_label(ui.visuals().error_fg_color, why);
+    if let Some(r) = doc.connector_refused() {
+        ui.colored_label(ui.visuals().error_fg_color, &r.why);
+    }
+}
+
+/// The text field `f` of connector `c` shows, and whether it is a refused text (drawn red).
+fn shown(doc: &AssemblyDoc, c: &PartConnector, f: Field) -> (String, bool) {
+    match doc.connector_refusal(c.id(), f) {
+        Some((text, _)) => (text.to_string(), true),
+        None => (f.text(c), false),
     }
 }
 

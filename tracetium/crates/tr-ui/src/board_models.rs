@@ -91,6 +91,8 @@ pub struct Missing {
     pub why: String,
     /// The board file only names the model; its file belongs on this computer.
     pub own_file: bool,
+    /// No file is at the place the board file names (the others are there and cannot be used).
+    pub not_found: bool,
 }
 
 /// A board with all its 3D bodies and where their models are.
@@ -111,19 +113,23 @@ impl BoardModels {
             let b =
                 kicad_models::board_with_models(board, &k.models, &k.project_dir, &folders, &env);
             sources.extend(b.files.into_iter().map(|(id, f)| (id, Source::File(f))));
-            let mut why: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let mut why: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
             for m in b.missing {
-                let v = why.entry(format!("{} – {}", m.path, m.why)).or_default();
+                let not_found = matches!(m.why, kicad_models::Unusable::Missing(_));
+                let (v, _) = why
+                    .entry(format!("{} – {}", m.path, m.why))
+                    .or_insert_with(|| (Vec::new(), not_found));
                 if !v.contains(&m.designator) {
                     v.push(m.designator);
                 }
             }
             let missing = why
                 .into_iter()
-                .map(|(why, designators)| Missing {
+                .map(|(why, (designators, not_found))| Missing {
                     designators,
                     why,
                     own_file: true,
+                    not_found,
                 })
                 .collect();
             return BoardModels {
@@ -207,6 +213,7 @@ impl BoardModels {
                 designators: self.parts_with(id).into_iter().map(String::from).collect(),
                 why: format!("cannot be read – {why}"),
                 own_file,
+                not_found: false,
             })
             .collect();
         (meshes, failed)
@@ -272,7 +279,12 @@ impl BoardModels {
         }
         said.extend(self.missing.iter().map(|m| {
             let of = m.designators.join(", ");
-            format!("3D model of {of} not found: {}", m.why)
+            let what = if m.not_found {
+                "not found"
+            } else {
+                "cannot be used"
+            };
+            format!("3D model of {of} {what}: {}", m.why)
         }));
         said.extend(without_text(&self.parts_without(&step_files)));
         let line = |t: String| format!("[Warning] {stem}: {t}");
@@ -482,6 +494,7 @@ mod tests {
                 designators: designators.iter().map(|d| d.to_string()).collect(),
                 why: "cannot be read".into(),
                 own_file: false,
+                not_found: false,
             }])
         };
         assert_eq!(missing_text(&[]), None);

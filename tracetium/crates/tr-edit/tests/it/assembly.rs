@@ -1130,6 +1130,21 @@ fn a_placement_out_of_range_a_bad_angle_or_an_unknown_board_changes_nothing() {
     assert!(!e.can_undo() && !e.is_dirty());
 }
 
+/// Q-530 (6): a refused placement of a mechanical part names the part, not a board entry.
+#[test]
+fn a_refused_placement_of_a_part_names_the_part() {
+    let (mut e, _, _) = wired();
+    let part = e
+        .add_part("Case", "mech/Case.step", Default::default())
+        .unwrap();
+    let before = e.assembly().clone();
+    let far = e.set_origin(part, [0, PLACEMENT_LIMIT + 1, 0]).unwrap_err();
+    assert_eq!(far.field, format!("parts[{part}].transform.origin"));
+    let nan = e.set_angles(part, [f64::NAN, 0.0, 0.0]).unwrap_err();
+    assert_eq!(nan.field, format!("parts[{part}].transform.rotation"));
+    assert_eq!(e.assembly(), &before);
+}
+
 #[test]
 fn the_side_up_follows_the_rotation_and_a_removed_board_keeps_its_placement_through_undo() {
     let (mut e, _, b2) = wired();
