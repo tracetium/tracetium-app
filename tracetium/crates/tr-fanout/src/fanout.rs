@@ -43,6 +43,7 @@ pub enum Sizes {
     Minimum,
 }
 
+/// What the user sets in the Fanout window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
     pub direction: Direction,
@@ -86,6 +87,7 @@ pub struct NoPlace {
     pub reason: String,
 }
 
+/// The answer of [`plan`]: the stubs to place and the pads that get none.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Plan {
     pub stubs: Vec<Stub>,
@@ -715,12 +717,20 @@ pub fn plan(board: &Board, parts: &[ComponentId], o: &Options, stop: &AtomicBool
         let bad = fit.batch_findings(&bare);
         let mut hurt: BTreeMap<usize, String> = BTreeMap::new();
         for v in &bad {
-            for (j, k) in state.kept.iter().enumerate() {
-                if k.as_ref()
-                    .is_some_and(|k| v.objects.iter().any(|o| k.ids.contains(o)))
-                {
-                    hurt.entry(j).or_insert_with(|| v.message.clone());
-                }
+            let kept = |f: &dyn Fn(usize, &Kept) -> bool| -> Vec<usize> {
+                let all = state.kept.iter().enumerate();
+                all.filter(|(j, k)| k.as_ref().is_some_and(|k| f(*j, k)))
+                    .map(|x| x.0)
+                    .collect()
+            };
+            let mut owners = kept(&|_, k| v.objects.iter().any(|o| k.ids.contains(o)));
+            if owners.is_empty() {
+                // a finding about a whole net (a pair net that runs without its partner) may name older copper of it
+                let named = |j: usize| bare.net_name(Some(jobs[j].net));
+                owners = kept(&|j, _| named(j).is_some_and(|n| v.nets.iter().any(|x| x == n)));
+            }
+            for j in owners {
+                hurt.entry(j).or_insert_with(|| v.message.clone());
             }
         }
         if hurt.is_empty() {

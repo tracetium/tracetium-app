@@ -167,34 +167,75 @@ fn all_of(points: &[(f64, f64)], width: f64, what: &str) {
     assert_eq!(f.remove, ids, "{what}: component");
 }
 
+/// A track with a jog of `j` mm in it, in four shapes.
+fn jogs(j: f64) {
+    let slant = [
+        (5.0, 5.0),
+        (10.0, 5.0),
+        (10.0 + j, 5.0 + j),
+        (15.0, 5.0 + j),
+    ];
+    all_of(&slant, 250.0, &format!("slant {j}"));
+    let step = [(5.0, 5.0), (10.0, 5.0), (10.0, 5.0 + j), (15.0, 5.0 + j)];
+    all_of(&step, 250.0, &format!("step {j}"));
+    let corner = [
+        (5.0, 5.0),
+        (10.0, 5.0),
+        (10.0 + j, 5.0 + j),
+        (10.0 + j, 15.0),
+    ];
+    all_of(&corner, 250.0, &format!("corner {j}"));
+    // the last piece leads into the middle of the pad
+    let pad = [
+        (5.0, 5.0),
+        (10.0, 5.0),
+        (15.0 - j, 5.0),
+        (15.0, 5.0 + j / 2.0),
+    ];
+    all_of(&pad, 250.0, &format!("pad {j}"));
+}
+
 #[test]
 fn a_jog_shorter_than_the_track_is_wide_does_not_end_the_connection() {
     for j in [1.0, 0.3, 0.2, 0.1, 0.05, 0.01] {
-        let slant = [
-            (5.0, 5.0),
-            (10.0, 5.0),
-            (10.0 + j, 5.0 + j),
-            (15.0, 5.0 + j),
-        ];
-        all_of(&slant, 250.0, &format!("slant {j}"));
-        let step = [(5.0, 5.0), (10.0, 5.0), (10.0, 5.0 + j), (15.0, 5.0 + j)];
-        all_of(&step, 250.0, &format!("step {j}"));
-        let corner = [
-            (5.0, 5.0),
-            (10.0, 5.0),
-            (10.0 + j, 5.0 + j),
-            (10.0 + j, 15.0),
-        ];
-        all_of(&corner, 250.0, &format!("corner {j}"));
-        // the last piece leads into the middle of the pad
-        let pad = [
-            (5.0, 5.0),
-            (10.0, 5.0),
-            (15.0 - j, 5.0),
-            (15.0, 5.0 + j / 2.0),
-        ];
-        all_of(&pad, 250.0, &format!("pad {j}"));
+        jogs(j);
     }
+}
+
+/// Review tracetium-app#242 r1-4: 0.000508 mm is a jog of 0.02 mil per axis, 0.00000254 mm one step of the board file,
+/// 0.00000002 mm two steps of a coordinate.
+#[test]
+fn a_jog_far_below_a_micrometre_does_not_end_the_connection() {
+    for j in [0.001, 0.000508, 0.0001, 0.00000254, 0.00000002] {
+        jogs(j);
+    }
+}
+
+/// Review tracetium-app#242 r1-1: a track of net B that meets the end of a track of net A is a short, not a part of
+/// the connection of A.
+#[test]
+fn a_short_to_another_net_does_not_carry_the_connection_on() {
+    let mut b = board(&FINE);
+    let c = Placer::new(&mut b, "A", at(5.0, 5.0), 0.0, Side::Top);
+    c.pad(&mut b, "1", 0.0, 0.0, (1.0, 1.0), Some("A"));
+    let (na, nb) = (b.net("A"), b.net("B"));
+    let w = um(200.0);
+    let top = Layer::Copper(0);
+    let own: ObjectId = b
+        .add_track(top, at(5.0, 5.0), at(10.0, 5.0), w, Some(na))
+        .into();
+    let foreign: ObjectId = b
+        .add_track(top, at(10.0, 5.0), at(15.0, 5.0), w, Some(nb))
+        .into();
+    let next: ObjectId = b
+        .add_track(top, at(15.0, 5.0), at(15.0, 9.0), w, Some(nb))
+        .into();
+    let b = b.build();
+    let of = |seed: ObjectId| find(&b, &Scope::Connections(vec![seed])).remove;
+    assert_eq!(of(own), [own]);
+    assert_eq!(of(foreign), [foreign, next]);
+    let part = find(&b, &Scope::Components(BTreeSet::from([c.id])));
+    assert_eq!(part.remove, [own]);
 }
 
 #[test]

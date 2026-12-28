@@ -10,8 +10,11 @@ use tr_model::{
     ArcId, Board, ComponentId, Coord, Layer, NetId, ObjKind, ObjectId, PadId, Point, TrackId, ViaId,
 };
 
-/// Ends closer than this lie in the same place.
+/// Ends closer than this lie in the same place: a piece that meets the middle of a via, pieces sorted at one end.
 const SAME_PLACE: f64 = tr_model::units::UNITS_PER_UM as f64;
+/// Half of the smallest step of a coordinate. A piece is closer to one point than to another when the distances
+/// differ by more than this, so a jog of any length that a file can hold is seen as a piece of its own.
+const HALF_UNIT: f64 = 0.5;
 
 /// What to un-route.
 #[derive(Debug, Clone, PartialEq)]
@@ -130,13 +133,25 @@ impl Walk<'_> {
         }
     }
 
-    /// Routing copper of the same net that touches `id`.
+    /// The net of a pad or of a piece of routing.
+    fn net(&self, id: ObjectId) -> Option<NetId> {
+        match self.board.kind_of(id)? {
+            ObjKind::Pad => self.board.pad(PadId(id.0))?.net,
+            _ => routing(self.board, id).map(|r| r.0),
+        }
+    }
+
+    /// Routing copper of the same net that touches `id`. Copper of another net that touches it is a short: the
+    /// connection does not go on through it.
     fn routing_at(&self, id: ObjectId) -> Vec<ObjectId> {
+        let Some(net) = self.net(id) else {
+            return Vec::new();
+        };
         self.conn
             .neighbours(id.0)
             .iter()
             .map(|n| ObjectId(*n))
-            .filter(|n| routing(self.board, *n).is_some())
+            .filter(|n| routing(self.board, *n).is_some_and(|r| r.0 == net))
             .collect()
     }
 
@@ -221,11 +236,13 @@ impl Walk<'_> {
     /// short one reaches `p` too: whatever is closer to the far end of a piece that lies nearer to `p` hangs on that
     /// piece, and what meets `p` in the middle of a via hangs on the via. `from` = the piece the walk comes from.
     fn starting_at(&self, p: Point, near: Vec<ObjectId>, from: Option<ObjectId>) -> Vec<ObjectId> {
-        let mut near: Vec<(i64, bool, ObjectId)> = near
+        // nearest first; in the same place a via goes before tracks and arcs, and those by their exact distance
+        let mut near: Vec<(i64, bool, i64, ObjectId)> = near
             .into_iter()
             .map(|o| {
-                let steps = (self.distance(o, p) / SAME_PLACE).round() as i64;
-                (steps, self.ends(o).is_some(), o)
+                let d = self.distance(o, p);
+                let steps = (d / SAME_PLACE).round() as i64;
+                (steps, self.ends(o).is_some(), d.round() as i64, o)
             })
             .collect();
         near.sort();
@@ -235,15 +252,15 @@ impl Walk<'_> {
             Some(if far(0) > far(1) { e[0] } else { e[1] })
         };
         let hangs = |o: ObjectId, on: ObjectId| match far_end(on) {
-            Some(f) => self.distance(o, f) + SAME_PLACE < self.distance(o, p),
+            Some(f) => self.distance(o, f) + HALF_UNIT < self.distance(o, p),
             None => self
                 .board
                 .via(ViaId(on.0))
                 .is_some_and(|v| self.distance(o, v.position) <= self.distance(o, p) + SAME_PLACE),
         };
         let mut out = Vec::new();
-        for (i, (_, _, o)) in near.iter().enumerate() {
-            let before = near[..i].iter().map(|x| x.2).chain(from);
+        for (i, (_, _, _, o)) in near.iter().enumerate() {
+            let before = near[..i].iter().map(|x| x.3).chain(from);
             if !before.into_iter().any(|m| hangs(*o, m)) {
                 out.push(*o);
             }

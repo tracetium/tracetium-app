@@ -8,23 +8,41 @@
 //! * Poured copper is no obstacle: pours give way when they are poured again. The caller pours them again in the same
 //!   undo step ([`Fit::pours_hit`] names them), or tells the user that they are out of date.
 //! * Net Antennae is not counted: a stub that waits for its route is an antenna by definition.
-//! * The checks that only the batch check has (mask slivers, acute angles, …) look at the whole board and are asked once
-//!   for a finished plan: [`Fit::batch_findings`].
+//! * The checks that only the batch check has (mask slivers, acute angles, differential pairs, …) look at the whole
+//!   board and are asked once for a finished plan: [`Fit::batch_findings`].
 
 use crate::batch::{run_batch, BatchOptions};
 use crate::online::{online_types, OnlineState};
 use crate::violation::Violation;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
-use tr_model::{Board, BoardBuilder, ObjectId, PolygonId, Rect, RuleType};
+use tr_model::{Board, BoardBuilder, Coord, ObjectId, PolygonId, Rect, RuleKind, RuleType};
 
-/// Batch-only checks that new tracks and vias can fail (Un-Routed Net and pair lengths cannot get worse by them).
-const BATCH_TYPES: [RuleType; 4] = [
+/// Batch-only checks that new tracks and vias can fail (Un-Routed Net cannot get worse by them). Differential Pairs
+/// Routing is one of them: a stub is copper of a pair net, so its width, the gap to the partner and the length it runs
+/// without the partner are checked.
+const BATCH_TYPES: [RuleType; 5] = [
     RuleType::MinimumSolderMaskSliver,
     RuleType::AcuteAngle,
     RuleType::SmdNeckDown,
     RuleType::SmdToPlane,
+    RuleType::DiffPairsRouting,
 ];
+
+/// The widest gap an enabled Clearance rule of `board` asks for.
+fn widest_clearance(board: &Board) -> Coord {
+    let gap = |r: &tr_model::Rule| match r.kind {
+        RuleKind::Clearance { gap } if r.enabled => Some(gap),
+        _ => None,
+    };
+    board
+        .rules()
+        .iter()
+        .filter_map(gap)
+        .max()
+        .unwrap_or(0)
+        .max(0)
+}
 
 /// The scratch board new copper is tried on. See the module text.
 pub struct Fit {
@@ -174,10 +192,13 @@ impl Fit {
             .collect()
     }
 
-    /// The poured polygons of `board` whose outline box meets the objects `ids` of `after` on their layer: their copper
-    /// is out of date once the objects are placed.
+    /// The poured polygons of `after` whose outline box comes nearer to the objects `ids` on their layer than the widest
+    /// clearance of the board: their copper is out of date once the objects are placed. An object next to a pour takes
+    /// copper from it without lying inside its outline, and which rule holds between the two is not asked here: a pour
+    /// too many is poured again and comes out the same.
     pub fn pours_hit(after: &Board, ids: &[ObjectId]) -> Vec<PolygonId> {
         let n = after.copper_count();
+        let margin = widest_clearance(after);
         let boxes: Vec<(u8, u8, Rect)> = ids
             .iter()
             .filter_map(|id| {
@@ -206,7 +227,7 @@ impl Fit {
                 let area = p.outline.bbox();
                 boxes
                     .iter()
-                    .any(|(a, b, r)| *a <= l && l <= *b && r.intersects(&area))
+                    .any(|(a, b, r)| *a <= l && l <= *b && r.inflate(margin).intersects(&area))
             })
             .map(|p| p.id)
             .collect()

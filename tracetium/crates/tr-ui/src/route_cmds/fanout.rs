@@ -15,6 +15,18 @@ use tr_model::{Board, ComponentId, ObjectId, Point, RuleType};
 
 /// The menu item.
 pub const ITEM: &str = "Fanout…";
+/// What the menu item does.
+pub const HINT: &str = "A short track and a via for every SMD pad of the selected components.";
+
+/// Why the selection `sel` of the board `b` cannot be fanned out.
+pub(crate) fn refused(b: &tr_model::Board, sel: &[ObjectId]) -> Option<&'static str> {
+    let parts = super::components(b, sel);
+    if parts.is_empty() {
+        return Some("Select a component first.");
+    }
+    let smd = |p: &tr_model::Pad| p.is_smd() && p.component.is_some_and(|c| parts.contains(&c));
+    (!b.pads().iter().any(smd)).then_some("The selected components have no SMD pads.")
+}
 /// Title of the window, name of the undo step and head of the Messages lines.
 pub const TITLE: &str = "Fanout";
 /// Pads without a place that get a Messages row of their own.
@@ -232,13 +244,7 @@ impl TracetiumApp {
             Ok(x) => x,
             Err(why) => return Some(why),
         };
-        let b = lb.board();
-        let parts = super::components(b, self.route_selection(&doc));
-        if parts.is_empty() {
-            return Some("Select a component first.");
-        }
-        let smd = |p: &tr_model::Pad| p.is_smd() && p.component.is_some_and(|c| parts.contains(&c));
-        (!b.pads().iter().any(smd)).then_some("The selected components have no SMD pads.")
+        refused(lb.board(), self.route_selection(&doc))
     }
 
     /// Opens the window for the selected components of the board in front.

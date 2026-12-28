@@ -11,7 +11,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// The commands say what to select first. Then R1 of the sample board loses its connection (a track and a via), Undo
 /// brings it back and Redo takes it again, both pads get a stub with a via, and the board is saved: install_test counts
-/// the tracks and vias of the file.
+/// the tracks and vias of the file. Both commands are also taken from the right-click menu of the selected part: the
+/// connection that a second Undo brought back is removed from there, and Fanout… opens from there and is left by Esc.
 fn fanout(arg: &str) -> Vec<(String, Step)> {
     let k = |what: &str, s: Step| (c(what), s);
     let pcb = c("Demo.PcbDoc");
@@ -73,6 +74,36 @@ fn fanout(arg: &str) -> Vec<(String, Step)> {
     ];
     v.extend(edit("Undo Un-Route Component  Ctrl+Z"));
     v.extend(edit("Redo Un-Route Component  Ctrl+Y"));
+    v.extend(edit("Undo Un-Route Component  Ctrl+Z"));
+    let part = |entry: &str| {
+        [
+            k(
+                "click R1 between its pads",
+                Step::ClickWorld(pcb.clone(), 600.0, 600.0),
+            ),
+            k("R1 is selected", Step::WaitSelected(pcb.clone(), 1)),
+            k(
+                "right-click R1",
+                Step::RightClickWorld(pcb.clone(), 600.0, 600.0),
+            ),
+            k(
+                "right-click › Component Actions",
+                Step::Click(c("Component Actions ⏵")),
+            ),
+            k(entry, Step::Click(c(entry))),
+            k("settle", Step::Frames(5)),
+        ]
+    };
+    v.extend(part("Un-Route Component"));
+    v.extend(part("Fanout…"));
+    v.extend([
+        k(
+            "the window opened from the right-click menu",
+            Step::WaitLabel(c("Fan Out 2 Pads"), 1),
+        ),
+        escape(),
+        k("Esc closes it", Step::WaitGone(c("Fan Out 2 Pads"))),
+    ]);
     v.extend([
         k(
             "click R1 between its pads",

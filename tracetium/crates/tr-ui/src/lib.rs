@@ -456,6 +456,8 @@ enum Action {
     ConnNets(String, Vec<tr_model::NetId>, bool, bool),
     /// Q-102: right-click › Net Actions › Edit Net… (board, net).
     EditNet(String, tr_model::NetId),
+    /// Q-507: right-click › Un-Route … / Fanout… on the board in front.
+    Route(route_cmds::Pick),
     /// Q-093: a command of the N menu at the pointer (the accelerator typed so far ends).
     ConnCmd(connections::Cmd),
     /// Q-093: the N menu was closed (Esc / a press outside): the accelerator typed so far ends.
@@ -5911,6 +5913,7 @@ impl TracetiumApp {
                     self.chord.clear();
                     self.connections_command(cmd);
                 }
+                Action::Route(pick) => self.route_pick(pick),
                 Action::ChordClear => self.chord.clear(),
                 Action::Pour(d, cmd) => self.pour_cmd(&d, cmd),
                 Action::FilterApply => {
@@ -16831,6 +16834,8 @@ impl Viewer<'_> {
                 let mut edit_net: Option<tr_model::NetId> = None;
                 let filtered = rf.is_some();
                 let mut sel_conn: Option<PickCmd> = None;
+                let mut route: Option<route_cmds::Pick> = None;
+                let route_entries = route_cmds::context_entries;
                 let probe_refused = cross_probe::refusal(&p.project, Some(doc));
                 resp.context_menu(|ui| {
                     if filtered && ui.button("Clear Filter  Shift+C").clicked() {
@@ -16850,6 +16855,9 @@ impl Viewer<'_> {
                         if sel_conn.is_some() {
                             ui.close();
                         }
+                        // Q-507 (D5): the Route menu's command for the selected tracks, arcs and vias
+                        let cmds = [route_cmds::UnRoute::Connection];
+                        route = route.or(route_entries(ui, doc, board, &sel_ids, &cmds, false));
                     }
                     if !sel_nets.is_empty() {
                         ui.menu_button("Net Actions", |ui| {
@@ -16876,6 +16884,9 @@ impl Viewer<'_> {
                                 edit_net = sel_nets.iter().next().copied();
                                 ui.close();
                             }
+                            ui.separator();
+                            let cmds = [route_cmds::UnRoute::Net];
+                            route = route.or(route_entries(ui, doc, board, &sel_ids, &cmds, false));
                         });
                     }
                     if power_menu {
@@ -16910,6 +16921,9 @@ impl Viewer<'_> {
                                 *self.tool = Some(Tool::BoardArrange(None)); // Q-398
                                 ui.close();
                             }
+                            ui.separator();
+                            let cmds = [route_cmds::UnRoute::Component];
+                            route = route.or(route_entries(ui, doc, board, &sel_ids, &cmds, true));
                         });
                     }
                     if !pours_selected {
@@ -16957,6 +16971,10 @@ impl Viewer<'_> {
                 }
                 if let Some(n) = edit_net {
                     self.actions.push(Action::EditNet(doc.to_string(), n));
+                }
+                if let Some(pick) = route {
+                    *self.active_doc = Some(doc.to_string());
+                    self.actions.push(Action::Route(pick));
                 }
                 if let Some((comp, show)) = conn_cmd {
                     let nets = if comp { &comp_nets } else { &sel_nets };

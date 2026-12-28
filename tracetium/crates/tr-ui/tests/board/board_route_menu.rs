@@ -254,3 +254,70 @@ fn pads_without_a_place_are_listed_and_stale_pours_are_marked() {
     let lb = p.boards[DOC].as_ref().unwrap();
     assert_eq!(lb.modified_pours.len(), 1);
 }
+
+/// A right-click on the board at (x, y) mil.
+fn right_click(h: &mut H, x: f64, y: f64) {
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let pos = view.to_screen(tr_model::Point::mil(x, y));
+    h.hover_at(pos);
+    h.run();
+    h.run_steps(150);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+}
+
+/// Right-click on R1 with `ids` selected, then the entries `path` of the menu.
+fn from_menu(h: &mut H, ids: Vec<ObjectId>, path: &[&str]) {
+    select(h, ids);
+    right_click(h, 600.0, 600.0);
+    for label in path {
+        h.get_by_label(label).click();
+        h.run();
+    }
+}
+
+/// Review tracetium-app#242 r1-5: the commands for a part and for a piece of routing are in the right-click menu of the
+/// selection too, and say why when they cannot work.
+#[test]
+fn the_right_click_menu_of_the_selection_has_un_route_and_fanout() {
+    let (mut h, _dir) = harness("context");
+    let part = r1(&mut h);
+    let track: ObjectId = {
+        let b = &editor(&mut h).board;
+        let t = b.tracks().iter().find(|t| t.net.is_some());
+        t.unwrap().id.into()
+    };
+    let pad: ObjectId = {
+        let b = &editor(&mut h).board;
+        let of_r1 = |p: &&tr_model::Pad| p.component.map(ObjectId::from) == Some(part);
+        b.pads().iter().find(of_r1).unwrap().id.into()
+    };
+    let actions = "Component Actions ⏵";
+    from_menu(&mut h, vec![part], &[actions, "Un-Route Component"]);
+    assert_eq!(routing(&mut h), (0, 0));
+    assert_eq!(last(&h), "Un-Route Component: 1 track and 1 via removed");
+    assert!(editor(&mut h).undo());
+    from_menu(&mut h, vec![part], &[actions, fanout::ITEM]);
+    assert!(h.state().fanout.is_some(), "the Fanout window is open");
+    h.state_mut().fanout = None;
+    h.run();
+    from_menu(&mut h, vec![track], &["Un-Route Connection"]);
+    assert_eq!(routing(&mut h), (0, 0));
+    assert_eq!(last(&h), "Un-Route Connection: 1 track and 1 via removed");
+    assert!(editor(&mut h).undo());
+    from_menu(&mut h, vec![track], &["Net Actions ⏵", "Un-Route Net"]);
+    assert_eq!(routing(&mut h), (0, 0));
+    assert_eq!(last(&h), "Un-Route Net: 1 track and 1 via removed");
+    assert!(editor(&mut h).undo());
+    // a pad has a net but is no routing: the entry is there and says what to select
+    from_menu(&mut h, vec![pad], &[]);
+    assert!(disabled(&h, "Un-Route Connection"));
+    assert_eq!(routing(&mut h), (1, 1));
+}

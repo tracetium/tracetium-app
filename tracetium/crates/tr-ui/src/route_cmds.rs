@@ -18,6 +18,7 @@ use tr_model::units::Rect;
 use tr_model::{Board, ComponentId, NetId, ObjKind, ObjectId, PadId};
 
 const NO_BOARD: &str = "Open a board first.";
+const NO_ROUTING: &str = "A footprint has no routing.";
 
 /// Route › Un-Route › …
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,7 @@ pub enum UnRoute {
 }
 
 impl UnRoute {
+    /// The commands in the order of the menu.
     pub const ALL: [UnRoute; 4] = [
         UnRoute::All,
         UnRoute::Net,
@@ -67,6 +69,48 @@ impl UnRoute {
             }
         }
     }
+}
+
+/// What an entry of the right-click menu of a board asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    UnRoute(UnRoute),
+    Fanout,
+}
+
+/// The entries of this menu in the right-click menu of the board `doc` with the selection `sel`: the commands `cmds`
+/// under their full names and, with `fan`, Fanout…. They are the commands of the Route menu and refuse for the same
+/// reasons; an entry that cannot work is disabled and says why.
+pub(crate) fn context_entries(
+    ui: &mut egui::Ui,
+    doc: &str,
+    b: &Board,
+    sel: &[ObjectId],
+    cmds: &[UnRoute],
+    fan: bool,
+) -> Option<Pick> {
+    let footprint = footprint_key(doc).map(|_| NO_ROUTING);
+    let mut out = None;
+    let mut entry = |ui: &mut egui::Ui, text: &str, hint: &str, no: Option<&str>, pick: Pick| {
+        let item = ui.add_enabled(no.is_none(), egui::Button::new(text));
+        let item = item.on_hover_text(hint);
+        if item
+            .on_disabled_hover_text(no.unwrap_or_default())
+            .clicked()
+        {
+            out = Some(pick);
+            ui.close();
+        }
+    };
+    for cmd in cmds {
+        let no = footprint.or(scope(b, sel, *cmd).err());
+        entry(ui, cmd.name(), cmd.hint(), no, Pick::UnRoute(*cmd));
+    }
+    if fan {
+        let no = footprint.or(fanout::refused(b, sel));
+        entry(ui, fanout::ITEM, fanout::HINT, no, Pick::Fanout);
+    }
+    out
 }
 
 /// The components among `sel`, also those a selected pad belongs to.
@@ -161,7 +205,7 @@ impl TracetiumApp {
             return Err(NO_BOARD);
         };
         if footprint_key(doc).is_some() {
-            return Err("A footprint has no routing.");
+            return Err(NO_ROUTING);
         }
         Ok((doc.clone(), lb))
     }
@@ -212,9 +256,7 @@ impl TracetiumApp {
             let refused = self.fanout_refused();
             if ui
                 .add_enabled(refused.is_none(), egui::Button::new(fanout::ITEM))
-                .on_hover_text(
-                    "A short track and a via for every SMD pad of the selected components.",
-                )
+                .on_hover_text(fanout::HINT)
                 .on_disabled_hover_text(refused.unwrap_or_default())
                 .clicked()
             {
@@ -222,6 +264,14 @@ impl TracetiumApp {
                 ui.close();
             }
         });
+    }
+
+    /// An entry of the right-click menu of the board in front.
+    pub(crate) fn route_pick(&mut self, pick: Pick) {
+        match pick {
+            Pick::UnRoute(cmd) => self.unroute(cmd),
+            Pick::Fanout => self.open_fanout(),
+        }
     }
 
     /// Route › Un-Route on the board in front, as one undo step.
