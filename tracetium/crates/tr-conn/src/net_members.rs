@@ -22,7 +22,21 @@ pub(crate) fn after_the_rows(
         !gone.contains(n) || board.net(**n).is_some_and(|x| c.members.contains(&x.name))
     };
     let nets = b.nets.iter().filter(kept).filter_map(|n| name_after(*n));
-    nets.chain(b.absent.iter().cloned()).collect()
+    let mut seen = HashSet::new();
+    nets.chain(b.absent.iter().cloned())
+        .filter(|m| seen.insert(m.clone()))
+        .collect()
+}
+
+/// Take `member` out of the net class `class`, whether the board has its net or not.
+pub(crate) fn remove(b: &mut BoardBuilder, class: &str, member: &str) {
+    let net = b.board().net_by_name(member).map(|n| n.id);
+    let mut classes = b.board().net_classes().iter();
+    let id = classes.find(|c| c.name == *class).map(|c| c.id);
+    if let Some(c) = id.and_then(|id| b.net_class_mut(id)) {
+        c.nets.retain(|n| Some(*n) != net);
+        c.absent.retain(|a| a != member);
+    }
 }
 
 /// Add `member` to the net class `class`; `transferred` = the nets the design brings to the board.

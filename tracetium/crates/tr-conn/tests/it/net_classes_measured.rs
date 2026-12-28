@@ -254,26 +254,30 @@ fn measured_all_options_give_the_sum() {
     assert_eq!(classes(&compiled(&first(), &all)), sum);
 }
 
+/// Update the board; every row is done and nothing is left to do. Returns the rows (action, object).
+fn transfer(nl: &Netlist, b: &mut tr_model::BoardBuilder) -> Vec<String> {
+    use tr_conn::sync::{diff, execute, Placement, SyncOptions};
+    let mut l = diff(nl, b.board(), &SyncOptions::default());
+    execute(
+        &mut l,
+        nl,
+        b,
+        &crate::directive_rules::Lib,
+        &Placement::default(),
+    );
+    for c in &l.changes {
+        assert_eq!(c.done, Some(Ok(())), "{:?}", c.kind);
+    }
+    let left = diff(nl, b.board(), &SyncOptions::default());
+    assert!(left.changes.is_empty(), "{:?}", left.changes);
+    let row = |c: &tr_conn::sync::Change| format!("{} {}", c.kind.action(), c.kind.object());
+    l.changes.iter().map(row).collect()
+}
+
 /// After the transfer nothing is left to do, the members without a net on the board included; a bus member that loses
 /// its last part stays in the class by its name.
 #[test]
 fn the_classes_reach_the_board_and_are_no_difference_afterwards() {
-    use tr_conn::sync::{diff, execute, Placement, SyncOptions};
-    let transfer = |nl: &Netlist, b: &mut tr_model::BoardBuilder| {
-        let mut l = diff(nl, b.board(), &SyncOptions::default());
-        execute(
-            &mut l,
-            nl,
-            b,
-            &crate::directive_rules::Lib,
-            &Placement::default(),
-        );
-        for c in &l.changes {
-            assert_eq!(c.done, Some(Ok(())), "{:?}", c.kind);
-        }
-        let left = diff(nl, b.board(), &SyncOptions::default());
-        assert!(left.changes.is_empty(), "{:?}", left.changes);
-    };
     let on_board = |b: &tr_model::BoardBuilder| -> Classes {
         let b = b.board();
         let class = |c: &tr_model::NetClass| {
@@ -325,4 +329,103 @@ fn a_design_of_two_sheets_keeps_the_classes_it_had() {
     assert!(!got.contains_key("HNAME"));
     let said = |w: &&String| w.contains("Harness HNAME on S.SchDoc");
     assert_eq!(nl.classes.warnings.iter().filter(said).count(), 1);
+}
+
+/// A member without a net that the design no longer lists leaves the class, also when the same transfer brings a net of
+/// that name. A design whose class lists hold only the nets that exist says nothing about such a member.
+#[test]
+fn a_member_without_a_net_leaves_the_class_with_its_label() {
+    let sheet = |label: &str, extra: &str| {
+        let mut s = S::default();
+        nets(&mut s, "G0 G1");
+        nets(&mut s, extra);
+        s.bus(&[label]);
+        let mut nl = compiled(&s.sheet(), &[BUS]);
+        for c in &mut nl.components {
+            c.footprint = "R0603".into();
+        }
+        // the class keeps its name: a label is not renamed on the board
+        nl.classes.net_classes[0].name = "G".into();
+        nl
+    };
+    let class = |b: &tr_model::BoardBuilder| {
+        let c = b.board().net_classes().iter().next().unwrap();
+        (c.nets.len(), c.absent.clone())
+    };
+    let mut b = tr_model::Board::builder(2, mil(63.0));
+    transfer(&sheet("G[0..4]", ""), &mut b);
+    assert_eq!(class(&b), (2, ["G2", "G3", "G4"].map(String::from).into()));
+
+    let mut several = sheet("G[0..1]", "");
+    several.classes.lists_absent = false;
+    assert_eq!(transfer(&several, &mut b), [""; 0]);
+
+    let rows = transfer(&sheet("G[0..2]", "G3"), &mut b);
+    for row in ["Remove G3 from G", "Remove G4 from G"] {
+        assert_eq!(rows.iter().filter(|r| *r == row).count(), 1, "{rows:?}");
+    }
+    assert_eq!(class(&b), (2, vec!["G2".to_string()]));
+    assert!(b.board().net_by_name("G3").is_some());
+}
+
+fn said(nl: &Netlist, what: &str) -> usize {
+    let all = nl.classes.warnings.iter();
+    all.filter(|w| w.contains(what)).count()
+}
+
+#[test]
+fn a_pair_directive_on_a_harness_says_only_what_is_not_transferred() {
+    let mut s = S::default();
+    nets(&mut s, "H1 H2");
+    let (x, y) = s.harness(None, &["H1", "H2"]);
+    let params = [("ClassName", "CH"), ("DifferentialPair", "True")];
+    s.b.directive(x, y, &params);
+    let nl = compiled(&s.sheet(), &[DIRECTIVES]);
+    assert_eq!(classes(&nl), want("CH: H1 H2"));
+    assert_eq!(said(&nl, "touches no net"), 0);
+    assert_eq!(said(&nl, "its differential pair is not transferred"), 1);
+}
+
+/// Not measured which class the rule is for, so it stays out and the message names the class that holds the nets.
+#[test]
+fn a_rule_on_a_section_of_a_merged_bus_names_the_class_of_the_bus() {
+    let mut s = S::default();
+    nets(&mut s, "X7 X8 X9");
+    let at = s.bus(&["X[7..8]"]);
+    s.bus(&["X[8..9]"]);
+    crate::classes::rule_directive(&mut s.b, at, "SECTION1");
+    let sheet = s.sheet();
+    let nl = compiled(&sheet, &[BUS]);
+    assert!(nl.rules.is_empty());
+    assert_eq!(nl.rules_left_out, ["SECTION1"]);
+    let why = "bus section X[7..8], whose nets are in the net class X[7..9]";
+    assert_eq!(said(&nl, why), 1, "{:?}", nl.classes.warnings);
+    assert_eq!(said(&nl, "no net class"), 0);
+    // with a class of its own the section has its rule
+    let nl = compiled(&sheet, &[BUS, SECTIONS]);
+    assert_eq!(nl.rules[0].scope(), "InNetClass('X[7..8]')");
+    // no bus classes: nothing holds the nets
+    assert_eq!(said(&compiled(&sheet, &[DIRECTIVES]), "no net class"), 1);
+}
+
+#[test]
+fn a_harness_entry_a_damaged_file_loses_is_said_with_the_class() {
+    let mut s = S::default();
+    nets(&mut s, "H1 H2 N1 N2");
+    let at = s.harness(None, &["H1", "H2"]);
+    s.class_name(at, "CH");
+    s.harness(Some("NAMED"), &["N1", "N2"]);
+    for i in [1, 5] {
+        s.second[i]
+            .props
+            .set("DistanceFromTop", (-i64::MAX).to_string());
+    }
+    let sheet = s.sheet();
+    for (on, class) in [(DIRECTIVES, "CH: H2"), (HARNESS, "NAMED: N2")] {
+        let nl = compiled(&sheet, &[on]);
+        assert_eq!(classes(&nl), want(class));
+        assert_eq!(said(&nl, "the file is damaged"), 1, "{on}");
+    }
+    // no class of a harness is asked for: nothing is lost
+    assert_eq!(said(&compiled(&sheet, &[BUS]), "the file is damaged"), 0);
 }

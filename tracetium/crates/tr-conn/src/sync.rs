@@ -1657,13 +1657,23 @@ fn class_rows(design: &Netlist, board: &Board, kinds: &mut Vec<(ChangeKind, Opti
         );
     }
     // net classes
+    let design_nets: HashSet<&str> = design
+        .components
+        .iter()
+        .flat_map(|c| c.pins.iter().filter_map(|(_, n)| n.as_deref()))
+        .collect();
     for c in dcl.net_classes.iter().filter(|c| user_class_name(&c.name)) {
         let on_board = board.net_classes().iter().find(|b| b.name == c.name);
         let have =
             on_board.map(|b| crate::net_members::after_the_rows(board, b, c, &net_gone, &net_name));
-        // a member without a net stays in the class by its name (NetClass::absent): taking it out of the design's class
-        // is a change too, or a later net of that name would join the class (PR 200 r1-1)
-        members(ClassKind::Net, c, have, &|_| true, kinds);
+        // where the design does not list the members without a net, theirs on the board are no difference – except a name
+        // the design has a net of: that net would join the class the design does not have it in
+        let live = |m: &str| {
+            dcl.lists_absent
+                || design_nets.contains(m)
+                || !on_board.is_some_and(|b| b.absent.iter().any(|a| a == m))
+        };
+        members(ClassKind::Net, c, have, &live, kinds);
     }
     // differential pairs: by nets, then by name
     let mut pair_name: HashMap<&str, String> = HashMap::new(); // design pair → its name on the board
@@ -2545,7 +2555,7 @@ fn run(
                     }
                     let n = b.net_mut(*board).ok_or("net is gone")?;
                     n.name = to.clone();
-                    b.join_absent_class_members();
+                    b.join_absent_class_members(*board);
                     Ok(())
                 }
                 ChangeKind::RemovePinFromNet {
@@ -2737,18 +2747,7 @@ fn run(
                             b.remove_from_component_class(class, member);
                         }
                         ClassKind::Net => {
-                            let n = b.board().net_by_name(member).map(|n| n.id);
-                            let id = b
-                                .board()
-                                .net_classes()
-                                .iter()
-                                .find(|c| c.name == *class)
-                                .map(|c| c.id);
-                            if let Some(c) = id.and_then(|id| b.net_class_mut(id)) {
-                                c.nets.retain(|x| Some(*x) != n);
-                                // a member without a net is kept by its name
-                                c.absent.retain(|a| a != member);
-                            }
+                            crate::net_members::remove(b, class, member);
                         }
                         ClassKind::DiffPair => {
                             b.remove_from_diff_pair_class(class, member);

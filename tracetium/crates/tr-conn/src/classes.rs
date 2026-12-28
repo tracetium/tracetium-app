@@ -233,14 +233,23 @@ pub struct Directive {
     pub params: Vec<(String, String)>,
 }
 
+fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    params
+        .iter()
+        .find(|(n, _)| n.trim().eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim())
+        .filter(|v| !v.is_empty())
+}
+
+/// The net class the parameters `params` of a directive name.
+pub(crate) fn class_name(params: &[(String, String)]) -> Option<&str> {
+    param(params, "ClassName").or_else(|| param(params, "Net Class Name"))
+}
+
 impl Directive {
     /// Value of a parameter (name compared without case), blanks trimmed; an empty value counts as absent.
     pub fn param(&self, name: &str) -> Option<&str> {
-        self.params
-            .iter()
-            .find(|(n, _)| n.trim().eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.trim())
-            .filter(|v| !v.is_empty())
+        param(&self.params, name)
     }
     /// The nets the directive stands for: its net, or the members of its bus.
     pub fn nets(&self) -> Vec<&str> {
@@ -364,6 +373,9 @@ pub struct DesignClasses {
     pub diff_pair_classes: Vec<DesignClass>,
     /// Things the user should know: a directive that touches nothing, half a pair, a net in two classes.
     pub warnings: Vec<String>,
+    /// The net classes list their members without a net on the board too, as measured on a design of one sheet
+    /// (Q-487). Not set: such a member of the board's class says nothing against the design.
+    pub lists_absent: bool,
 }
 
 impl DesignClasses {
@@ -517,16 +529,21 @@ pub(crate) fn build(
     let mut classes_of_net: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for d in directives {
         let where_ = || format!("directive on {}", d.doc);
-        let class = d.param("ClassName").or_else(|| d.param("Net Class Name"));
+        let class = class_name(&d.params);
         let pair = d
             .param("DifferentialPair")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
         let pair_class = d.param("DifferentialPairClassName");
         let nets = d.class_nets();
-        let no_pair = d.nets().is_empty() && (pair || pair_class.is_some());
-        if no_pair || (nets.is_empty() && class.is_some()) {
+        let has_pair = pair || pair_class.is_some();
+        if nets.is_empty() && (class.is_some() || has_pair) {
             out.warnings.push(format!(
                 "{} touches no net – its class / differential pair is not transferred",
+                where_()
+            ));
+        } else if d.nets().is_empty() && has_pair {
+            out.warnings.push(format!(
+                "{} is on a signal harness – its differential pair is not transferred",
                 where_()
             ));
         }

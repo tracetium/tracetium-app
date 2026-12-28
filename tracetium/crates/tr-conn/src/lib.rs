@@ -1420,11 +1420,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     } else if h.nested {
                         "of a harness that holds another harness"
                     } else {
-                        // the class keeps the entries that are there; the damaged ones are said (G12, PR 200 r1-3)
                         if h.out_of_range > 0 {
-                            let n = h.out_of_range;
-                            out_of_range
-                                .push(format!("{}: {n} harness connector(s) or entries", s.doc));
+                            out_of_range.push(harness::left_out(s.doc, h.out_of_range));
                         }
                         let nodes = h.entries.iter().filter_map(|e| node_at(e.1)).collect();
                         harness_raw.push((l.text.trim().to_string(), nodes));
@@ -1467,11 +1464,12 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     None
                 } else {
                     harness::at(sh, p, &on_obj).map(|h| {
-                        // a rule or a parameter (ClassName …) of the directive uses the entries (PR 200 r1-3)
-                        if h.out_of_range > 0 && !(rules.is_empty() && params.is_empty()) {
-                            let n = h.out_of_range;
-                            out_of_range
-                                .push(format!("{}: {n} harness connector(s) or entries", s.doc));
+                        // a rule or a class name of the directive uses the entries (PR 200 r1-3)
+                        let class = one_sheet
+                            && opts.class_gen.net_manual
+                            && classes::class_name(&params).is_some();
+                        if h.out_of_range > 0 && (class || !rules.is_empty()) {
+                            out_of_range.push(harness::left_out(s.doc, h.out_of_range));
                         }
                         let nodes = h.entries.iter().filter_map(|e| node_at(e.1)).collect();
                         (nodes, h.nested, h.open_end)
@@ -2227,6 +2225,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             format!("{w}: a connection point outside the coordinate range – the file is damaged, nothing connects there")
         })
         .collect();
+    nl.classes.lists_absent = one_sheet;
     nl.classes.warnings.extend(nl.damaged.iter().cloned());
     nl.rules_read = opts.class_gen.any();
     nl.rooms = classes::sheet_rooms(&opts.class_gen, &comps_in);

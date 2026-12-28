@@ -214,7 +214,8 @@ pub fn all() -> Vec<ToolDef> {
                 stands and the box of their lines – associative marks one that follows a pad or track; classes: \
                 net classes, component classes and differential pair classes (kind net / component / \
                 differential_pair) with their members by name – auto marks a class the board keeps itself, such \
-                as All Components, whose member list is not stored; differential_pairs: name, positive and negative \
+                as All Components, whose member list is not stored, members_without_net are the names a net class lists \
+                although the board has no such net; differential_pairs: name, positive and negative \
                 net, the pair classes it is in. Classes and pairs come to the board with update_pcb (from the \
                 schematic's directives, buses and sheets); these two parts only read them. connections: the \
                 connection lines the window draws – every pair of points of a net that copper does not join yet \

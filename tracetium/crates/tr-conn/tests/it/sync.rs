@@ -1093,6 +1093,7 @@ fn with_classes() -> (Netlist, BoardBuilder) {
         }],
         diff_pair_classes: vec![dclass("Fast", &["D"])],
         warnings: Vec::new(),
+        ..Default::default()
     };
     (d, b)
 }
@@ -1925,6 +1926,8 @@ fn a_member_without_a_net_leaves_the_class_with_the_design() {
     let design = |members: &[&str]| {
         let mut d = Netlist::default();
         d.classes.net_classes.push(dclass("Power", members));
+        // a design of one sheet; the classes of a larger one do not tell which members have no net
+        d.classes.lists_absent = true;
         d
     };
     let mut b = Board::builder(2, mm(1.6));
