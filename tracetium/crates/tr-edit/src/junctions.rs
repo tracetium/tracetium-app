@@ -306,14 +306,7 @@ impl SheetEditor {
             b.reverse();
         }
         // a ends at p, b starts at p: collinear and continuing (not folding back)
-        let (pa, pb) = (a[a.len() - 2], b[1]);
-        if pa == p || pb == p {
-            return Vec::new();
-        }
-        let (u, v) = ((p.x - pa.x, p.y - pa.y), (pb.x - p.x, pb.y - p.y));
-        let cross = u.0 as i128 * v.1 as i128 - u.1 as i128 * v.0 as i128;
-        let dot = u.0 as i128 * v.0 as i128 + u.1 as i128 * v.1 as i128;
-        if cross != 0 || dot <= 0 {
+        if !strictly_inside(p, a[a.len() - 2], b[1]) {
             return Vec::new();
         }
         // the joint vertex is redundant on a straight run

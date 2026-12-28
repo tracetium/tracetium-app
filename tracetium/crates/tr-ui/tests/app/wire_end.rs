@@ -228,3 +228,26 @@ fn a_bus_ends_on_another_bus_with_a_double_click_and_with_esc() {
     esc(&mut h);
     assert_eq!(drawn(&h), None);
 }
+
+/// A damaged sheet with a wire longer than the range of a coordinate: a click on it ends the wire like on any other.
+#[test]
+fn a_wire_ends_on_a_line_longer_than_the_range() {
+    let mut h = harness("far", Tool::Wire(Vec::new()));
+    let far = 360_000_000_000 * mil(10.0);
+    let y = mil(1500.0);
+    let project = h.state_mut().project.as_mut().unwrap();
+    let editor = project.sheets.get_mut(SHEET).unwrap().as_mut().unwrap();
+    editor.add(
+        tr_io_refeda::schdoc::new::wire(&[Point::new(-far, y), Point::new(far, y)]),
+        "far",
+    );
+    h.run();
+    let before = lines(&h, SchKind::Wire).len();
+    click(&mut h, 6000.0, 1000.0);
+    assert_eq!(drawn(&h), Some(1));
+    click(&mut h, 6000.0, 1500.0);
+    assert_eq!(drawn(&h), Some(0));
+    let wires = lines(&h, SchKind::Wire);
+    assert_eq!(wires.len(), before + 1);
+    assert!(wires.contains(&vec![p(6000.0, 1000.0), p(6000.0, 1500.0)]));
+}

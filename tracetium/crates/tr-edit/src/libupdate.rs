@@ -13,8 +13,9 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
-use crate::{connection_points, mirror_object, on_segment, rotate_object_quarters, translate};
+use crate::{connection_points, mirror_object, rotate_object_quarters, translate};
 use std::collections::{BTreeMap, BTreeSet};
+use tr_model::line_dots::on_segment;
 use tr_model::sch::{LineStyle, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{Coord, Point};
 

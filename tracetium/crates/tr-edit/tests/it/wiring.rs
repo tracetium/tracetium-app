@@ -294,3 +294,40 @@ fn a_wire_ends_on_a_harness_entry_and_a_damaged_entry_is_left_out() {
     s.additional[1].owner = Some(SchId(99));
     assert!(!ends_line(&s, at, false));
 }
+
+/// A damaged file: a line longer than the range of a coordinate (`X1=-360000000000`, `X2=360000000000` in units of
+/// 10 mil). A wire is placed on it as on any other line, in every mode.
+#[test]
+fn a_wire_is_placed_on_a_line_longer_than_the_range() {
+    let far = 360_000_000_000 * mil(10.0);
+    let y = mil(1600.0);
+    for (from, to) in [
+        (Point::new(-far, y), Point::new(far, y)),
+        (Point::new(far, y), Point::new(-far, y)),
+    ] {
+        let mut s = sheet();
+        s.objects[3].points = vec![from, to];
+        assert!(ends_line(&s, p(500.0, 1600.0), false));
+        assert!(!ends_line(&s, p(500.0, 1700.0), false));
+        assert!(!ends_line(&s, p(500.0, 1600.0), true));
+        // the router crosses the line, but does not run along it
+        let start = p(500.0, 2000.0);
+        let route = auto_route(&s, start, p(500.0, 1300.0), T).unwrap();
+        assert_eq!(route, [start, p(500.0, 1300.0)]);
+        // the joint gets its junction
+        let mut ed = tr_edit::SheetEditor::new(s);
+        ed.add(
+            tr_io_refeda::schdoc::new::wire(&[start, p(500.0, 1600.0)]),
+            "Place Wire",
+        );
+        let dots: Vec<Point> = (ed.sheet.of_kind(SchKind::Junction))
+            .map(|o| o.location)
+            .collect();
+        assert_eq!(dots, [p(500.0, 1600.0)]);
+    }
+    // a slanted one
+    let mut s = sheet();
+    s.objects[3].points = vec![Point::new(-far, -far), Point::new(far, far)];
+    assert!(ends_line(&s, p(3000.0, 3000.0), false));
+    assert!(!ends_line(&s, p(3000.0, 3100.0), false));
+}
