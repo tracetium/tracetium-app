@@ -1245,6 +1245,7 @@ fn drop_polygons(
 fn renumber_side_streams(
     streams: &mut [(String, Vec<u8>)],
     st: &Structure,
+    records: &crate::pcbwrite_lists::Records,
     stats: &mut PcbWriteStats,
 ) -> crate::Result<()> {
     let count = |streams: &[(String, Vec<u8>)], key: &str, f: Framing| -> Option<u32> {
@@ -1353,7 +1354,9 @@ fn renumber_side_streams(
                             continue;
                         }
                     };
-                    let nix = if matches!(k, GUID_KIND_REGION | GUID_KIND_SB_REGION) {
+                    let nix = if records.past_guid(k, ix as usize) {
+                        Some(ix as usize)
+                    } else if matches!(k, GUID_KIND_REGION | GUID_KIND_SB_REGION) {
                         region_ix(ix as usize)
                     } else {
                         shift(set, ix as usize)
@@ -1447,6 +1450,7 @@ fn renumber_side_streams(
                 let fr = frames(data, Framing::Text);
                 let mut out = Vec::with_capacity(data.len());
                 let mut changed = false;
+                let mut unread = Vec::new();
                 for (s, e) in fr {
                     let rec = &data[s..e];
                     let text = String::from_utf8_lossy(&rec[4..]).to_string();
@@ -1473,21 +1477,19 @@ fn renumber_side_streams(
                         .split('|')
                         .find_map(|kv| kv.strip_prefix("PRIMITIVEINDEX="))
                         .unwrap_or("");
-                    let Ok(ix) = index.trim_end_matches('\0').parse::<usize>() else {
+                    let Ok(ix) = index.trim_end_matches('\0').trim().parse::<usize>() else {
                         out.extend_from_slice(rec);
-                        if st.moves_records() {
-                            let bad = crate::pcbwrite_remove::unreadable(
-                                "UniqueIDPrimitiveInformation",
-                                "PRIMITIVEINDEX",
-                                index.as_bytes(),
-                                kind.as_bytes(),
-                            );
-                            stats.notes.push(format!("{bad}; it was saved as it was"));
-                        }
+                        unread.push(crate::pcbwrite_remove::unreadable(
+                            "PRIMITIVEINDEX",
+                            index.as_bytes(),
+                            kind.as_bytes(),
+                        ));
                         continue;
                     };
                     changed = true;
-                    let nix = if kind == "Region" {
+                    let nix = if records.past(kind.as_bytes(), ix) {
+                        Some(ix)
+                    } else if kind == "Region" {
                         region_ix(ix)
                     } else {
                         shift(set, ix)
@@ -1501,6 +1503,11 @@ fn renumber_side_streams(
                         refresh_len(&mut r, Framing::Text);
                         out.extend_from_slice(&r);
                     }
+                }
+                if st.moves_records() {
+                    let list = "UniqueIDPrimitiveInformation";
+                    let note = crate::pcbwrite_remove::unread_note(list, &unread);
+                    stats.notes.extend(note);
                 }
                 if changed {
                     *data = out;
@@ -5906,7 +5913,7 @@ fn write_pcbdoc_on(
                 .map(|c| 1 + c.parts.len() + c.own_texts.len())
                 .sum::<usize>();
         }
-        renumber_side_streams(&mut streams, &structure, &mut stats)?;
+        renumber_side_streams(&mut streams, &structure, &records, &mut stats)?;
         reliefs::renumber(&mut streams, &structure, &mut stats)?;
         let moved = |_: &str, kind: &[u8], ix: usize| structure.moved(kind, ix);
         if structure.moves_records() {

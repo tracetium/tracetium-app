@@ -5,8 +5,10 @@
 //! Licence: MIT OR Apache-2.0.
 
 use crate::pcbwrite::{frames, Framing};
+use crate::pcbwrite_dims::dimension_frames;
 use crate::pcbwrite_remove::{
-    err, find, find_mut, is_violation, set_header, stem, text_side_stream, u32_le, Moved,
+    err, find, find_mut, is_violation, set_header, stem, text_side_stream, u32_le, unread_note,
+    Moved,
 };
 use std::collections::BTreeSet;
 
@@ -30,7 +32,7 @@ pub(crate) struct Records(Vec<(&'static [u8], usize)>);
 
 impl Records {
     pub fn of(streams: &Streams) -> Records {
-        let kinds: [(&'static [u8], &str, Framing); 7] = [
+        let kinds: [(&'static [u8], &str, Framing); 8] = [
             (b"Pad", "Pads6/Data", Framing::Blocks(6)),
             (b"Via", "Vias6/Data", Framing::Bin),
             (b"Track", "Tracks6/Data", Framing::Bin),
@@ -38,12 +40,35 @@ impl Records {
             (b"Fill", "Fills6/Data", Framing::Bin),
             (b"Text", "Texts6/Data", Framing::Blocks(2)),
             (b"Region", "Regions6/Data", Framing::Bin),
+            (b"Polygon", "Polygons6/Data", Framing::Text),
         ];
-        if names(streams).is_empty() {
-            return Records(Vec::new());
-        }
         let count = |(kind, st, framing)| Some((kind, frames(find(streams, st)?, framing).len()));
-        Records(kinds.into_iter().filter_map(count).collect())
+        let mut all: Vec<_> = kinds.into_iter().filter_map(count).collect();
+        let dims = find(streams, "Dimensions6/Data");
+        all.extend(dims.map(|d| (&b"Dimension"[..], dimension_frames(d))));
+        Records(all)
+    }
+
+    /// `ix` is behind the last record of `kind` the file had.
+    pub fn past(&self, kind: &[u8], ix: usize) -> bool {
+        self.0.iter().any(|(k, n)| *k == kind && ix >= *n)
+    }
+
+    /// [`Records::past`] for a kind number of `PrimitiveGuids`.
+    pub fn past_guid(&self, kind: u32, ix: usize) -> bool {
+        let name: &[u8] = match kind {
+            0x0E02 => b"Pad",
+            0x0F03 => b"Via",
+            0x1004 => b"Track",
+            0x0D01 => b"Arc",
+            0x1206 => b"Fill",
+            0x1105 => b"Text",
+            0x1359 | 0x1459 => b"Region",
+            0x040A => b"Polygon",
+            0x050B => b"Dimension",
+            _ => return false,
+        };
+        self.past(name, ix)
     }
 
     /// `moved` for the numbers of records the file had. A number past the last one names nothing in a damaged list: it
@@ -53,8 +78,7 @@ impl Records {
         moved: Moved<'a>,
     ) -> impl Fn(&str, &[u8], usize) -> crate::Result<Option<usize>> + 'a {
         move |st, kind, ix| {
-            let past = |(k, n): &(&[u8], usize)| *k == kind && ix >= *n;
-            if self.0.iter().any(past) {
+            if self.past(kind, ix) {
                 return Ok(Some(ix));
             }
             moved(st, kind, ix)
@@ -103,8 +127,8 @@ pub(crate) fn renumber(
 }
 
 /// Renumbers all lists after the writer deleted records. A list this version cannot read stays as it is: it was not
-/// understood before the deletion either, and the board must not become impossible to save by it. `notes` gets a
-/// sentence for it and for each entry whose record number cannot be read. Returns the names of the changed streams.
+/// understood before the deletion either, and the board must not become impossible to save by it. `notes` gets one
+/// sentence for each list with something in it that cannot be read. Returns the names of the changed streams.
 pub(crate) fn renumber_all(
     streams: &mut Streams,
     moved: Moved,
@@ -123,7 +147,7 @@ pub(crate) fn renumber_all(
             ));
             continue;
         }
-        notes.append(&mut unread);
+        notes.extend(unread_note(&list, &unread));
         if find(&work, &data) == find(streams, &data) {
             continue;
         }

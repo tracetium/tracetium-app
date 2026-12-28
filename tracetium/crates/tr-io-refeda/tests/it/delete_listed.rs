@@ -337,3 +337,71 @@ fn a_new_via_does_not_get_the_entry_of_a_number_past_the_end() {
     let last = texts(&saved[UNION]).pop().unwrap();
     assert_eq!(last, entry.replace("REF0INDEX=1", "REF0INDEX=0"));
 }
+
+/// One sentence for a list however many of its entries cannot be read, and none for an entry that goes.
+#[test]
+fn unreadable_entries_of_one_list_are_told_in_one_sentence() {
+    let t = Tmp::new("told_once");
+    let file = listed(&t);
+    let b = read(&file);
+    let mut e = BoardBuilder::from_board(b.clone());
+    e.remove(b.vias().iter().next().unwrap().id);
+    let e = e.build();
+    let ids = "/UniqueIDPrimitiveInformation/Data";
+    let union = "|OBJECTID=Via|PRIMITIVEINDEX=Z|REF0OBJID=Via|REF0INDEX=Y";
+    let id = "|PRIMITIVEINDEX=Z|PRIMITIVEOBJECTID=Via|UNIQUEID=ZZZZZZZZ";
+    for (name, spoilt) in [(UNION, union), (ids, id)] {
+        let many = with_stream(&file, name, |d| {
+            (0..4).for_each(|_| d.extend(text(spoilt)));
+        });
+        let (saved, notes) = told(&t, &e, &many);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("4 entries") && notes[0].contains("PRIMITIVEINDEX=Z, Via"),
+            "{notes:?}"
+        );
+        assert_eq!(notes[0].matches("INDEX=").count(), 1, "{notes:?}");
+        let kept = texts(&saved[name]).iter().filter(|r| *r == spoilt).count();
+        assert_eq!(kept, 4, "{name}");
+    }
+    // the entry names the deleted via too: it goes, so nothing was saved as it was
+    let gone = "|OBJECTID=Via|PRIMITIVEINDEX=Z|REF0OBJID=Via|REF0INDEX=0";
+    let one = with_stream(&file, UNION, |d| d.extend(text(gone)));
+    let (saved, notes) = told(&t, &e, &one);
+    assert!(!texts(&saved[UNION]).iter().any(|r| r.contains("INDEX=Z")));
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+/// The unique id and the GUID of a number behind the last via or pad stay at that number.
+#[test]
+fn a_new_via_does_not_get_the_ids_of_a_number_past_the_end() {
+    let t = Tmp::new("ids_past_the_end");
+    let file = listed(&t);
+    let b = read(&file);
+    let ids = "/UniqueIDPrimitiveInformation/Data";
+    let guids = "/PrimitiveGuids/Data";
+    let (vias, pads) = (b.vias().len(), b.pads().len());
+    let entry = |kind: &str, n: usize| {
+        format!("|PRIMITIVEINDEX={n}|PRIMITIVEOBJECTID={kind}|UNIQUEID=PASTEND1")
+    };
+    let guid = |kind: u32, n: usize| {
+        let mut g = [kind.to_le_bytes(), (n as u32).to_le_bytes()].concat();
+        g.extend([0xA5; 16]);
+        g
+    };
+    for (kind, code, n) in [("Via", 0x0F03, vias), ("Pad", 0x0E02, pads)] {
+        let file = with_stream(&file, ids, |d| d.extend(text(&entry(kind, n))));
+        let file = with_stream(&file, guids, |d| d.extend(guid(code, n)));
+        let mut e = BoardBuilder::from_board(b.clone());
+        if kind == "Via" {
+            e.remove(b.vias().iter().next().unwrap().id);
+            e.add_via(Point::mil(1300.0, 900.0), mil(30.0), mil(15.0), None);
+        } else {
+            e.remove(b.pads().iter().next().unwrap().id);
+        }
+        let (saved, _) = told(&t, &e.build(), &file);
+        assert!(texts(&saved[ids]).contains(&entry(kind, n)), "{kind}");
+        let (all, _) = saved[guids].as_chunks::<24>();
+        assert!(all.iter().any(|g| g[..] == guid(code, n)), "{kind}");
+    }
+}
