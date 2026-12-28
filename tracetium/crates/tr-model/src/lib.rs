@@ -31,6 +31,7 @@ pub mod assembly_part_connector;
 pub mod assembly_tubes;
 pub mod assembly_view;
 pub mod board;
+pub mod component_texts;
 pub mod contour_edit;
 pub mod dimension;
 pub mod drc_options;

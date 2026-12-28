@@ -116,7 +116,7 @@ fn a_string_placed_on_a_blank_board_has_no_second_place() {
 #[test]
 fn the_texts_of_a_placed_part_and_of_the_samples_have_no_second_place() {
     let file = sample();
-    assert_eq!(places(&file), [NO_PLACE; 2], "the sample's own texts");
+    assert_eq!(places(&file), [NO_PLACE; 4], "the sample's own texts");
     let board = read(&file);
     let r1 = board.component_by_designator("R1").unwrap().clone();
     let mut b = BoardBuilder::from_board(board.clone());
@@ -129,7 +129,7 @@ fn the_texts_of_a_placed_part_and_of_the_samples_have_no_second_place() {
     let id = b.add_component_copy(&copy, &parts);
     b.translate(id, Point::new(mil(300.0), 0));
     let out = save(&b.build(), &file);
-    assert_eq!(places(&out), [NO_PLACE; 4]);
+    assert_eq!(places(&out), [NO_PLACE; 6]);
 }
 
 /// A board saved by an earlier version holds zeros: saving any change of it repairs every text, not only the changed.
@@ -141,7 +141,7 @@ fn zeros_of_an_earlier_version_are_repaired_on_saving() {
     let track = board.tracks().iter().next().unwrap().id;
     b.track_mut(track).unwrap().width += mil(1.0);
     let out = save(&b.build(), &old);
-    assert_eq!(places(&out), [NO_PLACE; 2]);
+    assert_eq!(places(&out), [NO_PLACE; 4]);
     let at = |b: &Board| b.texts().iter().map(|t| t.position).collect::<Vec<_>>();
     assert_eq!(at(&read(&out)), at(&board));
 }
@@ -159,6 +159,9 @@ fn a_second_place_goes_with_its_text_and_is_not_copied_to_a_new_one() {
     let expected = [
         place(6_000_000, 6_500_000),
         place(6_000_000, 6_500_000),
+        // the texts of MH1, which stays
+        place(5_000_000, 7_000_000),
+        place(5_000_000, 7_000_000),
         NO_PLACE,
     ];
     assert_eq!(places(&out), expected);
@@ -185,7 +188,7 @@ fn a_short_text_record_is_moved_without_the_field() {
     let out = texts(&save(&b.build(), &short));
     assert_eq!(
         blocks(&out).iter().map(|b| b.1).collect::<Vec<_>>(),
-        [230; 2]
+        [230; 4]
     );
     assert_eq!(out.len(), d.len());
 }

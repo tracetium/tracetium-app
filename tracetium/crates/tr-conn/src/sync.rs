@@ -2308,6 +2308,8 @@ pub(crate) fn swap_footprint(
             x.component = Some(id);
         }
     }
+    // an old part without strings of its own gets them now
+    b.complete_component_texts(id);
     b.remove(c);
     Some(id)
 }
