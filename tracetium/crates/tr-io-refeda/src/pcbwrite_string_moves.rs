@@ -33,7 +33,7 @@ pub(super) fn plan_string_moves(
             from_refeda(to_refeda(x.position.x)),
             from_refeda(to_refeda(x.position.y)),
         );
-        let turned = norm_deg(x.rotation - y.rotation) != 0.0;
+        let turned = x.rotation != y.rotation;
         if at == y.position && !turned {
             continue;
         }
@@ -51,10 +51,10 @@ pub(super) fn plan_string_moves(
         if turned {
             pp.f64s.push((27, x.rotation));
         }
-        st.comp_keys
-            .entry(comp_ix)
-            .or_default()
-            .push((auto_key, "0".to_string()));
+        if at != y.position || !same_turn(x.rotation, y.rotation) {
+            let keys = st.comp_keys.entry(comp_ix).or_default();
+            keys.push((auto_key, "0".to_string()));
+        }
         if let Some(t) = expect.text_mut(x.id) {
             t.position = at;
             if turned {
@@ -83,20 +83,30 @@ pub(super) fn manual_strings(orig: &Board, e: &Board, a: &AddComp) -> Vec<&'stat
         snap_component_to_file_grid(&mut m, id);
     }
     m.translate(id, a.xf.d);
-    let places = |b: &Board, c: ComponentId, role: TextRole| {
-        let mut v: Vec<(i64, i64, i64)> = (b.texts().iter())
+    let places = |b: &Board, c: ComponentId, role: TextRole| -> Vec<(i64, i64, f64)> {
+        (b.texts().iter())
             .filter(|x| x.component == Some(c) && x.role == role)
-            .map(|x| {
-                let turn = (norm_deg(x.rotation) * 1000.0).round() as i64;
-                (to_refeda(x.position.x), to_refeda(x.position.y), turn)
-            })
-            .collect();
-        v.sort_unstable();
-        v
+            .map(|x| (to_refeda(x.position.x), to_refeda(x.position.y), x.rotation))
+            .collect()
+    };
+    let stays = |role: &TextRole| {
+        let mut left = places(e, a.id, *role);
+        let found = places(m.board(), id, *role).into_iter().all(|p| {
+            let same = |q: &(i64, i64, f64)| (p.0, p.1) == (q.0, q.1) && same_turn(p.2, q.2);
+            left.iter().position(same).map(|k| left.remove(k)).is_some()
+        });
+        found && left.is_empty()
     };
     [TextRole::Designator, TextRole::Comment]
         .into_iter()
-        .filter(|role| places(m.board(), id, *role) != places(e, a.id, *role))
+        .filter(|role| !stays(role))
         .filter_map(auto_key)
         .collect()
+}
+
+/// The two angles differ by no more than the rounding of a few additions. The file holds an angle in full, so any turn
+/// made by hand is larger.
+fn same_turn(a: f64, b: f64) -> bool {
+    let d = norm_deg(a - b);
+    d.min(360.0 - d) < 1e-9
 }

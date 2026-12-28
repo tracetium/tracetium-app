@@ -125,7 +125,7 @@ fn designator_places(bytes: &[u8]) -> Vec<Option<String>> {
 fn a_copy_keeps_the_automatic_place_of_its_designator_until_that_is_moved() {
     // R1 of this board places its designator itself: the number a move writes, changed from 0 to 3
     let (_, _, mut bytes) = saved("automatic", |b, _| {
-        shift_designator(b, "R1", by(40.0, -25.0), 0.0);
+        shift_designator(b, "R1", by(40.0, -25.0), 90.0);
     });
     let key = b"|NAMEAUTOPOSITION=0";
     let found: Vec<usize> = (0..bytes.len() - key.len())
@@ -165,6 +165,33 @@ fn a_copy_keeps_the_automatic_place_of_its_designator_until_that_is_moved() {
     assert_eq!(copied("turned", &turn), three);
     let moved = |b: &mut BoardBuilder| shift_designator(b, "R2", by(20.0, 35.0), 0.0);
     assert_eq!(copied("moved", &moved).as_deref(), Some("0"));
+    // however little it is turned; a turn of the whole component in parts that add up is none of the designator's own
+    for by_hand in [0.0004, -0.0004] {
+        let little = |b: &mut BoardBuilder| shift_designator(b, "R2", Point::ORIGIN, by_hand);
+        assert_eq!(copied("little", &little).as_deref(), Some("0"), "{by_hand}");
+    }
+    let in_parts = |b: &mut BoardBuilder| {
+        let c = b.board().component_by_designator("R2").unwrap();
+        let (id, at) = (c.id, c.position);
+        for part in [18.1, 34.3, 37.6] {
+            b.rotate_component(id, at, part);
+        }
+        snap_component_to_file_grid(b, id);
+    };
+    assert_eq!(copied("parts", &in_parts), three);
+    // the same for the component that was in the file
+    let (board, _) = read_pcbdoc_bytes("T", &bytes).unwrap();
+    let r1 = board.component_by_designator("R1").unwrap().clone();
+    let mut b = BoardBuilder::from_board(board);
+    for part in [18.1, 34.3, 37.6] {
+        b.rotate_component(r1.id, r1.position, part);
+    }
+    snap_component_to_file_grid(&mut b, r1.id);
+    let path = std::env::temp_dir().join(format!("tr-own-text-old-{}.PcbDoc", std::process::id()));
+    write_pcbdoc(&b.build(), &bytes, &path).unwrap();
+    let written = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(designator_places(&written), before);
     let both = |b: &mut BoardBuilder| {
         turn(b);
         moved(b);
