@@ -516,8 +516,22 @@ impl SheetEditor {
         });
     }
 
-    /// Move the dragged objects to snapshot + `delta` (absolute from the drag start – no drift).
+    /// Can everything the drag takes along go by `delta`? Not when a place in a damaged file is so far away that the sum
+    /// leaves the coordinate range.
+    fn drag_fits(&self, delta: Point) -> bool {
+        let Some(d) = &self.drag else {
+            return true;
+        };
+        let stretched = d.stretch.values().map(|(o, _)| o);
+        d.rigid.values().chain(stretched).all(|o| fits(o, delta))
+    }
+
+    /// Move the dragged objects to snapshot + `delta` (absolute from the drag start – no drift). They stay together
+    /// where they are when one of them would leave the coordinate range.
     pub fn drag_to(&mut self, delta: Point) {
+        if !self.drag_fits(delta) {
+            return;
+        }
         let Some(d) = self.drag.as_ref() else {
             return;
         };
@@ -750,11 +764,14 @@ impl SheetEditor {
         self.drag.as_ref().is_some_and(|d| d.resize.is_some())
     }
 
-    /// Move objects by `delta` as one step (keyboard nudge, Move dialog).
-    pub fn move_by(&mut self, ids: &[SchId], delta: Point, label: &str) {
+    /// Move objects by `delta` as one step (keyboard nudge, Move dialog). `false`: they would leave the coordinate range
+    /// and stay where they are.
+    pub fn move_by(&mut self, ids: &[SchId], delta: Point, label: &str) -> bool {
         self.drag_begin(ids, label);
+        let fits = self.drag_fits(delta);
         self.drag_to(delta);
         self.drag_end();
+        fits
     }
 
     /// Change one object with a closure as one step (properties panel).
@@ -1425,8 +1442,31 @@ pub fn entry_slot(sheet: &Sheet, p: Point, all_sides: bool) -> Option<(SchId, i3
     best.map(|b| (b.1, b.2, b.3))
 }
 
+/// The location of `o` is a place on the sheet. A wire is drawn from its points: its location is unused (the sheet origin)
+/// unless the reader set it to one of them, and moving an unused one would write a stray location into the file. A location
+/// at the origin counts as unused even when a point lies there too: the two cannot be told apart, and nothing reads it.
+fn has_location(o: &SchObject) -> bool {
+    !o.kind.is_drawn_by_points()
+        || o.points.is_empty()
+        || (o.location != Point::default() && o.points.contains(&o.location))
+}
+
+/// Does every place of `o` stay in the coordinate range when it goes by `d`?
+fn fits(o: &SchObject, d: Point) -> bool {
+    let places = o.points.iter().chain(&o.corner).chain([&o.location]);
+    places
+        .into_iter()
+        .all(|p| p.x.checked_add(d.x).is_some() && p.y.checked_add(d.y).is_some())
+}
+
+/// Move `o` by `d`. An object that would leave the coordinate range stays as it is.
 pub fn translate(o: &mut SchObject, d: Point) {
-    o.location = o.location + d;
+    if !fits(o, d) {
+        return;
+    }
+    if has_location(o) {
+        o.location = o.location + d;
+    }
     if let Some(c) = o.corner {
         o.corner = Some(c + d);
     }
@@ -1442,7 +1482,9 @@ pub fn translate(o: &mut SchObject, d: Point) {
 pub fn rotate_object_quarters(o: &mut SchObject, center: Point, turns: u8) {
     let r1 = |p: Point| Point::new(center.x - (p.y - center.y), center.y + (p.x - center.x));
     let r = |p: Point| (0..turns).fold(p, |q, _| r1(q));
-    o.location = r(o.location);
+    if has_location(o) {
+        o.location = r(o.location);
+    }
     if let (Some(c), SchKind::BusEntry | SchKind::Line) = (o.corner, o.kind) {
         // a bus entry and a line are segments: both ends turn, a sorted box would lose which way they slope
         o.corner = Some(r(c));
@@ -1512,7 +1554,9 @@ pub fn mirror_object(o: &mut SchObject, center: Point, horizontal: bool) {
             Point::new(p.x, 2 * center.y - p.y)
         }
     };
-    o.location = f(o.location);
+    if has_location(o) {
+        o.location = f(o.location);
+    }
     if let (Some(c), SchKind::BusEntry | SchKind::Line) = (o.corner, o.kind) {
         o.corner = Some(f(c));
     } else if let Some(c) = o.corner {

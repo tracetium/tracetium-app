@@ -37,3 +37,4 @@ mod text_pdf;
 mod text_sharp;
 mod text_zoom;
 mod viewcfg;
+mod wire_box;
