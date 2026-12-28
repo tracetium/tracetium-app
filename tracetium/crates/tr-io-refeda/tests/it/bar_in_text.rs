@@ -1,7 +1,9 @@
 //! A "|" ends a field of a text record: a text holding one was cut there on saving, without a word. The writers of
 //! sheets and symbol libraries refuse it, name the object and leave the file as it was.
 use tr_io_refeda::schdoc::{read_schdoc, write_schdoc};
-use tr_io_refeda::schlib::{read_schlib_bytes, write_schlib_component, LibEdit};
+use tr_io_refeda::schlib::{
+    add_schlib_component, read_schlib_bytes, write_schlib_component, LibEdit,
+};
 use tr_model::sch::SchKind;
 
 fn project(tag: &str) -> std::path::PathBuf {
@@ -68,4 +70,22 @@ fn a_symbol_text_with_a_bar_is_refused_and_a_pin_keeps_it() {
     let back = read_schlib_bytes(&std::fs::read(&path).unwrap()).unwrap();
     let mut pins = back[0].objects.iter().filter(|o| o.kind == SchKind::Pin);
     assert!(pins.any(|p| p.name == "A|B"));
+}
+
+#[test]
+fn a_new_component_name_with_a_bar_or_nul_is_refused_and_the_file_stays() {
+    let path = project("newcomp").join("Sample.SchLib");
+    let before = std::fs::read(&path).unwrap();
+    for bad in ["A|B", "A\0B"] {
+        let e = add_schlib_component(&before, bad, &path)
+            .unwrap_err()
+            .to_string();
+        assert!(e.to_ascii_lowercase().contains("libreference"), "{e}");
+        assert!(e.contains("cannot store"), "{e}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+    // a plain name still goes in and reads back whole
+    add_schlib_component(&before, "A_B", &path).unwrap();
+    let back = read_schlib_bytes(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(back.iter().any(|c| c.name == "A_B"));
 }
