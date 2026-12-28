@@ -21,15 +21,6 @@ fn range(label: &str) -> Option<(&str, i64, i64)> {
     Some((base, a.min(b), a.max(b)))
 }
 
-/// The class of `classes` that holds the nets of the section `label` under another name.
-pub(crate) fn merged_into<'a>(label: &str, classes: &'a [BusIn]) -> Option<&'a str> {
-    let (base, low, high) = range(label)?;
-    let mut names = classes.iter().map(|(name, _)| name.as_str());
-    names.find(|name| {
-        *name != label && range(name).is_some_and(|(b, x, y)| b == base && x <= low && high <= y)
-    })
-}
-
 /// The classes of the labelled buses `buses` (one per section, with all members its label names). A class none of whose
 /// members is in `exists` is left out (not measured).
 pub(crate) fn classes(
@@ -69,4 +60,42 @@ pub(crate) fn classes(
     }
     out.retain(|(_, members)| members.iter().any(|m| exists(m)));
     out
+}
+
+/// Where the nets of a labelled bus are among the classes, see [`class_of`].
+pub(crate) enum Holder<'a> {
+    /// The class named like the label.
+    Own(&'a str),
+    /// The one class the sections of the label's base name made together (its name is not the label).
+    Sections(&'a str),
+}
+
+/// The class among `classes` that holds the bus labelled `label`: the class of that name, else (sections of one base
+/// name made one class) the class of the same base name whose range holds the label's range. Which nets the reference
+/// tool scopes a directive rule of such a section to is not measured, so the caller gives no rule there (PR 200 r2-1).
+pub(crate) fn class_of<'a>(label: &str, classes: &'a [BusIn]) -> Option<Holder<'a>> {
+    if let Some((name, _)) = classes.iter().find(|(name, _)| name == label) {
+        return Some(Holder::Own(name));
+    }
+    let (base, a, b) = range(label)?;
+    classes
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .find(|name| {
+            range(name).is_some_and(|(other, low, high)| other == base && low <= a && b <= high)
+        })
+        .map(Holder::Sections)
+}
+
+/// The labels of the other sections of the base name of `label` among `buses`, each once, in order.
+pub(crate) fn sections_beside<'a>(label: &str, buses: &'a [BusIn]) -> Vec<&'a str> {
+    let Some((base, ..)) = range(label) else {
+        return Vec::new();
+    };
+    let found: BTreeSet<&str> = buses
+        .iter()
+        .map(|(l, _)| l.as_str())
+        .filter(|l| *l != label && range(l).is_some_and(|(other, ..)| other == base))
+        .collect();
+    found.into_iter().collect()
 }

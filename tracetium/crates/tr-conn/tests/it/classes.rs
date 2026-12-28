@@ -736,3 +736,78 @@ fn a_rule_parameter_without_a_rule_kind_is_remembered_as_left_out() {
     assert!(nl.rules.is_empty());
     assert_eq!(nl.rules_left_out, ["NOTARULE"]);
 }
+
+/// The sheet of [`bus_sheet`] with a second section `D[2..3]` of the bus; `connected`: its nets D2 and D3 reach pads.
+fn two_section_sheet(connected: bool) -> Sheet {
+    let mut b = B::default();
+    let rows: &[(usize, f64)] = if connected {
+        &[(0, 0.0), (1, 1000.0), (2, 5000.0), (3, 6000.0)]
+    } else {
+        &[(0, 0.0), (1, 1000.0)]
+    };
+    for (i, y) in rows {
+        for (part, x) in [(1, 0.0), (10, 3000.0)] {
+            b.part(&format!("R{}", part + i), (x, *y));
+            b.line(SchKind::Wire, &[(x, *y), (x - 300.0, *y)]);
+            b.label(x - 300.0, *y, &format!("D{i}"));
+        }
+    }
+    b.line(SchKind::Bus, &[(-1000.0, 0.0), (-1000.0, 2000.0)]);
+    b.label(-1000.0, 500.0, "D[0..1]");
+    rule_directive(&mut b, (-1000.0, 1500.0), "BUSRULEA");
+    b.line(SchKind::Bus, &[(-1000.0, 3000.0), (1000.0, 3000.0)]);
+    b.label(-500.0, 3000.0, "D[2..3]");
+    b.sheet("Main.SchDoc")
+}
+
+/// PR 200 r1-2 and r2-1: a second section of the bus makes one class `D[0..3]` of both (sections off). Which nets the
+/// rule of the directive on section `D[0..1]` is for there is not measured in the reference tool: no rule is made up,
+/// the warning names the rule and the sections, and a rule the board already has under that id stays (left out).
+#[test]
+fn a_rule_on_a_bus_section_of_a_shared_class_is_said_and_not_made_up() {
+    use tr_conn::sync::{diff, execute, Group, Placement, SyncOptions};
+    for connected in [false, true] {
+        let sh = two_section_sheet(connected);
+        let d = run(&[("Main.SchDoc", &sh)], PRJ);
+        let names: Vec<_> = d
+            .classes
+            .net_classes
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        assert!(names.contains(&"D[0..3]"), "{names:?}");
+        assert!(!names.contains(&"D[0..1]"), "{names:?}");
+        assert_eq!(rules(&d), [], "connected {connected}");
+        assert_eq!(d.rules_left_out, ["BUSRULEA"]);
+        let said: Vec<_> = d
+            .classes
+            .warnings
+            .iter()
+            .filter(|w| w.contains("carries a rule"))
+            .collect();
+        assert_eq!(
+            said,
+            ["Directive on Main.SchDoc carries a rule but is on the bus section D[0..1], whose nets are in the net \
+              class D[0..3] together with those of D[2..3]; which of these nets such a rule is for is not measured in \
+              the reference tool: the rule W is not given to the board"],
+            "connected {connected}"
+        );
+        // Update PCB writes no rule for it, with any scope
+        let mut b = tr_model::Board::builder(2, mil(63.0));
+        let mut l = diff(&d, b.board(), &SyncOptions::default());
+        execute(&mut l, &d, &mut b, &NoLibrary, &Placement::default());
+        assert!(l.changes.iter().all(|c| c.kind.group() != Group::AddRules));
+        assert!(b.board().rules().iter().all(|r| r.is_derived()));
+    }
+    // sections as separate classes: the class is named like the label, the rule is for it as measured
+    let sh = two_section_sheet(true);
+    let d = run(
+        &[("Main.SchDoc", &sh)],
+        &format!("{PRJ}[PrjClassGen]\r\nNetClassSeparateForBusSections=1\r\n"),
+    );
+    assert_eq!(
+        rules(&d),
+        [("BUSRULEA".to_string(), "InNetClass('D[0..1]')".to_string())]
+    );
+    assert!(d.rules_left_out.is_empty());
+}
