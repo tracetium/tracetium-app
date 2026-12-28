@@ -168,6 +168,27 @@ fn land(s: &tr_model::PadShape) -> String {
     }
 }
 
+/// The pour connection set on a pad or via itself, as a value.
+fn connection(c: tr_model::ConnectStyle, d: tr_model::ConnectDetail) -> String {
+    let len = |v: Option<Coord>| v.map(mm_text);
+    format!(
+        "{c:?} {:?} {:?} {:?}",
+        d.angle,
+        len(d.auto),
+        len(d.closed_gap)
+    )
+}
+
+/// The pour connections set per layer; empty = the rules alone.
+fn by_layer(c: &tr_model::LayerConnects) -> String {
+    let named = [("top", c.top), ("mid", c.mid), ("bottom", c.bottom)];
+    let named = named.map(|(k, c)| (k.to_string(), c));
+    let inner = c.inner.iter().map(|(k, c)| (k.to_string(), Some(*c)));
+    (named.into_iter().chain(inner))
+        .filter_map(|(k, c)| Some(format!("{k}: {}; ", connection(c?.style, c?.detail))))
+        .collect()
+}
+
 fn pad_shape(s: &tr_model::PadStack) -> String {
     use tr_model::PadStack as P;
     match s {
@@ -283,7 +304,11 @@ impl<'a> Side<'a> {
             i.field("paste mask", expansion(x.paste_mask));
             i.field("mask sides", format!("{:?}", x.mask_sides()));
             i.field("clearance", x.clearance.map(mm_text).unwrap_or_default());
-            i.field("connection", format!("{:?}", x.connect));
+            let own = x.connect.map(|c| connection(c, x.connect_detail));
+            i.field(
+                "connection",
+                own.unwrap_or_else(|| by_layer(&x.layer_connects)),
+            );
             i.flags(x.flags);
             push(x.component, i);
         }
@@ -331,6 +356,8 @@ impl<'a> Side<'a> {
             i.field("solder mask", expansion(x.solder_mask));
             i.field("tented top", yes(x.tented_top));
             i.field("tented bottom", yes(x.tented_bottom));
+            let own = x.connect.map(|c| connection(c, x.connect_detail));
+            i.field("connection", own.unwrap_or_default());
             i.flags(x.flags);
             push(x.component, i);
         }
@@ -352,6 +379,7 @@ impl<'a> Side<'a> {
                 tr_model::RegionKind::PolygonCutout => "Polygon Cutout",
                 tr_model::RegionKind::BoardCutout => "Board Cutout",
                 tr_model::RegionKind::Cavity => "Cavity",
+                tr_model::RegionKind::Named => "Named Region",
             };
             let mut i = Item::new(kind, x.id, x.shape.bbox().min);
             // the corners of a part turn with it: its rings stay as they are written
@@ -1061,6 +1089,11 @@ fn settings(a: &Side, b: &Side, renamed: &[(NetId, NetId)], out: &mut Vec<Differ
     if near(a.b.origin()) != near(b.b.origin()) {
         let d = vec![moved(a.b.origin(), b.b.origin())];
         out.push(row("Board Origin", d, Some(b.b.origin()), None));
+    }
+    let unit = |s: &Side| if s.b.shows_mil() { "mil" } else { "mm" };
+    if unit(a) != unit(b) {
+        let d = vec![Detail::of("unit", unit(a), unit(b))];
+        out.push(row("Board", d, None, None));
     }
     stack(a.b, b.b, out);
 

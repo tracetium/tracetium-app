@@ -81,6 +81,7 @@ fn zoo() -> Zoo {
         RegionKind::PolygonCutout,
         RegionKind::BoardCutout,
         RegionKind::Cavity,
+        RegionKind::Named,
     ]
     .into_iter()
     .enumerate()
@@ -88,7 +89,7 @@ fn zoo() -> Zoo {
         let s = Shape::new(square(40.0 + 6.0 * i as f64, 5.0, 4.0));
         b.add_region(top, s, kind, None);
     }
-    b.add_cutout(square(70.0, 5.0, 4.0));
+    b.add_cutout(square(76.0, 5.0, 4.0));
     let settings = PourSettings::default();
     let poured = b.add_polygon("P1", top, square(5.0, 20.0, 10.0), Some(net), settings);
     b.polygon_mut(poured).unwrap().fill = Some(vec![Shape::new(square(5.0, 20.0, 10.0))]);
@@ -115,6 +116,9 @@ fn zoo() -> Zoo {
     b.text_mut(hidden_text).unwrap().hidden = true;
     let empty_text = b.add_text(Layer::Overlay(Side::Top), Point::mm(5.0, 48.0), mm(1.0), "");
     b.push_dimension(Dimension {
+        measured: Vec::new(),
+        arcs: Vec::new(),
+        more_texts: Vec::new(),
         layer: Layer::Mechanical(1),
         kind: 1,
         lines: vec![tr_model::DimLine {
@@ -207,6 +211,7 @@ fn drawn_kinds_are_drawn_and_file_hidden_objects_are_hidden() {
         BoardKind::PolygonCutout,
         BoardKind::BoardCutout,
         BoardKind::Cavity,
+        BoardKind::NamedRegion,
         BoardKind::Dimension,
     ] {
         let r = inv.of_kind(k);
@@ -555,6 +560,9 @@ fn a_dimension_layer_is_listed_once() {
     let l = Layer::Overlay(Side::Top);
     b.add_track(l, Point::mm(2.0, 2.0), Point::mm(20.0, 2.0), mm(0.2), None);
     b.push_dimension(Dimension {
+        measured: Vec::new(),
+        arcs: Vec::new(),
+        more_texts: Vec::new(),
         layer: l,
         kind: 1,
         lines: vec![tr_model::DimLine {

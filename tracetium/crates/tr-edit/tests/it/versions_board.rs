@@ -486,3 +486,42 @@ fn a_part_with_thousands_of_changed_lines_is_compared_in_time() {
     println!("8000 lines twice: {took:?}");
     assert!(took.as_secs_f64() < 5.0, "{took:?}");
 }
+
+/// How a pad or a via joins a pour is compared with all its values, and so is the unit of the board.
+#[test]
+fn connections_set_on_an_object_and_the_unit_are_compared() {
+    use tr_model::{ConnectDetail, ConnectStyle, LayerConnect};
+    let via = |angle: f64| {
+        edited(|b| {
+            let id = b.board().vias().iter().next().unwrap().id;
+            let v = b.via_mut(id).unwrap();
+            v.connect = Some(ConnectStyle::NoConnect);
+            v.connect_detail.angle = Some(angle);
+        })
+    };
+    let pad = |gap: i64| {
+        edited(|b| {
+            let id = b.board().pads().iter().last().unwrap().id;
+            b.pad_mut(id).unwrap().layer_connects.top = Some(LayerConnect {
+                style: ConnectStyle::NoConnect,
+                detail: ConnectDetail {
+                    closed_gap: Some(gap),
+                    ..Default::default()
+                },
+            });
+        })
+    };
+    for (old, new, what) in [
+        (board(), via(45.0), "Via"),
+        (via(45.0), via(90.0), "Via"),
+        (board(), pad(mm(0.2)), "Pad H1"),
+        (pad(mm(0.2)), pad(mm(0.3)), "Pad H1"),
+    ] {
+        let d = one(boards(&old, &new));
+        assert_eq!(d.summary(), format!("{what} connection changed"));
+    }
+    let mil = edited(|b| {
+        b.shows_mil(true);
+    });
+    assert_eq!(one(boards(&board(), &mil)).summary(), "Board unit mm → mil");
+}

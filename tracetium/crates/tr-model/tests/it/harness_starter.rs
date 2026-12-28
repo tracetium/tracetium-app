@@ -1,4 +1,4 @@
-//! The starter harness library shipped with the release (QUEUE Q-264, rules in `docs/formats/harness-library.md`
+//! The starter harness library shipped with the release (rules in `docs/formats/harness-library.md`
 //! section "Starter library"): every `.TrHlib` in `assets/harness-starter/` reads, is in the writer's canonical
 //! form, has no incomplete row, names a dated public source on every row, holds no placeholder maker or MPN, and
 //! every part can be used: mates resolve, every housing has a contact, every board MPN has a mating housing by the

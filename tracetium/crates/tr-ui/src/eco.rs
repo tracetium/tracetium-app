@@ -88,6 +88,11 @@ impl EcoFootprints {
         }
     }
 
+    /// From now on only libraries are searched, not the parts of the board.
+    pub(crate) fn forget_board(&mut self) {
+        self.board = tr_model::BoardBuilder::new(2, 0).build();
+    }
+
     fn lib_footprint(&self, f: &LibFootprint, library: &str) -> Footprint {
         let p = f.placed(file_name(library));
         if p.left_out > 0 {
@@ -229,7 +234,9 @@ impl EcoFootprints {
                 return Ok(f);
             }
         }
-        looked.push("the board".into());
+        if !self.board.components().is_empty() {
+            looked.push("the board".into());
+        }
         Err(format!(
             "footprint {name} not found (looked in: {})",
             looked.join(", ")
@@ -860,7 +867,7 @@ impl crate::TracetiumApp {
     }
 
     /// The footprint sources for board `board` (loads the project's footprint libraries).
-    fn eco_footprints(&mut self, board: &str) -> Option<EcoFootprints> {
+    pub(crate) fn eco_footprints(&mut self, board: &str) -> Option<EcoFootprints> {
         let p = self.project.as_mut()?;
         let lib_docs: Vec<String> = p
             .project
@@ -1280,7 +1287,15 @@ impl crate::TracetiumApp {
                     let before: BTreeSet<tr_model::ComponentId> =
                         ed.board.components().iter().map(|c| c.id).collect();
                     done = ed.edit_with("Update PCB Document", |b| {
-                        sync::execute(&mut w.list, &w.design, b, &src, &w.placement)
+                        let done = sync::execute(&mut w.list, &w.design, b, &src, &w.placement);
+                        if !src.kicad_board {
+                            // a part exchanged under an angle lies between the units of the file
+                            let all: Vec<_> = b.board().components().iter().map(|c| c.id).collect();
+                            for id in all.into_iter().filter(|id| !before.contains(id)) {
+                                tr_io_refeda::pcbwrite::snap_component_to_file_grid(b, id);
+                            }
+                        }
+                        done
                     });
                     w.revision = ed.revision;
                     added = ed
@@ -1539,44 +1554,10 @@ impl crate::TracetiumApp {
             for e in edits.iter().filter(|e| e.key == compare::KEY_ADD_MODEL) {
                 let Some(v) = &e.value else { continue };
                 let (name, lib) = v.split_once('\u{1}').unwrap_or((v.as_str(), ""));
-                let list = ed
-                    .sheet
-                    .children(e.id)
-                    .find(|o| o.kind == tr_model::sch::SchKind::ImplementationList)
-                    .map(|o| o.id);
-                let list = match list {
-                    Some(l) => l,
-                    None => {
-                        let mut l = tr_model::sch::SchObject::new(
-                            tr_model::sch::SchId(0),
-                            tr_model::sch::SchKind::ImplementationList,
-                        );
-                        l.owner = Some(e.id);
-                        l.props.set("RECORD", "44".to_string());
-                        l.props.set("OwnerIndex", e.id.0.to_string());
-                        let id = tr_model::sch::SchId(base + added.len() as u32);
-                        added.push(l);
-                        id
-                    }
-                };
-                let mut m = tr_model::sch::SchObject::new(
-                    tr_model::sch::SchId(0),
-                    tr_model::sch::SchKind::Implementation,
-                );
-                m.owner = Some(list);
-                m.props.set("RECORD", "45".to_string());
-                m.props.set("OwnerIndex", list.0.to_string());
-                m.props.set("ModelName", name.to_string());
-                m.props.set("ModelType", "PCBLIB".to_string());
-                m.props.set("DatafileCount", "1".to_string());
-                m.props.set("ModelDatafileKind0", "PCBLib".to_string());
-                if !lib.is_empty() {
-                    m.props.set("ModelDatafileEntity0", lib.to_string());
-                }
-                m.props.set("IsCurrent", "T".to_string());
-                m.props
-                    .set("UniqueID", new_unique_id(base as u64 + added.len() as u64));
-                added.push(m);
+                let next = base + added.len() as u32;
+                added.extend(crate::place::footprint_model(
+                    &ed.sheet, e.id, name, lib, next,
+                ));
             }
             // Q-117: a parameter the board has and the part has not (hidden, at the part's location)
             for e in edits.iter().filter(|e| e.key == compare::KEY_ADD_PARAMETER) {
@@ -2246,7 +2227,7 @@ impl crate::TracetiumApp {
 }
 
 /// A fresh `UniqueID` for a record the editor adds (8 capital letters, as the files carry them – QUEUE Q-104).
-fn new_unique_id(salt: u64) -> String {
+pub(crate) fn new_unique_id(salt: u64) -> String {
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)

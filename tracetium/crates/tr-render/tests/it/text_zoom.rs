@@ -1,4 +1,4 @@
-//! QUEUE Q-229 Ph2 (acceptance B and C): text frames are drawn from the layout in sheet units – the same lines at
+//! Text frames are drawn from the layout in sheet units – the same lines at
 //! every zoom, placed by their baselines, cut geometrically by ClipToRect.
 //!
 //! Frames of the synthetic zoo "TFZOO" (geometry of the RefEDA measurement Kind 7, generic test strings, no customer

@@ -944,3 +944,129 @@ fn clip_to_box_keeps_the_point_set_inside_the_box() {
     println!("clip to box: {samples_checked} samples, worst xor / perimeter {worst:.3} grid units");
     assert!(samples_checked > 40_000, "{samples_checked}");
 }
+
+/// Q-434: questions that do not depend on the place are answered beyond the range of the overlay too, with the same
+/// answer as at the origin; also for a place that is no whole step of the grid.
+#[test]
+fn questions_about_a_shape_far_from_the_origin() {
+    use tr_geom::shape::{Poly, Pt, Shape, MM};
+    use tr_geom::{boolean, dist, outline_ops};
+    let sq = |o: Pt, a: i64, b: i64| {
+        [(a, a), (b, a), (b, b), (a, b)].map(|(x, y)| Pt::new(o.x + x * MM, o.y + y * MM))
+    };
+    let poly = |r: [Pt; 4]| {
+        Shape::Polygon(Poly {
+            outer: r.to_vec(),
+            holes: vec![],
+        })
+    };
+    for far in [0, 1_270 * MM + 50, 2_540 * MM + 7, -2_540 * MM - 33] {
+        let o = Pt::new(far, -far);
+        let (big, small, off) = (sq(o, 0, 10), sq(o, 2, 5), sq(o, 8, 12));
+        assert!(dist::contains(&poly(big), &poly(small)), "{far}");
+        assert!(!dist::contains(&poly(big), &poly(off)), "{far}");
+        // a bow tie has no signed area and is not flat, a line there and back is
+        let [a, b, c, d] = big;
+        assert!(!boolean::ring_is_flat(&[a, c, b, d]), "{far}");
+        assert!(boolean::ring_is_flat(&[a, b, a]), "{far}");
+        let area = outline_ops::area(&tr_model::Contour::from_points(big), 1000);
+        assert_eq!(area, (100 * MM * MM) as f64, "{far}");
+        let crossed = outline_ops::area(&tr_model::Contour::from_points([a, c, b, d]), 1000);
+        assert_eq!(crossed, (50 * MM * MM) as f64, "{far}");
+    }
+    // a circle at the very edge of the range: its circumscribed polygon is larger than its box
+    let edge = ((1i64 << 30) - 1) * boolean::GRID;
+    for d in (-3 * MM..=3 * MM).step_by(20_000) {
+        let circle = |r| Shape::Circle {
+            c: Pt::new(edge + d, 0),
+            r,
+        };
+        assert!(dist::contains(&circle(MM), &circle(MM / 2)), "{d}");
+        assert!(!dist::contains(&circle(MM / 2), &circle(MM)), "{d}");
+    }
+    // larger than the range: no answer from the overlay, and no stop
+    let far = |x: i64, y: i64| Pt::new(x * MM, y * MM);
+    let r = [far(0, 0), far(2_500, 0), far(2_500, 1), far(0, 1)];
+    assert!(!dist::contains(&poly(r), &poly(sq(Pt::ORIGIN, 0, 1))));
+    assert!(!boolean::ring_is_flat(&[r[0], r[2], r[1], r[3]]));
+    assert!(boolean::ring_is_flat(&[r[0], r[1], r[0]]));
+    let c = tr_model::Contour::from_points(r);
+    assert_eq!(outline_ops::area(&c, 1000), 2_500.0 * (MM * MM) as f64);
+}
+
+/// Corners at the ends of the range of a board file or of `i64` and rings without a corner: an answer, no overflow
+/// (Q-434).
+#[test]
+fn questions_about_one_shape_do_not_overflow() {
+    use tr_geom::outline_ops;
+    use tr_model::{Contour, Point as Pt, Shape};
+    let hi = tr_model::bounds::LIMIT;
+    let lo = -hi;
+    for (a, b) in [(lo, hi), (hi - 1000, hi), (lo, lo + 1000), (-hi / 2, hi)] {
+        let p = |x, y| Pt::new(x, y);
+        assert!(boolean::ring_is_flat(&[p(a, a), p(b, b), p(a, a)]));
+        assert!(!boolean::ring_is_flat(&[
+            p(a, a),
+            p(b, a),
+            p(b, b),
+            p(a, b)
+        ]));
+        assert!(!boolean::ring_is_flat(&[
+            p(a, a),
+            p(b, b),
+            p(b, a),
+            p(a, b)
+        ]));
+        let square = Contour::from_points([p(a, a), p(b, a), p(b, b), p(a, b)]);
+        assert!(outline_ops::area(&square, 1000) > 0.0);
+    }
+    // no place at all: the numbers of a damaged file
+    let (lo, hi) = (i64::MIN, i64::MAX);
+    for (a, b) in [
+        (lo, hi),
+        (hi - 1000, hi),
+        (lo, lo + 1000),
+        (-hi / 2, hi),
+        (0, hi),
+        (lo, 0),
+    ] {
+        let ring = [Pt::new(a, a), Pt::new(b, a), Pt::new(b, b), Pt::new(a, b)];
+        assert!(boolean::ring_is_flat(&[ring[0], ring[2], ring[0]]));
+        boolean::ring_is_flat(&ring);
+        boolean::ring_is_flat(&[ring[0], ring[2], ring[1], ring[3]]);
+        let c = Contour::from_points(ring);
+        assert_eq!(outline_ops::area(&c, 1000), 0.0);
+        let mut arc = c.clone();
+        arc.vertices[0].arc = Some(tr_model::ArcEdge {
+            center: ring[2],
+            ccw: true,
+        });
+        assert_eq!(outline_ops::area(&arc, 1000), 0.0);
+        assert!(tr_geom::neck::too_large(&[Shape::new(c)]), "{a} {b}");
+        let poly = tr_geom::shape::Shape::Polygon(tr_geom::shape::Poly {
+            outer: ring.to_vec(),
+            holes: vec![],
+        });
+        assert!(!tr_geom::dist::contains(&poly, &poly));
+    }
+    assert_eq!(outline_ops::area(&Contour { vertices: vec![] }, 1000), 0.0);
+    // an area without a corner touches nothing, at the origin neither
+    let area = |outer: Vec<Pt>, holes| {
+        tr_geom::shape::Shape::Polygon(tr_geom::shape::Poly { outer, holes })
+    };
+    let dot = tr_geom::shape::Shape::Circle {
+        c: Pt::ORIGIN,
+        r: 1000,
+    };
+    let ring = [(-9000, -9000), (9000, -9000), (9000, 9000), (-9000, 9000)];
+    let ring = ring.map(|(x, y)| Pt::new(x, y)).to_vec();
+    for none in [area(vec![], vec![]), area(vec![], vec![vec![]])] {
+        assert!(!tr_geom::dist::intersects(&none, &dot));
+        assert!(!tr_geom::dist::intersects(&dot, &none));
+        assert!(boolean::to_polys(&none, 1000, true).is_empty());
+    }
+    assert!(tr_geom::dist::intersects(&area(ring, vec![vec![]]), &dot));
+    let empty = Shape::new(Contour { vertices: vec![] });
+    assert!(!tr_geom::neck::too_large(std::slice::from_ref(&empty)));
+    let _ = tr_geom::neck::sites_of_model_fill(&[empty], 1000, 1000);
+}

@@ -1,4 +1,4 @@
-//! Pick-and-place "Center" point (the model notes Round 11, main's comparison with RefEDA's own P&P): the exact pad
+//! Pick-and-place "Center" point (compared with RefEDA's own P&P): the exact pad
 //! bounding box – signed shape offsets, rotated shapes, custom outlines, different top / inner / bottom shapes,
 //! hole offsets and slots – checked against an independent reader (gerbonara renders the copper Gerbers; its object
 //! bounding boxes per part must equal `pad_bbox_exact`), plus the pad-less (0, 0) option.
