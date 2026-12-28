@@ -1455,11 +1455,10 @@ mod tests {
     }
 
     #[test]
-    fn octagon_is_regular() {
-        let leg = Shape::octagon_leg(MM, MM) as f64;
-        let side = 2.0 * MM as f64 - 2.0 * leg;
-        let diag = leg * std::f64::consts::SQRT_2;
-        assert!(close(side, diag, 2.0), "side {side} diag {diag}");
+    fn octagon_is_cut_by_a_quarter_of_its_shorter_side() {
+        assert_eq!(Shape::octagon_leg(MM, MM), MM / 2);
+        assert_eq!(Shape::octagon_leg(5 * MM, 2 * MM), MM);
+        assert_eq!(Shape::octagon_leg(2 * MM, 5 * MM), MM);
     }
 
     #[test]

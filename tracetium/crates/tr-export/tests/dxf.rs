@@ -47,3 +47,46 @@ fn board_dxf_has_layers_entities_and_mm() {
     // outline corner (40, 30) mm
     assert!(t.contains(" 10\r\n40\r\n 20\r\n30\r\n"));
 }
+
+/// Q-438: an octagonal pad is cut by a quarter of its shorter side, a chamfered one by its own percentage and only at
+/// its own corners.
+#[test]
+fn cut_pad_corners_are_written_where_they_are() {
+    use tr_model::PadShapeKind::{self, Chamfered, Octagon};
+    let dxf = |kind: PadShapeKind| {
+        let mut b = Board::builder(2, mm(1.6));
+        let shape = PadShape::Simple {
+            kind,
+            size_x: mm(4.0),
+            size_y: mm(2.0),
+            offset: Point::ORIGIN,
+        };
+        b.add_smd_pad(
+            None,
+            "1",
+            Point::mm(10.0, 10.0),
+            Layer::Copper(0),
+            shape,
+            None,
+        );
+        board_dxf(&b.build()).0
+    };
+    let has = |t: &str, x: f64, y: f64| t.contains(&format!(" 10\r\n{x}\r\n 20\r\n{y}\r\n"));
+    let t = dxf(Octagon);
+    for (x, y) in [(8.0, 9.5), (8.5, 9.0), (12.0, 10.5), (11.5, 11.0)] {
+        assert!(has(&t, x, y), "octagon corner {x}, {y}");
+    }
+    let t = dxf(Chamfered {
+        chamfer_pct: 25,
+        corners: 0b0010,
+    });
+    for (x, y) in [
+        (8.0, 9.0),
+        (12.0, 9.0),
+        (12.0, 10.75),
+        (11.75, 11.0),
+        (8.0, 11.0),
+    ] {
+        assert!(has(&t, x, y), "chamfered corner {x}, {y}");
+    }
+}

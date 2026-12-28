@@ -116,8 +116,8 @@ fn pad_core(shape: &PadShape) -> PadCore {
                     PadCore::Poly(rect_pts(c, hx - r, hy - r), r)
                 }
                 PadShapeKind::Octagon => {
-                    // regular octagon when square: leg = m·(2 − √2), rounded down (larger)
-                    let k = ((m as f64) * (2.0 - std::f64::consts::SQRT_2)).floor() as Coord;
+                    // rounded down (larger)
+                    let k = (2.0 * m as f64 * tr_model::OCTAGON_CUT).floor() as Coord;
                     PadCore::Poly(chamfered_pts(c, hx, hy, k, 0xF), 0)
                 }
                 PadShapeKind::Chamfered {

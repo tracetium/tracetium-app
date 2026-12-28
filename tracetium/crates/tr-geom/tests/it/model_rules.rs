@@ -570,7 +570,7 @@ fn neck_width_from_the_width_rule() {
 
 #[test]
 fn octagon_matches_model_convention() {
-    // tr-model 0.4: corners cut by (1 − 1/√2) × shorter side
+    // corners cut by a quarter of the shorter side
     let s = tr_geom::model::pad_shape(
         &PadShape::Simple {
             kind: PadShapeKind::Octagon,
@@ -581,7 +581,7 @@ fn octagon_matches_model_convention() {
         Point::new(0, 0),
         0.0,
     );
-    let cut = (2.0 * MM as f64 * (1.0 - 1.0 / 2f64.sqrt())) as i64;
+    let cut = MM / 2;
     let probe = |x: i64, y: i64| contains_point(&s, Point::new(x, y));
     // just inside / outside the corner cut on the top-right corner, along the long edge
     assert!(probe(3 * MM / 2 - cut - 2 * UM, MM - UM));
