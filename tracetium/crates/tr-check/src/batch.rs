@@ -297,14 +297,14 @@ fn clearance_and_edge(
     parallel: bool,
 ) -> (Vec<tr_geom::drc::Violation>, Vec<tr_geom::drc::Violation>) {
     let b = poured;
+    // the regions `poured_board` added are poured copper
+    let pieces = b.regions().iter().map(|r| r.id);
+    let added = pieces.filter(|id| board.region(*id).is_none()).min();
+    let pour_from = added.map_or(u64::MAX, |id| id.0);
     let mut v = Vec::new();
     if clearance {
         let mut rule = tr_geom::model::ModelClearance::new(b);
-        // the regions `poured_board` added are poured copper
-        let pieces = b.regions().iter().map(|r| r.id);
-        if let Some(id) = pieces.filter(|id| board.region(*id).is_none()).min() {
-            rule.pour_pieces_from(id.0);
-        }
+        rule.pour_pieces_from(pour_from);
         // tolerance: pour-arc resolution for poured copper, `pair_slack` for other pairs
         let arc_tol = pour_tolerance(board);
         let is_pour = |id: u64| matches!(b.kind_of(ObjectId(id)), Some(ObjKind::Region));
@@ -325,7 +325,7 @@ fn clearance_and_edge(
             .collect();
     }
     let e = if edge {
-        tr_geom::model::check_board_edge(g, b)
+        tr_geom::model::check_board_edge_poured(g, b, pour_from)
     } else {
         Vec::new()
     };
@@ -738,6 +738,44 @@ pub(crate) fn scans(
         warnings.push(format!(
             "Rule \"{name}\": hole size in percent is checked against the smaller land size of the pad (via \
              diameter) – the reference tool's base for the percentage is UNVERIFIED"
+        ));
+    }
+    out
+}
+
+/// What the copper clearance check leaves out: rules for objects of the same net, `ExistsOnLayer` of vias on a board
+/// with blind ones, and rules beyond the number the geometry takes.
+fn clearance_warnings(board: &Board) -> Vec<String> {
+    use tr_geom::model::MAX_CLEARANCE_RULES;
+    let (same, rest): (Vec<_>, Vec<_>) = board
+        .rules()
+        .iter()
+        .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
+        .partition(|r| r.net_scope == tr_model::NetScope::SameNet);
+    let mut out: Vec<String> = same
+        .iter()
+        .map(|r| {
+            format!(
+                "Rule \"{}\" is for objects of the same net: not checked in this version",
+                r.name
+            )
+        })
+        .collect();
+    // on such a board the look-up does not know which layers a via is on
+    if !board.vias_span_all() {
+        let asks = |s: &tr_model::Scope| matches!(s, tr_model::Scope::Query(q) if q.to_ascii_lowercase().contains("existsonlayer"));
+        let of = rest.iter().filter(|r| asks(&r.scope1) || asks(&r.scope2));
+        out.extend(of.map(|r| {
+            format!(
+                "Rule \"{}\": ExistsOnLayer is not evaluated for vias, the board has blind or buried ones",
+                r.name
+            )
+        }));
+    }
+    if rest.len() > MAX_CLEARANCE_RULES {
+        out.push(format!(
+            "Clearance: {} rules are enabled, only the {MAX_CLEARANCE_RULES} with the highest priority are checked",
+            rest.len()
         ));
     }
     out
@@ -1184,6 +1222,9 @@ pub fn run_batch(
 
     stop_if_cancelled!("Object limits");
     all.extend(scans(&ctx, &opts.types, &mut res.warnings));
+    if has(RuleType::Clearance) {
+        res.warnings.extend(clearance_warnings(board));
+    }
     all.extend(pad_hole_options(&ctx, opts));
     all.extend(crate::copper::copper_options(
         &ctx,

@@ -331,7 +331,9 @@ pub struct OnlineState {
     keepout_prims: BTreeSet<u64>,
     /// Net and component of every pad (a change moves rule scopes of other objects: rebuild).
     pads: HashMap<u64, (Option<NetId>, Option<ComponentId>)>,
-    designators: HashMap<u64, String>,
+    /// Designator and footprint of every component.
+    components: HashMap<u64, (String, String)>,
+    vias_span_all: bool,
     /// End points of every track and arc (Un-Connected Pin: which pads an edited track end touched before).
     ends: HashMap<u64, [Point; 2]>,
     /// The Q-052 checks kept online.
@@ -436,6 +438,7 @@ impl OnlineState {
         let opts1 = CheckOpts {
             clearance: has(RuleType::Clearance),
             board_edge: has(RuleType::BoardOutlineClearance),
+            pour_from: piece_base,
             ..CheckOpts::none()
         };
         let check1 = OnlineCheck::full(&g1, board, &rule, None, &opts1);
@@ -473,10 +476,11 @@ impl OnlineState {
                 .iter()
                 .map(|p| (p.id.0, (p.net, p.component)))
                 .collect(),
-            designators: board
+            vias_span_all: board.vias_span_all(),
+            components: board
                 .components()
                 .iter()
-                .map(|c| (c.id.0, c.designator.clone()))
+                .map(|c| (c.id.0, (c.designator.clone(), c.footprint.clone())))
                 .collect(),
             ends: HashMap::new(),
             more: More::default(),
@@ -611,6 +615,10 @@ impl OnlineState {
         if !self.tag.matches(board) {
             return Some("rules, nets, classes, layers, board shape or keep-outs changed");
         }
+        let vias = ids.iter().any(|(_, k)| *k == ObjKind::Via);
+        if vias && self.vias_span_all != board.vias_span_all() {
+            return Some("the first blind via was added or the last one removed");
+        }
         for (id, kind) in ids {
             let now_keepout = tr_geom::model::is_keepout_prim(board, *id);
             if now_keepout || self.keepout_prims.contains(&id.0) {
@@ -630,9 +638,12 @@ impl OnlineState {
                 ObjKind::Component => {
                     let now = board
                         .component(ComponentId(id.0))
-                        .map(|c| c.designator.as_str());
-                    if now != self.designators.get(&id.0).map(String::as_str) {
-                        return Some("a component was added, removed or renamed");
+                        .map(|c| (c.designator.as_str(), c.footprint.as_str()));
+                    let seen = self.components.get(&id.0);
+                    if now != seen.map(|(d, f)| (d.as_str(), f.as_str())) {
+                        return Some(
+                            "a component was added, removed, renamed or got another footprint",
+                        );
                     }
                 }
                 ObjKind::Region => {
@@ -640,7 +651,9 @@ impl OnlineState {
                     let plain = board.region(RegionId(id.0)).is_some_and(|r| {
                         r.kind == RegionKind::Copper && r.pad.is_none() && !r.flags.polygon_fill
                     });
-                    if !plain {
+                    // a cut-out turned into copper is no edge any more
+                    let was_edge = (self.more.surface.as_ref()).is_some_and(|s| s.is_edge(id.0));
+                    if !plain || was_edge {
                         return Some("a region that is no free copper region changed");
                     }
                 }

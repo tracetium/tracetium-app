@@ -1,6 +1,6 @@
 //! QUEUE Q-043 phase 7 (spec §2.3 / §11a, acceptance 5): an edited board shape is saved – the vertex series of the
 //! board record is replaced in place (every other key and the key order stay) and the ring of the one `BoardRegions`
-//! record holds the same outline flattened. Synthetic sample.
+//! record holds the same outline flattened. Synthetic sample, which has no such record itself (Q-224).
 use std::io::Read;
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_io_refeda::pcbwrite::write_pcbdoc;
@@ -58,17 +58,69 @@ fn p(x: f64, y: f64) -> Point {
     Point::new(mil(x), mil(y))
 }
 
+/// The sample board with one board region record on its outline, as RefEDA writes it.
+fn with_region(path: &std::path::Path) -> Vec<u8> {
+    let props = b"V7_LAYER=MULTILAYER|NAME=Board Region|KIND=0|ARCRESOLUTION=0.5mil|OBJECTKIND=BoardRegion\0";
+    let mut body = vec![0u8; 18];
+    body[0] = 74;
+    body.extend((props.len() as u32).to_le_bytes());
+    body.extend(props);
+    let corners = [(0.0, 0.0), (1574.8, 0.0), (1574.8, 1181.1), (0.0, 1181.1)];
+    body.extend((corners.len() as u32).to_le_bytes());
+    for (x, y) in corners {
+        for v in [x, y] {
+            body.extend(f64::to_le_bytes(v * 1e4));
+        }
+    }
+    let mut record = vec![11u8];
+    record.extend((body.len() as u32).to_le_bytes());
+    record.extend(body);
+    let mut c = cfb::open_rw(path).unwrap();
+    let mut s = c.create_stream("/BoardRegions/Data").unwrap();
+    std::io::Write::write_all(&mut s, &record).unwrap();
+    drop(s);
+    c.flush().unwrap();
+    drop(c);
+    std::fs::read(path).unwrap()
+}
+
+/// RefEDA makes the board region itself when it opens the board; a record without its layer stack gave false
+/// violations and no board in 3D there (measured, Q-224). Neither the sample nor a new board has one, also not after
+/// the shape was changed and saved.
+#[test]
+fn boards_made_here_have_no_board_region_record() {
+    let dir = std::env::temp_dir().join(format!("tr-board-no-region-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Demo.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&path).unwrap();
+    let sample = std::fs::read(&path).unwrap();
+    assert_eq!(
+        stream(&sample, "/BoardRegions/Header").unwrap(),
+        [0, 0, 0, 0]
+    );
+    let blank = tr_io_refeda::blank::blank_pcbdoc_bytes().unwrap();
+    for template in [sample, blank] {
+        let (b, st) = read_pcbdoc_bytes("Demo", &template).unwrap();
+        assert_eq!(st.board_regions, 0);
+        let mut e = BoardBuilder::from_board(b);
+        let shape = Contour::from_points([p(0.0, 0.0), p(2000.0, 0.0), p(1000.0, 1500.0)]);
+        e.outline(shape.clone());
+        write_pcbdoc(&e.build(), &template, &path).unwrap();
+        let (back, st) = read_pcbdoc_bytes("Demo", &std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(back.outline(), &shape);
+        assert_eq!(st.board_regions, 0);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn sample_board_shape_with_an_arc_is_saved_twice() {
     let dir = std::env::temp_dir().join(format!("tr-board-shape-{}", std::process::id()));
     tr_io_refeda::sample::write_sample_project(&dir).unwrap();
     let path = dir.join("Demo.PcbDoc");
-    let template = std::fs::read(&path).unwrap();
+    let template = with_region(&path);
     let (orig, st) = read_pcbdoc_bytes("Demo", &template).unwrap();
-    assert_eq!(
-        st.board_regions, 1,
-        "the sample has the board region record"
-    );
+    assert_eq!(st.board_regions, 1);
     assert_eq!(orig.outline().len(), 4);
     // 2000 × 1500 mil with the top right corner rounded (r = 100 mil)
     let shape = Contour {
