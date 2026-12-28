@@ -118,6 +118,22 @@ pub fn object_box(board: &Board, id: ObjectId) -> Rect {
     }
 }
 
+/// The box of everything drawn of `board`: its outline, or without one (a library footprint) all objects on all layers,
+/// not only the copper as [`Board::bbox`] has it.
+pub fn drawn_box(board: &Board) -> Rect {
+    if !board.shape().outline.is_empty() {
+        return board.bbox();
+    }
+    let texts = board.texts().iter().filter(|t| !t.hidden);
+    (board.tracks().iter().map(|t| t.bbox()))
+        .chain(board.arcs().iter().map(|a| a.bbox()))
+        .chain(board.fills().iter().map(fill_box))
+        .chain(board.regions().iter().map(region_box))
+        .chain(board.bodies().iter().map(|b| b.outline.bbox()))
+        .chain(texts.map(text_box))
+        .fold(board.bbox(), |all, b| all.union(b))
+}
+
 fn bbox_of(points: impl IntoIterator<Item = Point>) -> Rect {
     let (mut lo, mut hi) = (
         Point::new(Coord::MAX, Coord::MAX),
