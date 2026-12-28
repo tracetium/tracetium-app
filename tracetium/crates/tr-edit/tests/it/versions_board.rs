@@ -461,7 +461,7 @@ fn places_at_the_end_of_the_range_are_compared() {
 
 /// A logo: thousands of nameless lines of one part, all changed. Each is looked for near its place only.
 #[test]
-fn a_part_with_thousands_of_changed_lines_is_compared_in_time() {
+fn timing_a_part_with_thousands_of_changed_lines_is_compared_in_time() {
     let logo = |width: f64, side: Side| {
         edited(|b| {
             let c = b.add_component("LOGO", "LOGO", Point::mm(50.0, 40.0), 0.0, side);
