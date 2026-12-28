@@ -47,24 +47,32 @@ impl Moved {
     }
 }
 
-/// `None` = not a single group of the top layer, or a value out of range.
+/// Whether `key` says where a conductor of the first group is.
+fn is_conductor(key: &str) -> bool {
+    key.strip_prefix("LAYERTORELIEF0CR")
+        .is_some_and(|rest| rest.ends_with("_INDEX") || rest.ends_with("_PARAM"))
+}
+
+/// `None` = not a single group of the top layer, a value out of range, or a list with something missing.
 fn points(record: &Props) -> Option<Points> {
     if record.get("LAYERTORELIEF0LAYER") != Some("TOP")
         || record.get("LAYERTORELIEF1LAYER").is_some()
     {
         return None;
     }
+    let listed = record.0.iter().filter(|(key, _)| is_conductor(key)).count();
+    if listed > 2 * MOST_POINTS || listed % 2 != 0 {
+        return None;
+    }
     let mut out = Points::new();
-    for k in 0..MOST_POINTS {
+    // every key of the list belongs to a conductor counted from 0: a gap or half a conductor is damage
+    for k in 0..listed / 2 {
         let of = |name: &str| record.get(&format!("LAYERTORELIEF0CR{k}_{name}"));
-        let (Some(edge), Some(at)) = (of("INDEX"), of("PARAM")) else {
-            break;
-        };
-        let at: f64 = at.parse().ok()?;
+        let at: f64 = of("PARAM")?.parse().ok()?;
         if !(0.0..=1.0).contains(&at) {
             return None;
         }
-        let edge = edge.parse().ok()?;
+        let edge = of("INDEX")?.parse().ok()?;
         out.push(ConductorPoint { edge, at });
     }
     Some(out)

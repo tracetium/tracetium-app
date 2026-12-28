@@ -983,3 +983,67 @@ fn moved_conductors_replace_the_ones_of_the_setting() {
     };
     assert_eq!((of(smd.0), of(via.0)), ((2, 2), (1, 1)));
 }
+
+/// Q-438: a conductor on a sharp corner of a rectangle or an octagon runs between the two sides, through the whole gap.
+#[test]
+fn a_moved_conductor_on_a_corner_reaches_the_pour() {
+    let relief = ConnectStyle::Relief {
+        conductor_width: 200 * UM,
+        entries: 4,
+        air_gap: 300 * UM,
+    };
+    let leg = tr_geom::shape::Shape::octagon_leg(500 * UM, 500 * UM);
+    // (kind, side, place, corner of the land, direction): the right side of the rectangle at its upper end; of the
+    // octagon, whose sides run clockwise, at its lower end
+    let cases = [
+        (tr_model::PadShapeKind::Rect, 2, 1.0, 500 * UM, 45.0_f64),
+        (
+            tr_model::PadShapeKind::Octagon,
+            5,
+            1.0,
+            leg - 500 * UM,
+            -22.5,
+        ),
+    ];
+    for (kind, edge, at, y, dir) in cases {
+        for rotation in [0.0, 30.0] {
+            let (mut b, poly, [_, smd, ..]) = pour_board(None, PourSettings::default());
+            let p = b.pad_mut(tr_model::PadId(smd.0)).unwrap();
+            p.connect = Some(relief);
+            p.rotation = rotation;
+            let tr_model::PadStack::Smd { shape, .. } = &mut p.stack else {
+                panic!("a surface pad")
+            };
+            *shape = tr_model::PadShape::Simple {
+                kind,
+                size_x: MM,
+                size_y: MM,
+                offset: Point::ORIGIN,
+            };
+            p.conductor_points = vec![tr_model::ConductorPoint { edge, at }];
+            let g = from_model(b.board());
+            let rule = ModelClearance::new(b.board());
+            let mut cache = tr_geom::model::PourCache::new(200 * MM);
+            let tiled = cache.pour(&g, b.board(), poly, &rule).unwrap();
+            let whole = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+            for fill in [&tiled, &whole] {
+                // `d` um from the corner along the conductor and `side` um beside it
+                let on = |d: f64, side: f64| {
+                    let (s, c) = dir.to_radians().sin_cos();
+                    let um = UM as f64;
+                    let x = 500.0 * um + (d * c - side * s) * um;
+                    let y = y as f64 + (d * s + side * c) * um;
+                    let q = Point::new(12 * MM + x.round() as Coord, 10 * MM + y.round() as Coord);
+                    inside(fill, q.rotated(Point::new(12 * MM, 10 * MM), rotation))
+                };
+                for d in [60.0, 150.0, 250.0, 330.0, 420.0] {
+                    assert!(on(d, 0.0) && on(d, 90.0) && on(d, -90.0), "{kind:?} {d}");
+                }
+                assert!(!on(150.0, 115.0) && !on(150.0, -115.0), "{kind:?}");
+            }
+            let check = cache.thermal_report(&g, poly);
+            let check = check.into_iter().find(|c| c.id == smd.0).unwrap();
+            assert_eq!((check.expected, check.connected), (1, 1));
+        }
+    }
+}

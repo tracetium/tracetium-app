@@ -3,7 +3,7 @@
 //! Measured in RefEDA 26.10.1 on 93 lands, every side of every shape: the order of the sides depends on the shape, and
 //! for ovals and octagons on whether the land is wider than high. A place on a straight side grows with that order,
 //! on a round corner always counter-clockwise. A conductor stands square to its side, on a round corner it points away
-//! from the corner's centre. All of it turns with the land; a bottom pad is not mirrored.
+//! from the corner's centre. Exactly on a sharp corner it points between the two sides. All of it turns with the land; a bottom pad is not mirrored.
 use crate::shape::*;
 use crate::spokes::SpokeLine;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
@@ -11,6 +11,10 @@ use tr_model::ConductorPoint;
 
 /// How far inside the outline a conductor starts: RefEDA's end about 1.5 mil inside.
 const INSIDE: Coord = 25 * UM;
+
+/// A place this near an end of a side (as a part of it) is the corner: measured for 0.00001, while 0.001 is still on the
+/// side. Where between them it changes is not measured. The reference tool writes 0 or 1 when a point snaps to a corner.
+const AT_CORNER: f64 = 0.0001;
 
 /// Sides and corners counter-clockwise from the lower left corner.
 #[derive(Clone, Copy)]
@@ -139,14 +143,16 @@ impl Land {
     fn at(&self, edge: Edge, at: f64) -> ((f64, f64), f64) {
         let (hx, hy) = self.half;
         let k = self.corner;
-        // -1 to 1 along a straight side, counter-clockwise; the same for a cut corner from 0 to 1
+        // 0 to 1 along a straight side or a cut corner, counter-clockwise; exactly there on a sharp corner
         let ccw = if self.clockwise { 1.0 - at } else { at };
+        let turn = self.corner_turn(at);
+        let ccw = if turn == 0.0 { ccw } else { ccw.round() };
         let along = 2.0 * ccw - 1.0;
         let (sx, sy, quarter) = match edge {
-            Bottom => return ((along * (hx - k), -hy), -FRAC_PI_2),
-            Right => return ((hx, along * (hy - k)), 0.0),
-            Top => return ((-along * (hx - k), hy), FRAC_PI_2),
-            Left => return ((-hx, -along * (hy - k)), 2.0 * FRAC_PI_2),
+            Bottom => return ((along * (hx - k), -hy), turn - FRAC_PI_2),
+            Right => return ((hx, along * (hy - k)), turn),
+            Top => return ((-along * (hx - k), hy), turn + FRAC_PI_2),
+            Left => return ((-hx, -along * (hy - k)), turn + 2.0 * FRAC_PI_2),
             UpperRight => (1.0, 1.0, 0.0),
             UpperLeft => (-1.0, 1.0, 1.0),
             LowerLeft => (-1.0, -1.0, 2.0),
@@ -161,24 +167,46 @@ impl Land {
         }
         let (a, b) = (on(from), on(from + FRAC_PI_2));
         let point = (a.0 + (b.0 - a.0) * ccw, a.1 + (b.1 - a.1) * ccw);
-        (point, from + FRAC_PI_2 / 2.0)
+        (point, from + FRAC_PI_2 / 2.0 + turn)
     }
 
-    /// How far a conductor `hw` to each side has to start behind the outline to lie in the land with its whole width.
-    fn depth(&self, edge: Edge, hw: f64) -> f64 {
-        let straight = matches!(edge, Bottom | Right | Top | Left);
-        let sagitta = if straight || !self.round {
+    /// How far (radians, counter-clockwise) a conductor at `at` of a side turns from the direction square to it: half
+    /// way to the next side on a sharp corner, else 0.
+    fn corner_turn(&self, at: f64) -> f64 {
+        let half = match (self.round, self.corner == 0.0) {
+            (true, true) => FRAC_PI_2 / 2.0,
+            (true, false) => return 0.0,
+            // an octagon has a corner every 45 degrees
+            (false, _) => FRAC_PI_2 / 4.0,
+        };
+        let ccw = if self.clockwise { 1.0 - at } else { at };
+        if ccw <= AT_CORNER {
+            -half
+        } else if ccw >= 1.0 - AT_CORNER {
+            half
+        } else {
             0.0
+        }
+    }
+
+    /// How far a conductor `hw` to each side at `at` has to start behind the outline to lie in the land with its whole
+    /// width.
+    fn depth(&self, edge: Edge, at: f64, hw: f64) -> f64 {
+        let straight = matches!(edge, Bottom | Right | Top | Left);
+        let behind = if straight || !self.round {
+            // on a sharp corner both sides run back from the point
+            hw * self.corner_turn(at).abs().tan()
         } else {
             self.corner - (self.corner.powi(2) - hw.powi(2)).max(0.0).sqrt()
         };
         let (hx, hy) = self.half;
-        (sagitta + INSIDE as f64).min(hx.min(hy) * FRAC_1_SQRT_2)
+        (behind + INSIDE as f64).min(hx.min(hy) * FRAC_1_SQRT_2)
     }
 }
 
 /// The spokes of `shape` at `points`; `None` = this shape has no measured order of sides, or none of the points lies on
-/// one. A point on a side the shape does not have is left out, as RefEDA does. Of two conductors at most a conductor width apart only the later one is made (measured).
+/// one. A point on a side the shape does not have is left out, as RefEDA does. Of two conductors at most a conductor
+/// width apart only the later one is made (measured).
 pub(crate) fn moved_spokes(
     shape: &Shape,
     rot_deg: f64,
@@ -193,12 +221,13 @@ pub(crate) fn moved_spokes(
         let Some(&edge) = land.edges.get(usize::from(p.edge)) else {
             continue;
         };
-        let (on, dir) = land.at(edge, p.at.clamp(0.0, 1.0));
+        let along = p.at.clamp(0.0, 1.0);
+        let (on, dir) = land.at(edge, along);
         let near = |q: &(f64, f64)| (q.0 - on.0).hypot(q.1 - on.1) <= 2.0 * hw;
         if kept.iter().any(|(q, _)| near(q)) {
             continue;
         }
-        let depth = land.depth(edge, hw);
+        let depth = land.depth(edge, along, hw);
         let (x, y) = (on.0 - depth * dir.cos(), on.1 - depth * dir.sin());
         let start = Pt::new(
             land.centre.x + (x * cs - y * sn).round() as Coord,
@@ -371,6 +400,80 @@ mod tests {
             let turned = moved_spokes(&circle, 30.0, &points, mil(5.0)).unwrap();
             assert!((turned[0].1.to_degrees() - want - 30.0).abs() < 1e-3);
         }
+    }
+
+    /// On a sharp corner a conductor points between the two sides (measured on rectangles, squares and octagons).
+    #[test]
+    fn a_conductor_on_a_sharp_corner_points_between_its_sides() {
+        let mil = tr_model::units::mil;
+        let c = Pt::new(0, 0);
+        let sizes = [(60.0, 30.0), (30.0, 60.0), (40.0, 40.0)];
+        for (cut, (x, y)) in [false, true]
+            .into_iter()
+            .flat_map(|o| sizes.map(|s| (o, s)))
+        {
+            let (hx, hy, rot_deg) = (mil(x), mil(y), 30.0);
+            let (shape, sides, turn) = if cut {
+                (Shape::Octagon { c, hx, hy, rot_deg }, 8, 22.5)
+            } else {
+                let corner = Corner::Sharp;
+                let rect = Shape::Rect {
+                    c,
+                    hx,
+                    hy,
+                    rot_deg,
+                    corner,
+                };
+                (rect, 4, 45.0)
+            };
+            let one = |edge, at| {
+                let points = [ConductorPoint { edge, at }];
+                let line = moved_spokes(&shape, 30.0, &points, mil(5.0)).unwrap()[0];
+                (line.0, (line.1.to_degrees() - 30.0).rem_euclid(360.0))
+            };
+            let mut found = Vec::new();
+            for edge in 0..sides {
+                let square = one(edge, 0.5).1;
+                for (at, near) in [(0.0, 0.00001), (1.0, 0.99999)] {
+                    let (start, dir) = one(edge, at);
+                    assert_eq!(one(edge, near), (start, dir));
+                    let off = (dir - square).rem_euclid(360.0);
+                    assert!(
+                        (off.min(360.0 - off) - turn).abs() < 1e-6,
+                        "{shape:?} {edge}"
+                    );
+                    let steps = (dir - turn) / (2.0 * turn);
+                    assert!((steps - steps.round()).abs() < 1e-6, "{dir}");
+                    found.push((steps.round() as i64, start));
+                    // a thousandth of the side away it is square to the side again
+                    let beside = (one(edge, (at - 0.001_f64).abs()).1 - square).rem_euclid(360.0);
+                    assert!(beside.min(360.0 - beside) < 1e-6);
+                }
+            }
+            // every corner once from each of its two sides, with one start
+            found.sort_by_key(|f| f.0);
+            assert_eq!(found.len(), 2 * usize::from(sides));
+            for (k, pair) in found.chunks(2).enumerate() {
+                assert_eq!((pair[0].0, pair[1].0), (k as i64, k as i64));
+                let (a, b) = (pair[0].1, pair[1].1);
+                assert!((a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 1);
+            }
+        }
+        // the whole width of the conductor starts in the land: 5 mil and the 25 um behind the corner of a square
+        let corner = Corner::Sharp;
+        let square = Shape::Rect {
+            c,
+            hx: mil(40.0),
+            hy: mil(40.0),
+            rot_deg: 0.0,
+            corner,
+        };
+        let points = [ConductorPoint { edge: 2, at: 1.0 }];
+        let (start, dir) = moved_spokes(&square, 0.0, &points, mil(5.0)).unwrap()[0];
+        assert!((dir.to_degrees() - 45.0).abs() < 1e-9);
+        let back = (mil(5.0) + INSIDE) as f64 * FRAC_1_SQRT_2;
+        let want = mil(40.0) - back.round() as Coord;
+        assert!((start.x - want).abs() <= 1 && (start.y - want).abs() <= 1);
     }
 
     #[test]

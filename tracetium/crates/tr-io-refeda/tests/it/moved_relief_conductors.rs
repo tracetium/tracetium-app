@@ -194,7 +194,21 @@ fn moved_conductors_are_read_for_simple_pads_and_vias() {
 fn what_cannot_be_read_is_reported_and_drawn_unmoved() {
     let t = Tmp::new("moved_unreadable");
     let pad = on_pad(&t.sample(), SMD_PAD, MOVED);
+    let good = at("Pad", SMD_PAD, "TOP", &[(1, 0.5), (2, 0.5), (3, 0.5)]);
+    let without = |key: &str| {
+        let keep = |part: &&str| !part.starts_with(&format!("LAYERTORELIEF0{key}"));
+        let parts: Vec<&str> = good.split('|').filter(keep).collect();
+        assert!(parts.len() < good.split('|').count());
+        parts.join("|")
+    };
     let bad = [
+        // a list with something missing is not cut short: half a conductor, a gap in the numbers, too many
+        without("CR2_PARAM"),
+        without("CR2_INDEX"),
+        without("CR1_PARAM"),
+        without("CR1_"),
+        without("CR0_"),
+        at("Pad", SMD_PAD, "TOP", &[(1, 0.5); 257]),
         // a rectangle has the sides 0 to 3
         at("Pad", SMD_PAD, "TOP", &[(4, 0.5)]),
         at("Pad", SMD_PAD, "TOP", &[(1, 1.5)]),
@@ -209,6 +223,11 @@ fn what_cannot_be_read_is_reported_and_drawn_unmoved() {
         let file = with_reliefs(&pad, 1, &stream_of(std::slice::from_ref(&r)));
         assert_eq!(of_pad(&file, SMD_PAD), [], "{r}");
         assert_eq!(reports(&file).len(), 1, "{r}");
+    }
+    for r in [good, at("Pad", SMD_PAD, "TOP", &[(1, 0.5); 256])] {
+        let file = with_reliefs(&pad, 1, &stream_of(std::slice::from_ref(&r)));
+        assert_eq!(of_pad(&file, SMD_PAD).len(), r.matches("_PARAM").count());
+        assert_eq!(reports(&file), [""; 0]);
     }
     // of several, only the point on a side the land does not have is left out
     let r = at("Pad", SMD_PAD, "TOP", &[(4, 0.5), (1, 0.5)]);
