@@ -7,6 +7,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     match name {
         "pdn" => Some(whole_pass(arg)),
         "pdnerr" => Some(broken_ground(arg)),
+        "pdnsch" => Some(from_schematic(arg)),
         _ => None,
     }
 }
@@ -33,14 +34,16 @@ fn typed(field: &str, text: &str) -> Vec<(String, Step)> {
     ]
 }
 
-/// From the closed project to the first result: J1 feeds 3.3 V, U1 takes 2 A, holes plated with 25 µm.
-fn first_run(arg: &str) -> Vec<(String, Step)> {
+/// From the closed project to the empty panel. `name`: the project, its folder and its board.
+fn open_panel(arg: &str, name: &str) -> Vec<(String, Step)> {
+    let board = format!("{name}.PcbDoc");
+    let project_file = format!("{name}.PrjPcb");
     let project = std::path::Path::new(arg)
-        .with_file_name("Power")
-        .join("Power.PrjPcb")
+        .with_file_name(name)
+        .join(&project_file)
         .to_string_lossy()
         .to_string();
-    let mut v = vec![
+    vec![
         k("Tools", Step::Click(c("Tools"))),
         k(
             "Tools › Power Analysis… is listed and off without a board",
@@ -56,14 +59,14 @@ fn first_run(arg: &str) -> Vec<(String, Step)> {
         k("Open Project › type the path", Step::Type(project)),
         k("Open Project › Open", Step::Click(c("Open"))),
         k(
-            "Projects panel shows Power.PrjPcb",
-            Step::WaitLabel(c("Power.PrjPcb"), 1),
+            "Projects panel shows the project",
+            Step::WaitLabel(project_file, 1),
         ),
         k(
-            "Projects › double-click Power.PcbDoc",
-            Step::DoubleClick(c(BOARD), false),
+            "Projects › double-click the board",
+            Step::DoubleClick(board.clone(), false),
         ),
-        k("Power.PcbDoc tab open", Step::WaitTab(c(BOARD))),
+        k("the board's tab is open", Step::WaitTab(board)),
         k("settle (board fitted)", Step::Frames(10)),
         k("Tools", Step::Click(c("Tools"))),
         k("Tools › Power Analysis…", Step::Click(c("Power Analysis…"))),
@@ -72,6 +75,13 @@ fn first_run(arg: &str) -> Vec<(String, Step)> {
             "Run Analysis waits for the setup",
             Step::WaitEnabled(c("Run Analysis"), false),
         ),
+    ]
+}
+
+/// From the closed project to the first result: J1 feeds 3.3 V, U1 takes 2 A, holes plated with 25 µm.
+fn first_run(arg: &str) -> Vec<(String, Step)> {
+    let mut v = open_panel(arg, "Power");
+    v.extend([
         k("tick P3V3", Step::Click(c("P3V3"))),
         k(
             "a return net is asked for",
@@ -89,7 +99,7 @@ fn first_run(arg: &str) -> Vec<(String, Step)> {
         k("Add J1 as", Step::ClickContains(c("Add J1 as"))),
         k("J1 is a Voltage Source", Step::Click(c("Voltage Source"))),
         k("settle", Step::Frames(3)),
-    ];
+    ]);
     // a part that was added has the keyboard in its first field
     v.extend(typed("J1 Voltage", "3.3 V"));
     v.extend([
@@ -112,17 +122,23 @@ fn first_run(arg: &str) -> Vec<(String, Step)> {
         ),
         k("Next: Limits", Step::Click(c("Next: Limits"))),
     ]);
-    v.push(k(
+    v.extend(plated_run("Power.PcbDoc"));
+    v
+}
+
+/// Step 3 and the run: the holes plated with 25 µm.
+fn plated_run(board: &str) -> Vec<(String, Step)> {
+    let mut v = vec![k(
         "Via plating field",
         Step::ClickFieldRightOf(c("Via plating")),
-    ));
+    )];
     v.extend(typed("Via plating", "25 µm"));
     v.extend([
         k("Run Analysis", Step::Click(c("Run Analysis"))),
         k(
             "Messages: two rails, nothing over a limit",
-            Step::WaitPrefix(c(
-                "Power Analysis Power.PcbDoc: 2 rails, 0 places over a limit",
+            Step::WaitPrefix(format!(
+                "Power Analysis {board}: 2 rails, 0 places over a limit"
             )),
         ),
     ]);
@@ -194,6 +210,51 @@ fn broken_ground(arg: &str) -> Vec<(String, Step)> {
         k("Edit", Step::Click(c("Edit"))),
         k("Edit › Undo Delete", Step::ClickContains(c("Undo Delete"))),
         k("the result fits again", Step::WaitGone(c("Outdated"))),
+    ]);
+    v
+}
+
+/// `PowerSheets/PowerSheets.PrjPcb`, the same board with its schematic: the power ports and the pins of type Power give
+/// the nets and the load, the user adds the source and the values. The drops are those of `pdn`. Nothing is saved.
+fn from_schematic(arg: &str) -> Vec<(String, Step)> {
+    let mut v = open_panel(arg, "PowerSheets");
+    v.extend([
+        k(
+            "both nets of the power ports are proposed",
+            Step::Click(c("Tick 2 Proposed")),
+        ),
+        k(
+            "voltages are counted from GND",
+            Step::WaitLabel(c("Voltages are counted from GND (0 V)."), 1),
+        ),
+        k(
+            "Next: Sources and Loads",
+            Step::Click(c("Next: Sources and Loads")),
+        ),
+        k(
+            "the part with power pins is a load, its current is missing",
+            Step::WaitLabel(c("Current missing"), 1),
+        ),
+        k("U1 Current field", Step::ClickFieldRightOf(c("Current"))),
+    ]);
+    v.extend(typed("U1 Current", "2 A"));
+    v.extend([
+        k("Add J1 as", Step::ClickContains(c("Add J1 as"))),
+        k("J1 is a Voltage Source", Step::Click(c("Voltage Source"))),
+        k("settle", Step::Frames(3)),
+    ]);
+    v.extend(typed("J1 Voltage", "3.3 V"));
+    v.push(k("Next: Limits", Step::Click(c("Next: Limits"))));
+    v.extend(plated_run("PowerSheets.PcbDoc"));
+    v.extend([
+        k("Rails: P3V3 row", Step::WaitPrefix(c("P3V3 | 5.9"))),
+        k("Rails: GND row", Step::WaitPrefix(c("GND | 4.9"))),
+        k("Write Report…", Step::Click(c("Write Report…"))),
+        k(
+            "Messages: report written",
+            Step::WaitPrefix(c("Power Analysis: report ")),
+        ),
+        k("settle", Step::Frames(5)),
     ]);
     v
 }

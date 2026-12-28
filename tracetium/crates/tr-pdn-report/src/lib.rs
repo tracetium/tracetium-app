@@ -108,6 +108,9 @@ pub fn file_name(board_doc: &str) -> String {
 /// Code of an assumption that tells something about the copper of a net the user should look at.
 pub const COPPER_NOTE: &str = "copper-note";
 
+/// Code of an assumption that names pins of a part which the schematic has on another net than the board.
+pub const SCHEMATIC_DIFFERS: &str = "schematic-differs";
+
 /// The name of an assumption for the user, from its code; an unknown code is its own name.
 pub fn assumption_name(code: &str) -> &str {
     match code {
@@ -123,6 +126,7 @@ pub fn assumption_name(code: &str) -> &str {
         "plating-closes-hole" => "Plating fills the hole",
         page::LIMIT_ESTIMATE => "Limit is an estimate",
         COPPER_NOTE => "Copper to look at",
+        SCHEMATIC_DIFFERS => "Schematic and board differ",
         other => other,
     }
 }
