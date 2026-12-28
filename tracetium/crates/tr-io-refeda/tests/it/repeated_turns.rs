@@ -8,7 +8,7 @@ use super::circle_turn::{save, temp_file, with_circle};
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_io_refeda::pcbwrite::{snap_component_to_file_grid, write_pcbdoc};
 use tr_model::shape::{Contour, Shape};
-use tr_model::{mil, Board, BoardBuilder, ComponentId, Layer, Point, RegionKind, Side};
+use tr_model::{mil, Board, BoardBuilder, ComponentId, Layer, Point, RegionKind, Side, TextRole};
 
 /// One unit of the file, 0.0001 mil.
 const UNIT: i64 = 254;
@@ -208,7 +208,7 @@ fn a_place_that_really_changed_is_refused() {
     // 0.001 mil, the smallest step a window shows
     for by in [10 * UNIT, -10 * UNIT, mil(5.0)] {
         type Edit<'a> = (&'a str, &'a dyn Fn(&mut BoardBuilder));
-        let edits: [Edit; 7] = [
+        let edits: [Edit; 6] = [
             ("pads", &|b| {
                 b.pad_mut(own.pads[1].id).unwrap().position.x += by
             }),
@@ -223,9 +223,6 @@ fn a_place_that_really_changed_is_refused() {
             }),
             ("vias", &|b| {
                 b.via_mut(own.vias[0].id).unwrap().position.y += by
-            }),
-            ("texts", &|b| {
-                b.text_mut(own.texts[0].id).unwrap().position.x += by
             }),
             ("regions", &|b| {
                 let region = b.region_mut(own.regions[0].id).unwrap();
@@ -242,7 +239,77 @@ fn a_place_that_really_changed_is_refused() {
             );
             assert!(!path.exists());
         }
+        // the designator can be moved on its own
+        let mut b = BoardBuilder::from_board(board.clone());
+        let text = own.texts[0].id;
+        assert_eq!(own.texts[0].role, TextRole::Designator);
+        b.text_mut(text).unwrap().position.x += by;
+        let edited = b.build();
+        let saved = save("designator", &edited, &bytes);
+        let place = |b: &Board| b.texts().get(text).unwrap().position;
+        assert_eq!(place(&read(&saved)), place(&edited));
+        assert!(is_manual(&saved));
     }
+    assert!(!is_manual(&save("by_part", &board, &bytes)));
+}
+
+/// Does the first component of the file no longer place its designator itself?
+fn is_manual(bytes: &[u8]) -> bool {
+    let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+    let mut data = Vec::new();
+    let mut from = file.open_stream("/Components6/Data").unwrap();
+    from.read_to_end(&mut data).unwrap();
+    let first = &data[4..4 + u32::from_le_bytes(data[..4].try_into().unwrap()) as usize];
+    let first = String::from_utf8_lossy(first).into_owned();
+    first.contains("|NAMEAUTOPOSITION=0")
+}
+
+/// The rounding of many turns is no move of the designator by hand.
+#[test]
+fn a_designator_that_turned_many_times_with_its_component_keeps_its_automatic_place() {
+    let (bytes, id) = sample();
+    let mut board = read(&bytes);
+    for _ in 0..40 {
+        board = turn(board, id, 1.7);
+    }
+    let own = board.component_parts(id).texts[0].clone();
+    let saved = save("automatic", &board, &bytes);
+    assert_eq!(
+        read(&saved).texts().get(own.id).unwrap().position,
+        own.position
+    );
+    assert!(!is_manual(&saved));
+    // a copy takes the key over from the component it is a copy of
+    let marked = |bytes: &[u8]| {
+        let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+        let mut data = Vec::new();
+        let mut from = file.open_stream("/Components6/Data").unwrap();
+        from.read_to_end(&mut data).unwrap();
+        let text = String::from_utf8_lossy(&data).into_owned();
+        text.matches("|NAMEAUTOPOSITION=0").count()
+    };
+    let board = read(&bytes);
+    let source = board.component(id).unwrap().clone();
+    let mut b = BoardBuilder::from_board(board.clone());
+    let copy = b.add_component_copy(&source, &board.component_parts(id));
+    let text = b.board().component_parts(copy).texts[0].id;
+    // a part of another schematic symbol: its strings are its own, not those of the component it is a copy of
+    b.component_mut(copy).unwrap().source = Some(tr_model::SourceLink {
+        unique_id: "ABCDEFGH".into(),
+        lib_reference: "RES".into(),
+        description: "Resistor".into(),
+        ..Default::default()
+    });
+    b.translate(copy, Point::new(mil(800.0), 0));
+    let mut board = b.build();
+    for _ in 0..40 {
+        board = turn(board, copy, 1.7);
+    }
+    assert_eq!(marked(&save("automatic", &board, &bytes)), marked(&bytes));
+    let mut b = BoardBuilder::from_board(board);
+    b.text_mut(text).unwrap().position.y += 10 * UNIT;
+    let saved = save("automatic", &b.build(), &bytes);
+    assert_eq!(marked(&saved), marked(&bytes) + 1);
 }
 
 #[test]
