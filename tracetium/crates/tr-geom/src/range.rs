@@ -30,10 +30,13 @@ pub(crate) fn edge_distance(v: Coord) -> Coord {
     bounded_gap(v).max(0)
 }
 
-/// The part of `ring` inside the coordinate range (Sutherland-Hodgman); `ring` itself when all of it is. Empty when
-/// nothing is left.
-pub(crate) fn clip_ring(mut ring: Vec<Pt>) -> Vec<Pt> {
-    let max = LIM * GRID;
+/// The part of `ring` inside the coordinate range; `ring` itself when all of it is. Empty when nothing is left.
+pub(crate) fn clip_ring(ring: Vec<Pt>) -> Vec<Pt> {
+    clip_ring_to(ring, LIM * GRID)
+}
+
+/// The part of `ring` whose coordinates are at most `max` (Sutherland-Hodgman), see [`clip_ring`].
+pub(crate) fn clip_ring_to(mut ring: Vec<Pt>, max: Coord) -> Vec<Pt> {
     if ring.iter().all(|p| p.x.abs() <= max && p.y.abs() <= max) {
         return ring;
     }

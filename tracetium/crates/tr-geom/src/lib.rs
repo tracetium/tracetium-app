@@ -33,6 +33,7 @@ pub mod prof;
 mod range;
 pub mod ratsnest;
 pub mod reach;
+pub mod reach_cut;
 pub mod routed;
 pub mod shape;
 pub mod spokes;

@@ -548,3 +548,191 @@ fn a_far_board_shape_that_limits_no_pour_stops_neither_pouring_nor_saving() {
     };
     assert_eq!(poured("wide-shape", 1500.0), poured("small-shape", 60.0));
 }
+
+/// Puts an object over the left 3.3 mm of the pour, from above it down to `y` mm, and gives its id.
+type Strip = (&'static str, fn(&mut BoardBuilder, f64) -> ObjectId);
+
+const STRIPS: [Strip; 14] = [
+    ("polygon cut-out", |b, y| {
+        strip_region(b, Layer::Copper(0), y, RegionKind::PolygonCutout)
+    }),
+    ("board cut-out region", |b, y| {
+        strip_region(b, Layer::MultiLayer, y, RegionKind::BoardCutout)
+    }),
+    ("board cut-out", |b, y| b.add_cutout(strip(y)).into()),
+    ("keep-out area", |b, y| {
+        strip_keepout(b, KeepoutGeom::Area(Shape::new(strip(y))))
+    }),
+    ("keep-out track", |b, y| {
+        let (start, end, width) = strip_line(y);
+        strip_keepout(b, KeepoutGeom::Track { start, end, width })
+    }),
+    ("keep-out arc", |b, y| {
+        let (center, radius, start_angle, end_angle, width) = strip_arc(y);
+        let geom = KeepoutGeom::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            width,
+        };
+        strip_keepout(b, geom)
+    }),
+    ("region on the keep-out layer", |b, y| {
+        strip_region(b, Layer::KeepOut, y, RegionKind::Copper)
+    }),
+    ("fill on the keep-out layer", |b, y| {
+        let r = strip(y).bbox();
+        b.add_fill(Layer::KeepOut, r.min, r.max, 0.0, None).into()
+    }),
+    ("turned fill on the keep-out layer", |b, y| {
+        // lying on its side, turned upright
+        let (c, len) = (strip(y).bbox().center(), mm(11.0 - y) / 2);
+        let half = Point::new(len, mm(2.15));
+        b.add_fill(Layer::KeepOut, c - half, c + half, 90.0, None)
+            .into()
+    }),
+    ("track on the keep-out layer", |b, y| {
+        let (start, end, width) = strip_line(y);
+        b.add_track(Layer::KeepOut, start, end, width, None).into()
+    }),
+    ("arc on the keep-out layer", |b, y| {
+        let (c, r, from, to, width) = strip_arc(y);
+        b.add_arc(Layer::KeepOut, c, r, from, to, width, None)
+            .into()
+    }),
+    ("fill", |b, y| {
+        let r = strip(y).bbox();
+        b.add_fill(Layer::Copper(0), r.min, r.max, 0.0, None).into()
+    }),
+    ("copper region", |b, y| {
+        strip_region(b, Layer::Copper(0), y, RegionKind::Copper)
+    }),
+    ("track", |b, y| {
+        let (start, end, width) = strip_line(y);
+        b.add_track(Layer::Copper(0), start, end, width, None)
+            .into()
+    }),
+];
+
+fn strip(y: f64) -> Contour {
+    let at = |x, y| Point::new(mm(x), mm(y));
+    Contour::rect(Rect::new(at(-1.0, y), at(3.3, 11.0)))
+}
+
+fn strip_line(y: f64) -> (Point, Point, Coord) {
+    let at = |y| Point::new(mm(1.15), mm(y));
+    (at(12.0), at(y), mm(4.3))
+}
+
+/// Nearly upright beside the pour, its centre 2 m to the left.
+fn strip_arc(y: f64) -> (Point, Coord, f64, f64, Coord) {
+    let r = 2001.15f64;
+    let to_y = |y: f64| (y / r).asin().to_degrees();
+    let c = Point::new(mm(-2000.0), 0);
+    (c, mm(r), to_y(y), to_y(12.0), mm(4.3))
+}
+
+fn strip_region(b: &mut BoardBuilder, layer: Layer, y: f64, kind: RegionKind) -> ObjectId {
+    b.add_region(layer, Shape::new(strip(y)), kind, None).into()
+}
+
+fn strip_keepout(b: &mut BoardBuilder, geom: KeepoutGeom) -> ObjectId {
+    b.add_keepout(LayerSet::AllCopper, geom, Default::default())
+        .into()
+}
+
+/// The pour NEAR, hatched, poured beside what `add` puts on the board.
+fn hatched_beside(tag: &str, add: impl Fn(&mut BoardBuilder)) -> Board {
+    let mut a = app(tag, |b| {
+        let id = pour(b, "NEAR", 0.0);
+        b.polygon_mut(id).unwrap().settings.fill = hatched();
+        add(b);
+    });
+    a.repour_all(DOC);
+    assert!(fill_of(&a, "NEAR").is_some(), "{tag}");
+    board(&a).clone()
+}
+
+/// How many tracks the hatch is saved as and their length in mm.
+fn saved_hatch(b: &Board) -> (usize, f64) {
+    let t = saved_tracks(&tr_ui::polyops::file_form(b).unwrap().unwrap());
+    let len = t.iter().map(|(a, b, _)| (*b - *a).len());
+    (t.len(), units::to_mm(len.sum::<f64>() as Coord))
+}
+
+fn same_hatch(got: (usize, f64), want: (usize, f64), what: &str) {
+    let same = got.0 == want.0 && (got.1 - want.1).abs() < 0.05;
+    assert!(same, "{what}: saved {got:?}, poured {want:?}");
+}
+
+#[test]
+fn an_object_that_grows_out_of_reach_after_the_pour_costs_no_hatch_in_the_file() {
+    for (what, add) in STRIPS {
+        // both in range when the pour was computed
+        let poured = hatched_beside("grown", |b| {
+            add(b, -500.0);
+        });
+        let want = saved_hatch(&poured);
+        assert!(want.0 > 10, "{what}: {want:?}");
+        // the same object, now 1.5 m long, beside the copper from before
+        let mut b = BoardBuilder::from_board(hatched_beside("grown-far", |_| ()));
+        let near = |b: &Board| b.polygons().iter().find(|p| p.name == "NEAR").cloned();
+        let id = near(b.board()).unwrap().id;
+        b.polygon_mut(id).unwrap().fill = near(&poured).unwrap().fill;
+        add(&mut b, -1500.0);
+        let b = b.build();
+        same_hatch(saved_hatch(&b), want, what);
+        // found from the object itself to 1 µm, not only from the copper (a turned one is only near)
+        let boxes = |b: &Board| tr_geom::reach_cut::lattice_boxes(b, &near(b).unwrap());
+        let corner = boxes(&poured)[0].min;
+        let close = |r: &Rect| (r.min - corner).len() < units::UNITS_PER_UM as f64;
+        let found = boxes(&b).iter().take(2).any(close);
+        assert!(found || what.starts_with("turned"), "{what}");
+    }
+}
+
+#[test]
+fn a_hatch_with_one_far_object_from_before_the_pour_and_one_from_after_it_is_saved_whole() {
+    let across = |b: &mut BoardBuilder| {
+        let at = |x, y| Point::new(mm(x), mm(y));
+        let c = Contour::rect(Rect::new(at(-1500.0, -1.0), at(11.0, 2.7)));
+        b.add_region(
+            Layer::Copper(0),
+            Shape::new(c),
+            RegionKind::PolygonCutout,
+            None,
+        );
+    };
+    let poured = hatched_beside("mixed", |b| {
+        STRIPS[0].1(b, -500.0);
+    });
+    let want = saved_hatch(&poured);
+    let old = poured.regions().iter().next().unwrap().id;
+    let mut b = BoardBuilder::from_board(poured);
+    b.remove(old);
+    STRIPS[0].1(&mut b, -1500.0);
+    across(&mut b);
+    same_hatch(saved_hatch(&b.build()), want, "one before, one after");
+}
+
+#[test]
+fn a_hatch_that_is_not_found_in_its_copper_beside_a_far_object_is_not_saved() {
+    let poured = hatched_beside("not-found", |_| ());
+    let id = |b: &Board| {
+        let near = b.polygons().iter().find(|p| p.name == "NEAR");
+        near.unwrap().id
+    };
+    let id = id(&poured);
+    let mut b = BoardBuilder::from_board(poured);
+    STRIPS[0].1(&mut b, -1500.0);
+    // the hatch was changed, the copper is still the old one
+    if let PourFill::Hatched { grid, .. } = &mut b.polygon_mut(id).unwrap().settings.fill {
+        *grid = mm(1.7);
+    }
+    let why = tr_ui::polyops::file_form(&b.build()).unwrap_err();
+    let says = |s| assert!(why.contains(s), "{why}");
+    says("NEAR");
+    says("reaches farther than 1.07 m");
+    says("then repour");
+}

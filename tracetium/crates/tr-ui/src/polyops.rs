@@ -559,6 +559,15 @@ fn clip_to_copper(fill: &[tr_model::Shape], a: Point, b: Point, hw: Coord) -> Ve
 /// the remainder strip of a box that is no whole number of pitches) gets no track through it – it and every other
 /// piece the tracks do not cover become free regions ([`uncovered`]), one per solid piece instead of slices.
 pub fn exploded(board: &Board, p: &tr_model::Polygon) -> Exploded {
+    // R-Q-126: the lattice is anchored at the zone box like the pour's (not the outline box: the board edge
+    // clearance or a cut-out moves its corner, and the lines would run through the holes)
+    let tol = tr_geom::model::pour_tol(p.settings.arc_tolerance);
+    let zb = tr_geom::model::zone_of(board, p, tol).bbox;
+    exploded_at(p, tr_model::Rect::new(zb.min, zb.max))
+}
+
+/// [`exploded`] with the lattice of a hatched pour anchored at the box `bb`.
+fn exploded_at(p: &tr_model::Polygon, bb: tr_model::Rect) -> Exploded {
     let fill: Vec<tr_model::Shape> = p.fill.clone().unwrap_or_default();
     let mut e = Exploded::default();
     match p.settings.fill {
@@ -579,11 +588,6 @@ pub fn exploded(board: &Board, p: &tr_model::Polygon) -> Exploded {
         } => {
             let w = track_width.max(1);
             let hw = w / 2;
-            // R-Q-126: the lattice is anchored at the zone box like the pour's (not the outline box: the board edge
-            // clearance or a cut-out moves its corner, and the lines would run through the holes)
-            let tol = tr_geom::model::pour_tol(p.settings.arc_tolerance);
-            let zb = tr_geom::model::zone_of(board, p, tol).bbox;
-            let bb = tr_model::Rect::new(zb.min, zb.max);
             let (x0, y0, x1, y1) = (bb.min.x + hw, bb.min.y + hw, bb.max.x - hw, bb.max.y - hw);
             let mut lines_v: Vec<(Point, Point)> = vec![
                 (Point::new(x0, y0), Point::new(x1, y0)),
@@ -751,6 +755,46 @@ fn out_of_reach(
     })
 }
 
+/// Most of the hatch bars a save may lose beside a far object: a lattice at the right place leaves only bits at track
+/// ends, one shifted across a direction leaves about half.
+const MAX_BARS_LOST: f64 = 0.2;
+
+/// The part of the hatch bars of `fill` that `tracks` leave uncovered, 0 to 1.
+fn bars_lost(fill: &[tr_model::Shape], tracks: &[(Point, Point, Coord)], w: Coord) -> f64 {
+    let area = |s: &[tr_model::Shape]| tr_geom::boolean::area(&to_bo(s));
+    let bars = bar_copper(fill, w * 3 / 4);
+    let all = area(&bars);
+    if all <= 0.0 {
+        return 0.0;
+    }
+    area(&uncovered(&bars, tracks)) / all
+}
+
+/// [`exploded`] for a pour with an object in or beside it that reaches farther than the polygon engine. The object may
+/// have grown after the pour or come after it, and that moves the lattice: of the places the lattice can be at, the
+/// one whose tracks cover the copper best. Refused when the tracks would lose more than [`MAX_BARS_LOST`] of the bars.
+fn exploded_beside_far(board: &Board, p: &tr_model::Polygon) -> Result<Exploded, String> {
+    let tr_model::PourFill::Hatched { track_width, .. } = p.settings.fill else {
+        return Ok(exploded_at(p, p.outline.bbox()));
+    };
+    let fill = p.fill.as_deref().unwrap_or_default();
+    let tries = tr_geom::reach_cut::lattice_boxes(board, p).into_iter();
+    let tries = tries.map(|bb| {
+        let e = exploded_at(p, bb);
+        (bars_lost(fill, &e.tracks, track_width.max(1)), e)
+    });
+    let best = tries.min_by(|a, b| a.0.total_cmp(&b.0));
+    match best {
+        Some((lost, e)) if lost <= MAX_BARS_LOST => Ok(e),
+        _ => Err(format!(
+            "the hatch of {} cannot be found in its copper: an object in or beside it reaches farther than {}. Move \
+             or delete the object, then repour",
+            p.name,
+            tr_geom::reach::REACH_TEXT
+        )),
+    }
+}
+
 /// Q-121 part 2: the board in the form a RefEDA file keeps it – a poured hatched / outline-only pour has its copper
 /// as tracks carrying the pour (`Track::pour`, `polygon_fill`; border tracks `pour_outline`), the lattice / band of
 /// [`exploded`], and no areas (N-051, measured: hatch tracks 0x000C, border 0x000E, no region). The tracks of any
@@ -758,8 +802,8 @@ fn out_of_reach(
 /// solid pieces `exploded` gives as regions) is NOT saved – how RefEDA keeps such copper of a hatched pour is not
 /// measured. `Ok(None)` = nothing to change. A poured hatched / outline-only pour that cannot be taken apart
 /// ([`copper_out_of_reach`]) is refused with the reason: the engine would panic, and its copper cannot be written. Any
-/// other far object is no reason to refuse: a pour beside it keeps the copper it had without the object, so its tracks
-/// are computed without it too ([`tr_geom::reach::pourable`]).
+/// other far object is no reason to refuse by itself: a pour beside it keeps the copper it had, and its tracks are looked
+/// for in that copper ([`exploded_beside_far`]).
 pub fn file_form(board: &Board) -> Result<Option<Board>, String> {
     let poured: Vec<&tr_model::Polygon> = board
         .polygons()
@@ -787,9 +831,13 @@ pub fn file_form(board: &Board) -> Result<Option<Board>, String> {
     if let Some(why) = poured.iter().find_map(|p| copper_out_of_reach(board, p)) {
         return Err(why);
     }
-    let near = tr_geom::reach::pourable(board).board;
+    let tr_geom::reach::Pourable { board: near, left } = tr_geom::reach::pourable(board);
     for p in poured {
-        let e = exploded(&near, p);
+        let e = if left.contains_key(&p.id) {
+            exploded_beside_far(board, p)?
+        } else {
+            exploded(&near, p)
+        };
         if !e.arcs.is_empty() {
             return Err(format!(
                 "the outline-only pour {} has arc edges – its border arcs cannot be saved yet (not measured, Q-121)",

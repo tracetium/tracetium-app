@@ -52,8 +52,8 @@ impl std::fmt::Display for LeftWhy {
 }
 
 /// An object that leaves the range.
-struct Far {
-    id: ObjectId,
+pub(crate) struct Far {
+    pub(crate) id: ObjectId,
     what: &'static str,
     /// The copper layer it lies on, `None`: it can matter on every one.
     layer: Option<Layer>,
@@ -62,7 +62,7 @@ struct Far {
     bbox: Rect,
 }
 
-fn far_objects(b: &Board) -> Vec<Far> {
+pub(crate) fn far_objects(b: &Board) -> Vec<Far> {
     let mut out = Vec::new();
     let mut add = |id: ObjectId, what, layer: Option<Layer>, bbox: Rect| {
         if !in_reach(bbox) {
@@ -190,7 +190,7 @@ pub fn board_in_reach(b: &Board) -> bool {
 }
 
 /// `b` without the objects `far`; a pour among them stays, without its copper.
-fn without(b: &Board, far: &[Far]) -> Board {
+pub(crate) fn without(b: &Board, far: &[Far]) -> Board {
     let mut e = BoardBuilder::from_board(b.clone());
     for f in far {
         match e.polygon_mut(PolygonId(f.id.0)) {
