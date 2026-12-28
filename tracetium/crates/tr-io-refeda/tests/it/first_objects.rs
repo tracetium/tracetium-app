@@ -143,3 +143,73 @@ fn the_first_object_of_every_kind_is_saved_and_nothing_else_changes() {
     assert!(before.iter().all(|(n, d)| after[n] == *d));
     let _ = std::fs::remove_file(out);
 }
+
+/// `file` with a storage of `stem` that has only a count: `header`.
+fn with_count_only(file: Vec<u8>, stem: &str, header: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
+    c.create_storage(format!("/{stem}")).unwrap();
+    let mut s = c.create_stream(format!("/{stem}/Header")).unwrap();
+    s.write_all(header).unwrap();
+    drop(s);
+    c.flush().unwrap();
+    c.into_inner().into_inner()
+}
+
+/// Review tracetium-app#249 r1-1: a storage with a count and no records is empty only when the count is a whole zero.
+/// A cut-off count, or one that says there are objects, is a damaged file: the first object is refused with the
+/// storage named and the file at the destination stays as it was (before: saved, with the bad count left or made 1).
+#[test]
+fn the_first_object_beside_a_damaged_count_is_refused_and_the_file_kept() {
+    let out = std::env::temp_dir().join(format!("tr-first-bad-{}.PcbDoc", std::process::id()));
+    let seven = 7u32.to_le_bytes();
+    let damaged: [(&[u8], &str); 3] = [
+        (&[], "has 0 bytes instead of 4"),
+        (&[0, 0], "has 2 bytes instead of 4"),
+        (&seven, "counts 7 objects but holds no records"),
+    ];
+    for (name, stems, add) in OBJECTS {
+        for stem in stems {
+            for (header, said) in damaged {
+                let file = with_count_only(bare_board(), stem, header);
+                let (board, _) = read_pcbdoc_bytes("Board", &file).unwrap();
+                let mut b = BoardBuilder::from_board(board);
+                add(&mut b);
+                std::fs::write(&out, b"kept").unwrap();
+                let refused = write_pcbdoc(&b.build(), &file, &out)
+                    .expect_err(&format!(
+                        "{name}: {stem} with the count {header:?} was saved"
+                    ))
+                    .to_string();
+                assert!(
+                    refused.contains(stem) && refused.contains(said),
+                    "{refused}"
+                );
+                assert!(refused.contains("nothing was saved"), "{refused}");
+                assert_eq!(std::fs::read(&out).unwrap(), b"kept", "{name} {stem}");
+            }
+        }
+    }
+    let _ = std::fs::remove_file(out);
+}
+
+/// The other side of it: a storage RefEDA-style empty (a count of zero, no records) takes the first object, and a
+/// longer count stream keeps what follows its four bytes.
+#[test]
+fn the_first_object_beside_a_count_of_zero_is_saved() {
+    let out = std::env::temp_dir().join(format!("tr-first-zero-{}.PcbDoc", std::process::id()));
+    for (name, stems, add) in OBJECTS {
+        for header in [&[0u8; 4][..], &[0, 0, 0, 0, 0xAB, 0xCD][..]] {
+            let bare = bare_board();
+            let file = (stems.iter()).fold(bare, |f, stem| with_count_only(f, stem, header));
+            let after = streams(&save_with(&file, &out, name, add));
+            for stem in stems {
+                let count = &after[&format!("/{stem}/Header")];
+                assert_eq!(count[..4], 1u32.to_le_bytes(), "{name}");
+                assert_eq!(count[4..], header[4..], "{name}");
+                assert!(!after[&format!("/{stem}/Data")].is_empty(), "{name}");
+            }
+        }
+    }
+    let _ = std::fs::remove_file(out);
+}
