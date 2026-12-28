@@ -12,10 +12,9 @@ pub const UNIT: Coord = 25_400_000;
 /// One `_Frac` step (1e-5 unit) in internal units.
 pub const FRAC: Coord = 254;
 
+/// A length of a record. One beyond the range is 0; the readers refuse a file that holds one (`sheet_range::check`).
 fn num(p: &Props, k: &str) -> Coord {
-    let whole = p.get_i64(k).unwrap_or(0);
-    let frac = p.get_i64(&format!("{k}_Frac")).unwrap_or(0);
-    whole * UNIT + frac * FRAC
+    crate::sheet_range::length(p, k).unwrap_or(0)
 }
 
 fn pt(p: &Props, kx: &str, ky: &str) -> Point {
@@ -156,7 +155,10 @@ fn object(id: u32, p: Props) -> SchObject {
         }
         SchKind::SheetSymbol => {
             let (w, h) = (num(&p, "XSize"), num(&p, "YSize"));
-            o.corner = Some(Point::new(o.location.x + w, o.location.y - h));
+            o.corner = Some(Point::new(
+                o.location.x.saturating_add(w),
+                o.location.y.saturating_sub(h),
+            ));
         }
         SchKind::SheetEntry => {
             o.style = int(&p, "Side") as i32;
@@ -226,6 +228,7 @@ pub fn parse_file_header(file_name: &str, data: &[u8]) -> crate::Result<Sheet> {
             let body = &bytes[4..];
             let p = records::parse_props(body);
             count_key(i, &p, "LocationCount", body.len())?;
+            crate::sheet_range::check(i, &p)?;
             if i == 0 {
                 // the sheet record: its font table (`SchFont::table_from`)
                 count_key(i, &p, "FontIdCount", body.len())?;
@@ -251,15 +254,16 @@ pub fn parse_file_header(file_name: &str, data: &[u8]) -> crate::Result<Sheet> {
 /// objects of a sheet – connectors (record 215), their entries (216) and type labels (217), signal harnesses (218) –
 /// live there, after a header record of their own. Object `i` = record `i` after that header; a child's `OwnerIndex`
 /// counts in this list and is OMITTED when it is 0 (`OwnerIndexAdditionalList=T` marks every child). Binary records
-/// are kept as `RECORD=-<kind>` like in `FileHeader`. A stream without its header record yields nothing.
+/// are kept as `RECORD=-<kind>` like in `FileHeader`. A stream without its header record yields nothing. An object with a
+/// place beyond the coordinate range is marked deleted ([`crate::sheet_range::left_out`]).
 pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
     let raw = records::split_raw_lenient(data)?;
     let mut it = raw.into_iter();
-    match it.next() {
-        Some((0, bytes)) if records::parse_props(&bytes[4..]).get("HEADER").is_some() => {}
-        _ => return Ok(Vec::new()),
+    if !it.next().is_some_and(|r| is_additional_header(&r)) {
+        return Ok(Vec::new());
     }
-    it.enumerate()
+    let mut list = it
+        .enumerate()
         .map(|(i, (kind, bytes))| {
             let p = if kind == 0 {
                 let body = &bytes[4..];
@@ -280,12 +284,22 @@ pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
             o.raw = Some(bytes.to_vec());
             Ok(o)
         })
-        .collect()
+        .collect::<crate::Result<Vec<_>>>()?;
+    crate::sheet_range::leave_out(&mut list);
+    Ok(list)
 }
 
 /// Serialise the `FileHeader` stream: untouched objects (with `raw`) are copied byte for byte, edited ones are written
 /// from their properties. Object order = file order (IDs are record indices; `OwnerIndex` refers to them).
+///
+/// A text no record can hold is cut; [`write_schdoc`] refuses it.
 pub fn write_file_header(sheet: &Sheet) -> Vec<u8> {
+    file_header(sheet).0
+}
+
+/// The stream and whether every text written anew fits its record.
+fn file_header(sheet: &Sheet) -> (Vec<u8>, crate::Result<()>) {
+    let mut fits = Ok(());
     // deleted objects are dropped; owner references are renumbered (new index of every kept object)
     let mut map: Vec<Option<usize>> = Vec::with_capacity(sheet.objects.len());
     let mut n = 0usize;
@@ -325,11 +339,15 @@ pub fn write_file_header(sheet: &Sheet) -> Vec<u8> {
                         None => o.props.remove("OwnerIndex"),
                     }
                 }
+                if fits.is_ok() {
+                    let what = format!("{:?} {}", o.kind, o.id.0);
+                    fits = records::check_text_record(&o.props, &what);
+                }
                 out.extend(records::write_text_record(&o.props));
             }
         }
     }
-    out
+    (out, fits)
 }
 
 /// The nearest coordinate the file can hold (a multiple of [`FRAC`], halves up). The rule is the same on both sides of
@@ -623,6 +641,13 @@ pub fn sync_props(o: &mut SchObject) {
             p.set("LineWidth", o.line_width.to_string());
         }
     }
+    if matches!(o.kind, SchKind::Ellipse | SchKind::EllipticalArc)
+        && (now.radius, now.radius2) != (o.radius, o.radius2)
+    {
+        // turned by 90 degrees: the two radii change places
+        coord_props(p, "Radius", o.radius);
+        coord_props(p, "SecondaryRadius", o.radius2);
+    }
     if now.start_angle != o.start_angle {
         p.set("StartAngle", format!("{:.3}", o.start_angle));
     }
@@ -643,6 +668,8 @@ pub fn write_schdoc(
     template: Option<&[u8]>,
     path: &std::path::Path,
 ) -> crate::Result<()> {
+    let (header, fits) = file_header(sheet);
+    fits?;
     let mut streams: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(t) = template {
         let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(t))
@@ -661,7 +688,7 @@ pub fn write_schdoc(
             streams.push((n, data));
         }
     }
-    streams.push(("/FileHeader".into(), write_file_header(sheet)));
+    streams.push(("/FileHeader".into(), header));
     let tmp = crate::temp::Temp::beside(path, "SchDoc")?;
     crate::records::write_compound_like(tmp.path(), template, &streams)?;
     tmp.replace(path)?;
@@ -670,6 +697,14 @@ pub fn write_schdoc(
 
 /// Read a SchDoc from bytes of the compound file.
 pub fn read_schdoc_bytes(file_name: &str, bytes: &[u8]) -> crate::Result<Sheet> {
+    read_schdoc_bytes_reported(file_name, bytes).map(|(sheet, _)| sheet)
+}
+
+/// [`read_schdoc_bytes`] with one message for each harness object that was left out, or one for all of them.
+pub fn read_schdoc_bytes_reported(
+    file_name: &str,
+    bytes: &[u8],
+) -> crate::Result<(Sheet, Vec<String>)> {
     let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(bytes))
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     let mut s = comp
@@ -680,22 +715,53 @@ pub fn read_schdoc_bytes(file_name: &str, bytes: &[u8]) -> crate::Result<Sheet> 
     drop(s);
     let mut sheet = parse_file_header(file_name, &data)?;
     // the harness objects (QUEUE Q-230); a damaged `Additional` stream must not cost the rest of the sheet
-    if let Ok(mut a) = comp.open_stream("/Additional") {
+    let mut notes = Vec::new();
+    if comp.is_stream("/Additional") {
         let mut extra = Vec::new();
-        if a.read_to_end(&mut extra).is_ok() {
-            sheet.additional = parse_additional(&extra).unwrap_or_default();
+        let read = (comp.open_stream("/Additional")).and_then(|mut a| a.read_to_end(&mut extra));
+        let list = read
+            .map_err(crate::Error::from)
+            .and_then(|_| parse_additional(&extra));
+        match list {
+            Ok(list) => {
+                sheet.additional = list;
+                notes = crate::sheet_range::left_out(&sheet);
+                notes.extend(additional_note(&extra, &sheet.additional));
+            }
+            Err(e) => notes.push(format!("harness objects not loaded: {e}")),
         }
     }
-    Ok(sheet)
+    Ok((sheet, notes))
+}
+
+/// What is wrong with an `Additional` stream that could be read: `list` holds what was found in it.
+fn additional_note(data: &[u8], list: &[SchObject]) -> Option<String> {
+    let records = match records::split_raw(data) {
+        Err(e) if list.is_empty() => return Some(format!("harness objects not loaded: {e}")),
+        Err(e) => return Some(format!("not all harness objects may be loaded: {e}")),
+        Ok(records) => records,
+    };
+    // without its header record nothing of the stream is read
+    let lost = list.is_empty() && !records.is_empty() && !is_additional_header(&records[0]);
+    lost.then(|| "harness objects not loaded: missing header record".into())
+}
+
+fn is_additional_header((kind, bytes): &(u8, &[u8])) -> bool {
+    *kind == 0 && records::parse_props(&bytes[4..]).get("HEADER").is_some()
 }
 
 pub fn read_schdoc(path: &std::path::Path) -> crate::Result<Sheet> {
+    read_schdoc_reported(path).map(|(sheet, _)| sheet)
+}
+
+/// [`read_schdoc`] with the messages of [`read_schdoc_bytes_reported`].
+pub fn read_schdoc_reported(path: &std::path::Path) -> crate::Result<(Sheet, Vec<String>)> {
     let bytes = std::fs::read(path)?;
     let name = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    read_schdoc_bytes(&name, &bytes)
+    read_schdoc_bytes_reported(&name, &bytes)
 }
 
 /// Give pasted / placed objects fresh `UniqueID`s (a copy must not share the identity of its original). A
@@ -954,7 +1020,8 @@ pub mod new {
         p.set("IsSolid", "T");
         p.set("UniqueID", unique_id(fresh_seed()));
         p.set("SymbolType", "Normal");
-        let off = tr_model::units::mil(100.0); // 10 file units – the corpus offset of both texts
+        // measured: the file name stands on the upper left corner, the designator one text height (font 10) above it
+        let off = tr_model::units::mil(100.0);
         let child = |record: u32, a: Point, text: &str| {
             let mut c = Props(vec![
                 ("RECORD".into(), record.to_string()),
@@ -971,7 +1038,7 @@ pub mod new {
         vec![
             object(0, p),
             child(32, Point::new(top_left.x, top_left.y + off), name),
-            child(33, Point::new(top_left.x, top_left.y - y_size - off), file),
+            child(33, top_left, file),
         ]
     }
     /// Parameter Set directive (record 43, Place › Directives › Parameter Set / Differential Pair – QUEUE Q-054) as

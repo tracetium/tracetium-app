@@ -125,7 +125,7 @@ pub fn move_board_shape(
     let cutouts = m.cutouts;
     let segments = cutouts
         .iter()
-        .any(|(_, c, holes)| crate::region_segments::loses_arcs(c, holes));
+        .any(|(_, _, holes)| crate::region_segments::loses_arcs(holes));
     let poured2 = poured.clone();
     lb.ed.edit_with("Move Board Shape", move |b| {
         b.outline(outline);

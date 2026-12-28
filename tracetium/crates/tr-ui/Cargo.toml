@@ -21,6 +21,8 @@ tr-export = { path = "../tr-export" }
 tr-libgen = { path = "../tr-libgen" }
 tr-check = { path = "../tr-check" }
 tr-pdn = { path = "../tr-pdn" }
+tr-pdn-ac = { path = "../tr-pdn-ac" }
+tr-pdn-ac-extract = { path = "../tr-pdn-ac-extract" }
 tr-pdn-extract = { path = "../tr-pdn-extract" }
 tr-pdn-report = { path = "../tr-pdn-report" }
 tr-pdn-tree = { path = "../tr-pdn-tree" }

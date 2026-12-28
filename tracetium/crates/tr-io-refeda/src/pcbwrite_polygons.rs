@@ -115,7 +115,7 @@ fn set_restore_net(body: &mut Vec<u8>, name: &str) -> crate::Result<()> {
             "the net name {name} of a shelved polygon pour cannot be stored in the board file"
         ))
     })?;
-    remove_key(body, "%UTF8%RESTORENET"); // a copy of the old name would win on reading
+    crate::unicode_keys::without_copy(body, "RESTORENET")?;
     set_or_add_key(body, "RESTORENET", "");
     let pat = b"|RESTORENET=";
     if let Some(at) = body.windows(pat.len()).position(|w| w == pat) {
@@ -170,7 +170,8 @@ pub(super) fn patch_polygon_records(
             }
         }
         if o.name != p.name {
-            set_or_add_key(&mut body, "NAME", &p.name);
+            crate::unicode_keys::without_copy(&mut body, "NAME")?;
+            set_or_add_key(&mut body, "NAME", &crate::polygon_name::encode(&p.name)?);
         }
         let (so, sp) = (&o.settings, &p.settings);
         if so.priority != sp.priority {
@@ -201,7 +202,7 @@ pub(super) fn patch_polygon_records(
             };
             set_or_add_key(&mut body, "RESTORELAYER", &restore);
             if !p.shelved {
-                remove_key(&mut body, "%UTF8%RESTORENET");
+                crate::unicode_keys::without_copy(&mut body, "RESTORENET")?;
                 let _ = set_key(&mut body, "RESTORENET", |_| String::new());
             }
         }

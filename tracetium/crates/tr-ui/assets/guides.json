@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": 4,
+  "revision": 6,
   "groups": [
     {
       "title": "First steps",
@@ -170,12 +170,24 @@
           ]
         },
         {
-          "title": "Keep a mechanical CAD up to date",
+          "title": "Draw the mechanics in SolidCraft",
+          "needs": "assembly",
+          "steps": [
+            {"text": "Start SolidCraft 0.72 or later. In its Preferences › Assistant › Agents through MCP switch on Let AI agents connect; that is how Tracetium talks to it, on this computer only."},
+            {"text": "The window connects by itself. The first time choose Install Plugin.", "menu": ["Assembly", "Live Link to SolidCraft…"]},
+            {"text": "Place in SolidCraft puts all boards with their parts, and the mechanical parts, into the design that is open there. A single board can be placed too."},
+            {"text": "Save the design in SolidCraft in the folder that holds your board projects, and draw the mechanics around the boards."},
+            {"text": "Save a board or the assembly in Tracetium: it changes in SolidCraft, and what you drew stays."},
+            {"text": "Move a board in SolidCraft or cut its edge there: the window offers the change, with the new outline drawn over the board. Accept takes it over as one step you can undo; save to keep it. Holes made in SolidCraft are not taken over yet."}
+          ]
+        },
+        {
+          "title": "Keep another mechanical CAD up to date",
           "needs": "assembly",
           "steps": [
             {"text": "Write the STEP file of the assembly. A single board has STEP 3D… in the same menu.", "menu": ["File", "Export", "Assembly STEP"]},
             {"text": "Switch this on: every save of the assembly or of one of its boards writes the file again.", "menu": ["File", "Export", "Update STEP on Save"]},
-            {"text": "In the mechanical CAD insert the file with a link and draw the mechanics around it. In SolidCraft that is Insert › Insert STEP; Insert › Update Links brings a change in, and what you drew stays."}
+            {"text": "In the mechanical CAD insert the file with a link and draw the mechanics around it. Its own update command then brings a change in. For SolidCraft there is a direct link, see the guide above."}
           ]
         },
         {

@@ -297,7 +297,7 @@ pub fn is_keepout_obj(board: &Board, o: tr_model::ObjectId) -> bool {
             .is_some_and(|t| ko(t.layer, &t.flags)),
         Some(tr_model::ObjKind::Region) => board
             .region(tr_model::RegionId(o.0))
-            .is_some_and(|t| t.kind == tr_model::RegionKind::Copper && ko(t.layer, &t.flags)),
+            .is_some_and(|t| t.kind.rules_as_copper() && ko(t.layer, &t.flags)),
         _ => false,
     }
 }
@@ -626,10 +626,10 @@ fn import_keepout(w: &mut World, board: &Board, k: &tr_model::Keepout) {
 fn import_region(w: &mut World, board: &Board, r: &tr_model::Region) {
     let n = board.copper_count();
     let tol = arc_tolerance();
-    if r.kind != tr_model::RegionKind::Copper {
+    let ko = keepout_layers(r.layer, &r.flags, n);
+    if !r.kind.rules_as_copper() {
         return;
     }
-    let ko = keepout_layers(r.layer, &r.flags, n);
     let (layers, net): (Vec<LayerId>, NetId) = match (&ko, r.layer) {
         (Some(ls), _) => (ls.clone().collect(), NO_NET),
         (None, Layer::Copper(l)) => (vec![l], net_of(r.net)),

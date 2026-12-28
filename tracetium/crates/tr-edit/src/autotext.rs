@@ -5,7 +5,7 @@
 //! The sheet editor leaves the parts that were not measured as they turn (see [`measured`]).
 use std::collections::BTreeMap;
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
-use tr_model::units::{mil, Coord, Point, Rect};
+use tr_model::units::{ellipse_sweep, mil, Coord, Point, Rect};
 
 /// Free room between the end of a pin and a text.
 const GAP: f64 = 20.0;
@@ -273,12 +273,9 @@ fn body_box(o: &SchObject) -> Option<Rect> {
                     .saturating_add((ry as f64 * s).round() as Coord),
             )
         };
-        let sweep = match (a1 - a0).rem_euclid(360.0) {
-            0.0 => 360.0,
-            s => s,
-        };
+        let (a0, sweep) = ellipse_sweep(o.radius, ry, a0, a1);
         let mut b = Rect::new(at(a0), at(a0));
-        b.include(at(a1));
+        b.include(at(a0 + sweep));
         for quarter in [0.0, 90.0, 180.0, 270.0] {
             if (quarter - a0).rem_euclid(360.0) <= sweep {
                 b.include(at(quarter));

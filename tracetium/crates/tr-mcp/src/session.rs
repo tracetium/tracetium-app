@@ -1375,6 +1375,10 @@ fn message_rows(app: &TracetiumApp) -> Vec<Value> {
                 Some(Target::Assembly { key, .. }) => {
                     m.insert("document".into(), json!(key));
                 }
+                Some(Target::Fabrication { key, at, .. }) => {
+                    m.insert("document".into(), json!(key));
+                    m.insert("at".into(), pt_mm(*at));
+                }
                 None => {}
             }
             Value::Object(m)
@@ -3744,11 +3748,9 @@ fn dimension_json(b: &tr_model::Board, index: usize) -> Value {
     m.insert("index".into(), json!(index));
     m.insert(
         "kind".into(),
-        json!(if d.kind == 1 {
-            "linear".to_string()
-        } else {
-            format!("kind {}", d.kind)
-        }),
+        json!(d
+            .kind_name()
+            .map_or_else(|| format!("kind {}", d.kind), str::to_lowercase)),
     );
     m.insert("layer".into(), json!(b.stackup().layer_name(d.layer)));
     if let Some(t) = &d.text {
@@ -3760,7 +3762,10 @@ fn dimension_json(b: &tr_model::Board, index: usize) -> Value {
         bbox.include(l.start);
         bbox.include(l.end);
     }
-    if !d.lines.is_empty() {
+    for a in &d.arcs {
+        a.points(10.0).into_iter().for_each(|p| bbox.include(p));
+    }
+    if !(d.lines.is_empty() && d.arcs.is_empty()) {
         m.insert("box".into(), json!([pt_mm(bbox.min), pt_mm(bbox.max)]));
     }
     m.insert("lines".into(), json!(d.lines.len()));
@@ -5352,6 +5357,7 @@ fn region_json(b: &tr_model::Board, g: &tr_model::Region) -> Value {
         tr_model::RegionKind::PolygonCutout => "polygon_pour_cutout",
         tr_model::RegionKind::BoardCutout => "board_cutout",
         tr_model::RegionKind::Cavity => "cavity",
+        tr_model::RegionKind::Named => "named_region",
     };
     let bb = tr_ui::pour_edit::outline_box(&g.shape.outer);
     json!({"id": g.id.0, "kind": kind, "layer": b.stackup().layer_name(g.layer), "net": b.net_name(g.net),
@@ -7580,15 +7586,14 @@ fn generate_outputs(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let dir = p.dir.clone();
     let kind = args["kind"].as_str().unwrap_or_default();
     let before = app.messages.len();
-    // Smart PDF replaces the Messages panel with its own lines
-    let mut whole_panel = false;
+    // every output but the netlist replaces the lines of the Messages panel with its own
+    let whole_panel = kind != "netlist";
     let files: Vec<std::path::PathBuf> = if kind == "netlist" {
         app.export_netlist().into_iter().collect()
     } else if kind == "smart_pdf" {
         // File › Smart PDF…: every sheet and board of the project in one file (drawn with the window's fonts)
         let was = app.messages.clone();
         let pdf = app.smart_pdf_now();
-        whole_panel = true;
         if pdf.is_none() && app.messages == was {
             return Err(ToolError::new(
                 "not_available",

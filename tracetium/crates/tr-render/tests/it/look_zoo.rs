@@ -524,6 +524,42 @@ fn an_off_sheet_connector_draws_its_chevrons() {
     );
 }
 
+/// The name of a power port was drawn at a distance of our own. Measured with fonts 10 and 20: the text box is
+/// horizontal, centred on the axis of the port, and starts 200 mil from the hot spot of a Power Ground that points down
+/// and 220 mil from one that points right.
+#[test]
+fn the_name_of_a_power_port_starts_at_the_measured_distance() {
+    let port = |id: u32, x: f64, text: &str, orientation: u8| {
+        let mut o = at(id, SchKind::PowerPort, x, 3000.0);
+        o.text = text.into();
+        o.style = 4;
+        o.orientation = orientation;
+        o
+    };
+    let sheet = sheet(vec![
+        port(1, 1000.0, "ZOO_DOWN", 3),
+        port(2, 3000.0, "ZOO_RIGHT", 0),
+    ]);
+    let (texts, _) = painted_texts(&sheet);
+    let place = |t: &str| texts.iter().find(|(s, _)| s == t).unwrap().1;
+    let (down, right) = (place("ZOO_DOWN"), place("ZOO_RIGHT"));
+    // a text is given by the middle of its left edge
+    let box_ = |id: u32| {
+        let o = sheet.objects.iter().find(|o| o.id == SchId(id)).unwrap();
+        tr_render::pick::extent_box(&sheet, o).unwrap()
+    };
+    assert!((right.0 - 3220.0).abs() < 3.0, "{right:?}");
+    assert!((right.1 - 3000.0).abs() < 3.0, "{right:?}");
+    let half = (1000.0 - down.0).abs();
+    assert!(half > 100.0 && down.1 < 2800.0, "{down:?}");
+    // the frame reaches as far below the text's middle as the text's top lies above it
+    let low = box_(1).min.y as f64 / tr_model::units::mil(1.0) as f64;
+    assert!(
+        (down.1 - low - (2800.0 - down.1)).abs() < 6.0,
+        "{down:?} {low}"
+    );
+}
+
 /// Q-428: a sheet whose record has `ReferenceZonesOn=T` was drawn with reference zones; the key switches them off. The
 /// object is the sheet record itself, so it is not a row of `cases()`.
 #[test]
@@ -832,6 +868,32 @@ fn a_3d_body_is_drawn_in_the_2d_board_view() {
     assert_eq!((st.bodies, st.hatched_bodies, st.unsupported), (1, 1, 0));
 }
 
+/// Q-520: a named region (`KIND=2`), which is no copper, was drawn as a solid copper region; now its outline only.
+#[test]
+fn a_named_region_is_drawn_as_an_outline() {
+    use tr_model::{BoardBuilder, Contour, Layer, RegionKind};
+    // the area of the triangles that one region of 10 × 10 mm draws on the top layer, in mm²
+    let area = |kind| {
+        let square = Contour::rect(WRect::new(Point::ORIGIN, Point::mm(10.0, 10.0)));
+        let mut b = BoardBuilder::new(2, tr_model::units::mm(1.6));
+        b.add_region(Layer::Copper(0), tr_model::Shape::new(square), kind, None);
+        let scene = tr_render::board::build_scene(&b.build());
+        let mm = tr_model::units::mm(1.0) as f64;
+        let layers = scene.layers.iter().filter(|l| l.layer == Layer::Copper(0));
+        let mut sum = 0.0;
+        for l in layers {
+            for t in l.idx.chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| l.pos[i as usize].map(|v| v / mm));
+                sum += ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+            }
+        }
+        sum
+    };
+    assert!((area(RegionKind::Copper) - 100.0).abs() < 0.1);
+    let named = area(RegionKind::Named);
+    assert!(named > 0.1 && named < 10.0, "{named}");
+}
+
 /// Q-279: a track on any mechanical layer was drawn in one and the same pink. Expected: the measured default colours of
 /// layers 1 to 16 (they repeat in fours, 16 is black). On screen 16 is a dark grey, because black does not show on the
 /// dark canvas. A board object, so it is not a row of `cases()`.
@@ -1076,5 +1138,78 @@ fn wires_and_buses_are_as_wide_as_their_line_width() {
         let mut s = sheet(vec![o]);
         s.file_name = "LookZoo.kicad_sch".into();
         assert!((widths(&s).0[0] - drawn[1]).abs() < 0.01, "{kind:?}");
+    }
+}
+
+/// The copper of a pad was drawn around its hole although the file sets it beside the hole. Expected, measured in the
+/// reference tool: a shift of 15 / 7 mil on a pad turned by 30° puts the copper 9.49 / 13.56 mil from the hole.
+#[test]
+fn a_pad_with_its_hole_off_the_middle_is_drawn_so() {
+    use tr_model::{Hole, PadShape, PadShapeKind};
+    let mut b = tr_model::BoardBuilder::new(2, mil(62.0));
+    let shape = PadShape::Simple {
+        kind: PadShapeKind::Rect,
+        size_x: mil(100.0),
+        size_y: mil(60.0),
+        offset: Point::mil(15.0, 7.0),
+    };
+    let hole = Hole::round(mil(24.0), true);
+    let id = b.add_th_pad(None, "1", Point::mil(500.0, 500.0), shape, hole, None);
+    b.pad_mut(id).unwrap().rotation = 30.0;
+    let scene = tr_render::board::build_scene(&b.build());
+    let middle = |m: &tr_render::board::LayerMesh| {
+        [0, 1].map(|axis| {
+            let all = m.pos.iter().map(|p| p[axis]);
+            let (lo, hi) = (
+                all.clone().fold(f64::MAX, f64::min),
+                all.fold(f64::MIN, f64::max),
+            );
+            (lo + hi) / 2.0
+        })
+    };
+    let hole = middle(&scene.holes);
+    let lands = scene.layers.iter().filter(|m| m.pos.len() >= 4);
+    let mut seen = 0;
+    for land in lands {
+        let at = middle(land);
+        for (axis, want) in [9.49, 13.56].into_iter().enumerate() {
+            let got = (at[axis] - hole[axis]) / mil(1.0) as f64;
+            assert!(
+                (got - want).abs() < 0.02,
+                "{:?}: {got} mil, {want}",
+                land.layer
+            );
+        }
+        seen += 1;
+    }
+    assert!(seen > 0, "the pad is drawn");
+}
+
+/// An elliptical arc ended beside its place: its angles are the directions of its ends from the centre, not the
+/// parameter of the ellipse. Measured with the radii 400 and 250: the end at 30 degrees is 294 right of the centre
+/// and 170 above it.
+#[test]
+fn an_elliptical_arc_ends_in_the_direction_of_its_angle() {
+    for (from, to, first, last, over_the_top) in [
+        (0.0, 30.0, (400.0, 0.0), (294.0, 170.0), false),
+        (30.0, 180.0, (294.0, 170.0), (-400.0, 0.0), true),
+        (210.0, 330.0, (-294.0, -170.0), (294.0, -170.0), false),
+        (0.0, 360.0, (400.0, 0.0), (400.0, 0.0), true),
+        (90.0, 90.0, (0.0, 250.0), (0.0, 250.0), true),
+    ] {
+        let mut o = at(1, SchKind::EllipticalArc, 1000.0, 1000.0);
+        (o.radius, o.radius2) = (mil(400.0), mil(250.0));
+        (o.start_angle, o.end_angle) = (from, to);
+        let scene = painted(&sheet(vec![o]));
+        let points: Vec<_> = scene.paths.iter().flat_map(|p| &p.points).collect();
+        let near = |p: &(f64, f64), q: (f64, f64)| {
+            (p.0 - 1000.0 - q.0).abs() < 1.0 && (p.1 - 1000.0 - q.1).abs() < 1.0
+        };
+        assert!(near(points[0], first), "{from}: {:?}", points[0]);
+        let end = points.last().unwrap();
+        assert!(near(end, last), "{to}: {end:?}");
+        // the drawn points stand up to 6 degrees apart, 1.4 of 250 below the top
+        let top = points.iter().map(|p| p.1 - 1000.0).fold(-250.0, f64::max);
+        assert_eq!(top > 248.0, over_the_top, "{from} {to}: {top}");
     }
 }

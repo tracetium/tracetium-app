@@ -320,7 +320,12 @@ impl OpenProject {
         self.new_docs.insert(key.clone(), template.clone());
         let replace = if was_new { None } else { Some(doc) };
         match self.save_new_replacing(&key, replace) {
-            Ok(m) => Ok((key, m)),
+            Ok(m) => {
+                if let Some(Ok(lb)) = self.boards.get_mut(&key) {
+                    lb.stats.repaired_by_save = false;
+                }
+                Ok((key, m))
+            }
             Err(e) => {
                 // back to the state before: same name, same "never saved" flag
                 self.new_docs.remove(&key);

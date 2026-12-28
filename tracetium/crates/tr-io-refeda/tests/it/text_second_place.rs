@@ -116,7 +116,7 @@ fn a_string_placed_on_a_blank_board_has_no_second_place() {
 #[test]
 fn the_texts_of_a_placed_part_and_of_the_samples_have_no_second_place() {
     let file = sample();
-    assert_eq!(places(&file), [NO_PLACE; 2], "the sample's own texts");
+    assert_eq!(places(&file), [NO_PLACE; 4], "the sample's own texts");
     let board = read(&file);
     let r1 = board.component_by_designator("R1").unwrap().clone();
     let mut b = BoardBuilder::from_board(board.clone());
@@ -129,7 +129,7 @@ fn the_texts_of_a_placed_part_and_of_the_samples_have_no_second_place() {
     let id = b.add_component_copy(&copy, &parts);
     b.translate(id, Point::new(mil(300.0), 0));
     let out = save(&b.build(), &file);
-    assert_eq!(places(&out), [NO_PLACE; 4]);
+    assert_eq!(places(&out), [NO_PLACE; 6]);
 }
 
 /// A board saved by an earlier version holds zeros: saving any change of it repairs every text, not only the changed.
@@ -141,9 +141,17 @@ fn zeros_of_an_earlier_version_are_repaired_on_saving() {
     let track = board.tracks().iter().next().unwrap().id;
     b.track_mut(track).unwrap().width += mil(1.0);
     let out = save(&b.build(), &old);
-    assert_eq!(places(&out), [NO_PLACE; 2]);
+    assert_eq!(places(&out), [NO_PLACE; 4]);
     let at = |b: &Board| b.texts().iter().map(|t| t.position).collect::<Vec<_>>();
     assert_eq!(at(&read(&out)), at(&board));
+}
+
+/// Opening and saving is enough: the same board saved without any change is repaired in every text.
+#[test]
+fn zeros_of_an_earlier_version_are_repaired_by_a_save_without_an_edit() {
+    let old = with_places(&sample(), [0; 8]);
+    let out = save(&read(&old), &old);
+    assert_eq!(places(&out), [NO_PLACE; 4]);
 }
 
 #[test]
@@ -159,6 +167,9 @@ fn a_second_place_goes_with_its_text_and_is_not_copied_to_a_new_one() {
     let expected = [
         place(6_000_000, 6_500_000),
         place(6_000_000, 6_500_000),
+        // the texts of MH1, which stays
+        place(5_000_000, 7_000_000),
+        place(5_000_000, 7_000_000),
         NO_PLACE,
     ];
     assert_eq!(places(&out), expected);
@@ -185,7 +196,7 @@ fn a_short_text_record_is_moved_without_the_field() {
     let out = texts(&save(&b.build(), &short));
     assert_eq!(
         blocks(&out).iter().map(|b| b.1).collect::<Vec<_>>(),
-        [230; 2]
+        [230; 4]
     );
     assert_eq!(out.len(), d.len());
 }
@@ -241,4 +252,27 @@ fn a_damaged_end_of_the_texts_is_reported() {
         assert_eq!(out.len(), texts(&bytes).len());
     }
     assert!(write(&sample()).0.notes.is_empty());
+}
+
+/// The designator string of a component moved on its own: a second place that the file holds does not stay behind.
+#[test]
+fn a_designator_moved_on_its_own_stands_at_its_new_position() {
+    for old in [NO_PLACE, place(1_000_000, 2_000_000), [0; 8]] {
+        let file = with_places(&sample(), old);
+        let mut b = BoardBuilder::from_board(read(&file));
+        let r1 = b.board().component_by_designator("R1").unwrap().id;
+        let own = |t: &&tr_model::Text| {
+            t.component == Some(r1) && t.role == tr_model::TextRole::Designator
+        };
+        let at = b.board().texts().iter().position(|t| own(&t)).unwrap();
+        let id = b.board().texts().iter().find(own).unwrap().id;
+        let to = b.board().texts().get(id).unwrap().position + Point::new(mil(35.0), mil(-20.0));
+        b.text_mut(id).unwrap().position = to;
+        let out = save(&b.build(), &file);
+        let d = texts(&out);
+        let (s, _) = blocks(&d)[at];
+        assert_eq!(d[s + 232..s + 240], NO_PLACE, "{old:?}");
+        assert_eq!(d[s + 244..s + 252], d[s + 13..s + 21], "{old:?}");
+        assert_eq!(read(&out).texts().get(id).unwrap().position, to);
+    }
 }

@@ -242,6 +242,8 @@ fn zone_obj(net: Option<NetId>, clearance: Option<Coord>) -> Obj {
         net,
         clearance,
         connect: None,
+        connect_detail: Default::default(),
+        layer_connects: Default::default(),
         comp: None,
         pin: None,
         smd: false,
@@ -280,11 +282,11 @@ impl Zone {
     }
 }
 
-/// Pour connection mode of a same-net object, the spoke angle in the board
+/// Pour connection mode of a same-net object on `layer`, the spoke angle in the board
 /// frame ([`PourOpts::spoke_frame`]); a zero-width relief as
 /// [`PourOpts::zero_width`] says.
-pub(crate) fn connect_mode(o: &Obj, opts: &PourOpts) -> PadConnect {
-    match connect_mode_raw(o, opts) {
+pub(crate) fn connect_mode(o: &Obj, layer: LayerId, opts: &PourOpts) -> PadConnect {
+    match connect_mode_raw(o, layer, opts) {
         PadConnect::Thermal {
             spoke_hw, spokes, ..
         } if spoke_hw <= 0 && spokes > 0 && opts.zero_width == ZeroWidthRelief::Direct => {
@@ -306,8 +308,9 @@ pub(crate) fn connect_mode(o: &Obj, opts: &PourOpts) -> PadConnect {
 }
 
 /// [`connect_mode`] with the angle as the rule / override states it.
-fn connect_mode_raw(o: &Obj, opts: &PourOpts) -> PadConnect {
-    match o.connect {
+fn connect_mode_raw(o: &Obj, layer: LayerId, opts: &PourOpts) -> PadConnect {
+    let (own, detail) = o.connect_on(layer);
+    match own {
         Some(PadConnect::Thermal {
             gap,
             spoke_hw,
@@ -319,9 +322,10 @@ fn connect_mode_raw(o: &Obj, opts: &PourOpts) -> PadConnect {
             spokes,
             angle_deg: spoke_angle(
                 spokes,
-                match o.kind {
-                    Kind::Via => opts.relief_angles.via,
-                    Kind::Pad if o.smd => opts.relief_angles.smd,
+                match (detail.angle, o.kind) {
+                    (Some(own), _) if own.is_finite() => own,
+                    (_, Kind::Via) => opts.relief_angles.via,
+                    (_, Kind::Pad) if o.smd => opts.relief_angles.smd,
                     _ => opts.relief_angles.pad,
                 },
             ),
@@ -699,15 +703,16 @@ pub const fn neck_reach(min_width: Coord) -> Coord {
     4 * min_width
 }
 
-/// Largest per-object thermal relief gap on `layer` (pad overrides carry
-/// their own gap, which [`pour_reach`] – options only – does not know). A
+/// Largest per-object relief or closed gap on `layer` (pad and via overrides
+/// carry their own gap, which [`pour_reach`] – options only – does not know). A
 /// relief ring reaches that far beyond its pad, so it is part of the reach.
 pub fn override_gap(board: &GeomBoard, layer: LayerId) -> Coord {
     board
         .iter()
         .filter(|o| o.part_on(layer).is_some())
-        .filter_map(|o| match o.connect {
-            Some(PadConnect::Thermal { gap, .. }) => Some(gap),
+        .filter_map(|o| match o.connect_on(layer) {
+            (Some(PadConnect::Thermal { gap, .. }), _) => Some(gap),
+            (Some(PadConnect::None), own) => own.closed_gap,
             _ => None,
         })
         .max()
@@ -817,21 +822,33 @@ pub(crate) fn pour_core(
                 continue;
             }
             if same_net(o.net, net) {
-                let mode = connect_mode(o, opts);
+                let mode = connect_mode(o, layer, opts);
                 match mode {
                     PadConnect::Direct => {}
                     PadConnect::None => {
                         // RefEDA "no connect": keep the clearance of the pair rule
                         // as if the nets differed (rule for zone net vs itself)
-                        let cl = zone_self_gap(rule, o, &zrep, layer);
-                        add_clip(
-                            &mut ov,
-                            crate::stage!(13, obstacle(part, cl, opts.tol, qbb)),
-                        );
+                        // (a land with its own closed gap has that instead, in the form of
+                        // a relief: square around a sharp rectangle, measured)
+                        let own = match o.connect_on(layer) {
+                            (Some(PadConnect::None), own) => own.closed_gap,
+                            _ => None,
+                        };
+                        let cut = match own {
+                            Some(gap) => {
+                                let gap = gap.clamp(0, crate::model::MAX_NECK_WIDTH);
+                                relief_ring(&part.shape, gap, opts.tol, true, opts.relief_shape)
+                            }
+                            None => {
+                                let cl = zone_self_gap(rule, o, &zrep, layer);
+                                obstacle(part, cl, opts.tol, qbb)
+                            }
+                        };
+                        add_clip(&mut ov, crate::stage!(13, cut));
                         n_obs += 1;
                     }
                     PadConnect::Thermal { gap, spoke_hw, .. } => {
-                        let lines = land_spokes(o, &part.shape, mode, opts);
+                        let lines = land_spokes(o, layer, &part.shape, mode, opts);
                         add_clip(
                             &mut ov,
                             crate::stage!(
@@ -2331,6 +2348,7 @@ fn cusp_caps(
             }
         }
         crate::tip_ends::insert_ends(&mut ring, &mut on, edge_tree, hf);
+        crate::tip_ends::drop_touches(&ring, &mut on, edge_tree, near_vert, hf);
         let n = ring.len();
         let ring = &ring;
         if on.iter().all(|&o| o) || on.iter().all(|&o| !o) {
@@ -2672,6 +2690,22 @@ fn cusp_caps(
                 }
                 best
             };
+            // the run p → e drifts off the copper edge p → q it follows, whose
+            // far vertex `q` the opened ring cut by a few µm: the point of
+            // that edge as far out as `e` (Q-433, dense board 1665: 0.5 µm
+            // over 3.2 mm in one go, and none in a tile that ended the edge)
+            let edge_run_end =
+                |p: [f64; 2], e: [f64; 2], q: Option<&[f64; 2]>| -> Option<[f64; 2]> {
+                    let q = q?;
+                    let l = (q[0] - p[0]).hypot(q[1] - p[1]);
+                    let d = (e[0] - p[0]).hypot(e[1] - p[1]);
+                    if d <= 0.0 || d > l {
+                        return None;
+                    }
+                    let x = [p[0] + (q[0] - p[0]) * d / l, p[1] + (q[1] - p[1]) * d / l];
+                    let off = (x[0] - e[0]).hypot(x[1] - e[1]);
+                    (off <= CUSP_SIMPLIFY as f64).then_some(x)
+                };
             let straight = |s: Vec<[f64; 2]>, c: &[[f64; 2]], ni: usize| -> Vec<[f64; 2]> {
                 let p0 = s[0];
                 if s.iter()
@@ -2714,7 +2748,7 @@ fn cusp_caps(
                     // it, with a vertex at the copper corner in the tiles
                     // (the run ended there, a side) and without one untiled
                     // (the run reached the walk limit off the copper: no side)
-                    match copper_run_end(last, e) {
+                    match copper_run_end(last, e).or_else(|| edge_run_end(last, e, c.get(k))) {
                         Some(q) if (q[0] - p0[0]).hypot(q[1] - p0[1]) >= 0.5 * hf => q,
                         _ => return s,
                     }
@@ -2906,6 +2940,10 @@ fn cusp_caps(
             let Some(w0) = width(t0) else { continue };
             let sgn = if w0 >= 0.0 { 1.0 } else { -1.0 };
             let need = 2.0 * hf;
+            // sides that run parallel `2h` apart are wide enough whichever
+            // way the grid rounded them (Q-433, dense board 2069: 2 nm less
+            // in one tile, and its cap went on to the end of the strip)
+            let full = need - NECK_SLACK as f64;
             // run 75 (pour sweep seed 394 case 10): an h-disk tangent to
             // both sides leaves w0 ≤ 2h (= 2h where the sides are parallel at
             // the tangent points – a clearance arc meeting a side almost
@@ -2929,18 +2967,18 @@ fn cusp_caps(
             for &t in &ts {
                 let Some(w) = width(t) else { break };
                 let w = sgn * w;
-                if w >= need {
+                if w >= full {
                     let f = if w > prev.1 {
-                        (need - prev.1) / (w - prev.1)
+                        ((need - prev.1) / (w - prev.1)).min(1.0)
                     } else {
                         1.0
                     };
-                    cut = Some(prev.0 + f * (t - prev.0));
+                    cut = Some((prev.0 + f * (t - prev.0)).min(t));
                     break;
                 }
                 prev = (t, w);
             }
-            if sgn * w0 >= need {
+            if sgn * w0 >= full {
                 cut = Some(t0);
             }
             let Some(tc) = cut else { continue };

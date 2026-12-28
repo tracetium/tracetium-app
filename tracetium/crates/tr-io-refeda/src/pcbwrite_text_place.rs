@@ -59,6 +59,16 @@ fn is_whole(r: &[u8]) -> bool {
     end(1).and_then(end) == Some(r.len())
 }
 
+/// A text of the stream `Texts6` has the zeros [`repair_zero_places`] takes away.
+pub(crate) fn has_zero_place(texts: &[u8]) -> bool {
+    (frames(texts, Framing::Blocks(2)).into_iter()).any(|(s, e)| {
+        let r = &texts[s..e];
+        let end = u32_at(r, 1).ok().and_then(|n| n.checked_add(5));
+        end.and_then(|e| r.get(5..e))
+            .is_some_and(|g| is_zero(g, PLACE))
+    })
+}
+
 /// Texts written with zeros by an earlier version stand at their position, so saving such a board repairs it. A
 /// damaged end of the stream stays as it is and is named in the notes.
 pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut PcbWriteStats) {

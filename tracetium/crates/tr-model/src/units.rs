@@ -79,6 +79,24 @@ pub fn file_unit() -> Coord {
     FILE_UNIT.with(std::cell::Cell::get)
 }
 
+/// Where an arc of an ellipse with the radii `rx` and `ry` starts and how far it goes, as the angle the ellipse is
+/// drawn by (x = rx cos, y = ry sin). `start` and `end` are the directions of its two ends from the centre. Equal
+/// directions are the whole ellipse.
+pub fn ellipse_sweep(rx: Coord, ry: Coord, start: Angle, end: Angle) -> (Angle, Angle) {
+    let drawn = |deg: Angle| {
+        if rx == ry {
+            return deg;
+        }
+        let (sin, cos) = deg.to_radians().sin_cos();
+        (rx as f64 * sin).atan2(ry as f64 * cos).to_degrees()
+    };
+    let from = drawn(start);
+    if norm_deg(end - start) == 0.0 {
+        return (from, 360.0);
+    }
+    (from, norm_deg(drawn(end) - from))
+}
+
 /// A length (or one coordinate) on the length grid of the file being edited ([`set_file_unit`]) – the ONE function
 /// for "onto the file grid": 1e-4 mil for a PcbDoc, whose writer refuses a value it cannot store exactly (except for
 /// free tracks and new clearance rules, which it rounds the same way, Q-281); 1 nm for a KiCad board, where 105.1 mm stays 105.1 mm instead of the nearest 1e-4 mil (105.100001 in the file).
@@ -262,14 +280,14 @@ impl Rect {
         }
         self
     }
-    /// Grow by `d` on every side.
+    /// Grow by `d` on every side; held at the ends of `i64`.
     pub fn inflate(self, d: Coord) -> Rect {
         if self.is_empty() {
             return self;
         }
         Rect {
-            min: Point::new(self.min.x - d, self.min.y - d),
-            max: Point::new(self.max.x + d, self.max.y + d),
+            min: Point::new(self.min.x.saturating_sub(d), self.min.y.saturating_sub(d)),
+            max: Point::new(self.max.x.saturating_add(d), self.max.y.saturating_add(d)),
         }
     }
     pub fn width(&self) -> Coord {

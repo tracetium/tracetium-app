@@ -210,7 +210,7 @@ fn rows(layer: &str, y: impl Fn(&str) -> Option<f64>) -> [usize; 2] {
     [10.0, 30.0].map(|at| ys.iter().filter(|v| (**v - at).abs() <= 2.0).count())
 }
 
-/// ODB++ and IPC-2581 leave out the same paste as the Gerber files and nothing else. A custom pad without its own paste
+/// ODB++ and IPC-2581 leave out the same paste as the Gerber files; ODB++ marks the part, nothing else changes. A custom pad without its own paste
 /// value is the one that ODB++ flashes on top of the regions, so both kinds are there.
 #[test]
 fn odb_and_ipc2581_leave_out_the_same_paste() {
@@ -242,6 +242,16 @@ fn odb_and_ipc2581_leave_out_the_same_paste() {
                 let [a, s] = [a, s].map(|b| rows(&String::from_utf8_lossy(b), odb_y));
                 assert!(a[0] >= 9 && a[0] == a[1], "{a:?}");
                 assert_eq!(s, [a[0], 0]);
+            } else if name.ends_with("/components") {
+                // the part stays and only gets `.no_pop` and `.comp_ignore` (measured in RefEDA 26)
+                let mark = |l: &str| match l.starts_with("CMP ") && l.contains(" U2 ") {
+                    true => l.replace(",5=0", ",2,3,5=0"),
+                    false => l.to_string(),
+                };
+                let want: Vec<String> = String::from_utf8_lossy(a).lines().map(mark).collect();
+                let got = String::from_utf8_lossy(s);
+                assert!(got.contains(",2,3,5=0"));
+                assert_eq!(got.lines().collect::<Vec<_>>(), want);
             } else if !name.ends_with("/eda/data") {
                 // eda/data names the paste features of every pad
                 assert!(a == s, "{name} changed with the variant");

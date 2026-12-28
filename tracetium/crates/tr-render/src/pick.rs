@@ -37,7 +37,8 @@ pub fn top_level<'a>(sheet: &'a Sheet, mut o: &'a SchObject) -> SchId {
 
 /// Geometry box of one object (no children).
 pub fn own_box(o: &SchObject) -> Rect {
-    let mut r = Rect::new(o.location, o.location);
+    let from = o.anchor();
+    let mut r = Rect::new(from, from);
     if let Some(c) = o.corner {
         r.include(c);
     }
@@ -139,13 +140,8 @@ pub fn extent_box(sheet: &Sheet, o: &SchObject) -> Option<Rect> {
                     r.include(at(*q));
                 }
             }
-            let tp = at((g.text_u + 30.0, 0.0));
-            let just = match o.orientation & 3 {
-                0 => 3,
-                2 => 5,
-                1 => 1,
-                _ => 7,
-            };
+            let (name_at, just) = crate::power::name_place(o.style, o.orientation);
+            let tp = at(name_at);
             if !o.text.is_empty() {
                 r = r.union(text_box(sheet, tp, &o.text, o.font_id, 0, just));
             }

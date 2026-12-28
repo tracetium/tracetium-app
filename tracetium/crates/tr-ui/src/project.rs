@@ -1,5 +1,6 @@
 //! Open project state: document list, loaded sheets, per-document views.
 
+use tr_io_refeda::library_name::same_name;
 use tr_model::sch::{DocKind, Project, SchKind, Sheet};
 use tr_render::View;
 
@@ -436,8 +437,12 @@ impl OpenProject {
             let path = self.resolve(doc);
             let r = match &self.kicad {
                 Some(k) => k.sheet(doc).map(tr_edit::SheetEditor::new),
-                None => tr_io_refeda::schdoc::read_schdoc(&path)
-                    .map(tr_edit::SheetEditor::new)
+                None => tr_io_refeda::schdoc::read_schdoc_reported(&path)
+                    .map(|(sheet, notes)| {
+                        let part = crate::reader_notes::Part::Harness;
+                        self.reader_notes.add(&path, part, notes);
+                        tr_edit::SheetEditor::new(sheet)
+                    })
                     .map_err(|e| format!("{}: {e}", path.display())),
             };
             self.sheets.insert(doc.to_string(), r);
@@ -458,6 +463,13 @@ impl OpenProject {
         self.new_docs.contains_key(doc)
             || matches!(self.sheets.get(doc), Some(Ok(e)) if e.is_dirty())
             || matches!(self.boards.get(doc), Some(Ok(b)) if b.ed.is_dirty())
+    }
+
+    /// File › Save has something to write for a document: its changes, or what every save repairs in a board file of an
+    /// earlier version ([`tr_io_refeda::pcbdoc::PcbReadStats::repaired_by_save`]; the board is not modified by that).
+    pub fn can_save(&self, doc: &str) -> bool {
+        self.is_dirty(doc)
+            || matches!(self.boards.get(doc), Some(Ok(b)) if b.stats.repaired_by_save)
     }
 
     /// The selected dimensions of a board document that are still valid (see [`Project::board_dim_selection`]).
@@ -527,6 +539,7 @@ impl OpenProject {
             ));
         }
         lb.ed.mark_saved();
+        lb.stats.repaired_by_save = false;
         Ok(format!(
             "Saved {} ({} objects changed){}",
             path.display(),
@@ -791,18 +804,33 @@ impl OpenProject {
     }
 }
 
+/// The name of a new item of a library that holds `names`: `typed` when it is free, else `<stem><n>` with the first
+/// free n.
+fn new_item_name(typed: &str, stem: &str, names: &[String]) -> Result<String, String> {
+    let taken = |n: &str| names.iter().any(|x| same_name(x, n));
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return (1..)
+            .map(|n| format!("{stem}{n}"))
+            .find(|n| !taken(n))
+            .ok_or_else(|| "Not added – no free name".to_string());
+    }
+    if taken(typed) {
+        return Err(format!("Not added – the library already has {typed}"));
+    }
+    Ok(typed.to_string())
+}
+
 impl OpenProject {
-    /// SCH Library › Add (R5): a new component `Component_<n>` (first free n) written into the library at once.
-    pub fn add_lib_component(&mut self, doc: &str) -> Result<String, String> {
+    /// SCH Library › Add (R5): a new component named `typed`, or `Component_<n>` (first free n) when nothing was typed,
+    /// written into the library at once.
+    pub fn add_lib_component(&mut self, doc: &str, typed: &str) -> Result<String, String> {
         let path = self.resolve(doc);
         let names: Vec<String> = match self.load_lib(doc) {
             Ok(l) => l.iter().map(|c| c.name.clone()).collect(),
             Err(e) => return Err(e.clone()),
         };
-        let name = (1..)
-            .map(|n| format!("Component_{n}"))
-            .find(|n| !names.iter().any(|x| x.eq_ignore_ascii_case(n)))
-            .unwrap();
+        let name = new_item_name(typed, "Component_", &names)?;
         let t = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         tr_io_refeda::schlib::add_schlib_component(&t, &name, &path)
             .map_err(|e| format!("Not added – {}: {e}", path.display()))?;
@@ -1096,7 +1124,7 @@ impl OpenProject {
                 Ok(l) => l.iter().map(|c| c.name.clone()).collect(),
                 Err(e) => return Err(Failed(e.clone())),
             };
-            if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            if names.iter().any(|n| same_name(n, name)) {
                 return Err(Invalid(format!("{d} already has a part {name}")));
             }
         }
@@ -1352,18 +1380,15 @@ impl OpenProject {
 }
 
 impl OpenProject {
-    /// PCB Library › Add (R5): a new empty footprint `PCBComponent_<n>` (the reference's default name pattern) written
-    /// into the library at once.
-    pub fn add_footprint(&mut self, doc: &str) -> Result<String, String> {
+    /// PCB Library › Add (R5): a new empty footprint named `typed`, or `PCBComponent_<n>` (the reference's default name
+    /// pattern) when nothing was typed, written into the library at once.
+    pub fn add_footprint(&mut self, doc: &str, typed: &str) -> Result<String, String> {
         let path = self.resolve(doc);
         let names: Vec<String> = match self.load_fplib(doc) {
             Ok(l) => l.iter().map(|f| f.name.clone()).collect(),
             Err(e) => return Err(e.clone()),
         };
-        let name = (1..)
-            .map(|n| format!("PCBComponent_{n}"))
-            .find(|n| !names.iter().any(|x| x.eq_ignore_ascii_case(n)))
-            .unwrap();
+        let name = new_item_name(typed, "PCBComponent_", &names)?;
         let t = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         tr_io_refeda::pcblib::add_pcblib_footprint(&t, &name, &path)
             .map_err(|e| format!("Not added – {}: {e}", path.display()))?;
