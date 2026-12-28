@@ -368,3 +368,88 @@ fn paste_special_creates_nets_and_joins_component_classes() {
     );
     assert_eq!(ed.board.nets().len(), 2, "existing nets are reused");
 }
+
+/// Review PR 189 r1-2: a pad whose solder mask follows a one-sided tenting rule, copied and pasted on its own side or
+/// taken to the other (L while it floats), takes what the rule gives its new place – the saved file reads back the
+/// same instead of the writer refusing it (None vs FromRules) or the closed mask becoming the pad's own setting.
+#[test]
+fn a_pasted_pad_whose_mask_follows_the_rule_takes_the_rule_of_its_new_side() {
+    use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
+    use tr_io_refeda::pcbwrite::write_pcbdoc;
+    use tr_model::{Expansion, PadId, PadStack};
+    let dir = std::env::temp_dir().join(format!("tr_edit_paste_tent_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("t.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&f).unwrap();
+    let read = |bytes: &[u8]| read_pcbdoc_bytes("t", bytes).unwrap().0;
+    let save = |b: &tr_model::Board, over: &[u8]| -> Vec<u8> {
+        std::fs::write(&f, over).unwrap();
+        write_pcbdoc(b, over, &f).unwrap();
+        std::fs::read(&f).unwrap()
+    };
+    let sample = std::fs::read(&f).unwrap();
+    for (top, bottom) in [(true, false), (false, true)] {
+        let mut b = BoardBuilder::from_board(read(&sample));
+        let raw = format!(
+            "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
+            SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=0|EXPANSION=4mil|\
+            ISTENTINGTOP={}|ISTENTINGBOTTOM={}",
+            if top { "TRUE" } else { "FALSE" },
+            if bottom { "TRUE" } else { "FALSE" }
+        );
+        let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
+        b.add_rule_record(Some(13), kv.map(|(k, v)| (k.into(), v.into())).collect());
+        b.refresh_rule_tenting();
+        let file = save(&b.build(), &sample);
+        let board = read(&file);
+        let pad = board
+            .pads()
+            .iter()
+            .find(|p| p.component.is_none() && matches!(p.stack, PadStack::Smd { .. }))
+            .unwrap()
+            .clone();
+        assert_eq!(board.rule_tented_pads().contains(&pad.id), top);
+        let mut ed = BoardEditor::new(board.clone());
+        let clip = ed.copy(&[pad.id.into()]);
+        assert_eq!(
+            clip.pads[0].0.solder_mask,
+            Expansion::FromRules,
+            "top {top}"
+        );
+        for (k, flip) in [false, true].into_iter().enumerate() {
+            let mut c = clip.clone();
+            if flip {
+                if let PadStack::Smd { layer, .. } = &mut c.pads[0].0.stack {
+                    *layer = Layer::Copper(board.copper_count() - 1);
+                }
+            }
+            let new = ed.paste(&c, Point::new(mm(2.0) * (k as i64 + 1), mm(2.0)), "Paste");
+            let id = PadId(new[0].0);
+            let tented = if flip { bottom } else { top };
+            let p = ed.board.pad(id).unwrap();
+            let want = if tented {
+                Expansion::None
+            } else {
+                Expansion::FromRules
+            };
+            assert_eq!(p.solder_mask, want, "top {top} flip {flip}");
+            assert_eq!(ed.board.rule_tented_pads().contains(&id), tented);
+        }
+        // the reader numbers the objects anew: pads compared by place
+        let back = read(&save(&ed.board, &file));
+        let masks = |b: &tr_model::Board| -> Vec<String> {
+            let mut v: Vec<String> = b
+                .pads()
+                .iter()
+                .map(|p| {
+                    let t = b.rule_tented_pads().contains(&p.id);
+                    format!("{:?} {:?} {:?} {t}", p.position, p.stack, p.solder_mask)
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(masks(&back), masks(&ed.board), "top {top}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

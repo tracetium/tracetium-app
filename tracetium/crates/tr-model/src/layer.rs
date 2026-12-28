@@ -54,10 +54,13 @@ impl Layer {
             _ => None,
         }
     }
-    /// Mirror the layer to the other side of a board with `copper_count` copper layers (bottom-side placement).
+    /// Mirror the layer to the other side of a board with `copper_count` copper layers (bottom-side placement). A
+    /// copper layer below the last one of this board (a copy from a board with more layers, Q-479) counts as the last.
     pub fn flipped(self, copper_count: u8) -> Layer {
         match self {
-            Layer::Copper(i) if copper_count > 0 => Layer::Copper(copper_count - 1 - i),
+            Layer::Copper(i) if copper_count > 0 => {
+                Layer::Copper((copper_count - 1).saturating_sub(i))
+            }
             Layer::Overlay(s) => Layer::Overlay(s.flip()),
             Layer::Paste(s) => Layer::Paste(s.flip()),
             Layer::SolderMask(s) => Layer::SolderMask(s.flip()),
