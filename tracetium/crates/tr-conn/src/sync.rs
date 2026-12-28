@@ -1664,13 +1664,21 @@ fn class_rows(design: &Netlist, board: &Board, kinds: &mut Vec<(ChangeKind, Opti
         );
     }
     // net classes
+    let design_nets: HashSet<&str> = design
+        .components
+        .iter()
+        .flat_map(|c| c.pins.iter().filter_map(|(_, n)| n.as_deref()))
+        .collect();
     for c in dcl.net_classes.iter().filter(|c| user_class_name(&c.name)) {
         let on_board = board.net_classes().iter().find(|b| b.name == c.name);
         let have =
             on_board.map(|b| crate::net_members::after_the_rows(board, b, c, &net_gone, &net_name));
-        // where the design does not list the members without a net, theirs on the board are no difference
+        // where the design does not list the members without a net, theirs on the board are no difference – except a name
+        // the design has a net of: that net would join the class the design does not have it in
         let live = |m: &str| {
-            dcl.lists_absent || !on_board.is_some_and(|b| b.absent.iter().any(|a| a == m))
+            dcl.lists_absent
+                || design_nets.contains(m)
+                || !on_board.is_some_and(|b| b.absent.iter().any(|a| a == m))
         };
         members(ClassKind::Net, c, have, &live, kinds);
     }

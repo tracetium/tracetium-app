@@ -811,3 +811,42 @@ fn a_rule_on_a_bus_section_of_a_shared_class_is_said_and_not_made_up() {
     );
     assert!(d.rules_left_out.is_empty());
 }
+
+/// A design of two sheets has the net VB, but not in the class Power; the board's class still names VB without a net.
+/// The new net must not join the class: the same transfer takes the name out (PR 226 r1-1).
+#[test]
+fn a_new_net_of_several_sheets_does_not_join_a_class_it_is_not_in() {
+    use tr_conn::sync::{diff, execute, Placement, SyncOptions};
+    let sheet = |first: usize, net: &str, class: bool| {
+        let mut b = B::default();
+        for (i, x) in [(0, 0.0), (1, 3000.0)] {
+            b.part(&format!("R{}", first + i), (x, 0.0));
+            b.line(SchKind::Wire, &[(x, 0.0), (x - 300.0, 0.0)]);
+            b.label(x - 300.0, 0.0, net);
+        }
+        if class {
+            b.directive(-150.0, 0.0, &[("ClassName", "Power")]);
+        }
+        b.sheet("S.SchDoc")
+    };
+    let (one, two) = (sheet(10, "VA", true), sheet(20, "VB", false));
+    let mut d = run(&[("Main.SchDoc", &one), ("Second.SchDoc", &two)], PRJ);
+    for c in &mut d.components {
+        c.footprint = "R0603".into();
+    }
+    let mut b = tr_model::Board::builder(2, mil(63.0));
+    let id = b.add_net_class("Power", Vec::new());
+    b.net_class_mut(id).unwrap().absent = vec!["VB".into(), "OLD".into()];
+    let mut l = diff(&d, b.board(), &SyncOptions::default());
+    let lib = &crate::directive_rules::Lib;
+    execute(&mut l, &d, &mut b, lib, &Placement::default());
+    let (va, vb) = (b.net("VA"), b.net("VB"));
+    let class = b.board().net_classes().iter().find(|c| c.id == id).unwrap();
+    assert_eq!(class.nets, [va]);
+    assert!(!class.nets.contains(&vb));
+    // a name the design has no net of is no difference
+    assert_eq!(class.absent, ["OLD"]);
+    assert!(diff(&d, b.board(), &SyncOptions::default())
+        .changes
+        .is_empty());
+}
