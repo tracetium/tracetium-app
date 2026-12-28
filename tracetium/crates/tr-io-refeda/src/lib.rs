@@ -37,6 +37,7 @@ pub mod sample;
 pub mod sample_dims;
 pub mod schdoc;
 pub mod schlib;
+pub mod schlib_build;
 pub mod sheet_range;
 pub mod sheetpage;
 pub mod smartunion;

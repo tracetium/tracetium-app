@@ -336,8 +336,8 @@ fn free_track(layer: Layer, start: Point, end: Point, width: i64) -> Track {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tr_model::Shape;
     use tr_model::units::mil;
+    use tr_model::Shape;
     use tr_model::{PourSettings, RegionKind};
 
     /// One free object of every kind the clipboard takes, on a four-layer board.

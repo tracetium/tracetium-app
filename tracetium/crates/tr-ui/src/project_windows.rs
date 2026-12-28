@@ -156,6 +156,7 @@ impl TracetiumApp {
             prj_end,
             entry_sync,
             sheet_choice,
+            make_schlib,
             param_manager,
             lib_update,
             // what stays: `STAYS` in the test below
@@ -282,6 +283,7 @@ impl TracetiumApp {
         *prj_end = None;
         *entry_sync = None;
         *sheet_choice = None;
+        *make_schlib = None;
         *param_manager = None;
     }
 

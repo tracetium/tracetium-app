@@ -100,6 +100,7 @@ mod layout;
 mod library_add_named;
 mod library_comment;
 mod location_links;
+mod make_schlib;
 mod mcp_guide;
 mod messages_jump;
 mod messages_panel;

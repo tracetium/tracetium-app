@@ -86,6 +86,7 @@ pub mod libclip;
 pub mod libimport;
 pub mod libimport_sym;
 pub mod links;
+pub mod make_schlib;
 pub mod mcp_guide;
 pub mod measure;
 pub mod messages;
@@ -1912,6 +1913,8 @@ pub struct TracetiumApp {
     pub hierarchy_choice: Option<sheet_hierarchy::Choice>,
     /// Design › Create Sheet Symbol From Sheet: the window that asks for the sheet (Q-382).
     pub sheet_choice: Option<sheet_from::SheetChoice>,
+    /// Q-488: Make Schematic Library, while open.
+    pub make_schlib: Option<make_schlib::MakeSchLib>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -2132,6 +2135,7 @@ impl TracetiumApp {
             entry_sync: None,
             hierarchy_choice: None,
             sheet_choice: None,
+            make_schlib: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -6337,6 +6341,7 @@ impl TracetiumApp {
         self.sheet_numbering_window(ui);
         self.entry_sync_window(ui);
         self.sheet_choice_window(ui);
+        self.make_schlib_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -10202,6 +10207,7 @@ impl TracetiumApp {
             ui.separator();
             self.sheet_from_menu_items(ui); // Q-382
             self.entry_sync_menu_item(ui); // Q-399
+            self.make_schlib_menu_item(ui); // Q-488
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui
