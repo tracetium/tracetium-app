@@ -119,11 +119,13 @@ fn a_typed_name_comes_back_from_the_file() {
 #[test]
 fn a_new_name_replaces_the_unicode_copy_of_the_old_one() {
     let t = dir("copy");
-    let source = board_named(&t, "?|%UTF8%NAME=Ž".as_bytes());
-    let board = read(&source);
-    assert_eq!(pour(&board).name, "Ž");
-    let saved = save(&t, &renamed(&board, "Shield"), &source);
-    assert_eq!(pour(&read(&saved)).name, "Shield");
+    for copy in ["%UTF8%NAME=Ž", "UNICODE__NAME=381"] {
+        let source = board_named(&t, format!("?|{copy}").as_bytes());
+        let board = read(&source);
+        assert_eq!(pour(&board).name, "Ž");
+        let saved = save(&t, &renamed(&board, "Shield"), &source);
+        assert_eq!(pour(&read(&saved)).name, "Shield", "{copy}");
+    }
 }
 
 #[test]
