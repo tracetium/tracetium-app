@@ -135,8 +135,12 @@ fn lost_its_place(g: &[u8]) -> bool {
     g.len() == 252 && LEFT_ZERO.iter().all(zero) && !is_zero(g, POSITION)
 }
 
+/// The record type byte of a text.
+const TEXT_RECORD: u8 = 5;
+
 /// Texts that an earlier version wrote without their place stand at their position from now on, and the notes say so.
-/// Every other text stays byte for byte. A damaged end of the stream stays as it is and is named in the notes.
+/// Only a whole record of the text type is repaired; every other record stays byte for byte. A damaged end of the
+/// stream and a record of an unknown type stay as they are and are named in the notes.
 pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut PcbWriteStats) {
     let texts = streams
         .iter_mut()
@@ -146,11 +150,18 @@ pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut 
     };
     let mut repaired = 0;
     let mut damaged = None;
+    let mut unknown = None;
     for (k, (s, e)) in frames(data, Framing::Blocks(2)).into_iter().enumerate() {
-        if damaged.is_none() && !is_whole(&data[s..e]) {
-            damaged = Some(k + 1);
+        let r = &mut data[s..e];
+        if !is_whole(r) {
+            damaged = damaged.or(Some(k + 1));
+            continue;
         }
-        let Ok(g) = geometry(&mut data[s..e]) else {
+        if r[0] != TEXT_RECORD {
+            unknown = unknown.or(Some((k + 1, r[0])));
+            continue;
+        }
+        let Ok(g) = geometry(r) else {
             continue;
         };
         if lost_its_place(g) {
@@ -161,6 +172,11 @@ pub(super) fn repair_zero_places(streams: &mut [(String, Vec<u8>)], stats: &mut 
     if let Some(k) = damaged {
         stats.notes.push(format!(
             "the texts of the file are damaged from text record {k} on, that part was kept as it is"
+        ));
+    }
+    if let Some((k, t)) = unknown {
+        stats.notes.push(format!(
+            "text record {k} is of an unknown type {t}, it and any other such record were kept as they are"
         ));
     }
     if repaired > 0 {

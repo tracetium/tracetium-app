@@ -290,8 +290,37 @@ fn a_damaged_end_of_the_texts_is_reported() {
         let (first, _) = blocks(&texts(&sample()))[0];
         assert_eq!(out[first + 232..first + 240], NO_PLACE);
         assert_eq!(out.len(), texts(&bytes).len());
+        // the damaged record is not repaired: it stays byte for byte and is not counted (review PR 263 r1-1)
+        let (last, _) = *blocks(&texts(&sample())).last().unwrap();
+        assert_eq!(out[last - 5..], texts(&bytes)[last - 5..]);
+        assert!(
+            stats.notes_text().contains("1 text written by an earlier"),
+            "{:?}",
+            stats.notes
+        );
     }
     assert!(write(&sample()).0.notes.is_empty());
+}
+
+/// A record of another type than a text, with both blocks whole, is not repaired even when its geometry looks like a
+/// text of an earlier version: it stays byte for byte and the save names it (review PR 263 r1-1).
+#[test]
+fn a_record_of_an_unknown_type_stays_and_is_reported() {
+    let old = with_places(&sample(), [0; 8]);
+    let mut d = texts(&old);
+    let (last, _) = *blocks(&d).last().unwrap();
+    d[last - 5] = 99;
+    let file = with_texts(&old, &d);
+    let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
+    let stats = write_pcbdoc(&read(&file), &file, &p).unwrap();
+    let out = texts(&std::fs::read(&p).unwrap());
+    let _ = std::fs::remove_file(&p);
+    assert_eq!(out[last - 5..], d[last - 5..]);
+    let (first, _) = blocks(&d)[0];
+    assert_eq!(out[first + 232..first + 240], NO_PLACE);
+    let said = stats.notes_text();
+    assert!(said.contains("1 text written by an earlier"), "{said}");
+    assert!(said.contains("unknown type 99"), "{said}");
 }
 
 /// i32 at `o` of a geometry block.
