@@ -600,6 +600,15 @@ pub fn text_frame_with(
     Some(ed.add(o, "Place Text Frame"))
 }
 
+/// A new drawing of Place › Drawing Tools: free on a sheet, a part of the symbol in the library editor.
+fn drawing(ed: &SheetEditor, o: SchObject) -> SchObject {
+    if ed.sheet.file_name.ends_with(".SchLib") {
+        new::in_symbol(o)
+    } else {
+        o
+    }
+}
+
 /// End of Place › Drawing Tools › Line (Esc / double click): the polyline through `pts` with the Line tool's
 /// paused-Properties width. None for fewer than two vertices – nothing is placed.
 pub fn draw_line(
@@ -621,7 +630,7 @@ pub fn draw_line_with(
     if pts.len() < 2 {
         return None;
     }
-    let mut o = new::polyline(pts);
+    let mut o = drawing(ed, new::polyline(pts));
     crate::apply_draw_defaults(&mut o, d, 0);
     style(&mut o);
     Some(ed.add(o, "Place Line"))
@@ -637,7 +646,7 @@ pub fn draw_polygon(
     if pts.len() < 3 {
         return None;
     }
-    let mut o = new::polygon(pts);
+    let mut o = drawing(ed, new::polygon(pts));
     crate::apply_draw_defaults(&mut o, d, 1);
     Some(ed.add(o, "Place Polygon"))
 }
@@ -653,7 +662,7 @@ pub fn draw_rect(
     if a.x == c.x || a.y == c.y {
         return None;
     }
-    let mut o = new::rect(a, c);
+    let mut o = drawing(ed, new::rect(a, c));
     crate::apply_draw_defaults(&mut o, d, 2);
     Some(ed.add(o, "Place Rectangle"))
 }
@@ -670,7 +679,7 @@ pub fn draw_ellipse(
     if rx <= 0 || ry <= 0 {
         return None;
     }
-    let mut o = new::ellipse(m, rx, ry);
+    let mut o = drawing(ed, new::ellipse(m, rx, ry));
     crate::apply_draw_defaults(&mut o, d, 3);
     Some(ed.add(o, "Place Ellipse"))
 }
@@ -688,7 +697,7 @@ pub fn draw_arc(
     if r <= 0 {
         return None;
     }
-    let mut o = new::arc(m, r, start, end);
+    let mut o = drawing(ed, new::arc(m, r, start, end));
     crate::apply_draw_defaults(&mut o, d, 4);
     Some(ed.add(o, "Place Arc"))
 }
