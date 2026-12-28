@@ -63,6 +63,18 @@ pub struct RouteSession {
     pub locked_at: Option<tr_model::Point>,
 }
 
+/// The sizes chosen for Interactive Routing on a board: what was typed in the panel and where keys `3` and `4` stand.
+/// The board keeps them when the command ends, so the next one starts with them; Use rule values clears them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RouteSizes {
+    width: Option<tr_model::Coord>,
+    via: (Option<tr_model::Coord>, Option<tr_model::Coord>),
+    width_pick: Option<super::RulePick>,
+    user_width: Option<tr_model::Coord>,
+    via_pick: Option<super::RulePick>,
+    user_via: (Option<tr_model::Coord>, Option<tr_model::Coord>),
+}
+
 /// Follow mode of a route in progress.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FollowState {
@@ -316,6 +328,25 @@ impl RouteSession {
         }
     }
 
+    /// The sizes chosen in this session.
+    pub fn sizes(&self) -> RouteSizes {
+        RouteSizes {
+            width: self.width,
+            via: self.via,
+            width_pick: self.width_pick,
+            user_width: self.user_width,
+            via_pick: self.via_pick,
+            user_via: self.user_via,
+        }
+    }
+
+    /// Go on with the sizes of an earlier session.
+    pub fn take_sizes(&mut self, s: RouteSizes) {
+        (self.width, self.via) = (s.width, s.via);
+        (self.width_pick, self.user_width) = (s.width_pick, s.user_width);
+        (self.via_pick, self.user_via) = (s.via_pick, s.user_via);
+    }
+
     /// The panel's Width field was typed: the User step of key `3`.
     pub fn type_width(&mut self, v: tr_model::Coord) {
         self.width = Some(v);
@@ -455,7 +486,9 @@ pub(crate) fn frame(
     let mut out = Outcome::default();
     // paused by Tab (Q-010): Properties shows the tool, clicks do nothing
     if slot.as_ref().is_none_or(|r| r.doc != doc) {
-        *slot = Some(RouteSession::new(doc, lb.board(), lb.ed.revision));
+        let mut rs = RouteSession::new(doc, lb.board(), lb.ed.revision);
+        rs.take_sizes(lb.route_sizes);
+        *slot = Some(rs);
     }
     if let Some(rs) = slot.as_mut().filter(|r| r.rev != lb.ed.revision) {
         // another edit, undo or redo: the clicks of this route are no longer the editor's last steps
@@ -559,6 +592,7 @@ pub(crate) fn frame(
             ));
         }
     }
+    lb.route_sizes = rs.sizes();
     if let (true, Some(start), Some(c)) = (rs.follow.is_some(), rs.start, cursor) {
         follow_frame(rs, lb, f, start, c, &mut out);
     } else if let (Some((s0, sl, sn)), Some(c)) = (rs.start, cursor) {
