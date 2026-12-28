@@ -4,7 +4,7 @@
 use crate::pad_via_mask_records::streams;
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_io_refeda::pcbwrite::write_pcbdoc;
-use tr_model::{mil, Board, BoardBuilder, ComponentId, Layer, Point, Side, Text, TextId};
+use tr_model::{mil, Board, BoardBuilder, ComponentId, Layer, Point, Side, Text, TextId, TextRole};
 
 struct Dir(std::path::PathBuf);
 impl Drop for Dir {
@@ -256,4 +256,45 @@ fn a_missing_header_is_written_when_the_save_changes_the_table() {
     assert!(!streams(&file).contains_key("/WideStrings6/Header"));
     let saved = save(&t, &added_text(&read(&file), "Zkouška"), &file);
     check_table(&saved);
+}
+
+/// The names of a component are in its record as character codes and in the table as the strings that show them.
+#[test]
+fn a_component_with_accents_is_placed_and_renamed_on_a_board_without_the_table() {
+    let t = dir("component");
+    let source = sample(&t);
+    let board = read(&source);
+    let r1 = board.component_by_designator("R1").unwrap().clone();
+    let named = |b: &mut BoardBuilder, id: ComponentId| {
+        b.component_mut(id).unwrap().designator = "Ř1".into();
+        b.component_mut(id).unwrap().comment = "10 kΩ".into();
+        // as the window renames a part: the name of the schematic stays with it
+        let source = b.component_mut(id).unwrap();
+        source
+            .parameters
+            .insert("SourceDesignator".into(), "R1".into());
+        for text in b.board().component_parts(id).texts {
+            let shown = match text.role {
+                TextRole::Designator => "Ř1",
+                TextRole::Comment => "10 kΩ",
+                TextRole::Free => continue,
+            };
+            b.text_mut(text.id).unwrap().text = shown.into();
+        }
+    };
+    let mut renamed = BoardBuilder::from_board(board.clone());
+    named(&mut renamed, r1.id);
+    let mut placed = BoardBuilder::from_board(board.clone());
+    let copy = placed.add_component_copy(&r1, &board.component_parts(r1.id));
+    named(&mut placed, copy);
+    placed.translate(copy, Point::new(mil(500.0), 0));
+    for edited in [renamed.build(), placed.build()] {
+        let saved = save(&t, &edited, &source);
+        let back = read(&saved);
+        assert_eq!(strings(&back), strings(&edited));
+        assert_eq!(back.components().len(), edited.components().len());
+        let part = back.component_by_designator("Ř1").unwrap();
+        assert_eq!(part.comment, "10 kΩ");
+        check_table(&saved);
+    }
 }
