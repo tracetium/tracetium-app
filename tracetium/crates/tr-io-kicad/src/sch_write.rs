@@ -2022,8 +2022,18 @@ pub fn patch_with(
         let Some(k) = sch_fields::symbol_of(file, r) else {
             continue;
         };
+        // the turn must be the one the file gets: the placement written for the symbol, or none when the symbol
+        // keeps its own – a child that only fits some other turn of a symmetric symbol was moved alone
+        let placed = placements.iter().find(|(q, _)| *q == r).map(|(_, p)| *p);
+        let was = items.get(r as usize).map(|node| placement_of(node, src));
         let why = match turn_of(file, edited, k, r) {
             Ok(t) if turned && t == STILL => "one of its pins or graphics was turned alone".into(),
+            Ok(t) if placed.is_none() && t != STILL => {
+                "one of its pins or graphics was moved alone".into()
+            }
+            Ok(t) if placed.is_some() && was.map(|w| turned_placement(w, t)) != placed => {
+                "one of its pins or graphics was moved alone".into()
+            }
             Ok(_) => continue,
             Err(why) => why,
         };

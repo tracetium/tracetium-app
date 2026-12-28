@@ -409,13 +409,13 @@ pub(crate) fn notes(locks: usize, grids: bool) -> Vec<String> {
     let mut v = Vec::new();
     match locks {
         0 => {}
-        1 => v.push("a KiCad sheet stores no locks: 1 changed lock is not in the file".into()),
+        1 => v.push("a .kicad_sch sheet stores no locks: 1 changed lock is not in the file".into()),
         n => v.push(format!(
-            "a KiCad sheet stores no locks: {n} changed locks are not in the file"
+            "a .kicad_sch sheet stores no locks: {n} changed locks are not in the file"
         )),
     }
     if grids {
-        v.push("a KiCad sheet stores no grids: the changed grids are not in the file".into());
+        v.push("a .kicad_sch sheet stores no grids: the changed grids are not in the file".into());
     }
     v
 }
