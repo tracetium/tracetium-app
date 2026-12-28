@@ -38,6 +38,7 @@ mod pcblib_model;
 mod pin_wire_mm_grid;
 mod polygon_closing_vertex;
 mod polygon_delete;
+mod polygon_fill_direction;
 mod polygon_hatch_tracks;
 mod polygon_shelve_pour_over;
 mod probe_rules;
