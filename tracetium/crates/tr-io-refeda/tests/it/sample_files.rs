@@ -40,6 +40,8 @@ fn sample_project_writes_exactly_its_documents_and_reads_back() {
         "Courtyard",
         // subfolder with the sixth project (Q-230): harness objects in the sheet's second record list
         "Harness",
+        // subfolder with the seventh project (Q-510): three channels, only the first one arranged
+        "Channels",
         // subfolder with the seventh project: a supplied load whose voltage drop is known (power analysis)
         "Power",
         // a supply area over a ground area with capacitors (impedance)

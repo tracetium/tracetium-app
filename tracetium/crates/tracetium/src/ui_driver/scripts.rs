@@ -27,6 +27,7 @@ mod pour_edge_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
+mod room_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
@@ -61,6 +62,7 @@ pub(super) const MODULES: &[Lookup] = &[
     lib_update_scripts::script,
     footprint_update_scripts::script,
     placetab_scripts::script,
+    room_scripts::script,
     reposition_scripts::script,
     report_scripts::script,
     region_scripts::script,

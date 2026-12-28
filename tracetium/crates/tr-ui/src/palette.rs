@@ -30,13 +30,14 @@ pub enum PaletteCmd {
     ComponentLinks,
     DesignRuleCheck,
     RepourAll,
+    CopyRoomLayout,
     AddStitchingVias,
     CloseDocument,
     About,
 }
 
 impl PaletteCmd {
-    pub const ALL: [PaletteCmd; 27] = [
+    pub const ALL: [PaletteCmd; 28] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
@@ -61,6 +62,7 @@ impl PaletteCmd {
         PaletteCmd::ComponentLinks,
         PaletteCmd::DesignRuleCheck,
         PaletteCmd::RepourAll,
+        PaletteCmd::CopyRoomLayout,
         PaletteCmd::AddStitchingVias,
         PaletteCmd::CloseDocument,
         PaletteCmd::About,
@@ -92,6 +94,7 @@ impl PaletteCmd {
             PaletteCmd::ComponentLinks => "Project › Component Links…",
             PaletteCmd::DesignRuleCheck => "Tools › Design Rule Check…",
             PaletteCmd::RepourAll => "Tools › Polygon Pours › Repour All",
+            PaletteCmd::CopyRoomLayout => "Design › Copy Room Layout…",
             PaletteCmd::AddStitchingVias => "Tools › Via Stitching › Add Stitching Vias…",
             PaletteCmd::CloseDocument => "Window › Close Document",
             PaletteCmd::About => "Help › About Tracetium…",
