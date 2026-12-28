@@ -7,6 +7,7 @@
 mod angle_rounding;
 mod assoc_dimension;
 mod back_annotation;
+mod bar_in_text;
 mod blank_docs;
 mod board_cutout_read;
 mod board_origin;
