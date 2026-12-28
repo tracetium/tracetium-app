@@ -2,7 +2,7 @@
 use tr_model::our_id::{self, IdKind, SeededIds};
 use tr_pdn_tree::edit;
 use tr_pdn_tree::impedance::{
-    CapacitorValues, DielectricValues, ImpedanceInput, OutputModel, Target,
+    CandidatePart, CapacitorValues, DielectricValues, ImpedanceInput, OutputModel, Target,
 };
 use tr_pdn_tree::settings::{ComponentRef, ErrorKind, NetRole, PowerNetwork};
 
@@ -202,7 +202,7 @@ fn wrong_texts_are_refused_with_their_place() {
     let two = "\"version\": 2";
     // the key came with version 2
     refused(two, "\"version\": 1", UnknownField, "impedance");
-    refused(two, "\"version\": 3", Version, "version");
+    refused(two, "\"version\": 4", Version, "version");
     refused("\"load_pin\": \"7\",", "", Missing, "impedance[0]");
     let at = |end: &str| format!("impedance[0].{end}");
     refused(
@@ -284,7 +284,8 @@ fn a_document_that_breaks_a_rule_is_not_written() {
         d.impedance.push(same)
     });
     check(ErrorKind::Value, "impedance[0].supply", &|d| {
-        d.set_net("P3V3", NetRole::NotPower, &mut SeededIds::new(1));
+        let mut nets = d.nets.iter_mut();
+        nets.find(|n| n.net == "P3V3").unwrap().role = NetRole::NotPower;
     });
     check(ErrorKind::Value, "impedance[0].regulators[0].l_fh", &|d| {
         d.impedance[0].regulators[0].l_fh = Some(-1)
@@ -304,11 +305,99 @@ fn a_net_taken_out_takes_its_input_along() {
     doc.validate().unwrap();
 }
 
+/// A net that changes its role is no supply or no return any more.
+#[test]
+fn a_changed_role_lets_go_of_the_net() {
+    let ids = &mut SeededIds::new(1);
+    let mut doc = stated();
+    doc.set_net("P3V3", NetRole::Supply, ids);
+    doc.set_net("GND", NetRole::Ground, ids);
+    assert_eq!(doc.impedance, stated().impedance, "the same role again");
+    doc.set_net("GND", NetRole::Supply, ids);
+    assert_eq!(doc.impedance[0].ret, None);
+    doc.set_net("P3V3", NetRole::Ground, ids);
+    assert!(doc.impedance.is_empty());
+}
+
+fn with_candidates() -> PowerNetwork {
+    let candidate = |name: &str, c_ff| CandidatePart {
+        name: name.into(),
+        c_ff,
+        esr_uohm: Some(8_000),
+        esl_fh: None,
+    };
+    let mut doc = stated();
+    doc.impedance[0].candidates =
+        vec![candidate("1u", Some(1_000_000_000)), candidate("10n", None)];
+    doc
+}
+
+/// Parts for the proposal are a key of version 3, written only when there is one.
+#[test]
+fn candidates_make_a_version_3_file() {
+    let entries = r#""f_max_hz": null,
+      "candidates": [
+        {
+          "name": "10n",
+          "c_ff": null,
+          "esr_uohm": 8000,
+          "esl_fh": null
+        },
+        {
+          "name": "1u",
+          "c_ff": 1000000000,
+          "esr_uohm": 8000,
+          "esl_fh": null
+        }
+      ]"#;
+    let text = new_text()
+        .replace("\"version\": 2", "\"version\": 3")
+        .replace("\"f_max_hz\": null", entries);
+    let mut doc = with_candidates();
+    assert_eq!(doc.to_text().unwrap(), text);
+    let read = PowerNetwork::from_text(&text).unwrap();
+    assert_eq!(read.to_text().unwrap(), text);
+    // taken away again: the file of version 2
+    doc.impedance[0].candidates.clear();
+    assert_eq!(doc.to_text().unwrap(), new_text());
+    let refused = |from: &str, to: &str, kind, field: &str| {
+        let e = PowerNetwork::from_text(&text.replace(from, to)).expect_err(to);
+        assert_eq!((e.kind, e.field.as_str()), (kind, field), "{e}");
+    };
+    let v3 = "\"version\": 3";
+    refused(
+        v3,
+        "\"version\": 2",
+        ErrorKind::UnknownField,
+        "impedance[0].candidates",
+    );
+    let name = |i| format!("impedance[0].candidates[{i}].name");
+    refused("\"10n\"", "\"1u\"", ErrorKind::Duplicate, &name(1));
+    refused("\"10n\"", "\"\"", ErrorKind::Value, &name(0));
+    refused(
+        "1000000000",
+        "0",
+        ErrorKind::Value,
+        "impedance[0].candidates[1].c_ff",
+    );
+}
+
+#[test]
+fn a_pin_needs_its_load() {
+    let mut doc = stated();
+    doc.impedance[0].load = None;
+    let e = doc.to_text().unwrap_err();
+    assert_eq!(
+        (e.kind, e.field.as_str()),
+        (ErrorKind::Value, "impedance[0].load_pin")
+    );
+}
+
 /// Every prefix and every single changed byte gives a document or an error, never a panic; whatever is read can be
 /// written.
 #[test]
 fn damaged_files_never_panic() {
-    let text = new_text();
+    let text = with_candidates().to_text().unwrap();
     let bytes = text.as_bytes();
     for end in OLD.len() - 3..bytes.len() - 1 {
         assert!(PowerNetwork::from_bytes(&bytes[..end]).is_err(), "{end}");

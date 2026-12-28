@@ -342,7 +342,7 @@ fn wrong_texts_are_refused_with_their_place() {
     refused(&with("tracetium-pdn", "other"), Format, "format");
     // a newer file is named as such even with keys this version does not know
     refused(
-        &with("\"version\": 1", "\"version\": 3, \"new\": 1"),
+        &with("\"version\": 1", "\"version\": 4, \"new\": 1"),
         Version,
         "version",
     );

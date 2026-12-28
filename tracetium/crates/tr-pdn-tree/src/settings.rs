@@ -478,7 +478,9 @@ impl PowerNetwork {
     pub fn set_net(&mut self, net: &str, role: NetRole, ids: &mut dyn IdSource) -> OurId {
         if let Some(known) = self.nets.iter_mut().find(|n| n.net == net) {
             known.role = role;
-            return known.id;
+            let id = known.id;
+            self.release_impedance_nets();
+            return id;
         }
         let id = our_id::mint(IdKind::PowerRail, ids);
         self.nets.push(PowerNet {

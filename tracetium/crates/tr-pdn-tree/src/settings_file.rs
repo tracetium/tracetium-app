@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! format   "tracetium-pdn"
-//! version  1, or 2 with the key impedance
+//! version  1, 2 with the key impedance, or 3 when an entry there has candidates
 //! id       pdn_…
 //! board    the board document as the project names it, or null
 //! limits   { max_drop_ppm, max_current_density, max_barrel_current_ua }
@@ -25,7 +25,8 @@
 //!              regulators: [ { component, r_uohm, l_fh } ],
 //!              dielectric: { eps_r_ppm, loss_tangent_ppm },
 //!              capacitors: [ { component, c_ff, esr_uohm, esl_fh, left_out: true | false } ],
-//!              target: { supply_uv, ripple_ppm, step_ua }, f_min_hz, f_max_hz } ]
+//!              target: { supply_uv, ripple_ppm, step_ua }, f_min_hz, f_max_hz,
+//!              candidates: [ { name, c_ff, esr_uohm, esl_fh } ] only when there is one } ]
 //! ```
 //! A terminal is `{ net: prl_…, pins: [ … ] }`. A value the user has not given is `null`.
 //!
@@ -43,9 +44,9 @@ use crate::settings::{
 
 /// Value of the `format` key.
 pub const FORMAT: &str = "tracetium-pdn";
-/// The newest format version this program reads. It is written only for a document that needs it: one without an
-/// impedance input keeps version 1 and its text, so an older program still opens it.
-pub const VERSION: i64 = 2;
+/// The newest format version this program reads. A document is written in the oldest version that has all its keys: one
+/// without an impedance input keeps version 1 and its text, so an older program still opens it.
+pub const VERSION: i64 = 3;
 /// The version without the key `impedance`.
 const FIRST_VERSION: i64 = 1;
 /// File name extension (without the dot).
@@ -133,7 +134,7 @@ fn list(items: impl Iterator<Item = Node>) -> Node {
 fn document(doc: &PowerNetwork) -> Node {
     let version = match doc.impedance.is_empty() {
         true => FIRST_VERSION,
-        false => VERSION,
+        false => impedance::version(&doc.impedance),
     };
     let mut keys = vec![
         ("format", text(FORMAT)),
@@ -521,7 +522,7 @@ fn read(root: &Node) -> Result<PowerNetwork, SettingsError> {
             Some(all) => all
                 .items()?
                 .iter()
-                .map(impedance::read)
+                .map(|i| impedance::read(i, version_nr))
                 .collect::<Result<_, _>>()?,
             None => Vec::new(),
         },

@@ -12,12 +12,12 @@ already known, and without a surprise: nothing runs by itself (D-049), nothing i
 
 | First version (DC) | Later | Not planned here |
 |---|---|---|
-| panel with rails, sources, loads, limits | proposal of capacitor values and counts | signal integrity |
+| panel with rails, sources, loads, limits | capacitors proposed at places the board does not have | signal integrity |
 | voltage map and current density map | impedance of planes with slots, of more than one plane pair | full-wave 3D |
 | current arrows, probe | heat of the copper fed back into its temperature | thermal simulation |
 | tables of pins, vias, rails, violations | comparison of two runs, what-if edits | automatic changes of copper |
 | report file, MCP tools | map in the 3D view | |
-| impedance over frequency against a target (section 3.10) | impedance in the report and in MCP | package and die of the load |
+| impedance over frequency against a target, proposal of capacitors (section 3.10) | impedance in the report and in MCP | package and die of the load |
 
 Release (maintainer, 2026-12-23): Nightly first; part of a public release only after a check on a real board.
 
@@ -169,6 +169,8 @@ without a limit.
 | Z5 | Chart with logarithmic axes: curve, peaks (filled) and dips (open), target line, shaded frequencies above the target; the pointer reads the nearest point. Below it in words: highest value, bands above the target, resonances, cautions of the calculation | S: `Above the target of 82.5 mOhm from 10 kHz to 169.8 kHz` |
 | Z6 | `Target`: voltage (from step 2 when empty), ripple, current step. Without them the curve is drawn and not judged | K: another target does not make the result outdated |
 | Z7 | A change of the board or a value marks the result `Outdated`; the board is read again only when it or what is read from it changed | K |
+| Z8 | `Capacitor Proposal`: free places (parts that are not fitted, and parts the user has unticked), parts of the rail with all values known, `Add Part` for others with name, capacitance, ESR and ESL; `Propose Capacitors` on the worker thread | K: the same choice as the search of `tr-pdn-ac` alone; a missing value, target or place is named; a cancelled search gives nothing. S: 10 µF at C5 brings the rail below 82.5 mOhm from 100 kHz to 2 MHz |
+| Z9 | The proposal says per capacitor its resonance and the worst place before and after it, what was tried and not needed, and from which frequency no part at these places can help. A target that is not reached is said, never as proof that there is no solution. The chart shows the rail with the proposal dashed | K: board and setup are the same before and after |
 
 Limits of the model, said beside the button: the supply and the return are one pair of planes, taken as a rectangle of the
 same area; other layers, slots, and the package and die of the load are not in it.

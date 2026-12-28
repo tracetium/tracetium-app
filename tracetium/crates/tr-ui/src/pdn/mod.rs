@@ -18,6 +18,8 @@ pub mod impedance_session;
 pub mod impedance_view;
 pub mod map;
 pub mod panel;
+pub mod proposal;
+mod proposal_panel;
 pub mod results;
 pub mod run;
 pub mod session;

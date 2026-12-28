@@ -11,6 +11,7 @@ use super::field::{self, Range, Spec};
 use super::impedance::{self, port_name, si, Swept, F_MAX_HZ, F_MIN_HZ};
 use super::impedance_view::{Group, ImpedanceView};
 use super::panel::{Cmd, Panel};
+use super::proposal_panel;
 use super::results::{self, RunView};
 use super::value::Unit;
 use super::view::View;
@@ -23,24 +24,24 @@ const LIMITS_FULL: &str =
     "The supply and the return are one pair of planes, taken as a rectangle of the same area.\n\
      Other layers, slots and the package and die of the load are not in the model.";
 
-const MOST: i64 = 1 << 53;
+pub(super) const MOST: i64 = 1 << 53;
 const LIST_WIDTH: f32 = 118.0;
 /// Bands above the target that are named one by one.
 const BANDS: usize = 4;
 
 /// The fields of one rail and why their last texts were not taken.
-struct Fields {
-    at: Id,
-    notes: Vec<String>,
+pub(super) struct Fields {
+    pub at: Id,
+    pub notes: Vec<String>,
 }
 
 /// One field: label, accessible name, unit and range.
-struct Item<'a>(&'a str, &'a str, Unit, Range);
+pub(super) struct Item<'a>(pub &'a str, pub &'a str, pub Unit, pub Range);
 
 impl Fields {
     /// Draws a field on a line of its own. `other`: what counts while it is empty, and where that is from; nothing
     /// means that the value is missing.
-    fn show(
+    pub fn show(
         &mut self,
         ui: &mut Ui,
         key: impl std::hash::Hash + std::fmt::Debug,
@@ -100,6 +101,7 @@ pub fn show(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>, out: &mu
             regulators(ui, z, &mut new, &mut f);
             planes(ui, v, z, &mut new, &mut f);
             capacitors(ui, z, &mut new, &mut f, out);
+            proposal_panel::show(ui, z, &mut new, &mut f, run, out);
             range(ui, &mut new, &mut f);
             let err = palette(ui.ctx()).err;
             for n in &f.notes {
@@ -119,12 +121,12 @@ pub fn show(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>, out: &mu
     footer(ui, z, run, out);
 }
 
-fn heading(ui: &mut Ui, text: &str) {
+pub(super) fn heading(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
     ui.strong(text);
 }
 
-fn wrapped(ui: &mut Ui, text: impl Into<RichText>) {
+pub(super) fn wrapped(ui: &mut Ui, text: impl Into<RichText>) {
     ui.add(egui::Label::new(text.into()).wrap());
 }
 
@@ -216,7 +218,24 @@ fn result(ui: &mut Ui, z: &ImpedanceView, s: &Swept) {
             ui.label("The board or the values have changed since this result.");
         });
     }
-    z_chart::show(ui, &s.sweep, z.target_ohm, "Impedance over frequency");
+    let proposed = z
+        .proposal
+        .as_ref()
+        .filter(|p| z.proposal_fits && !p.design.added.is_empty());
+    let proposed = proposed.map(|p| &p.design.after);
+    z_chart::show(
+        ui,
+        &s.sweep,
+        proposed,
+        z.target_ohm,
+        "Impedance over frequency",
+    );
+    if proposed.is_some() {
+        wrapped(
+            ui,
+            "Solid: the rail as it is. Dashed: with the proposed capacitors.",
+        );
+    }
     let worst = s.sweep.worst();
     wrapped(
         ui,
