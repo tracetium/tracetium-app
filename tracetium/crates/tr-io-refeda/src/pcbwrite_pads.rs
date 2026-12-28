@@ -39,6 +39,54 @@ const ROUNDED_RECT: u8 = 9;
 /// Radius the tool keeps in the entry of a shape without rounded corners.
 const NO_RADIUS: u8 = 50;
 
+/// Length of the geometry block the reference tool writes.
+const GEOMETRY: usize = 202;
+/// Bytes 61 to 201 of the geometry block of a new round through-hole pad with nothing set by hand, as the reference
+/// tool saved it (26.10.1); empty here: the template id @126. The library id @142 is the one `masks::grow` writes, so
+/// that all pads of a board name one library.
+const NEW_PAD_TAIL: &str = concat!(
+    "00000000000000a08601000400a0860100400d0300400d03000000000000000000000000000000000101000000000000",
+    "00000000000f000301000000000000000000000000000000000000000000000000af9de7f96ff8dc4fb73478283d36dc",
+    "a300000000ffffff7fffffff7f00011a0000000000000000000000010100000000000000000000000000000000",
+);
+/// Id of the pad template, the same for pads of one size, shape and hole.
+const TEMPLATE_ID: usize = 126;
+const PASTE_SWITCH: usize = 185;
+
+/// The rest of the geometry block `g` of the new pad `p` on `layer`; `g` ends with the plating @60.
+pub(super) fn finish_new_geometry(g: &mut Vec<u8>, layer: u8, p: &Pad) {
+    debug_assert_eq!(g.len(), PLATED + 1);
+    g.extend(crate::pcblib::hex(NEW_PAD_TAIL));
+    let like = format!("{:?} {:?}", p.stack, p.hole);
+    let id = |seed: u64| crate::pcblib::fnv64(like.as_bytes(), seed).to_le_bytes();
+    let t = &mut g[TEMPLATE_ID..TEMPLATE_ID + 16];
+    t[..8].copy_from_slice(&id(1));
+    t[8..].copy_from_slice(&id(2));
+    t[7] = (t[7] & 0x0f) | 0x40; // the form of the tool's own ids, as `fresh_guid`
+    t[8] = (t[8] & 0x3f) | 0x80;
+    if layer != THROUGH_HOLE {
+        set_v7_new(g, V7_LAYER, layer);
+        g[PASTE_SWITCH] = 3; // the paste value counts, as the tool writes it for every surface pad
+    }
+}
+
+/// Gives a copy `g` of the short geometry block an older version wrote for a new pad the rest of the block.
+pub(super) fn whole_geometry(g: &mut Vec<u8>, ix: usize) -> crate::Result<()> {
+    if g.len() >= GEOMETRY {
+        return Ok(());
+    }
+    // `masks::grow` works on a framed record: type and six blocks, the geometry is the fifth
+    let mut r = vec![2u8];
+    r.extend([0u8; 16]);
+    let len = u32::try_from(g.len()).map_err(|_| err("pad geometry too long"))?;
+    r.extend(len.to_le_bytes());
+    let at = r.len();
+    r.append(g);
+    masks::grow(&mut r, ix)?;
+    *g = r.split_off(at);
+    Ok(())
+}
+
 /// One shape for every layer of the pad.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Shape {
@@ -129,7 +177,8 @@ fn stored_shape(p: &Pad, s: &PadShape) -> crate::Result<Shape> {
 fn stored_hole(o: &Pad, x: &Pad) -> crate::Result<(i32, bool)> {
     let no = |why: &str| err(format!("pad {}: {why}", x.name));
     match (&x.stack, &x.hole) {
-        (PadStack::Smd { .. }, None) => Ok((0, false)),
+        // the tool marks every surface pad as plated
+        (PadStack::Smd { .. }, None) => Ok((0, true)),
         (PadStack::Smd { .. }, Some(_)) => Err(no("a surface pad cannot have a hole")),
         (PadStack::Through { .. }, None) => Err(no("a through-hole pad needs a hole")),
         (PadStack::Through { .. }, Some(h)) => {

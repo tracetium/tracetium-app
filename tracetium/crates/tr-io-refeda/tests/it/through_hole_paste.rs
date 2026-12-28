@@ -135,6 +135,9 @@ fn with_sides(file: &[u8], k: usize, (switch, tented, own): (u8, u8, Option<i32>
     with_stream(&file, PADS, |d| {
         let g = pad_at(d, k);
         d[g + 185] = switch;
+        // a full record need not have the paste value yet
+        d[g + 86..g + 90].copy_from_slice(&10_000i32.to_le_bytes());
+        d[g + 101] = 2;
         d[g + 90..g + 94].copy_from_slice(&20_000i32.to_le_bytes());
         d[g + 102] = 2;
         d[g + 1] = (d[g + 1] & !0x60) | tented;
