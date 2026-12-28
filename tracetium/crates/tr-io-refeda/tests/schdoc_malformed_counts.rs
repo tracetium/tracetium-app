@@ -4,7 +4,7 @@
 //! A damaged `Additional` stream only drops the harness objects; `CompCount` of a SchLib header is capped by its
 //! `LibRef<i>` entries.
 use std::io::{Cursor, Read, Write};
-use tr_io_refeda::schdoc::read_schdoc_bytes;
+use tr_io_refeda::schdoc::{read_schdoc_bytes, read_schdoc_bytes_reported};
 use tr_io_refeda::schlib::{read_schlib_bytes, remove_schlib_component};
 
 fn rec(s: &str) -> Vec<u8> {
@@ -148,10 +148,54 @@ fn font_id_count_larger_than_the_sheet_record_is_an_error() {
 
 #[test]
 fn damaged_additional_stream_drops_only_the_harness_objects() {
-    let s = read_schdoc_bytes("t.SchDoc", &sheet_with_additional("2000000000")).unwrap();
-    assert!(s.additional.is_empty());
-    assert_eq!(s.objects.len(), 2);
-    assert_eq!(s.objects[1].points.len(), 2);
+    let good = sheet_with_additional("2");
+    let data = stream(&good, "/Additional");
+    let cut = |n: usize| with_stream(&good, "/Additional", &data[..data.len() - n]);
+    let header = data.len() - rec(&text_records(&data)[1]).len();
+    let no_header = with_stream(&good, "/Additional", &data[header..]);
+    for (bytes, why) in [
+        (sheet_with_additional("2000000000"), "exceeds the record"),
+        (cut(5), "runs past the end"),
+        (cut(data.len() - 3), "harness objects not loaded"),
+        (no_header, "missing header record"),
+    ] {
+        let (mut s, notes) = read_schdoc_bytes_reported("t.SchDoc", &bytes).unwrap();
+        assert!(s.additional.is_empty());
+        assert_eq!(s.objects.len(), 2);
+        assert_eq!(s.objects[1].points.len(), 2);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("harness objects not loaded: "));
+        assert!(notes[0].contains(why), "{notes:?}");
+
+        // a save keeps the stream as it is
+        s.objects[1].deleted = true;
+        assert_eq!(
+            stream(&saved(&s, &bytes), "/Additional"),
+            stream(&bytes, "/Additional")
+        );
+    }
+    // left over at the end: what was read stays, and it is said
+    let more = with_stream(&good, "/Additional", &[&data[..], &[1, 2]].concat());
+    let (s, notes) = read_schdoc_bytes_reported("t.SchDoc", &more).unwrap();
+    assert_eq!((s.additional.len(), notes.len()), (1, 1), "{notes:?}");
+    // nothing to say: a sound stream, one with its header alone, an empty one, none
+    let alone = with_stream(&good, "/Additional", &data[..header]);
+    let empty = with_stream(&good, "/Additional", &[]);
+    for bytes in [good.clone(), alone, empty, sheet_with("2", "1")] {
+        let (_, notes) = read_schdoc_bytes_reported("t.SchDoc", &bytes).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+}
+
+/// The compound file of `s` saved over `template`.
+fn saved(s: &tr_model::sch::Sheet, template: &[u8]) -> Vec<u8> {
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let k = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("tr_harness_{}_{k}.SchDoc", std::process::id()));
+    tr_io_refeda::schdoc::write_schdoc(s, Some(template), &path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    bytes
 }
 
 #[test]
@@ -262,10 +306,7 @@ fn a_harness_object_beyond_the_coordinate_range_is_left_out_alone_and_said() {
     assert!(tr_io_refeda::sheet_range::left_out(&whole).is_empty());
 
     s.objects[1].deleted = true;
-    let path = std::env::temp_dir().join(format!("tr_far_harness_{}.SchDoc", std::process::id()));
-    tr_io_refeda::schdoc::write_schdoc(&s, Some(&bytes), &path).unwrap();
-    let saved = std::fs::read(&path).unwrap();
-    let _ = std::fs::remove_file(&path);
+    let saved = saved(&s, &bytes);
     assert_eq!(
         read_schdoc_bytes("t.SchDoc", &saved).unwrap().objects.len(),
         1
