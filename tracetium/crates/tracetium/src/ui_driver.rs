@@ -373,6 +373,10 @@ pub enum Step {
     /// QUEUE Q-232 ph4: wait until exactly this many native tool windows are open (host-reported). `InWindow(title)`
     /// acts in a tool window when no extra window holds a tab of that title.
     WaitToolWindows(usize),
+    /// The first widget with this label is whole inside the acting window (a button below the edge cannot be clicked).
+    WaitInside(String),
+    /// Remember where the first widget with this label is; a later step with the same label fails when it moved.
+    SamePlace(String),
     /// QUEUE Q-232 ph4: close the acting native window as its × does (`ViewportCommand::Close`).
     CloseWindow,
     /// A file dropped onto the window (drag & drop from the system file manager) – path only. Injected into
@@ -494,6 +498,8 @@ pub struct DriverState {
     acting_missed: u32,
     /// Q-232 spec §8.5: the last ViewportInfo the platform reported per viewport (RawInput::viewports).
     vp_info: std::collections::HashMap<egui::ViewportId, egui::ViewportInfo>,
+    /// Step::SamePlace: where the widgets were.
+    places: HashMap<String, egui::Rect>,
     /// Step::DropFile: the file to inject into the next frame's `dropped_files` (drained by the driver plugin).
     pending_drop: Option<egui::DroppedFileHandle>,
 }
@@ -1485,6 +1491,31 @@ impl DriverState {
                     self.finish_step(false, d);
                 }
             }
+            Step::WaitInside(l) => {
+                let size = match self.acting {
+                    Some((_, v)) => self
+                        .vp_info
+                        .get(&v)
+                        .and_then(|i| i.inner_rect)
+                        .map(|r| (r.width(), r.height())),
+                    None => self.window_size,
+                };
+                let rect = self.find(&l, 0).map(|n| n.rect);
+                let inside = matches!((rect, size), (Some(r), Some((w, h)))
+                    if r.min.x >= 0.0 && r.min.y >= 0.0 && r.max.x <= w && r.max.y <= h);
+                if inside || timeout {
+                    self.finish_step(inside, format!("{l:?} at {rect:?}, window {size:?}"));
+                }
+            }
+            Step::SamePlace(l) => match self.find(&l, 0).map(|n| n.rect) {
+                Some(r) => {
+                    let was = *self.places.entry(l.clone()).or_insert(r);
+                    let same = was.min.distance(r.min) <= 0.5;
+                    self.finish_step(same, format!("{l:?} at {r:?}, was {was:?}"));
+                }
+                None if timeout => self.finish_step(false, format!("{l:?} not found")),
+                None => {}
+            },
             Step::CloseWindow => match (self.acting, self.ctx.clone()) {
                 (Some((id, v)), Some(ctx)) => {
                     ctx.send_viewport_cmd_to(v, egui::ViewportCommand::Close);

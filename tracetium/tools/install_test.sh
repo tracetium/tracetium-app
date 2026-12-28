@@ -3851,6 +3851,12 @@ toolwin_ok = utw.get("ok") is True and utw.get("steps_done") == utw.get("steps_t
 print("Q-232 toolwin", toolwin_ok, utw.get("steps_done"), "/", utw.get("steps_total"), file=sys.stderr)
 sheets_ok = sheets_ok and toolwin_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and toolwin_ok")
+# toolwinsize – native tool windows keep their size and their buttons (Place Part after OK, Annotate and its change order)
+utws = json.load(open(os.path.join(sys.argv[6], "ui_script_toolwinsize.json")))
+toolwinsize_ok = utws.get("ok") is True and utws.get("steps_done") == utws.get("steps_total")
+print("toolwinsize", toolwinsize_ok, utws.get("steps_done"), "/", utws.get("steps_total"), file=sys.stderr)
+sheets_ok = sheets_ok and toolwinsize_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and toolwinsize_ok")
 # QUEUE Q-216 ph2: hlnew – a harness library made in the installed app by keyboard (File › New › Harness Library…,
 # four rows, Ctrl+S, Undo of a further row, Esc in a cell, Ctrl+F4, reopened): Syn.TrHlib in the sample folder equals the
 # expected text once its 9 IDs (library, 4 rows, the family in 3 rows, the contact in the housing) are masked (sha256)

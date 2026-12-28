@@ -5074,6 +5074,11 @@ $utw = Read-Json (Join-Path $Out "ui_script_toolwin.json")
 $toolwinOk = ($utw.ok -eq $true) -and ($utw.steps_done -eq $utw.steps_total)
 Write-Host "Q-232 toolwin $toolwinOk $($utw.steps_done) / $($utw.steps_total)"
 $sheetsOk = $sheetsOk -and $toolwinOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $toolwinOk'
+# toolwinsize - native tool windows keep their size and their buttons (Place Part after OK, Annotate and its change order)
+$utws = Read-Json (Join-Path $Out "ui_script_toolwinsize.json")
+$toolwinsizeOk = ($utws.ok -eq $true) -and ($utws.steps_done -eq $utws.steps_total)
+Write-Host "toolwinsize $toolwinsizeOk $($utws.steps_done) / $($utws.steps_total)"
+$sheetsOk = $sheetsOk -and $toolwinsizeOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $toolwinsizeOk'
 # QUEUE Q-216 ph2: hlnew - a harness library made in the installed app by keyboard (File > New > Harness Library...,
 # four rows, Ctrl+S, Undo of a further row, Esc in a cell, Ctrl+F4, reopened): Syn.TrHlib in the sample folder equals the
 # expected text once its 9 IDs (library, 4 rows, the family in 3 rows, the contact in the housing) are masked (sha256)

@@ -3008,7 +3008,9 @@ impl TracetiumApp {
                 .push("Add Existing to Project: no project is open".to_string());
             return;
         }
-        self.add_existing = Some(adddoc::AddExisting::default());
+        self.raise_window("Add Existing to Project");
+        // open already: what was typed stays
+        self.add_existing.get_or_insert_default();
     }
 
     /// Add Existing › Add: the typed file joins the project file. Errors stay in the window.
@@ -5441,6 +5443,14 @@ impl TracetiumApp {
         }
     }
 
+    /// A command opens the tool window whose title starts with `title`: when it is open already, it comes to the
+    /// front ([`dialog::raise`]).
+    pub(crate) fn raise_window(&self, title: &str) {
+        if let Some(c) = &self.egui_ctx {
+            dialog::raise(c, title);
+        }
+    }
+
     /// Q-233 step 4: an extra window has the focus and a document of the main window is wanted.
     fn focus_main_window(&mut self) {
         if self.windows.focused.take().is_none() {
@@ -6494,6 +6504,7 @@ impl TracetiumApp {
 
     /// Place › Part…: default library = the first SchLib of the project, else one next to the project file.
     pub fn open_place_part(&mut self) {
+        self.raise_window("Place Part");
         // a KiCad sheet takes its parts from its own symbols and the project's symbol libraries
         if self.open_kicad_part() {
             return;
