@@ -359,5 +359,19 @@ fn a_harness_object_left_out_of_a_sheet_is_said() {
     let line =
         "Harness.SchDoc: damaged, not everything could be read – harness object left out: record";
     assert_eq!(said.matches(line).count(), 1, "{said}");
+
+    // a cut-off stream: none of them, and that is said
+    let mut file = cfb::open_rw(prj.with_file_name("Harness.SchDoc")).unwrap();
+    let mut stream = file.create_stream("/Additional").unwrap();
+    stream.write_all(&data[..data.len() - 9]).unwrap();
+    drop(stream);
+    drop(file);
+    h.state_mut().open_project(&prj).unwrap();
+    h.state_mut().open_document("Harness.SchDoc");
+    h.run();
+    let said = h.state().messages.join("\n");
+    let line =
+        "Harness.SchDoc: damaged, not everything could be read – harness objects not loaded: ";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
     let _ = std::fs::remove_dir_all(dir);
 }

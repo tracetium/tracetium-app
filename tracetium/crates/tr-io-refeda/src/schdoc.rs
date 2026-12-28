@@ -259,9 +259,8 @@ pub fn parse_file_header(file_name: &str, data: &[u8]) -> crate::Result<Sheet> {
 pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
     let raw = records::split_raw_lenient(data)?;
     let mut it = raw.into_iter();
-    match it.next() {
-        Some((0, bytes)) if records::parse_props(&bytes[4..]).get("HEADER").is_some() => {}
-        _ => return Ok(Vec::new()),
+    if !it.next().is_some_and(|r| is_additional_header(&r)) {
+        return Ok(Vec::new());
     }
     let mut list = it
         .enumerate()
@@ -698,6 +697,14 @@ pub fn write_schdoc(
 
 /// Read a SchDoc from bytes of the compound file.
 pub fn read_schdoc_bytes(file_name: &str, bytes: &[u8]) -> crate::Result<Sheet> {
+    read_schdoc_bytes_reported(file_name, bytes).map(|(sheet, _)| sheet)
+}
+
+/// [`read_schdoc_bytes`] with one message for each harness object that was left out, or one for all of them.
+pub fn read_schdoc_bytes_reported(
+    file_name: &str,
+    bytes: &[u8],
+) -> crate::Result<(Sheet, Vec<String>)> {
     let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(bytes))
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     let mut s = comp
@@ -708,22 +715,53 @@ pub fn read_schdoc_bytes(file_name: &str, bytes: &[u8]) -> crate::Result<Sheet> 
     drop(s);
     let mut sheet = parse_file_header(file_name, &data)?;
     // the harness objects (QUEUE Q-230); a damaged `Additional` stream must not cost the rest of the sheet
-    if let Ok(mut a) = comp.open_stream("/Additional") {
+    let mut notes = Vec::new();
+    if comp.is_stream("/Additional") {
         let mut extra = Vec::new();
-        if a.read_to_end(&mut extra).is_ok() {
-            sheet.additional = parse_additional(&extra).unwrap_or_default();
+        let read = (comp.open_stream("/Additional")).and_then(|mut a| a.read_to_end(&mut extra));
+        let list = read
+            .map_err(crate::Error::from)
+            .and_then(|_| parse_additional(&extra));
+        match list {
+            Ok(list) => {
+                sheet.additional = list;
+                notes = crate::sheet_range::left_out(&sheet);
+                notes.extend(additional_note(&extra, &sheet.additional));
+            }
+            Err(e) => notes.push(format!("harness objects not loaded: {e}")),
         }
     }
-    Ok(sheet)
+    Ok((sheet, notes))
+}
+
+/// What is wrong with an `Additional` stream that could be read: `list` holds what was found in it.
+fn additional_note(data: &[u8], list: &[SchObject]) -> Option<String> {
+    let records = match records::split_raw(data) {
+        Err(e) if list.is_empty() => return Some(format!("harness objects not loaded: {e}")),
+        Err(e) => return Some(format!("not all harness objects may be loaded: {e}")),
+        Ok(records) => records,
+    };
+    // without its header record nothing of the stream is read
+    let lost = list.is_empty() && !records.is_empty() && !is_additional_header(&records[0]);
+    lost.then(|| "harness objects not loaded: missing header record".into())
+}
+
+fn is_additional_header((kind, bytes): &(u8, &[u8])) -> bool {
+    *kind == 0 && records::parse_props(&bytes[4..]).get("HEADER").is_some()
 }
 
 pub fn read_schdoc(path: &std::path::Path) -> crate::Result<Sheet> {
+    read_schdoc_reported(path).map(|(sheet, _)| sheet)
+}
+
+/// [`read_schdoc`] with the messages of [`read_schdoc_bytes_reported`].
+pub fn read_schdoc_reported(path: &std::path::Path) -> crate::Result<(Sheet, Vec<String>)> {
     let bytes = std::fs::read(path)?;
     let name = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    read_schdoc_bytes(&name, &bytes)
+    read_schdoc_bytes_reported(&name, &bytes)
 }
 
 /// Give pasted / placed objects fresh `UniqueID`s (a copy must not share the identity of its original). A
