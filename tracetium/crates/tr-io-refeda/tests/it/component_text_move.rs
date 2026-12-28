@@ -83,20 +83,91 @@ fn a_designator_moved_after_its_component_was_turned_and_flipped_is_saved_in_pla
     assert_same_place(&read, &edited, "R1");
 }
 
+/// A copy of the component `of` named `name`, 300 mil beside it.
+fn add_copy(b: &mut BoardBuilder, of: ComponentId, name: &str) {
+    let mut copy = b.board().component(of).unwrap().clone();
+    copy.designator = name.into();
+    let mut parts = b.board().component_parts(of);
+    for t in &mut parts.texts {
+        if t.role == TextRole::Designator {
+            t.text = name.into();
+        }
+    }
+    let id = b.add_component_copy(&copy, &parts);
+    b.translate(id, by(300.0, 0.0));
+}
+
 #[test]
 fn a_moved_designator_of_a_component_added_in_the_session_is_saved_in_place() {
     let (read, edited, _) = saved("added", |b, r1| {
-        let mut copy = b.board().component(r1).unwrap().clone();
-        copy.designator = "R2".into();
-        let mut parts = b.board().component_parts(r1);
-        for t in &mut parts.texts {
-            if t.role == TextRole::Designator {
-                t.text = "R2".into();
-            }
-        }
-        let r2 = b.add_component_copy(&copy, &parts);
-        b.translate(r2, by(300.0, 0.0));
+        add_copy(b, r1, "R2");
         shift_designator(b, "R2", by(20.0, 35.0), 90.0);
     });
     assert_same_place(&read, &edited, "R2");
+}
+
+/// The place number of the designator in the record of each component, in the order of the file.
+fn designator_places(bytes: &[u8]) -> Vec<Option<String>> {
+    let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+    let mut records = Vec::new();
+    let mut stream = file.open_stream("/Components6/Data").unwrap();
+    std::io::Read::read_to_end(&mut stream, &mut records).unwrap();
+    let text = String::from_utf8_lossy(&records).into_owned();
+    (text.split("|PATTERN=").skip(1))
+        .map(|r| {
+            let (_, v) = r.split_once("|NAMEAUTOPOSITION=")?;
+            Some(v.chars().take_while(char::is_ascii_digit).collect())
+        })
+        .collect()
+}
+
+#[test]
+fn a_copy_keeps_the_automatic_place_of_its_designator_until_that_is_moved() {
+    // R1 of this board places its designator itself: the number a move writes, changed from 0 to 3
+    let (_, _, mut bytes) = saved("automatic", |b, _| {
+        shift_designator(b, "R1", by(40.0, -25.0), 0.0);
+    });
+    let key = b"|NAMEAUTOPOSITION=0";
+    let found: Vec<usize> = (0..bytes.len() - key.len())
+        .filter(|i| bytes[*i..].starts_with(key))
+        .collect();
+    assert_eq!(found.len(), 1);
+    bytes[found[0] + key.len() - 1] = b'3';
+    let before = designator_places(&bytes);
+    let three = Some("3".to_string());
+    assert_eq!(before.iter().filter(|p| **p == three).count(), 1);
+
+    let copied = |test: &str, edit: &dyn Fn(&mut BoardBuilder)| {
+        let (board, _) = read_pcbdoc_bytes("T", &bytes).unwrap();
+        let r1 = board.component_by_designator("R1").unwrap().id;
+        let mut b = BoardBuilder::from_board(board);
+        add_copy(&mut b, r1, "R2");
+        edit(&mut b);
+        let edited = b.build();
+        let path =
+            std::env::temp_dir().join(format!("tr-own-text-{test}-{}.PcbDoc", std::process::id()));
+        write_pcbdoc(&edited, &bytes, &path).unwrap();
+        let written = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let read = read_pcbdoc_bytes("T", &written).unwrap().0;
+        assert_same_place(&read, &edited, "R2");
+        let places = designator_places(&written);
+        assert_eq!(places[..before.len()], before, "{test}: the others stay");
+        places.last().unwrap().clone()
+    };
+    let turn = |b: &mut BoardBuilder| {
+        let c = b.board().component_by_designator("R2").unwrap();
+        let (id, at) = (c.id, c.position);
+        b.rotate_component(id, at, 90.0);
+        snap_component_to_file_grid(b, id);
+    };
+    assert_eq!(copied("copy", &|_| ()), three);
+    assert_eq!(copied("turned", &turn), three);
+    let moved = |b: &mut BoardBuilder| shift_designator(b, "R2", by(20.0, 35.0), 0.0);
+    assert_eq!(copied("moved", &moved).as_deref(), Some("0"));
+    let both = |b: &mut BoardBuilder| {
+        turn(b);
+        moved(b);
+    };
+    assert_eq!(copied("both", &both).as_deref(), Some("0"));
 }

@@ -1743,6 +1743,8 @@ struct CloneSet {
     /// The component's own designator / comment strings that are not copies of template texts: written as new
     /// stroke text records.
     own_texts: Vec<tr_model::TextId>,
+    /// See [`string_moves::manual_strings`].
+    manual: Vec<&'static str>,
     /// New `UNIQUEID` of the copy (8 capital letters, unique in the file).
     uid: String,
 }
@@ -2322,6 +2324,7 @@ fn clone_sets(
             index: n_oc + k,
             tpl: a.tpl,
             placed: a.own_texts.is_some(),
+            manual: string_moves::manual_strings(orig, edited, a),
             xf: a.xf,
             parts,
             tpl_texts,
@@ -2363,6 +2366,9 @@ fn clone_component_record(tpl: &[u8], c: &CloneSet, e: &Board) -> crate::Result<
     let mut t = r[4..].to_vec();
     set_or_add_key(&mut t, "UNIQUEID", &c.uid);
     set_or_add_key(&mut t, "SOURCEDESIGNATOR", &src);
+    for key in &c.manual {
+        set_or_add_key(&mut t, key, "0");
+    }
     let text = String::from_utf8_lossy(&t).to_string();
     if text.contains("|SOURCEUNIQUEID=") {
         set_or_add_key(&mut t, "SOURCEUNIQUEID", "");

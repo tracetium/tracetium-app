@@ -1,7 +1,18 @@
 //! The designator and comment strings of a component that were moved or turned on their own.
-use super::{from_refeda, norm_deg, to_refeda, Structure};
+use super::{
+    from_refeda, norm_deg, snap_component_to_file_grid, to_refeda, AddComp, Structure, Tpl,
+};
 use crate::pcbdoc::SourceMap;
-use tr_model::{Board, BoardBuilder, Point};
+use tr_model::{Board, BoardBuilder, ComponentId, Point, TextRole};
+
+/// The key of a component record that says where the component places its string of this role; none for a free text.
+fn auto_key(role: TextRole) -> Option<&'static str> {
+    match role {
+        TextRole::Designator => Some("NAMEAUTOPOSITION"),
+        TextRole::Comment => Some("COMMENTAUTOPOSITION"),
+        TextRole::Free => None,
+    }
+}
 
 /// Patches the place of such a string, after the component's own change, in its text record. The component no longer
 /// places it (`…AUTOPOSITION` 0 = manual).
@@ -12,10 +23,8 @@ pub(super) fn plan_string_moves(
     st: &mut Structure,
 ) {
     for x in e.texts().iter() {
-        let auto_key = match x.role {
-            tr_model::TextRole::Designator => "NAMEAUTOPOSITION",
-            tr_model::TextRole::Comment => "COMMENTAUTOPOSITION",
-            tr_model::TextRole::Free => continue,
+        let Some(auto_key) = auto_key(x.role) else {
+            continue;
         };
         let (Some(c), Some(y)) = (x.component, expect.board().texts().get(x.id).cloned()) else {
             continue;
@@ -53,4 +62,41 @@ pub(super) fn plan_string_moves(
             }
         }
     }
+}
+
+/// The place keys an added component does not take over from the record of its template component: those of the strings
+/// that do not stand as the template's would after the move, turn or flip of the copy. A plain copy has none.
+pub(super) fn manual_strings(orig: &Board, e: &Board, a: &AddComp) -> Vec<&'static str> {
+    let (Tpl::File(ti), Some(_)) = (a.tpl, &a.own_texts) else {
+        return Vec::new();
+    };
+    let Some(t) = orig.components().iter().nth(ti) else {
+        return Vec::new();
+    };
+    let mut m = BoardBuilder::new(orig.copper_count().max(2), 0);
+    let id = m.add_component_copy(t, &orig.component_parts(t.id));
+    if let Some(axis) = a.xf.mirror {
+        m.flip_component(id, axis);
+    }
+    if a.xf.theta != 0.0 {
+        m.rotate_component(id, a.xf.pivot, a.xf.theta);
+        snap_component_to_file_grid(&mut m, id);
+    }
+    m.translate(id, a.xf.d);
+    let places = |b: &Board, c: ComponentId, role: TextRole| {
+        let mut v: Vec<(i64, i64, i64)> = (b.texts().iter())
+            .filter(|x| x.component == Some(c) && x.role == role)
+            .map(|x| {
+                let turn = (norm_deg(x.rotation) * 1000.0).round() as i64;
+                (to_refeda(x.position.x), to_refeda(x.position.y), turn)
+            })
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    [TextRole::Designator, TextRole::Comment]
+        .into_iter()
+        .filter(|role| places(m.board(), id, *role) != places(e, a.id, *role))
+        .filter_map(auto_key)
+        .collect()
 }
