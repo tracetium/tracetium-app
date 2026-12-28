@@ -88,24 +88,47 @@ impl ValueFormat {
 /// Height of a digit of the stroke font in text heights.
 const STROKE_DIGIT: f64 = 0.99968;
 
-/// The box of `words` in the DEFAULT stroke font at `text_height`: digits, points and spaces. `None` for other
-/// characters, their widths were not measured.
+/// A character of the DEFAULT stroke font: its step to the next character and the width of its strokes, in sixths of
+/// the digit height. `None` for a character whose box was not measured.
+fn stroke_steps(c: char) -> Option<(u32, u32)> {
+    Some(match c {
+        '.' | '°' => (5, 1),
+        '1' | 'I' | 'f' | 'i' | 'l' | 't' => (5, 2),
+        'j' => (6, 2),
+        'k' | 'r' => (6, 3),
+        '0'..='9' | 'A'..='Z' | 'a'..='z' | ' ' | 'ø' => (6, 4),
+        _ => return None,
+    })
+}
+
+/// The box of `words` in the DEFAULT stroke font at `text_height`: letters, digits, points, spaces and the degree and
+/// diameter signs. `None` for other characters and for words without a digit or a tall letter, their boxes were not
+/// measured.
 pub fn stroke_box(words: &str, text_height: Coord) -> Option<TextBox> {
-    let last = words.chars().count().checked_sub(1)?;
-    let mut units = 0.0;
-    for (i, c) in words.chars().enumerate() {
-        units += match c {
-            '1' if i == last => 2.0 / 3.0,
-            '1' => 5.0 / 6.0,
-            '0'..='9' | ' ' => 1.0,
-            '.' => 0.5,
-            _ => return None,
-        };
+    let tall = |c: char| c.is_ascii_digit() || c.is_ascii_uppercase() || "bdfhkl".contains(c);
+    if !words.contains(tall) {
+        return None;
     }
-    let digit = STROKE_DIGIT * text_height as f64;
+    let (mut width, mut at) = (0, 0);
+    for c in words.chars() {
+        let (step, strokes) = stroke_steps(c)?;
+        width = at + strokes;
+        at += step;
+    }
+    // measured on the "g" of a leader and on the degree sign of an angle; never both in one text
+    let height = match (
+        words.contains(['g', 'j', 'p', 'q', 'y']),
+        words.contains('°'),
+    ) {
+        (true, true) => return None,
+        (true, false) => 8,
+        (false, true) => 7,
+        (false, false) => 6,
+    };
+    let sixth = STROKE_DIGIT * text_height as f64 / 6.0;
     Some(TextBox {
-        width: (units * digit).round() as Coord,
-        height: digit.round() as Coord,
+        width: (f64::from(width) * sixth).round() as Coord,
+        height: (f64::from(height) * sixth).round() as Coord,
     })
 }
 

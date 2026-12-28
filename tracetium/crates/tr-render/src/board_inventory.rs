@@ -283,7 +283,7 @@ pub fn inventory_with(board: &Board, undrawn: Option<BoardKind>) -> BoardInvento
         items.push((O(x.id.0), BoardKind::Text, l, x.hidden || empty, true));
     }
     for (i, x) in board.dimensions().iter().enumerate() {
-        let shown = trace.dims.contains(&i) || x.text.as_ref().is_some_and(|t| !t.text.is_empty());
+        let shown = trace.dims.contains(&i) || x.texts().any(|t| !t.text.is_empty());
         let l = Some(x.layer);
         items.push((
             BoardItem::Dimension(i),
