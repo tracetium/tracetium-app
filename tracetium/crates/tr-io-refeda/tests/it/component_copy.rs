@@ -476,3 +476,86 @@ fn a_copy_from_a_sheet_or_library_with_accented_letters_is_saved() {
         }
     }
 }
+
+/// A part without a link whose model has no `SourceDesignator` (placed from a footprint, or renamed back to its sheet
+/// name): its copy gets no `SOURCEDESIGNATOR` either – one would read back as a link and the save be refused (Q-534).
+#[test]
+fn a_copy_without_a_link_and_without_a_kept_sheet_designator_is_saved() {
+    let sample = sample_bytes();
+    let no_source = |r: &str| {
+        let keep = r.split('|').filter(|kv| !kv.starts_with("SOURCE"));
+        keep.collect::<Vec<_>>().join("|")
+    };
+    let bytes = with_components(&sample, no_source);
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let r1 = board.component_by_designator("R1").unwrap().clone();
+    let (copy, id) = paste_copy(&board, r1.id, "R78", Point::new(mil(200.0), mil(900.0)));
+    let mut b = BoardBuilder::from_board(copy);
+    b.component_mut(id)
+        .unwrap()
+        .parameters
+        .remove("SourceDesignator");
+    let edited = b.build();
+    let out = std::env::temp_dir().join(format!("tr_copy_nosd_{}.PcbDoc", std::process::id()));
+    write_pcbdoc(&edited, &bytes, &out).unwrap();
+    let file = std::fs::read(&out).unwrap();
+    let _ = std::fs::remove_file(out);
+    let back = read_pcbdoc_bytes("t", &file).unwrap().0;
+    assert!(back
+        .component_by_designator("R78")
+        .unwrap()
+        .source
+        .is_none());
+    let recs = text_recs(&stream(&file, "/Components6/Data").unwrap());
+    assert_eq!(key(recs.last().unwrap(), "SOURCEDESIGNATOR"), None);
+}
+
+/// On a board with a linked part and an unlinked part of the same footprint and fields, the copy of the unlinked one is
+/// written from its own record: no `SOURCECOMPONENTLIBRARY` of the linked twin (Q-534).
+#[test]
+fn a_copy_without_a_link_does_not_take_the_library_of_a_linked_twin() {
+    let lib = |r: &str| match key(r, "SOURCEDESIGNATOR") {
+        Some("R1") => format!("{r}|SOURCECOMPONENTLIBRARY=Linked.SchLib"),
+        _ => r.to_string(),
+    };
+    let bytes = with_components(&sample_bytes(), lib);
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let r1 = board.component_by_designator("R1").unwrap().clone();
+    let (copy, _) = paste_copy(&board, r1.id, "R2", Point::new(mil(200.0), mil(900.0)));
+    let (file, _) = saved(&copy, &bytes, "twin_src");
+    // R2 (a record of its own after R1's) loses its link; R1 keeps it with its component library
+    let unlink = |r: &str| {
+        if key(r, "PATTERN") != Some("R0603") || key(r, "SOURCEDESIGNATOR") == Some("R1") {
+            return r.to_string();
+        }
+        let link = [
+            "SOURCEDESIGNATOR=",
+            "SOURCEUNIQUEID=",
+            "SOURCEHIERARCHICALPATH=",
+            "SOURCECOMPONENTLIBRARY=",
+        ];
+        let keep = r
+            .split('|')
+            .filter(|kv| !link.iter().any(|k| kv.starts_with(k)));
+        keep.collect::<Vec<_>>().join("|")
+    };
+    let bytes = with_components(&file, unlink);
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    assert!(board
+        .component_by_designator("R1")
+        .unwrap()
+        .source
+        .is_some());
+    let twin = board.component_by_designator("R2").unwrap().clone();
+    assert!(twin.source.is_none());
+    let (copy, _) = paste_copy(&board, twin.id, "R79", Point::new(mil(200.0), mil(1100.0)));
+    let (file, back) = saved(&copy, &bytes, "twin");
+    assert!(back
+        .component_by_designator("R79")
+        .unwrap()
+        .source
+        .is_none());
+    let recs = text_recs(&stream(&file, "/Components6/Data").unwrap());
+    let new = recs.last().unwrap();
+    assert_eq!(key(new, "SOURCECOMPONENTLIBRARY"), None, "{new}");
+}

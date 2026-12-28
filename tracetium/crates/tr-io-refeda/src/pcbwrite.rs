@@ -2027,7 +2027,10 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
     );
     match comp.parameters.get("Description") {
         Some(d) => set_text_key(t, "SOURCEDESCRIPTION", d),
-        None => remove_key_any_case(t, "SOURCEDESCRIPTION"),
+        None => {
+            remove_key_any_case(t, "SOURCEDESCRIPTION");
+            remove_key_any_case(t, "%UTF8%SOURCEDESCRIPTION");
+        }
     }
     let code = kind_code(comp.kind);
     set_or_add_key(
@@ -3492,6 +3495,8 @@ fn plan(
                     x.kind,
                     // the list itself may differ: the copy's own group is written from the board (Q-054 phase 6)
                     x.user_parameters.is_some(),
+                    // a copy without a link takes no linked twin's record (its other SOURCE… keys stay, Q-534)
+                    x.source.is_some(),
                 )
             };
             strip(t) == strip(c)
@@ -6712,6 +6717,8 @@ fn write_pcbdoc_on(
     // Q-318: the free regions written at the end of both region streams – added and replaced (Q-053) ones, in
     // object id order like every appended record – read back after every region kept in place; a replaced region
     // that was not the last one moves there in the expected board too
+    let unlinked = source::expected_unlinked(edited, orig.components().len());
+    let edited = unlinked.as_ref().unwrap_or(edited);
     let reordered;
     let expect: &Board = if !structure.add_free_regions.is_empty() {
         let mut b = BoardBuilder::from_board(edited.clone());

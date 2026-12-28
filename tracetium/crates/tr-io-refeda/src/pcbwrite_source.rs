@@ -45,9 +45,10 @@ fn source_designator(comp: &tr_model::Component) -> &str {
     (comp.parameters.get("SourceDesignator")).unwrap_or(&comp.designator)
 }
 
-/// Removes the source keys of a component without a source; false for one that has a source.
+/// Removes the source keys of a component without a source; false for one that has a source. Only the link decides:
+/// any of the keys, even `SOURCEDESIGNATOR` alone, would read back as a link (a hand-placed part keeps a designator).
 fn without_source(t: &mut Vec<u8>, comp: &tr_model::Component) -> bool {
-    let none = comp.source.is_none() && source_designator(comp).is_empty();
+    let none = comp.source.is_none();
     if none {
         for k in KEYS {
             remove_key_any_case(t, k);
@@ -86,4 +87,33 @@ pub(super) fn copy_source_keys(t: &mut Vec<u8>, comp: &tr_model::Component) {
             set_text_key(t, k, v);
         }
     }
+}
+
+/// The board the self-check expects for added components without a link: the file has no `SOURCEDESIGNATOR` for them,
+/// so the reader gives one with a designator text the empty `SourceDesignator` it gives every hand-placed part (the
+/// model of a footprint placed by the editor may lack it). `None` when nothing changes.
+pub(super) fn expected_unlinked(e: &Board, n_oc: usize) -> Option<Board> {
+    let named = |c: &tr_model::Component| {
+        e.texts().iter().any(|t| {
+            let shown = !t.text.is_empty() && !t.text.starts_with('.');
+            t.component == Some(c.id) && t.role == tr_model::TextRole::Designator && shown
+        })
+    };
+    let fix: Vec<_> = (e.components().iter().skip(n_oc))
+        .filter(|c| {
+            c.source.is_none() && !c.parameters.contains_key("SourceDesignator") && named(c)
+        })
+        .map(|c| c.id)
+        .collect();
+    if fix.is_empty() {
+        return None;
+    }
+    let mut b = BoardBuilder::from_board(e.clone());
+    for id in fix {
+        if let Some(c) = b.component_mut(id) {
+            c.parameters
+                .insert("SourceDesignator".into(), String::new());
+        }
+    }
+    Some(b.build())
 }
