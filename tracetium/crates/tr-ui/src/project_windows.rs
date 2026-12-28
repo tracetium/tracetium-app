@@ -100,6 +100,7 @@ impl TracetiumApp {
             board_info,
             net_lengths,
             stitching,
+            fanout,
             edit_net,
             place_image,
             footprint_model,
@@ -203,6 +204,7 @@ impl TracetiumApp {
         close_of(pour_manager, gone, |w| &w.doc);
         close_of(board_info, gone, |w| &w.doc);
         close_of(net_lengths, gone, |w| &w.doc);
+        close_of(fanout, gone, |w| &w.doc);
         close_of(edit_net, gone, |w| &w.doc);
         close_of(&mut stitching.window, gone, |w| &w.doc);
         stitching.forget(match gone {

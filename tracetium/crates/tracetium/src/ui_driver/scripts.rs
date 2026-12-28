@@ -30,6 +30,7 @@ mod pour_edge_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
+mod route_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
@@ -72,6 +73,7 @@ pub(super) const MODULES: &[Lookup] = &[
     region_scripts::script,
     pour_edge_scripts::script,
     port_sheet_scripts::script,
+    route_scripts::script,
     save_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,

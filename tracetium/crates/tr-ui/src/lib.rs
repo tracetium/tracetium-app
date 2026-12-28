@@ -135,6 +135,7 @@ pub mod release;
 pub mod replace_text;
 pub mod reposition;
 pub mod route;
+pub mod route_cmds;
 pub mod rules_editor;
 pub mod saveas;
 pub mod sch_clip;
@@ -508,6 +509,8 @@ enum Action {
     ConnNets(String, Vec<tr_model::NetId>, bool, bool),
     /// Q-102: right-click › Net Actions › Edit Net… (board, net).
     EditNet(String, tr_model::NetId),
+    /// Q-507: right-click › Un-Route … / Fanout… on the board in front.
+    Route(route_cmds::Pick),
     /// Q-093: a command of the N menu at the pointer (the accelerator typed so far ends).
     ConnCmd(connections::Cmd),
     /// Q-093: the N menu was closed (Esc / a press outside): the accelerator typed so far ends.
@@ -1993,6 +1996,8 @@ pub struct TracetiumApp {
     pub board_info: Option<board_report::ReportWindow>,
     /// Q-503: Reports › Net Lengths….
     pub net_lengths: Option<board_report::ReportWindow>,
+    /// Q-507: the open Route › Fanout window.
+    pub fanout: Option<route_cmds::fanout::Window>,
     /// Q-102: the Edit Net window (right-click › Net Actions › Edit Net…).
     pub edit_net: Option<editnet::EditNet>,
     /// Wall times of the router sessions' preview updates of this run, per session kind (Q-042 spec §7).
@@ -2189,6 +2194,7 @@ impl TracetiumApp {
             pour_manager: None,
             board_info: None,
             net_lengths: None,
+            fanout: None,
             edit_net: None,
             preview_times: route::PreviewTimes::default(),
             drc_run: None,
@@ -6112,6 +6118,7 @@ impl TracetiumApp {
                     self.chord.clear();
                     self.connections_command(cmd);
                 }
+                Action::Route(pick) => self.route_pick(pick),
                 Action::ChordClear => self.chord.clear(),
                 Action::Pour(d, cmd) => self.pour_cmd(&d, cmd),
                 Action::FilterApply => {
@@ -6350,6 +6357,7 @@ impl TracetiumApp {
         self.layer_stack_window(ui);
         self.rules_editor_window(ui);
         self.drc_dialog_window(ui);
+        self.fanout_window(ui);
         self.matched_lengths_window(ui);
         self.auto_tune_window(ui);
         self.pour_manager_window(ui);
@@ -10267,6 +10275,7 @@ impl TracetiumApp {
                 }
             });
         });
+        self.route_menu(ui);
         ui.menu_button("Reports", |ui| {
             let board = self.active_board.clone();
             // Q-145 (P-pcb-0435): point-to-point measurement on the board in front
@@ -17410,6 +17419,8 @@ impl Viewer<'_> {
                 let mut edit_net: Option<tr_model::NetId> = None;
                 let filtered = rf.is_some();
                 let mut sel_conn: Option<PickCmd> = None;
+                let mut route: Option<route_cmds::Pick> = None;
+                let route_entries = route_cmds::context_entries;
                 let probe_refused = cross_probe::refusal(&p.project, Some(doc));
                 resp.context_menu(|ui| {
                     if filtered && ui.button("Clear Filter  Shift+C").clicked() {
@@ -17435,6 +17446,9 @@ impl Viewer<'_> {
                         if sel_conn.is_some() {
                             ui.close();
                         }
+                        // Q-507 (D5): the Route menu's command for the selected tracks, arcs and vias
+                        let cmds = [route_cmds::UnRoute::Connection];
+                        route = route.or(route_entries(ui, doc, board, &sel_ids, &cmds, false));
                     }
                     if !sel_nets.is_empty() {
                         ui.menu_button("Net Actions", |ui| {
@@ -17461,6 +17475,9 @@ impl Viewer<'_> {
                                 edit_net = sel_nets.iter().next().copied();
                                 ui.close();
                             }
+                            ui.separator();
+                            let cmds = [route_cmds::UnRoute::Net];
+                            route = route.or(route_entries(ui, doc, board, &sel_ids, &cmds, false));
                         });
                     }
                     if power_menu {
@@ -17508,6 +17525,9 @@ impl Viewer<'_> {
                                 }
                                 ui.close();
                             }
+                            ui.separator();
+                            let cmds = [route_cmds::UnRoute::Component];
+                            route = route.or(route_entries(ui, doc, board, &sel_ids, &cmds, true));
                         });
                     }
                     let cmd = board_select::context_menu(ui, st.current); // Q-385
@@ -17562,6 +17582,10 @@ impl Viewer<'_> {
                 }
                 if let Some(n) = edit_net {
                     self.actions.push(Action::EditNet(doc.to_string(), n));
+                }
+                if let Some(pick) = route {
+                    *self.active_doc = Some(doc.to_string());
+                    self.actions.push(Action::Route(pick));
                 }
                 if let Some((comp, show)) = conn_cmd {
                     let nets = if comp { &comp_nets } else { &sel_nets };
@@ -19960,6 +19984,7 @@ impl Viewer<'_> {
             };
             ui.memory_mut(|m| m.data.insert_temp(hint_id, hint));
         }
+        route_cmds::fanout::paint(ui, &painter, view, doc);
         // Q-395: the marker of the relative origin
         board_origin::paint(ui, &painter, view, doc, lb.board());
         via_stitching::paint(ui, &painter, view, doc);
