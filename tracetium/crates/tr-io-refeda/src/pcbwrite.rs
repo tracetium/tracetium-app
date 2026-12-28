@@ -2365,7 +2365,8 @@ fn clone_component_record(tpl: &[u8], c: &CloneSet, e: &Board) -> crate::Result<
     crate::unicode_keys::set(&mut t, "SOURCEDESIGNATOR", Some(&src))?;
     let text = String::from_utf8_lossy(&t).to_string();
     if text.contains("|SOURCEUNIQUEID=") {
-        set_or_add_key(&mut t, "SOURCEUNIQUEID", "");
+        // through the `UNICODE__` keys: an id with a character outside ASCII has its real text there
+        crate::unicode_keys::set(&mut t, "SOURCEUNIQUEID", Some(""))?;
     }
     if text.contains("|UNIONINDEX=") {
         set_or_add_key(&mut t, "UNIONINDEX", "0");
@@ -4897,11 +4898,7 @@ pub(crate) fn set_or_add_key(text: &mut Vec<u8>, key: &str, value: &str) {
     if set_key(text, key, |_| value.to_string()).is_ok() {
         return;
     }
-    let at = text
-        .iter()
-        .rposition(|&b| b != 0)
-        .map(|i| i + 1)
-        .unwrap_or(text.len());
+    let at = crate::unicode_keys::place_of_new_key(text);
     let add = format!("|{key}={value}");
     text.splice(at..at, add.into_bytes());
 }

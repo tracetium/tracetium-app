@@ -38,6 +38,10 @@ fn records(file: &[u8], name: &str, skip: usize) -> Vec<Vec<u8>> {
 
 /// A new board whose nets, classes, components and rules are the given records.
 fn board_with(nets: &[&[u8]]) -> Vec<u8> {
+    board_of(nets, COMPONENT)
+}
+
+fn board_of(nets: &[&[u8]], component: &[u8]) -> Vec<u8> {
     let bytes = tr_io_refeda::blank::blank_pcbdoc_bytes().unwrap();
     let mut c: Cfb = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
     let mut put = |name: &str, lead: &[u8], list: &[&[u8]]| {
@@ -56,7 +60,7 @@ fn board_with(nets: &[&[u8]]) -> Vec<u8> {
     };
     put("Nets6", &[], nets);
     put("Classes6", &[], &[CLASS]);
-    put("Components6", &[], &[COMPONENT]);
+    put("Components6", &[], &[component]);
     put("Rules6", &[0, 0], &[RULE]);
     c.flush().unwrap();
     c.into_inner().into_inner()
@@ -249,4 +253,48 @@ fn a_component_moved_to_a_sheet_with_accents_keeps_its_other_texts() {
     let c = back.components().iter().next().unwrap();
     assert_eq!(c.source.as_ref().unwrap().hierarchical_path, "řízení");
     assert_eq!(c.designator, "Ř1");
+}
+
+/// Synthetic: [`COMPONENT`] with a letter outside ASCII in its schematic id (sheet `Ř`), stored like the measured ones.
+fn component_with_an_accent_in_its_schematic_id() -> Vec<u8> {
+    let r = text(COMPONENT)
+        .replace(
+            "|SOURCEUNIQUEID=\\CHILDSHT\\ABCDEFGH|",
+            "|SOURCEUNIQUEID=\\R\\ABCDEFGH|",
+        )
+        .replace(
+            "|UNICODE__SOURCEDESIGNATOR=",
+            &format!(
+                "|UNICODE__SOURCEUNIQUEID={}|UNICODE__SOURCEDESIGNATOR=",
+                codes("\\Ř\\ABCDEFGH")
+            ),
+        );
+    assert!(r.contains("|UNICODE__SOURCEUNIQUEID=92,344,92,"), "{r}");
+    r.chars().map(|c| c as u8).collect()
+}
+
+/// A copy has no schematic part: the id of its template must not come back from the template's character codes.
+#[test]
+fn a_copy_of_a_component_with_an_accent_in_its_schematic_id_has_no_schematic_part() {
+    let file = board_of(&[GND, NET], &component_with_an_accent_in_its_schematic_id());
+    let first = read(&file).components().iter().next().unwrap().clone();
+    assert_eq!(first.source.as_ref().unwrap().unique_id, "\\Ř\\ABCDEFGH");
+    let (out, back) = edit(&file, |b| {
+        let mut copy = first.clone();
+        copy.designator = "R2".into();
+        let parts = b.board().component_parts(first.id);
+        b.add_component_copy(&copy, &parts);
+    });
+    let records = records(&out, "/Components6/Data", 0);
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0], component_with_an_accent_in_its_schematic_id());
+    let r = text(&records[1]);
+    assert!(r.contains("|SOURCEUNIQUEID=|"), "{r}");
+    assert!(!r.contains("UNICODE__SOURCEUNIQUEID"), "{r}");
+    assert!(
+        r.contains("|UNICODE__SOURCEDESCRIPTION=345,97,100,97,32,381,937|UNICODE=EXISTS\0"),
+        "{r}"
+    );
+    let copy = back.components().iter().nth(1).unwrap();
+    assert_eq!(copy.source.as_ref().unwrap().unique_id, "");
 }

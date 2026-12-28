@@ -29,8 +29,8 @@ fn encode(text: &str) -> String {
     codes.join(",")
 }
 
-/// `kv` with every `UNICODE__<key>` value put in the place of the value of `<key>` and the `UNICODE` keys gone. A record
-/// with a list that cannot be read, or without the key it belongs to, stays as it is.
+/// `kv` with every `UNICODE__<key>` value put in the place of the value of `<key>` and the `UNICODE` keys gone. A
+/// record with a list that cannot be read, or without the key it belongs to, stays as it is.
 fn merged(kv: Pairs) -> Pairs {
     let mut out: Pairs = Vec::with_capacity(kv.len());
     let mut real: Pairs = Vec::new();
@@ -158,4 +158,52 @@ pub(crate) fn set(text: &mut Vec<u8>, key: &str, value: Option<&str>) -> crate::
         text.pop();
     }
     Ok(())
+}
+
+/// Where a new `|KEY=value` of a record text (with or without its closing NUL) is put: after its last key, in a record
+/// with `UNICODE__` keys in front of the first of them - they and the closing `UNICODE=EXISTS` stay the last keys.
+pub(crate) fn place_of_new_key(text: &[u8]) -> usize {
+    let end = text.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+    let keys = &text[..end];
+    let list = format!("|{PREFIX}").into_bytes();
+    if let Some(at) = keys.windows(list.len()).position(|w| w == list) {
+        return at;
+    }
+    let close = format!("|{MARK}=EXISTS").into_bytes();
+    if keys.len() > close.len() && keys.starts_with(&close) && keys.ends_with(&close) {
+        return end - close.len();
+    }
+    end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place_of_new_key;
+
+    fn added(record: &[u8]) -> String {
+        let mut text = record.to_vec();
+        let at = place_of_new_key(&text);
+        text.splice(at..at, *b"|NEW=1");
+        String::from_utf8(text).unwrap()
+    }
+
+    #[test]
+    fn a_new_key_stands_in_front_of_the_character_code_lists() {
+        assert_eq!(
+            added(b"|UNICODE=EXISTS|A=R|B=2|UNICODE__A=344|UNICODE=EXISTS\0"),
+            "|UNICODE=EXISTS|A=R|B=2|NEW=1|UNICODE__A=344|UNICODE=EXISTS\0"
+        );
+        assert_eq!(
+            added(b"|UNICODE=EXISTS|A=1|UNICODE=EXISTS"),
+            "|UNICODE=EXISTS|A=1|NEW=1|UNICODE=EXISTS"
+        );
+    }
+
+    #[test]
+    fn a_new_key_of_a_record_without_character_codes_is_its_last_key() {
+        assert_eq!(added(b"|A=1|B=2\0"), "|A=1|B=2|NEW=1\0");
+        assert_eq!(added(b"|A=1"), "|A=1|NEW=1");
+        assert_eq!(added(b"|UNICODE=EXISTS\0"), "|UNICODE=EXISTS|NEW=1\0");
+        assert_eq!(added(b""), "|NEW=1");
+    }
 }
