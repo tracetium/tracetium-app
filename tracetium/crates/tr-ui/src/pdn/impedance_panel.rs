@@ -20,9 +20,6 @@ use crate::theme::palette;
 
 /// What the numbers leave out; shown beside the button that gives them.
 pub const LIMITS: &str = "One plane pair as a rectangle";
-const LIMITS_FULL: &str =
-    "The supply and the return are one pair of planes, taken as a rectangle of the same area.\n\
-     Other layers, slots and the package and die of the load are not in the model.";
 
 pub(super) const MOST: i64 = 1 << 53;
 const LIST_WIDTH: f32 = 118.0;
@@ -644,5 +641,5 @@ fn footer(ui: &mut Ui, z: &ImpedanceView, run: RunView<'_>, out: &mut Vec<Cmd>) 
             .on_hover_text(z.blockers.join("\n"));
     }
     ui.add(egui::Label::new(RichText::new(LIMITS).weak()).truncate())
-        .on_hover_text(LIMITS_FULL);
+        .on_hover_text(impedance::MODEL);
 }

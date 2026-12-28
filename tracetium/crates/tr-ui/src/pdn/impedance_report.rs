@@ -79,7 +79,7 @@ impl TracetiumApp {
 
     /// `Write Report…` of the Impedance part: the page `Impedance - <board>.html` in the output folder of the project.
     pub fn write_impedance_report(&mut self, board: &str) -> Result<PathBuf, String> {
-        let (rails, _) = self.impedance_of_board(board);
+        let (rails, old) = self.impedance_of_board(board);
         let rails: Vec<_> = rails.iter().filter_map(Rail::for_report).collect();
         if rails.is_empty() {
             return Err("Calculate the impedance first".into());
@@ -90,7 +90,7 @@ impl TracetiumApp {
             date: &today(),
             version: &version(),
         };
-        let page = tr_pdn_report::impedance_html(&about, &rails);
+        let page = tr_pdn_report::impedance_html(&about, &rails, &old);
         self.write_output(&tr_pdn_report::impedance_file_name(board), &page)
     }
 

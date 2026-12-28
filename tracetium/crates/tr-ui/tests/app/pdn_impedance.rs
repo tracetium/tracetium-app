@@ -15,9 +15,10 @@ use tr_model::Board;
 use tr_pdn::Material;
 use tr_pdn_ac::{Capacitor, DesignInput, Pdn, PlacedCapacitor, Site, Spreading, SweepRange};
 use tr_pdn_ac_extract::{extract, AcInput, AcRequest, Dielectric};
+use tr_pdn_tree::edit::{candidates, Part};
 use tr_pdn_tree::impedance::{CandidatePart, CapacitorValues, ImpedanceInput, OutputModel};
 use tr_pdn_tree::settings::{ComponentRef, NetRole, PowerNetwork};
-use tr_ui::pdn::change::Change;
+use tr_ui::pdn::change::{Change, Field};
 use tr_ui::pdn::impedance::{self, Answer};
 use tr_ui::pdn::proposal::{self, Proposal};
 use tr_ui::pdn::view::Step;
@@ -685,6 +686,58 @@ fn the_report_holds_the_rail_and_its_proposal() {
     state(&mut h, &z);
     let e = h.state_mut().write_impedance_report(DOC).unwrap_err();
     assert_eq!(e, "Calculate the impedance first");
+}
+
+/// The report of the voltage drop has the same section; a rail that is outdated is named there instead.
+#[test]
+fn the_power_report_holds_the_impedance_or_says_that_it_is_outdated() {
+    let (mut h, _) = open("power-report", 1700.0);
+    let mut z = full(&mut h);
+    state(&mut h, &z);
+    let supply = z.supply;
+    for (name, part, field, value) in [
+        ("U2", Part::Source, Field::Voltage, 3_300_000),
+        ("U1", Part::Load, Field::Current, 2_000_000),
+    ] {
+        let doc = setup(&mut h);
+        let basis = h.state_mut().power_basis(DOC).unwrap();
+        let all = candidates(&doc, &basis.netlist);
+        let found = all.iter().find(|c| c.component.designator == name);
+        let component = found.unwrap().component.clone();
+        change(&mut h, Change::AddPart(component, supply, part));
+        let doc = setup(&mut h);
+        let device = doc.devices.iter().find(|d| d.component.designator == name);
+        let id = device.unwrap().id;
+        change(&mut h, Change::Value(id, field, Some(value)));
+    }
+    change(&mut h, Change::Plating(Some(25_000)));
+    show(&mut h);
+    calculate(&mut h);
+    let app = h.state_mut();
+    let own = app.write_impedance_report(DOC).unwrap();
+    app.run_power_analysis(DOC).unwrap();
+    assert!(app.wait_power_analysis(Duration::from_secs(120)));
+    let section = |path: PathBuf| {
+        let page = std::fs::read_to_string(path).unwrap();
+        let part = page
+            .split("<h2>Impedance</h2>")
+            .nth(1)
+            .expect("the section");
+        part.split("<h2>").next().unwrap().to_string()
+    };
+    let both = section(app.write_power_report(DOC).unwrap());
+    assert!(both.contains("<h3>P3V3 seen from U1 pin 2</h3>"));
+    assert_eq!(both, section(own));
+    z.capacitors[0].esr_uohm = Some(6_000);
+    state(&mut h, &z);
+    h.state_mut().pdn.panel.step = Step::Results;
+    h.run_steps(6);
+    press(&mut h, "Write Report…");
+    let messages = h.state().messages.join("\n");
+    assert!(messages.contains("Impedance of P3V3: outdated and not in the report"));
+    let later = section(h.state_mut().write_power_report(DOC).unwrap());
+    assert!(later.contains("Not in this report: P3V3."));
+    assert!(!later.contains("seen from U1"));
 }
 
 /// Looking at a setup changes nothing in it, also when it holds an entry without a value.

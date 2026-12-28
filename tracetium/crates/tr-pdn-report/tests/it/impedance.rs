@@ -138,7 +138,7 @@ impl Rail {
     }
 
     fn page(&self) -> String {
-        html_with_impedance(&problem(), &result(), &confirmed(), &[self.view()])
+        html_with_impedance(&problem(), &result(), &confirmed(), &[self.view()], &[])
     }
 }
 
@@ -189,8 +189,24 @@ fn x_of(f: f64) -> f64 {
 #[test]
 fn without_a_rail_the_page_is_the_same_byte_for_byte() {
     let dc = html(&problem(), &result(), &info());
-    assert_eq!(dc, html_with_impedance(&problem(), &result(), &info(), &[]));
+    assert_eq!(
+        dc,
+        html_with_impedance(&problem(), &result(), &info(), &[], &[])
+    );
     assert!(!dc.contains("mpedance"));
+}
+
+/// An outdated result is not shown, and the page says so, with or without another rail.
+#[test]
+fn a_rail_left_out_is_named() {
+    let old = ["VCC <1>".to_string()];
+    let rail = Rail::new(two_capacitors());
+    for rails in [vec![], vec![rail.view()]] {
+        let page = html_with_impedance(&problem(), &result(), &confirmed(), &rails, &old);
+        let part = impedance(&page);
+        assert!(part.contains("Not in this report: VCC &lt;1&gt;."));
+        assert_eq!(part.contains("Seen from"), !rails.is_empty());
+    }
 }
 
 #[test]
@@ -389,6 +405,7 @@ fn a_proposal_that_reaches_the_target_says_so_with_its_reasons() {
     let page = rail.page();
     let part = impedance(&page);
     assert!(part.contains(&format!("Proposed capacitors ({})", proposal.added.len())));
+    assert!(part.contains("stands the voltage is not checked"));
     assert!(proposal.met);
     assert!(part.contains(
         "With these capacitors |Z| stays at or below 82.50 mΩ from 10 kHz to 50 MHz, highest "
@@ -666,7 +683,7 @@ fn the_impedance_has_a_page_of_its_own() {
         date: "2026-01-02 03:04",
         version: "1.2",
     };
-    let page = impedance_html(&about, &[rail.view()]);
+    let page = impedance_html(&about, &[rail.view()], &[]);
     assert!(page.starts_with("<!DOCTYPE html>") && page.ends_with("</body></html>\n"));
     assert!(page.contains("<h1>Impedance – A &amp; B.PcbDoc</h1>"));
     assert!(page.contains(tr_pdn_report::NOT_MEASURED));
