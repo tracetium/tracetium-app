@@ -507,7 +507,7 @@ $shardDone = $true
     # Q-333: the shard's report - also when a step threw (complete = false); the merge run reads it
     $shardLeft = $false
     if ($shardDone) { Invoke-Uninstall; $shardLeft = Test-Path $exe.FullName }
-    $shardRep = [ordered]@{ shard = $Shard; shards = $Shards; out = $Out; empty_dirs = @(Get-EmptyDirs $Out); machine = $env:COMPUTERNAME; complete = $shardDone; seconds = [int]$shardSw.Elapsed.TotalSeconds;
+    $shardRep = [ordered]@{ shard = $Shard; shards = $Shards; out = $Out; empty_dirs = @(Get-EmptyDirs $Out); file_times = @(Get-FileTimes $Out); machine = $env:COMPUTERNAME; complete = $shardDone; seconds = [int]$shardSw.Elapsed.TotalSeconds;
       steps = @($shardRan); missing = @($shardMissing); focus_steals = @($script:focusSteals); uninstalled = ($shardDone -and -not $shardLeft); last_step = $script:lastStep }
     $shardId = Get-ShardIdentity $Installer
     foreach ($id in @($shardId.get_Keys())) { $shardRep[$id] = $shardId[$id] }
@@ -1700,6 +1700,12 @@ $nc483 = @(foreach ($n in 'Top.SchDoc', 'Child.SchDoc', 'Demo.PrjPcb') {
 $netcolorsOk = ($nc483.Count -eq 3) -and ($nc483 -notcontains $false) -and ($unc483.ok -eq $true) -and ($unc483.steps_done -eq $unc483.steps_total)
 $sheetsOk = $sheetsOk -and $netcolorsOk; Note-Sheets 'install_test.ps1 Q-483 netcolorsOk'
 Write-Host "Q-483 netcolors $nc483 $($unc483.steps_done) / $($unc483.steps_total)"
+# QUEUE Q-386: sheetnet - the net highlight on the sheets and Edit > Select > Connection (edits nothing, so the
+# report is the proof)
+$unh386 = Read-Json (Join-Path $Out "ui_script_sheetnet.json")
+$sheetnetOk = ($unh386.ok -eq $true) -and ($unh386.steps_done -eq $unh386.steps_total)
+$sheetsOk = $sheetsOk -and $sheetnetOk; Note-Sheets 'install_test.ps1 Q-386 sheetnetOk'
+Write-Host "Q-386 sheetnet $sheetnetOk $($unh386.steps_done) / $($unh386.steps_total)"
 # QUEUE Q-233: xselect - Tools > Cross Select Mode, sheet to board and back (edits nothing, so the report is the proof)
 $uxs233 = Read-Json (Join-Path $Out "ui_script_xselect.json")
 $xselectOk = ($uxs233.ok -eq $true) -and ($uxs233.steps_done -eq $uxs233.steps_total)
@@ -1880,6 +1886,16 @@ $sf382Saved = ((Get-Sf382 "Power.SchDoc" "18|") -eq "IN_POS 1,LIN_TX 2") -and ((
 $sheetfromOk = $sf382Saved -and ($usf382.ok -eq $true) -and ($usf382.steps_done -eq $usf382.steps_total)
 $sheetsOk = $sheetsOk -and $sheetfromOk; Note-Sheets 'install_test.ps1 Q-382 sheetfromOk'
 Write-Host "Q-382 sheetfrom saved=$sf382Saved $($usf382.steps_done) / $($usf382.steps_total)"
+# QUEUE Q-488: makeschlib - Make Schematic Library: Demo.SchLib with the one component of the sheets, in the project once
+$uml488 = Read-Json (Join-Path $Out "ui_script_makeschlib.json")
+function Get-Ml488([string]$file, [string]$text) {
+    $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_makeschlib") $file)))
+    return [regex]::Matches($t, [regex]::Escape($text)).Count
+}
+$ml488Saved = "$(Get-Ml488 'Demo.SchLib' '|LIBREFERENCE=RES|') $(Get-Ml488 'Demo.SchLib' '|TEXT=R?|') $(Get-Ml488 'Demo.PrjPcb' 'DocumentPath=Demo.SchLib')"
+$makeschlibOk = ($ml488Saved -eq "1 1 1") -and ($uml488.ok -eq $true) -and ($uml488.steps_done -eq $uml488.steps_total)
+$sheetsOk = $sheetsOk -and $makeschlibOk; Note-Sheets 'install_test.ps1 Q-488 makeschlibOk'
+Write-Host "Q-488 makeschlib saved=$ml488Saved $($uml488.steps_done) / $($uml488.steps_total)"
 # QUEUE Q-017: wire modes on Top.SchDoc (file units of 10 mil) - 45 Degree End wire with the last segment undone, an
 # Any Angle wire and an Auto Wire routed orthogonally round the sheet symbol (100..300 x 400..500)
 $uwm17F = Join-Path $Out "ui_script_wiremode.json"
@@ -2544,6 +2560,12 @@ if (Test-Path $phFile) {
   $pourhatchOk = ($phPolys.Count -eq 2) -and $phPolys[1].Contains("|HATCHSTYLE=Vertical|") -and $phPolys[1].Contains("|GRIDSIZE=20mil|") -and $phPolys[1].Contains("|TRACKWIDTH=8mil|") -and ($phTracks.Count -ge 8) -and ($phKinds -eq "12,14") -and ($phRegions.Count -eq 0)
 }
 $sheetsOk = $sheetsOk -and ($uphh.ok -eq $true) -and ($uphh.steps_done -eq $uphh.steps_total) -and $pourhatchOk; Note-Sheets 'install_test.ps1 Q-121 pourhatchOk'
+# QUEUE Q-507 fanout: the connection of R1 (a track and a via) is gone, two stubs with a via each are saved
+$ufo = Read-Json (Join-Path $Out "ui_script_fanout.json")
+$foFile = Join-Path (Join-Path $Out "sample_fanout") "Demo.PcbDoc"
+$foSaved = @()
+if (Test-Path $foFile) { $foSaved = @("Tracks6/Header", "Vias6/Header" | ForEach-Object { [BitConverter]::ToUInt32((Get-CfbStream $foFile $_), 0) }) }
+$sheetsOk = $sheetsOk -and ($ufo.ok -eq $true) -and ($ufo.steps_done -eq $ufo.steps_total) -and (($foSaved -join ",") -eq "2,2"); Note-Sheets "install_test.ps1 Q-507 fanout: saved tracks and vias $($foSaved -join ',')"
 # Q-374 fillextras: exactly three saved fills (Fills6 bodies: layer u8 0 - 1 top / 32 bottom, net u16 3 - index in Nets6,
 # 0xffff none, corners 4 x i32 13..29 in 1e-4 mil, within 0.1 mm): the one over R1 pad 1 took its net GND, the one after L
 # is on the bottom layer, the Alt one keeps the second corner at y 850 (the click was at 860); the last two have no net
@@ -3105,7 +3127,8 @@ $sheetsOk = $sheetsOk -and $mhlOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sh
 Write-Host "Q-430 mcp_harness $($umhl.ok) $($umhl.steps_done)/$($umhl.steps_total) unchanged $($mhlSame -join ',')"
 # QUEUE Q-094 phases 2, 3, 5, 6: a native KiCad project opened by path, its sheets (kicad_sch) and its board (kicad_pcb).
 # kicad_sch drags R4 on the child sheet and saves: load.kicad_sch must be the patched KiCad file (same format line,
-# the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). kicad_pcb drags the via
+# the symbol and its value field 7.62 mm further left, the two wires re-shaped into four). Then a field is added to
+# R4, saved, renamed to MPN and saved: the file holds the field once, under its new name. kicad_pcb drags the via
 # 2 mm down with the router and saves: demo.kicad_pcb keeps its format line, its four footprints and its zone, the
 # via stands at (118, 66) with its size and drill as written before, seven track pieces are left. The project file
 # and the root sheet keep their bytes: SHA-256 of the text without carriage returns
@@ -3127,7 +3150,8 @@ $kicadSaved = @(
   $q94Load.Contains('(symbol (lib_id "syn:R") (at 93.98 54.61 0) (unit 1)'),
   $q94Load.Contains('(property "Value" "4k7" (at 96.52 55.88 0)'),
   ((Q94-Count $q94Load '(wire (pts') -eq 4),
-  ((Q94-Count $q94Load '(uuid ') -eq 11)
+  ((Q94-Count $q94Load '(uuid ') -eq 11),
+  (((Q94-Count $q94Load '(property "MPN" "" (at 93.98 54.61 ') -eq 1) -and (-not $q94Load.Contains('Parameter1')))
 )
 # (QUEUE Q-120: the dragged via keeps its list - the id it had in the file; the router rebuilds a dragged via and
 # its tracks as new objects, the writer gives each the list of the deleted object it replaces)
@@ -3871,6 +3895,12 @@ $compnetsSaved = @(
 $q117cOk = (@($compnetsSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($compnetsSaved.Count -eq 2) -and ($uq117c.ok -eq $true) -and ($uq117c.steps_done -eq $uq117c.steps_total)
 $sheetsOk = $sheetsOk -and $q117cOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q117cOk'
 Write-Host "Q-117 compnets $compnetsSaved"
+# QUEUE Q-487: netclassopts - the project file has the options for bus sections and named signal harnesses on
+$uq487 = Read-Json (Join-Path $Out "ui_script_netclassopts.json")
+$q487p = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_netclassopts") "Demo.PrjPcb")))
+$netclassoptsOk = ((& $e54n $q487p "[PrjClassGen]`r`nNetClassSeparateForBusSections=1`r`nNetClassAutoNamedHarnessEnabled=1`r`n") -eq 1) -and ($uq487.ok -eq $true) -and ($uq487.steps_done -eq $uq487.steps_total)
+$sheetsOk = $sheetsOk -and $netclassoptsOk; Note-Sheets 'install_test.ps1 Q-487 netclassoptsOk'
+Write-Host "Q-487 netclassopts $netclassoptsOk $($uq487.steps_done) / $($uq487.steps_total)"
 # QUEUE Q-171: q171dir - the directive placed from the Active Bar was mirrored / turned on the cursor and saved
 # (Child.SchDoc: the sample's directive plus one named Parameter Set with Orientation=1); the project file holds
 # Generate Net Classes for Buses back on after Set To Installation Defaults (one key, value 1)
@@ -4125,6 +4155,23 @@ $ordervariantSaved = @(
 $q288Ok = (@($ordervariantSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($ordervariantSaved.Count -eq 4) -and ($uq288.ok -eq $true) -and ($uq288.steps_done -eq $uq288.steps_total)
 $sheetsOk = $sheetsOk -and $q288Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q288Ok'
 Write-Host "Q-288 ordervariant $ordervariantSaved"
+# QUEUE Q-494: variants - Manage Variants took Without R1 out of the project file and wrote Lite copy (R1 with the Comment
+# 47k) in front of Lite (without R1); the lines before the variants and the variant with an alternate part stayed
+$uq494 = Read-Json (Join-Path $Out "ui_script_variants.json")
+$v494 = [System.IO.File]::ReadAllText((Join-Path (Join-Path $Out "sample_variants") "Demo.PrjPcb"))
+$v494o = [System.IO.File]::ReadAllText((Join-Path (Join-Path $Out "sample_ordervariant") "Demo.PrjPcb"))
+function Get-Q494Head([string]$t) { $t.Substring(0, [Math]::Max(0, $t.IndexOf("[ProjectVariant1]"))) }
+function Get-Q494Tail([string]$t, [string]$from) { $i = $t.IndexOf($from); if ($i -lt 0) { "" } else { $t.Substring($i + $from.Length) } }
+function Get-Q494Section([string]$name, [string]$kind) { "UniqueId=ID`r`nDescription=$name`r`nAllowFabrication=0`r`nParameterCount=0`r`nVariationCount=1`r`nVariation1=Designator=R1|UniqueId=\CHILDSHT\ABCDEFGH|Kind=$kind`r`n" }
+$v494t = [regex]::Replace((Get-Q494Tail $v494 "[ProjectVariant1]"), "UniqueId=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\r", "UniqueId=ID`r")
+$v494w = (Get-Q494Tail $v494o "[ProjectVariant2]") + "[ProjectVariant2]`r`n" + (Get-Q494Section "Lite copy" "0|AlternatePart=47k") + "ParamVariation1=ParameterName=Comment|VariantValue=47k`r`nParamDesignator1=R1`r`nParamVariationCount=1`r`n" + "[ProjectVariant3]`r`n" + (Get-Q494Section "Lite" "1|AlternatePart=") + "ParamVariationCount=0`r`n"
+$variantsSaved = @(
+  (((Get-Q494Head $v494).Length -gt 0) -and ((Get-Q494Head $v494) -ceq (Get-Q494Head $v494o))),
+  ($v494t -ceq $v494w)
+)
+$q494Ok = (@($variantsSaved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($variantsSaved.Count -eq 2) -and ($uq494.ok -eq $true) -and ($uq494.steps_done -eq $uq494.steps_total)
+$sheetsOk = $sheetsOk -and $q494Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q494Ok'
+Write-Host "Q-494 variants $variantsSaved"
 # QUEUE Q-050: PCB -> schematic. backsync - Design > Update Schematics took the board's designator (R7), comment (4k7)
 # and footprint (R0603; the sheet had been changed to R0805) into Child.SchDoc: the saved sheet has all three and the
 # saved board its comment. showdiff - decisions in opposite directions from ONE change order: the saved sheet has the
@@ -4370,6 +4417,21 @@ $q144Saved = @($q144T.Count, (Get-Q144Near 630 600), (Get-Q144Near 1115 1200), (
 $q144Ok = ($q144Saved[0] -eq 2) -and ($q144Saved[1] -eq 1) -and ($q144Saved[2] -eq 1) -and ($q144Saved[3] -eq 0) -and ($uq144.ok -eq $true) -and ($uq144.steps_done -eq $uq144.steps_total)
 Write-Host "Q-144 q144 $q144Ok $($uq144.steps_done) / $($uq144.steps_total) $($q144Saved -join ',')"
 $sheetsOk = $sheetsOk -and $q144Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q144Ok'
+# QUEUE Q-479: copyref - the saved track records (1e-4 mil): the original track, the copy turned by Space and then cut is
+# gone from its first place, the pasted cut stands flipped by L on the bottom layer (32) at the exact end points
+$ucref = Read-Json (Join-Path $Out "ui_script_copyref.json")
+$crBytes = Get-CfbStream (Join-Path (Join-Path $Out "sample_copyref") "Demo.PcbDoc") "Tracks6/Data"
+function Get-CopyRefLayers($x1, $y1, $x2, $y2) {
+  $found = @()
+  for ($i = 13; $i -le $crBytes.Length - 16; $i++) {
+    if (([BitConverter]::ToInt32($crBytes, $i) -eq $x1) -and ([BitConverter]::ToInt32($crBytes, $i + 4) -eq $y1) -and ([BitConverter]::ToInt32($crBytes, $i + 8) -eq $x2) -and ([BitConverter]::ToInt32($crBytes, $i + 12) -eq $y2)) { $found += $crBytes[$i - 13] }
+  }
+  $found -join ","
+}
+$crSaved = @((Get-CopyRefLayers 6300000 6000000 10000000 6000000), (Get-CopyRefLayers 13795276 6300000 13795276 10000000), (Get-CopyRefLayers 10929134 10237008 10929134 13937008)) -join ";"
+$copyrefOk = ($crSaved -eq "1;32;") -and ($ucref.ok -eq $true) -and ($ucref.steps_done -eq $ucref.steps_total)
+Write-Host "Q-479 copyref $copyrefOk $($ucref.steps_done) / $($ucref.steps_total) $crSaved"
+$sheetsOk = $sheetsOk -and $copyrefOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $copyrefOk'
 # QUEUE Q-145 (P-pcb-0435): q145 - Measure Distance (result window, clipboard, overlay cleared by Shift+C, Ctrl+M) is
 # checked by the ui-script itself; nothing is saved
 $uq145 = Read-Json (Join-Path $Out "ui_script_q145.json")

@@ -17,6 +17,7 @@ use crate::index::{LayerId, LayerMask, ObjId, Placement};
 pub use crate::land_connect::connect_of;
 use crate::land_connect::layer_connects;
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
+use crate::range::{bounded_gap, edge_distance};
 use crate::shape::*;
 use crate::spokes::AutoSpokes;
 use std::collections::HashMap;
@@ -488,10 +489,8 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
             // the computed fill (if poured) is copper; all pieces as one even-odd area
             let fill = p.fill.as_ref().filter(|f| !f.is_empty())?;
             let mut rings: Vec<Vec<Pt>> = Vec::new();
-            // a piece without a corner (a damaged file) is no copper
-            for s in fill.iter().filter(|s| !s.outer.vertices.is_empty()) {
-                rings.push(ring_of(&s.outer, CONTOUR_TOL));
-                rings.extend(rings_of(&s.holes, CONTOUR_TOL));
+            for s in fill {
+                rings.extend(piece_rings(s));
             }
             if rings.is_empty() {
                 return None;
@@ -1951,7 +1950,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    let edge = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    let edge = edge_distance(edge_clearance_for(b, p.net, p.layer, Some("Polygon")));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
@@ -1973,7 +1972,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
-    let cut_edge = crate::pour_edge::cutout_gap(b, p, edge);
+    let cut_edge = edge_distance(crate::pour_edge::cutout_gap(b, p, edge));
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {
@@ -2057,7 +2056,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // keep-out flag their own layer), grown by the clearance rule between the
     // pour and the keep-out object (main's R3 RefEDA DRC finding 1, §6v)
     for (s, kind, comp) in keepout_prims(b, p.layer) {
-        let gap = keepout_gap(b, p, kind, comp);
+        let gap = bounded_gap(keepout_gap(b, p, kind, comp));
         cut.push(boolean::inflated(&s, gap + slack, tol, true));
     }
     if !cut.is_empty() {
@@ -3039,12 +3038,17 @@ fn model_shapes<'a>(it: impl Iterator<Item = &'a Vec<Vec<boolean::IP>>>) -> Vec<
 
 /// Geometry rings of model shapes, exactly as [`sync`] reads them.
 fn shape_rings(v: &[tr_model::Shape]) -> Vec<Vec<Pt>> {
-    let mut out = Vec::new();
-    for s in v {
-        out.push(ring_of(&s.outer, CONTOUR_TOL));
-        out.extend(s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL)));
+    v.iter().flat_map(piece_rings).collect()
+}
+
+/// Rings of one piece of a fill, in the order connectivity reads them by. A piece without a corner (a damaged file) is
+/// no copper.
+fn piece_rings(s: &tr_model::Shape) -> Vec<Vec<Pt>> {
+    if s.outer.vertices.is_empty() {
+        return Vec::new();
     }
-    out
+    let holes = rings_of(&s.holes, CONTOUR_TOL);
+    crate::conn_pieces::orient(ring_of(&s.outer, CONTOUR_TOL), holes)
 }
 
 /// The polygon fields a pour depends on (everything but the fill).

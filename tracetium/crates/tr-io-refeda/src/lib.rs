@@ -9,6 +9,7 @@
 
 pub mod blank;
 mod dimension_words;
+mod edge_notes;
 pub mod library_name;
 mod model_checksum;
 pub mod outjob;
@@ -31,11 +32,13 @@ mod pcbwrite_stats;
 mod pcbwrite_templates;
 mod polygon_name;
 pub mod project;
+pub mod project_variants;
 pub mod records;
 pub mod sample;
 pub mod sample_dims;
 pub mod schdoc;
 pub mod schlib;
+pub mod schlib_build;
 pub mod sheet_range;
 pub mod sheetpage;
 pub mod smartunion;

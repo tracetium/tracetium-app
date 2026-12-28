@@ -127,6 +127,8 @@ fn template_record<'a>(recs: &[&'a [u8]], prefer_len: Option<usize>) -> Option<&
 #[path = "pcbwrite_reliefs.rs"]
 mod reliefs;
 // Q-121: the Polygons6 record patching (Pour Over, shelved, pour settings) lives in its own file (G23 ceiling)
+#[path = "pcbwrite_empty.rs"]
+mod empty;
 #[path = "pcbwrite_polygons.rs"]
 mod polygons;
 use polygons::{
@@ -649,6 +651,7 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    head net / polygon / component replaced as for new tracks (free, unlocked) – Place › Pad adopting a net;
 ///    in 1 and 2 only a record whose masks have the same sides ([`tr_model::Pad::mask_sides`], Q-284); a pad whose
 ///    sides differ is refused without one;
+///    both also for a pad that was turned or flipped on the way ([`turned_pads::source`]);
 /// 3. a fresh record for a pad with a simple Round / Rect / Octagon shape and a round hole (or an SMD pad) in the
 ///    layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer block). Self-consistent
 ///    with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same status as the fresh
@@ -658,17 +661,25 @@ fn new_pad_record(
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
+    lf: &dyn Fn(u8) -> crate::Result<u8>,
 ) -> crate::Result<Vec<u8>> {
-    let (tpl_ix, patch_head) = match masks::pad_source(p, recs, orig, map)? {
-        Some((ix, patch_head)) => (Some(ix), patch_head),
-        None => (None, true),
+    let (tpl_ix, patch_head, turn) = match masks::pad_source(p, recs, orig, map)? {
+        Some((ix, patch_head, turn)) => (Some(ix), patch_head, turn),
+        None => (None, true, None),
     };
     let fresh;
     let tpl: &[u8] = match tpl_ix {
-        Some(ix) => recs
-            .get(ix)
-            .copied()
-            .ok_or_else(|| err("pad template record missing"))?,
+        Some(ix) => {
+            let r = recs.get(ix).copied();
+            let mut r = r
+                .ok_or_else(|| err("pad template record missing"))?
+                .to_vec();
+            if let Some(xf) = turn {
+                patch_record(Rec::Pads, false, &mut r, &xf, lf)?;
+            }
+            fresh = r;
+            &fresh
+        }
         None => {
             fresh = fresh_pad_record(p, map)?;
             &fresh
@@ -801,9 +812,7 @@ pub(crate) fn fresh_pad_record_on(
             ))
         }
     };
-    // the half turn of a flip leaves a simple shape as it is
-    if (p.rotation != 0.0 && p.rotation != 180.0)
-        || p.clearance.is_some()
+    if p.clearance.is_some()
         || p.connect.is_some()
         || p.connect_detail != tr_model::ConnectDetail::default()
         || p.layer_connects != tr_model::LayerConnects::default()
@@ -2695,7 +2704,7 @@ fn plan(
     let n_oc = orig.components().len();
     let mut added_owner: std::collections::HashSet<tr_model::ComponentId> = Default::default();
     for c in e.components().iter().skip(n_oc) {
-        let ep = e.component_parts(c.id);
+        let ep = masks::own_parts(e, &e.component_parts(c.id));
         let same_fields = |t: &tr_model::Component| {
             let strip = |x: &tr_model::Component| {
                 let mut x = x.clone();
@@ -2726,7 +2735,7 @@ fn plan(
             if linked || !same_fields(t) {
                 continue;
             }
-            let tp = orig.component_parts(t.id);
+            let tp = masks::own_parts(orig, &orig.component_parts(t.id));
             if let Some(xf) = clone_xf(t, &tp, c, &ep, orig.copper_count()) {
                 found = Some((Tpl::File(ti), xf, None));
                 break;
@@ -2751,7 +2760,7 @@ fn plan(
                 {
                     continue;
                 }
-                let (tp, _) = split_own_texts(&orig.component_parts(t.id));
+                let (tp, _) = split_own_texts(&masks::own_parts(orig, &orig.component_parts(t.id)));
                 if let Some(xf) = clone_xf(t, &tp, c, &ep_fp, orig.copper_count()) {
                     found = Some((Tpl::File(ti), xf, Some(own.clone())));
                     break;
@@ -4615,6 +4624,8 @@ mod restyle;
 mod string_moves;
 #[path = "pcbwrite_text_place.rs"]
 pub(crate) mod text_place;
+#[path = "pcbwrite_turned_pads.rs"]
+mod turned_pads;
 #[path = "pcbwrite_wide.rs"]
 pub(crate) mod wide;
 use bodies::{finish_extruded_body, old_form_to_board};
@@ -5248,9 +5259,36 @@ fn write_pcbdoc_on(
             .map(|(k, id)| (id, kept + k))
             .collect()
     };
+    let copied = |rec| clones.iter().any(|c| c.parts.iter().any(|q| q.0 == rec));
+    let own_texts = clones.iter().any(|c| !c.own_texts.is_empty());
+    let regions = structure.add_regions > 0;
+    let missing = [
+        ("Components6", !clones.is_empty()),
+        ("Pads6", !structure.add_pads.is_empty() || copied(Rec::Pads)),
+        (
+            "Tracks6",
+            !structure.add_tracks.is_empty() || copied(Rec::Tracks),
+        ),
+        ("Arcs6", !structure.add_arcs.is_empty() || copied(Rec::Arcs)),
+        ("Vias6", !structure.add_vias.is_empty() || copied(Rec::Vias)),
+        (
+            "Fills6",
+            !structure.add_fills.is_empty() || copied(Rec::Fills),
+        ),
+        (
+            "Texts6",
+            !structure.add_texts.is_empty() || own_texts || copied(Rec::Texts),
+        ),
+        ("ShapeBasedRegions6", regions),
+        ("Regions6", regions),
+        ("ShapeBasedComponentBodies6", copied(Rec::Bodies)),
+        ("ComponentBodies6", copied(Rec::Bodies)),
+    ];
+    empty::add_missing(&mut streams, &missing)?;
     let model_angles = angles::of_body_records(edited, &map);
     let mut wide_done: std::collections::HashSet<u32> = Default::default();
     let mut wide_edited = false;
+    let mut aligned_anew = 0;
     for (name, data) in streams.iter_mut() {
         let key = name.trim_start_matches('/');
         if key == "WideStrings6/Data"
@@ -5355,6 +5393,8 @@ fn write_pcbdoc_on(
                     angles::body_angle(&mut r, model_angles.get(&ix).copied())?;
                 }
             }
+            let unedited = (rec == Rec::Texts).then(|| r.clone());
+            let mut restyled = false;
             if let Some(pp) = structure.props.get(&(rec, ix)) {
                 if r.len() < 14 {
                     return Err(err("record too short for a property edit"));
@@ -5364,7 +5404,7 @@ fn write_pcbdoc_on(
                 }
                 if rec == Rec::Texts && pp.i32s.iter().any(|(o, _)| matches!(o, 13 | 17)) {
                     // a component's string moved on its own
-                    text_place::stands_at_position(text_place::geometry(&mut r)?);
+                    text_place::moved_alone(text_place::geometry(&mut r)?);
                 }
                 for (o, v) in &pp.f64s {
                     set_f64(&mut r, 5 + o, *v)?;
@@ -5374,7 +5414,7 @@ fn write_pcbdoc_on(
                         .ok_or_else(|| err("record too short for a byte property"))? = *v;
                 }
                 if let Some(style) = &pp.style {
-                    restyle::restyle(&mut r, style)?;
+                    restyled = restyle::restyle(&mut r, style)?;
                 }
                 if let Some(l) = pp.layer {
                     if let Some(o) = v7_offset(rec) {
@@ -5423,6 +5463,13 @@ fn write_pcbdoc_on(
                     r = with_text_string(&r, t)?;
                     stats.patched += 1;
                 }
+            }
+            // (a new string beyond Latin-1 can leave the record as it was: '?' for '?', the real text is wide)
+            let restrung = structure.text_strings.contains_key(&ix);
+            if let Some(o) = unedited.filter(|o| *o != r || restrung) {
+                let sized = o.get(26..30) != r.get(26..30) || o.get(41..45) != r.get(41..45);
+                let resized = sized || restrung || restyled;
+                aligned_anew += usize::from(text_place::alignment_follows(&o, &mut r, resized)?);
             }
             if rec == Rec::Pads {
                 if let Some(n) = structure.pad_names.get(&ix) {
@@ -5492,8 +5539,12 @@ fn write_pcbdoc_on(
                 }
                 Rec::Pads => {
                     for id in &structure.add_pads {
-                        let pd = edited.pads().get(*id).expect("added pad");
-                        tail.push((pd.id.0, new_pad_record(pd, &recs, &orig, &map)?));
+                        let pd =
+                            &masks::own_pad(edited, edited.pads().get(*id).expect("added pad"));
+                        tail.push((
+                            pd.id.0,
+                            new_pad_record(pd, &recs, &orig, &map, &flip_layer)?,
+                        ));
                     }
                 }
                 // pour fill records are written in place (above); added free regions go at the end
@@ -5574,8 +5625,14 @@ fn write_pcbdoc_on(
                     };
                     patch_record(rec, shape_based, &mut r, &c.xf, &flip_layer)?;
                     if rec == Rec::Texts {
-                        string_moves::place_copied(&mut r, edited, tr_model::TextId(pid.0))?;
-                        restyle::style_copied(&mut r, edited, tr_model::TextId(pid.0))?;
+                        let id = tr_model::TextId(pid.0);
+                        aligned_anew +=
+                            usize::from(string_moves::place_copied(&mut r, edited, id)?);
+                        let before = r.clone();
+                        if restyle::style_copied(&mut r, edited, id)? {
+                            aligned_anew +=
+                                usize::from(text_place::alignment_follows(&before, &mut r, true)?);
+                        }
                     }
                     if rec == Rec::Bodies && c.xf.turns() {
                         let body = edited.bodies().get(tr_model::BodyId(pid.0));
@@ -5627,7 +5684,10 @@ fn write_pcbdoc_on(
                             .get(&pid.0)
                             .ok_or_else(|| err("template text missing"))?;
                         if &t.text != o {
-                            r = with_text_string(&r, &t.text)?;
+                            let before = r;
+                            r = with_text_string(&before, &t.text)?;
+                            aligned_anew +=
+                                usize::from(text_place::alignment_follows(&before, &mut r, true)?);
                         }
                         if let Some(w) = clone_wide.get(&pid.0) {
                             r[5 + 115..5 + 119].copy_from_slice(&w.to_le_bytes());
@@ -5646,6 +5706,7 @@ fn write_pcbdoc_on(
         stats.streams.push(key.to_string());
     }
     wide::finish(&mut streams, wide_edited, wide_wrong, &mut stats.notes)?;
+    stats.notes.extend(text_place::aligned_anew(aligned_anew));
     // an edited text without a Unicode entry is read from its 8-bit string: Latin-1 only
     for (ix, t) in &wide_new {
         if !wide_done.contains(ix) && !t.chars().all(|c| (c as u32) < 256) {
@@ -5688,63 +5749,6 @@ fn write_pcbdoc_on(
                     "deleting pads on a board with pad GUID / unique-id entries is not supported yet (library footprints only)",
                 ));
             }
-        }
-        // a file without any arc (no Arcs6 storage, e.g. the synthetic sample): create it for the new arcs
-        if !structure.add_arcs.is_empty()
-            && !streams
-                .iter()
-                .any(|(n, _)| n.trim_start_matches('/') == "Arcs6/Data")
-        {
-            let mut data = Vec::new();
-            for id in &structure.add_arcs {
-                let a = edited.arcs().get(*id).expect("added arc");
-                data.extend_from_slice(&new_arc_record(a, &[], &map)?);
-            }
-            streams.push((
-                "/Arcs6/Header".into(),
-                (structure.add_arcs.len() as u32).to_le_bytes().to_vec(),
-            ));
-            streams.push(("/Arcs6/Data".into(), data));
-            stats.streams.push("Arcs6/Data".into());
-        }
-        // a file without any region (no Regions6 storage – the synthetic sample, small corpus boards): create both
-        // region streams
-        if (!structure.add_free_regions.is_empty() || structure.add_regions > 0)
-            && !streams
-                .iter()
-                .any(|(n, _)| n.trim_start_matches('/') == "Regions6/Data")
-        {
-            for (stem, sb) in [("Regions6", false), ("ShapeBasedRegions6", true)] {
-                let mut data = added_poly_fills(sb)?;
-                for id in &structure.add_free_regions {
-                    let rg = edited.regions().get(*id).expect("added region");
-                    data.extend_from_slice(&new_free_region_record(rg, &[], &map, sb)?);
-                }
-                streams.push((
-                    format!("/{stem}/Header"),
-                    (structure.add_regions as u32).to_le_bytes().to_vec(),
-                ));
-                streams.push((format!("/{stem}/Data"), data));
-                stats.streams.push(format!("{stem}/Data"));
-            }
-        }
-        // a file without any fill (no Fills6 storage – the synthetic sample, small corpus boards): create it
-        if !structure.add_fills.is_empty()
-            && !streams
-                .iter()
-                .any(|(n, _)| n.trim_start_matches('/') == "Fills6/Data")
-        {
-            let mut data = Vec::new();
-            for id in &structure.add_fills {
-                let f = edited.fills().get(*id).expect("added fill");
-                data.extend_from_slice(&new_fill_rect_record(f, &[], &map)?);
-            }
-            streams.push((
-                "/Fills6/Header".into(),
-                (structure.add_fills.len() as u32).to_le_bytes().to_vec(),
-            ));
-            streams.push(("/Fills6/Data".into(), data));
-            stats.streams.push("Fills6/Data".into());
         }
         // edited polygon pours (writer v7): their Polygons6 records patched key by key
         if !structure.mod_polys.is_empty() {

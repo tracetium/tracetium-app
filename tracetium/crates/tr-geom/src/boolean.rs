@@ -11,6 +11,7 @@
 //! (documented limit).
 
 use crate::dist::core_of;
+use crate::range::grown_ring;
 use crate::shape::*;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::Overlay;
@@ -25,7 +26,7 @@ pub type IP = IntPoint<i32>;
 /// shapes -> contours (first outer CCW, then holes CW) -> points
 pub type Shapes = Vec<Vec<Vec<IP>>>;
 
-const LIM: i64 = (1 << 30) - 1;
+pub(crate) const LIM: i64 = (1 << 30) - 1;
 
 /// `bb` cut to the range the overlay can hold. Windows (tiles grown by a pour
 /// reach) may stick out of it; no copper does, so clipping with the cut
@@ -168,6 +169,10 @@ fn dedupe(ring: &[Pt]) -> Vec<Pt> {
 }
 
 /// Minkowski sum of a convex CCW ring (1, 2 or more vertices) with a disc.
+/// Circumscribed, the disc is the N-gon of [`crate::shape::ngon_count`] turned
+/// with every edge, one vertex square to it: the sides lie at `r / cos(π/N)`,
+/// not at `r` (measured in RefEDA on tracks at seven angles and on pads,
+/// Q-449).
 pub fn convex_round(ring: &[Pt], r: f64, tol: Coord, circumscribe: bool) -> Vec<Pt> {
     let v = dedupe(ring);
     let n = v.len();
@@ -176,7 +181,12 @@ pub fn convex_round(ring: &[Pt], r: f64, tol: Coord, circumscribe: bool) -> Vec<
         return v;
     }
     let emit_arc = |out: &mut Vec<Pt>, c: Pt, a0: f64, sweep: f64| {
-        let k = segments_for(r, tol as f64, sweep).max(1);
+        let k = if circumscribe {
+            let n = crate::shape::ngon_count(r, tol as f64) as f64;
+            ((n * sweep / std::f64::consts::TAU - 1e-6).ceil() as usize).max(1)
+        } else {
+            segments_for(r, tol as f64, sweep).max(1)
+        };
         let step = sweep / k as f64;
         let rr = if circumscribe {
             r / (step / 2.0).cos()
@@ -237,6 +247,56 @@ pub fn convex_round(ring: &[Pt], r: f64, tol: Coord, circumscribe: bool) -> Vec<
     dedupe(&out)
 }
 
+/// The hole a clearance cuts around an arc: `radius` ± `hw` from `a0` over
+/// `sweep` (radians) with round ends. Measured in RefEDA (Q-449): all its
+/// polygons stand at fixed board angles, a vertex at 0°. The outer side and
+/// the ends are circumscribed N-gons ([`crate::shape::ngon_count`]); the
+/// inner side, `q` = `radius − hw`, has its sides at `q − tol` and the
+/// smallest N (a multiple of 8) whose vertices stay within `q`. `None` = the
+/// inner side is smaller than the tolerance (not measured).
+fn arc_hole(c: Pt, radius: Coord, a0: f64, sweep: f64, hw: Coord, tol: Coord) -> Option<Shapes> {
+    use std::f64::consts::{PI, TAU};
+    let (outer, q) = (radius as f64 + hw as f64, radius as f64 - hw as f64);
+    let inner = q - tol as f64;
+    if hw <= 0 || tol <= 0 || inner <= 0.0 {
+        return None;
+    }
+    let sweep = sweep.min(TAU);
+    let n_out = crate::shape::ngon_count(outer, tol as f64);
+    // q − tol = q·cos(π/N) at the limit
+    let least = PI / (inner / q).acos();
+    let n_in = ((least / 8.0 - 1e-9).ceil() as usize * 8).clamp(8, 1 << 16);
+    // the part of the N-gon with its sides at `apothem` between the end rays
+    let side = |n: usize, apothem: f64| -> Vec<Pt> {
+        let step = TAU / n as f64;
+        let first = (a0 / step).floor() as i64 + 1;
+        let corners = (first..).map(|k| k as f64 * step);
+        let mut angles = vec![a0];
+        angles.extend(corners.take_while(|a| *a < a0 + sweep));
+        angles.push(a0 + sweep);
+        let at = |a: f64| {
+            let r = apothem / (a.rem_euclid(step) - step / 2.0).cos();
+            Pt::new(
+                (c.x as f64 + r * a.cos()).round() as Coord,
+                (c.y as f64 + r * a.sin()).round() as Coord,
+            )
+        };
+        angles.into_iter().map(at).collect()
+    };
+    let mut ring = side(n_out, outer);
+    ring.extend(side(n_in, inner).into_iter().rev());
+    let mut parts = vec![normalize(vec![vec![grown_ring(dedupe(&ring))]])];
+    for a in [a0, a0 + sweep] {
+        let end = Pt::new(
+            c.x + (radius as f64 * a.cos()).round() as Coord,
+            c.y + (radius as f64 * a.sin()).round() as Coord,
+        );
+        let cap = convex_round(&[end], hw as f64, tol, true);
+        parts.push(vec![vec![grown_ring(cap)]]);
+    }
+    Some(union_all(parts.iter()))
+}
+
 /// Ring of a thick arc (round caps). Falls back to capsule union when hw >= radius.
 fn arc_ring(
     c: Pt,
@@ -261,13 +321,20 @@ fn arc_ring(
         let caps: Vec<Shapes> = pts
             .windows(2)
             .map(|w| {
-                vec![vec![convex_round(&[w[0], w[1]], hw as f64, tol, circ)
-                    .into_iter()
-                    .map(ip)
-                    .collect()]]
+                vec![vec![grown_ring(convex_round(
+                    &[w[0], w[1]],
+                    hw as f64,
+                    tol,
+                    circ,
+                ))]]
             })
             .collect();
         return union_all(caps.iter());
+    }
+    if circ {
+        if let Some(s) = arc_hole(c, radius, a0, sw, hw, tol) {
+            return s;
+        }
     }
     let ro = radius as f64 + hw as f64;
     let ri = radius as f64 - hw as f64;
@@ -320,7 +387,7 @@ fn arc_ring(
             a0 + std::f64::consts::PI + std::f64::consts::PI * j as f64 / kc as f64,
         ));
     }
-    vec![vec![dedupe(&ring).into_iter().map(ip).collect()]]
+    vec![vec![grown_ring(dedupe(&ring))]]
 }
 
 /// Polygonize a shape. `circumscribe = true` guarantees the polygon contains
@@ -350,7 +417,36 @@ pub fn to_polys(s: &Shape, tol: Coord, circumscribe: bool) -> Shapes {
 
 /// Polygon of `s` grown by `d` >= 0 (model units) (exact Minkowski sum with a disc,
 /// polygonized with chord tolerance `tol`). Used for clearance obstacles.
+/// What of it leaves the coordinate range is cut off; `s` itself must lie inside.
 pub fn inflated(s: &Shape, d: Coord, tol: Coord, circumscribe: bool) -> Shapes {
+    assert_in_range(s);
+    grown(s, d, tol, circumscribe)
+}
+
+/// Panics when `s` leaves the coordinate range (the points of a polygon are checked by [`ip`]).
+fn assert_in_range(s: &Shape) {
+    // the exact box of an arc or turned rectangle costs more: only when a larger one does not settle it
+    let rough = match s {
+        Shape::Circle { c, r } => BBox::around(*c, *r, *r),
+        Shape::Capsule { a, b, hw } => BBox::of_points(&[*a, *b]).inflate(*hw),
+        Shape::Arc { c, radius, hw, .. } => BBox::around(*c, radius + hw, radius + hw),
+        Shape::Rect { c, hx, hy, .. } | Shape::Octagon { c, hx, hy, .. } => {
+            BBox::around(*c, hx + hy, hx + hy)
+        }
+        Shape::Polygon(_) => return,
+    };
+    if in_range(rough) != rough {
+        let bb = s.bbox();
+        let _ = (ip(bb.min), ip(bb.max));
+    }
+}
+
+/// Polygon of a shape that already has the size of a rule in it (a relief ring or conductor), cut to the range.
+pub(crate) fn grown_polys(s: &Shape, tol: Coord, circumscribe: bool) -> Shapes {
+    grown(s, 0, tol, circumscribe)
+}
+
+fn grown(s: &Shape, d: Coord, tol: Coord, circumscribe: bool) -> Shapes {
     use crate::dist::CoreKind;
     let slack = if circumscribe { OBSTACLE_SLACK } else { 0 };
     if let Shape::Arc {
@@ -378,28 +474,31 @@ pub fn inflated(s: &Shape, d: Coord, tol: Coord, circumscribe: bool) -> Shapes {
         0.0
     };
     match &core.kind {
-        CoreKind::Point(p) => vec![vec![convex_round(&[*p], r, tol, circumscribe)
-            .into_iter()
-            .map(ip)
-            .collect()]],
-        CoreKind::Seg(a, b) => vec![vec![convex_round(&[*a, *b], r, tol, circumscribe)
-            .into_iter()
-            .map(ip)
-            .collect()]],
+        CoreKind::Point(p) => vec![vec![grown_ring(convex_round(&[*p], r, tol, circumscribe))]],
+        CoreKind::Seg(a, b) => vec![vec![grown_ring(convex_round(
+            &[*a, *b],
+            r,
+            tol,
+            circumscribe,
+        ))]],
         CoreKind::Polyline(_) | CoreKind::Arc(_) => unreachable!(),
         CoreKind::Area(rings) => {
             let convex = rings.len() == 1 && !matches!(s, Shape::Polygon(_));
-            if r <= 0.0 {
+            if r <= 0.0 && convex {
+                normalize(vec![vec![grown_ring(dedupe(&rings[0]))]])
+            } else if r <= 0.0 {
                 let sh: Vec<Vec<IP>> = rings
                     .iter()
                     .map(|r| dedupe(r).into_iter().map(ip).collect())
                     .collect();
                 normalize(vec![sh])
             } else if convex {
-                vec![vec![convex_round(&rings[0], r, tol, circumscribe)
-                    .into_iter()
-                    .map(ip)
-                    .collect()]]
+                vec![vec![grown_ring(convex_round(
+                    &rings[0],
+                    r,
+                    tol,
+                    circumscribe,
+                ))]]
             } else {
                 let sh: Vec<Vec<IP>> = rings
                     .iter()
@@ -431,10 +530,7 @@ pub fn inflated(s: &Shape, d: Coord, tol: Coord, circumscribe: bool) -> Shapes {
                     } else {
                         let mut all = vec![grown];
                         for (a, b) in stray {
-                            all.push(vec![vec![convex_round(&[a, b], r, tol, true)
-                                .into_iter()
-                                .map(ip)
-                                .collect()]]);
+                            all.push(vec![vec![grown_ring(convex_round(&[a, b], r, tol, true))]]);
                         }
                         union_all(all.iter())
                     }
@@ -814,6 +910,7 @@ pub fn intersection_local(a: &Shapes, b: &Shapes) -> Shapes {
 /// – inside `bb` the same point set (a hole away from `bb` has no point in
 /// it); `None` when the outer ring's bbox misses `bb` (no point inside).
 pub fn rings_near(shape: &[Vec<IP>], bb: &BBox) -> Option<Vec<Vec<IP>>> {
+    let bb = in_range(*bb);
     let (lo, hi) = (ip(bb.min), ip(bb.max));
     // one grid unit of slack for the rounding in `ip`
     let meets = |r: &[IP]| {
@@ -963,10 +1060,46 @@ pub enum Join {
     Bevel,
 }
 
-/// Inflate (d > 0) or deflate (d < 0) shapes.
+/// Box around all of `s` (model units); a point at zero when it has none.
+fn shapes_bbox(s: &Shapes) -> BBox {
+    let mut points = s.iter().flatten().flatten();
+    let Some(&first) = points.next() else {
+        return BBox::of_points(&[Pt::new(0, 0)]);
+    };
+    let (lo, hi) = points.fold((first, first), |(lo, hi), p| {
+        (
+            IP::new(lo.x.min(p.x), lo.y.min(p.y)),
+            IP::new(hi.x.max(p.x), hi.y.max(p.y)),
+        )
+    });
+    BBox {
+        min: pt(lo),
+        max: pt(hi),
+    }
+}
+
+/// Inflate (d > 0) or deflate (d < 0) shapes. What would leave the coordinate range is cut off.
 pub fn offset(s: &Shapes, d: Coord, join: Join) -> Shapes {
     if s.is_empty() {
         return Vec::new();
+    }
+    let bb = shapes_bbox(s);
+    let (w, h) = (bb.max.x - bb.min.x, bb.max.y - bb.min.y);
+    if d < 0 && -2 * d > w.min(h) + 4 * GRID {
+        return Vec::new(); // no disc of that radius fits
+    }
+    let far = [bb.min.x, bb.min.y, bb.max.x, bb.max.y];
+    if far.into_iter().any(|v| v.abs() + d.abs() > LIM * GRID) {
+        // the overlay's own offset would leave the coordinate range
+        let t = match join {
+            Join::Round(tol) => tol,
+            Join::Miter(_) | Join::Bevel => UM,
+        };
+        return if d < 0 {
+            ngon_erode(s, -d, t)
+        } else {
+            ngon_dilate(s, d, t)
+        };
     }
     let d32 = to_grid(d) as i32;
     let join = match join {
@@ -1455,13 +1588,13 @@ pub fn ngon(rho: Coord, tol: Coord) -> Vec<(i64, i64)> {
 }
 
 /// Convex hull (CCW, no collinear points) of grid points.
-fn hull(mut p: Vec<(i64, i64)>) -> Vec<IP> {
+fn hull(mut p: Vec<(i64, i64)>) -> Vec<Pt> {
     p.sort_unstable();
     p.dedup();
     if p.len() < 3 {
         return p
             .into_iter()
-            .map(|(x, y)| IP::new(x as i32, y as i32))
+            .map(|(x, y)| Pt::new(x * GRID, y * GRID))
             .collect();
     }
     let cross = |o: (i64, i64), a: (i64, i64), b: (i64, i64)| {
@@ -1484,7 +1617,7 @@ fn hull(mut p: Vec<(i64, i64)>) -> Vec<IP> {
         h.pop();
     }
     h.into_iter()
-        .map(|(x, y)| IP::new(x as i32, y as i32))
+        .map(|(x, y)| Pt::new(x * GRID, y * GRID))
         .collect()
 }
 
@@ -1507,7 +1640,7 @@ pub fn ngon_band(rings: &[Vec<Pt>], rho: Coord, tol: Coord) -> Shapes {
                 pts.push((a.x as i64 + dx, a.y as i64 + dy));
                 pts.push((b.x as i64 + dx, b.y as i64 + dy));
             }
-            parts.push(vec![vec![hull(pts)]]);
+            parts.push(vec![vec![grown_ring(hull(pts))]]);
         }
     }
     union_all(parts.iter())

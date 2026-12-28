@@ -132,36 +132,34 @@ fn area_point(o: &Obj) -> Option<Node> {
 /// The pieces of `net` as node lists: one entry per connected copper piece
 /// holding a member of the net (pieces cross shorts, exactly like
 /// [`OnlineConn::islands`]) – except pieces of pour copper alone –, ordered
-/// by the smallest member of the piece; nodes sorted, each point once per
+/// by the smallest member of the piece that is no pour; nodes sorted, each point once per
 /// piece.
 pub fn net_pieces(g: &GeomBoard, conn: &OnlineConn, net: NetId) -> Vec<Vec<Node>> {
-    // piece label -> (smallest member, nodes, first fill / region member)
-    let mut by: BTreeMap<u32, (ObjId, Vec<Node>, Option<ObjId>)> = BTreeMap::new();
-    for id in conn.members(net) {
-        let Some(label) = conn.piece_of(id) else {
-            continue;
-        };
-        let e = by.entry(label).or_insert((id, Vec::new(), None));
-        e.0 = e.0.min(id);
-        let Some(o) = g.get(id) else { continue };
-        let before = e.1.len();
-        nodes_of(o, &mut e.1);
-        // pour copper never stands for a piece (see the module text)
-        if e.1.len() == before && o.kind != Kind::Pour && e.2.is_none_or(|a| id < a) {
-            e.2 = Some(id);
+    let mut pieces: Vec<(ObjId, Vec<Node>)> = Vec::new();
+    for ids in conn.piece_members(net) {
+        let mut nodes = Vec::new();
+        let mut area = None; // the first fill / region
+        for o in ids.iter().filter_map(|id| g.get(*id)) {
+            let before = nodes.len();
+            nodes_of(o, &mut nodes);
+            // pour copper never stands for a piece (see the module text)
+            if nodes.len() == before && o.kind != Kind::Pour {
+                area = area.or(Some(o));
+            }
+        }
+        if nodes.is_empty() {
+            nodes.extend(area.and_then(area_point));
+        }
+        nodes.sort_unstable();
+        nodes.dedup_by_key(|n| n.at);
+        // a pour may be in several pieces, so it does not order them
+        let whole = ids
+            .iter()
+            .find(|id| g.get(**id).is_some_and(|o| o.kind != Kind::Pour));
+        if let (Some(first), false) = (whole, nodes.is_empty()) {
+            pieces.push((*first, nodes));
         }
     }
-    let mut pieces: Vec<(ObjId, Vec<Node>)> = by
-        .into_values()
-        .filter_map(|(first, mut nodes, area)| {
-            if nodes.is_empty() {
-                nodes.extend(area.and_then(|a| g.get(a)).and_then(area_point));
-            }
-            nodes.sort_unstable();
-            nodes.dedup_by_key(|n| n.at);
-            (!nodes.is_empty()).then_some((first, nodes))
-        })
-        .collect();
     pieces.sort_unstable_by_key(|p| p.0);
     pieces.into_iter().map(|p| p.1).collect()
 }

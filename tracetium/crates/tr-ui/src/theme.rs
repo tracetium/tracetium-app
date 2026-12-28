@@ -1538,7 +1538,7 @@ mod tests {
             ("tr-render/src/net_colours.rs", "mix", "user-color", 1),
             ("tr-render/src/net_colours.rs", "dark", "user-color", 2),
             ("tr-render/src/net_colours.rs", "readable", "user-color", 2),
-            // canvas-overlay (19 entries, 61 hits)
+            // canvas-overlay (20 entries, 62 hits)
             ("tr-ui/src/assembly_3d.rs", "draw", "canvas-overlay", 1),
             ("tr-ui/src/connections.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/dfm.rs", "paint", "canvas-overlay", 1),
@@ -1569,6 +1569,12 @@ mod tests {
                 1,
             ),
             ("tr-ui/src/route/mod.rs", "lock_glyph", "canvas-overlay", 2),
+            (
+                "tr-ui/src/route_cmds/fanout.rs",
+                "paint",
+                "canvas-overlay",
+                1,
+            ),
             ("tr-ui/src/toast.rs", "show", "canvas-overlay", 1),
             ("tr-ui/src/via_stitching.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/violations.rs", "paint", "canvas-overlay", 2),

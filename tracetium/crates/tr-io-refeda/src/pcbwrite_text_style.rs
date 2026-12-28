@@ -4,9 +4,8 @@
 //! Fields of the geometry block of a `Texts6` record: height at 21, stroke width at
 //! 36, font from 43 on as [`crate::pcbdoc::text_style`] reads it. Only the fields that differ are written.
 //!
-//! The place stays: a string grows from its position (left bottom). A record with 1 in byte 240 is placed by the
-//! alignment point at 244 / 248 instead (measured in the reference tool 26.10.1), and where that point lies depends on
-//! the size of the string as that tool draws it, which we do not know. Such a record is written aligned left bottom.
+//! The place stays: a string grows from its position (left bottom). What that means for a string aligned in another way
+//! is the caller's part ([`text_place::alignment_follows`]).
 
 use super::{err, get_i32, set_i32, text_place, to_refeda, Rec, Structure};
 use crate::pcbdoc::{text_style, SourceMap};
@@ -19,9 +18,6 @@ const FONT: usize = 43;
 const NAME: std::ops::Range<usize> = 46..110;
 /// UTF-16 units of a font name; the last unit of the field is its NUL.
 const NAME_UNITS: usize = 31;
-const ALIGNED: usize = 240;
-const ALIGNMENT: usize = 132;
-const LEFT_BOTTOM: u8 = 3;
 
 /// How the letters of a text look.
 #[derive(Debug, Clone, PartialEq)]
@@ -88,16 +84,17 @@ pub(super) fn plan_text_styles(
     }
 }
 
-/// The record `r` of the copied text `id` gets the style the text has, when that is a component's own string.
-pub(super) fn style_copied(r: &mut [u8], e: &Board, id: tr_model::TextId) -> crate::Result<()> {
+/// The record `r` of the copied text `id` gets the style the text has, when that is a component's own string. True when it
+/// changed the record.
+pub(super) fn style_copied(r: &mut [u8], e: &Board, id: tr_model::TextId) -> crate::Result<bool> {
     match e.texts().get(id).and_then(own_style) {
         Some(style) => restyle(r, &style),
-        None => Ok(()),
+        None => Ok(false),
     }
 }
 
-/// Text record `r` gets the fields of `style` it does not have yet.
-pub(super) fn restyle(r: &mut [u8], style: &Style) -> crate::Result<()> {
+/// Text record `r` gets the fields of `style` it does not have yet. True when there was one.
+pub(super) fn restyle(r: &mut [u8], style: &Style) -> crate::Result<bool> {
     let g = text_place::geometry(r)?;
     let mut changed = false;
     for (at, v) in [
@@ -113,12 +110,7 @@ pub(super) fn restyle(r: &mut [u8], style: &Style) -> crate::Result<()> {
         set_font(g, &style.font)?;
         changed = true;
     }
-    if changed && g.get(ALIGNED).is_some_and(|a| *a != 0) {
-        g[ALIGNED] = 0;
-        g[ALIGNMENT] = LEFT_BOTTOM;
-        text_place::stands_at_position(g);
-    }
-    Ok(())
+    Ok(changed)
 }
 
 fn set_font(g: &mut [u8], font: &Font) -> crate::Result<()> {

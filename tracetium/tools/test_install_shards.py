@@ -95,6 +95,7 @@ def powershell_part(ps, steps):
     return problems
 
 
+TICKS = 638_000_000_000_000_000  # 2022-09-28 22:13:20 UTC in .NET ticks
 IDENTITY = {"run": "77", "commit": "c0ffee", "installer": "AB12"}
 
 
@@ -104,7 +105,8 @@ def write_shard(root, k, n, names, complete=True, files=(), identity=None):
     with open(os.path.join(d, f"shard_{k}.json"), "w", encoding="utf-8") as h:
         json.dump({"shard": k, "shards": n, "steps": names, "missing": [], "focus_steals": [], "complete": complete,
                    "uninstalled": True, "machine": "test", "seconds": 1, "last_step": "",
-                   "out": f"X:\\runner{k}\\out", "empty_dirs": [f"empty{k}"], **(identity or IDENTITY)}, h)
+                   "out": f"X:\\runner{k}\\out", "empty_dirs": [f"empty{k}"],
+                   "file_times": [f"{TICKS + k}|.tracetium-recovery\\{k}.txt"], **(identity or IDENTITY)}, h)
     os.makedirs(os.path.join(d, ".tracetium-recovery"))
     with open(os.path.join(d, ".tracetium-recovery", f"{k}.txt"), "w", encoding="utf-8") as h:
         h.write("hidden folder")
@@ -172,6 +174,10 @@ def merge_cases(ps, head, steps, ids):
                         problems.append(f"merge case 'correct': the empty folder of shard {k} was not made again")
                     if not os.path.isfile(os.path.join(out, ".tracetium-recovery", f"{k}.txt")):
                         problems.append(f"merge case 'correct': the hidden folder of shard {k} was not copied")
+                    # the artifact gave the file a new time, the merge restores the one of the shard's machine
+                    at = os.path.getmtime(os.path.join(out, ".tracetium-recovery", f"{k}.txt"))
+                    if abs(at - (TICKS / 10_000_000 - 62_135_596_800)) > 1:
+                        problems.append(f"merge case 'correct': the file of shard {k} has the time {at}")
                 if "O|X:\\runner0\\out;X:\\runner1\\out" not in res.splitlines():
                     problems.append("merge case 'correct': the shards' own out folders are not returned")
                 if "old_name_uninstalled.txt" in files_out:

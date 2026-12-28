@@ -33,3 +33,4 @@ tracetium/crates/tr-ui/tests/gpu3d/board2d.rs::measure_the_time_of_a_large_board
 tracetium/crates/xcheck-lout/tests/it/planes.rs::budget_board_plane_differences_are_spoke_only  # prints a time only, no time assert
 tracetium/crates/tr-ui/src/step_live.rs::a_failed_export_is_tried_again_and_said_once  # sets the time of the next try to now, no time assert
 tracetium/crates/tr-ui/tests/app/assembly_step.rs::the_step_file_follows_every_save  # waits a fixed time and asserts that nothing was written, not how long anything took
+tracetium/crates/tr-fanout/tests/it/fanout.rs::times  # ignored measurement: prints times, asserts nothing on time

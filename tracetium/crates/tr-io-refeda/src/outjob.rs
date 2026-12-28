@@ -498,7 +498,8 @@ pub fn parse_outjob(text: &str) -> OutJob {
     job
 }
 
+/// Read an output job in the encoding of a project file: both name the same variants.
 pub fn read_outjob(path: &std::path::Path) -> crate::Result<OutJob> {
     let b = std::fs::read(path)?;
-    Ok(parse_outjob(&String::from_utf8_lossy(&b)))
+    Ok(parse_outjob(&crate::project::project_text(b)))
 }

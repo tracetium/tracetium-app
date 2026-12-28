@@ -9,7 +9,7 @@
 pub use crate::pcbdoc_follow::{
     detach_dimension_refs, dims_referencing, follow_associative, follow_edit, FollowedDimension,
 };
-use crate::records::parse_props;
+use crate::records::{parse_props, PropsView};
 use std::collections::HashMap;
 use tr_model::layer::{CopperKind, DielectricKind, Layer, Side, StackEntry, Stackup};
 use tr_model::pcb::*;
@@ -116,6 +116,19 @@ fn text_records(data: &[u8]) -> Vec<Props> {
         let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
         let end = (i + 4 + n).min(data.len());
         out.push(crate::unicode_keys::props(&data[i + 4..end]));
+        i = end;
+    }
+    out
+}
+
+/// [`text_records`] borrowed from `data`, for streams whose records are only looked up.
+fn text_views(data: &[u8]) -> Vec<PropsView<'_>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= data.len() {
+        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        let end = (i + 4).saturating_add(n).min(data.len());
+        out.push(crate::unicode_keys::view(&data[i + 4..end]));
         i = end;
     }
     out
@@ -928,10 +941,8 @@ pub fn read_pcbdoc_mapped(
 
     // nets (index = position in the stream)
     let mut nets: Vec<NetId> = Vec::new();
-    for p in stream(&mut comp, "/Nets6/Data")
-        .map(|d| text_records(&d))
-        .unwrap_or_default()
-    {
+    let data = stream(&mut comp, "/Nets6/Data").unwrap_or_default();
+    for p in text_views(&data) {
         let id = b.net(p.get("NAME").unwrap_or(""));
         // Q-093: the colour of the net's connection lines and its "Hide Connections" switch
         let color = p.get("COLOR").and_then(|v| v.trim().parse::<u32>().ok());
@@ -965,11 +976,18 @@ pub fn read_pcbdoc_mapped(
         .unwrap_or_default()
     {
         if p.get_i64("KIND") == Some(0) {
-            let members: Vec<NetId> = (0..10_000)
-                .map_while(|k| p.get(&format!("M{k}")))
-                .filter_map(|n| b.board().net_by_name(n).map(|x| x.id))
-                .collect();
-            b.add_net_class(p.get("NAME").unwrap_or(""), members);
+            // a member without a net on the board stays in the class by its name (Q-487)
+            let (mut nets, mut absent) = (Vec::new(), Vec::new());
+            for name in (0..10_000).map_while(|k| p.get(&format!("M{k}"))) {
+                match b.board().net_by_name(name) {
+                    Some(n) => nets.push(n.id),
+                    None => absent.push(name.to_string()),
+                }
+            }
+            let id = b.add_net_class(p.get("NAME").unwrap_or(""), nets);
+            if let Some(c) = b.net_class_mut(id).filter(|_| !absent.is_empty()) {
+                c.absent = absent;
+            }
         } else if p.get_i64("KIND") == Some(1) {
             // component classes (Q-059; KIND=1 records list designators as M0, M1 … on the whole corpus)
             let members: Vec<String> = (0..100_000)
@@ -1013,10 +1031,8 @@ pub fn read_pcbdoc_mapped(
     // components
     let mut comps: Vec<ComponentId> = Vec::new();
     let mut comp_show: HashMap<ComponentId, (bool, bool)> = HashMap::new();
-    for p in stream(&mut comp, "/Components6/Data")
-        .map(|d| text_records(&d))
-        .unwrap_or_default()
-    {
+    let data = stream(&mut comp, "/Components6/Data").unwrap_or_default();
+    for p in text_views(&data) {
         let side = if p
             .get("LAYER")
             .is_some_and(|l| l.eq_ignore_ascii_case("BOTTOM"))
@@ -1449,11 +1465,13 @@ pub fn read_pcbdoc_mapped(
     // texts: type 5 | u32 len | geometry | u32 len | pascal string (special strings like ".Designator" kept raw)
     let tdata = stream(&mut comp, "/Texts6/Data").unwrap_or_default();
     // Unicode texts (LOUT 26a): the 8-bit pascal string is a stand-in where the text has non-Latin-1 characters
-    let wide = stream(&mut comp, "/WideStrings6/Data").unwrap_or_default();
+    let wide = stream(&mut comp, "/WideStrings6/Data");
     let header = stream(&mut comp, "/WideStrings6/Header").unwrap_or_default();
-    st.repaired_by_save = crate::pcbwrite::wide::wrong_count_of(&wide, &header).is_some()
+    // (a count without a table is left alone by a save)
+    let wrong_count = |table| crate::pcbwrite::wide::wrong_count_of(table, &header);
+    st.repaired_by_save = wide.as_deref().and_then(wrong_count).is_some()
         || crate::pcbwrite::text_place::has_zero_place(&tdata);
-    let wide = wide_strings(&wide);
+    let wide = wide_strings(&wide.unwrap_or_default());
     let mut i = 0usize;
     let mut rec_ix = 0usize;
     while i + 5 <= tdata.len() {
@@ -1936,7 +1954,10 @@ pub fn read_pcbdoc_mapped(
     }
     b.pours_pass_edge(true);
     st.skipped.append(&mut comp.notes);
-    Ok((b.build(), st, map))
+    let board = b.build();
+    st.notes
+        .extend(crate::edge_notes::negative_edge_distances(&board));
+    Ok((board, st, map))
 }
 
 /// Does a reference of the dimension record name an object?

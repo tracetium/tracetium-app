@@ -8,6 +8,8 @@ mod board_origin_scripts;
 mod board_select_scripts;
 #[path = "entrysync_scripts.rs"]
 mod entrysync_scripts;
+#[path = "make_schlib_scripts.rs"]
+mod make_schlib_scripts;
 #[path = "pour_shelve_scripts.rs"]
 mod pour_shelve_scripts;
 #[path = "view3d_scripts.rs"]
@@ -26,6 +28,7 @@ pub(super) fn by_name(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "pourshelve" => pour_shelve_scripts::pour_shelve(arg),                // Q-440
         "pinshort" => drc_scripts::pin_short(arg),                            // Q-285
         "entrysync" => entrysync_scripts::synchronize(arg),                   // Q-399
+        "makeschlib" => make_schlib_scripts::make_library(arg),               // Q-488
         "view3dpresets" => view3d_scripts::presets(arg),                      // Q-396
         _ => sheet_snap(arg),
     }

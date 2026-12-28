@@ -8,7 +8,7 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
-use crate::records::{cp1252, cp1252_encode, parse_props};
+use crate::records::{cp1252, cp1252_encode, parse_props, PropsView};
 use tr_model::sch::Props;
 
 type Pairs = Vec<(String, String)>;
@@ -63,6 +63,16 @@ fn merged(kv: Pairs) -> Pairs {
 /// The properties of a board text record as the file means them.
 pub(crate) fn props(body: &[u8]) -> Props {
     Props(merged(parse_props(body).0))
+}
+
+/// [`props`] borrowed from `body`: only a record with a `UNICODE__` key is decoded into strings of its own.
+pub(crate) fn view(body: &[u8]) -> PropsView<'_> {
+    let v = PropsView::parse(body);
+    if v.has_key_from(PREFIX) {
+        PropsView::of_owned(Props(merged(v.into_props().0)))
+    } else {
+        v
+    }
 }
 
 /// Key / value pairs of a text record body as the file means them; unlike [`props`] it keeps a key without a value.
@@ -197,7 +207,23 @@ pub(crate) fn place_of_new_key(text: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::place_of_new_key;
+    use super::{place_of_new_key, props, view};
+
+    #[test]
+    fn a_view_reads_a_record_as_its_properties() {
+        let records: [&[u8]; 6] = [
+            b"|UNICODE=EXISTS|A=R|B=2|UNICODE__A=344|UNICODE=EXISTS\0",
+            b"|UNICODE=EXISTS|A=R|UNICODE__A=no list|UNICODE=EXISTS",
+            b"|UNICODE=EXISTS|A=R|UNICODE__B=344|UNICODE=EXISTS",
+            b"|UNICODE=EXISTS|A=1|UNICODE=EXISTS",
+            b"|A=\xe9|a=2|%UTF8%A=\xc5\x98\0rest",
+            b"",
+        ];
+        for r in records {
+            assert_eq!(view(r).into_props(), props(r), "{r:?}");
+        }
+        assert_eq!(view(records[0]).get("A"), Some("\u{158}"));
+    }
 
     fn added(record: &[u8]) -> String {
         let mut text = record.to_vec();

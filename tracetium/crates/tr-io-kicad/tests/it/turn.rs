@@ -358,3 +358,67 @@ fn a_symbol_with_a_line_from_the_sheet_origin_is_moved_and_turned() {
     let again = read(&patch(&f, &s).unwrap().text);
     assert_eq!(again.sheet.objects[at].points, s.objects[at].points);
 }
+
+/// A pinless symbol whose only graphic is a rectangle symmetric about the symbol's x axis, 1..3 mm right of its
+/// origin: moved 4 mm left alone, it lies where a half turn or a mirror of the symbol would put it.
+const SYMMETRIC: &str = r#"(kicad_sch (version 20230121) (generator eeschema)
+ (uuid 10000000-0000-4000-8000-000000000001) (paper "A4")
+ (lib_symbols (symbol "syn:Graphic" (in_bom yes) (on_board yes)
+  (symbol "Graphic_0_1" (rectangle (start 1 -1) (end 3 1)
+    (stroke (width 0.254) (type default)) (fill (type none))))))
+ (symbol (lib_id "syn:Graphic") (at 100 100 0) (unit 1)
+  (in_bom yes) (on_board yes)
+  (uuid 10000000-0000-4000-8000-000000000002)
+  (property "Reference" "G1" (at 100 95 0) (effects (font (size 1.27 1.27))))
+  (property "Value" "Graphic" (at 100 96 0) (effects (font (size 1.27 1.27))))
+  (property "MPN" "TEST" (at 100 97 0) (effects (font (size 1.27 1.27)) hide))
+  (instances (project "demo" (path "/10000000-0000-4000-8000-000000000001" (reference "G1") (unit 1)))))
+)
+"#;
+
+/// PR 35 review r1-1: a graphic moved alone onto the place some other turn of its symbol would give it is refused,
+/// alone and next to a field rename – the symbol itself keeps its placement, so nothing would carry the move.
+#[test]
+fn a_graphic_moved_alone_onto_a_turned_place_is_refused_not_lost() {
+    let f = read(SYMMETRIC);
+    assert_eq!(patch(&f, &f.sheet).unwrap().text, SYMMETRIC);
+    let k = f.sheet.of_kind(SchKind::Rectangle).next().unwrap().id.0 as usize;
+    let mm4 = tr_model::units::Point::new(-4 * tr_model::units::UNITS_PER_MM, 0);
+    let mut s = f.sheet.clone();
+    s.objects[k].location = s.objects[k].location + mm4;
+    s.objects[k].corner = s.objects[k].corner.map(|c| c + mm4);
+    let why = patch(&f, &s).unwrap_err().join("; ");
+    assert!(why.contains("moved alone"), "{why}");
+
+    let m = s
+        .of_kind(SchKind::Parameter)
+        .find(|o| o.name == "MPN")
+        .unwrap()
+        .id
+        .0 as usize;
+    s.objects[m].name = "Part No".into();
+    s.objects[m].props.set("Name", "Part No");
+    let why = patch(&f, &s).unwrap_err().join("; ");
+    assert!(why.contains("moved alone"), "{why}");
+
+    // the rename alone still saves, and the whole symbol turned half round still saves as a half turn
+    let mut s = f.sheet.clone();
+    s.objects[m].name = "Part No".into();
+    s.objects[m].props.set("Name", "Part No");
+    let p = patch(&f, &s).unwrap();
+    assert_eq!(
+        p.text,
+        SYMMETRIC.replace(r#"(property "MPN""#, r#"(property "Part No""#)
+    );
+    let mut s = f.sheet.clone();
+    turn(&mut s, "G1", 2);
+    let p = patch(&f, &s).unwrap();
+    assert!(p.text.contains(r#"(at 100 100 180)"#), "{}", p.text);
+    let again = read(&p.text);
+    let boxed = |o: &tr_model::sch::SchObject| {
+        let (p, q) = (o.location, o.corner.unwrap());
+        (p.x.min(q.x), p.y.min(q.y), p.x.max(q.x), p.y.max(q.y))
+    };
+    let r = again.sheet.of_kind(SchKind::Rectangle).next().unwrap();
+    assert_eq!(boxed(r), boxed(&s.objects[k]));
+}

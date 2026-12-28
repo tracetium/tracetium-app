@@ -88,6 +88,24 @@ fn own_solder(b: &Board, p: &tr_model::Pad) -> Expansion {
     }
 }
 
+/// `p` with its own solder-mask setting ([`own_solder`]): what a new pad's record must say (review PR 189 r1-2: a
+/// pasted pad closed by the rule of its new side is still "from the rules").
+pub(super) fn own_pad(b: &Board, p: &tr_model::Pad) -> tr_model::Pad {
+    let mut p = p.clone();
+    p.solder_mask = own_solder(b, &p);
+    p
+}
+
+/// `p` with the own solder-mask setting of every pad ([`own_solder`]): a component and its copy are alike when their
+/// pads differ only in which side's tenting rule closes them (review PR 189 r2-1: a copy flipped with L).
+pub(super) fn own_parts(b: &Board, p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
+    let mut p = p.clone();
+    for x in &mut p.pads {
+        x.solder_mask = own_solder(b, x);
+    }
+    p
+}
+
 /// Mask changes of the pads and vias of the file: `edited` against `expect`, the file's board with every other change
 /// (moves, flips, rules) already made. Records them in `props` and makes them in `expect`.
 pub(super) fn plan_masks(
@@ -428,33 +446,25 @@ pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Opti
         })
 }
 
-/// The `Pads6` record a new pad is copied from, and whether its head must be patched (sources 1 and 2 of
-/// [`new_pad_record`]); `None` = the file has no such pad.
+/// The `Pads6` record a new pad is copied from, whether its head must be patched (sources 1 and 2 of
+/// [`new_pad_record`]) and the move that makes it the new pad; `None` = the file has no such pad. `p` holds its own
+/// solder-mask setting ([`own_pad`]); the pads of `orig` are compared by theirs.
 pub(super) fn pad_source(
     p: &tr_model::Pad,
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
-) -> crate::Result<Option<(usize, bool)>> {
+) -> crate::Result<Option<(usize, bool, Option<Xf>)>> {
     let same = |q: &tr_model::Pad| {
-        let mut a = q.clone();
+        let mut a = own_pad(orig, q);
         a.id = p.id;
         a.position = p.position;
         a.name = p.name.clone();
         a.read_sides = p.read_sides; // compared below
         &a == p
     };
-    let similar = |q: &tr_model::Pad| {
-        q.stack == p.stack
-            && q.hole == p.hole
-            && q.rotation == p.rotation
-            && q.solder_mask == p.solder_mask
-            && q.paste_mask == p.paste_mask
-            && q.clearance == p.clearance
-            && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)
-            && q.layer_connects == p.layer_connects
-            && !q.flags.keepout
-    };
+    let similar =
+        |q: &tr_model::Pad| q.rotation == p.rotation && turned_pads::alike(&own_pad(orig, q), p);
     // a record whose own polygon connection cannot be read is no pattern: the new pad would get it
     let rec_of = |q: &tr_model::Pad| {
         let ix = map.recs.get(&tr_model::ObjectId::from(q.id).0)?.1;
@@ -465,9 +475,13 @@ pub(super) fn pad_source(
     let sides = p.mask_sides();
     let sided = || (orig.pads().iter()).filter(|q| q.mask_sides() == sides);
     let exact = (sided().filter(|q| q.component.is_none() && same(q))).find_map(rec_of);
-    let source = exact.map(|ix| (ix, false)).or_else(|| {
+    let source = exact.map(|ix| (ix, false, None)).or_else(|| {
         let mut like = sided().filter(|q| similar(q));
-        like.find_map(rec_of).map(|ix| (ix, true))
+        like.find_map(rec_of).map(|ix| (ix, true, None))
+    });
+    let source = source.or_else(|| {
+        let (q, xf) = turned_pads::source(p, orig, |q| rec_of(q).is_some())?;
+        rec_of(q).map(|ix| (ix, true, Some(xf)))
     });
     if source.is_none() && sides != Default::default() {
         return Err(no_source(p));

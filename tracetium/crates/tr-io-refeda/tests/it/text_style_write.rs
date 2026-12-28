@@ -9,6 +9,11 @@ use tr_model::{mil, Board, BoardBuilder, Font, Layer, Point, Side, Text, TextId,
 const HEIGHT: usize = 21;
 const STROKE_WIDTH: usize = 36;
 
+thread_local! {
+    /// What the last save said about texts it aligned anew.
+    static ALIGNED_ANEW: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn sample(test: &str) -> (std::path::PathBuf, Vec<u8>) {
     let dir = std::env::temp_dir().join(format!("tr-text-style-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -28,7 +33,9 @@ fn save(
     let mut b = BoardBuilder::from_board(board);
     edit(&mut b);
     let edited = b.build();
-    write_pcbdoc(&edited, template, path).map_err(|e| e.to_string())?;
+    let stats = write_pcbdoc(&edited, template, path).map_err(|e| e.to_string())?;
+    let anew = |n: &&String| n.contains("aligned left bottom now");
+    ALIGNED_ANEW.set(stats.notes.iter().filter(anew).cloned().collect());
     let bytes = std::fs::read(path).unwrap();
     let (read, _) = read_pcbdoc_bytes("T", &bytes).unwrap();
     let texts = |b: &Board| -> Vec<(String, Point, i64, i64, Font)> {
@@ -180,21 +187,26 @@ fn a_new_size_is_saved_together_with_a_turn_and_a_flip_of_the_component() {
     assert_eq!(font_of(&g).0, 1);
 }
 
+/// A copy of R1 named R9, 300 mil beside it.
+fn add_copy(b: &mut BoardBuilder) {
+    let of = b.board().component_by_designator("R1").unwrap().clone();
+    let mut copy = of.clone();
+    copy.designator = "R9".into();
+    let mut parts = b.board().component_parts(of.id);
+    for t in &mut parts.texts {
+        if t.role == TextRole::Designator {
+            t.text = "R9".into();
+        }
+    }
+    let id = b.add_component_copy(&copy, &parts);
+    b.translate(id, Point::new(mil(300.0), 0));
+}
+
 #[test]
 fn a_copy_added_in_the_session_has_its_own_style() {
     let (path, template) = sample("copy");
     let bytes = save(&path, &template, |b| {
-        let of = b.board().component_by_designator("R1").unwrap().clone();
-        let mut copy = of.clone();
-        copy.designator = "R9".into();
-        let mut parts = b.board().component_parts(of.id);
-        for t in &mut parts.texts {
-            if t.role == TextRole::Designator {
-                t.text = "R9".into();
-            }
-        }
-        let id = b.add_component_copy(&copy, &parts);
-        b.translate(id, Point::new(mil(300.0), 0));
+        add_copy(b);
         let id = own(b.board(), "R9", TextRole::Designator);
         let t = b.text_mut(id).unwrap();
         (t.height, t.stroke_width, t.font) = (mil(25.0), mil(3.0), arial());
@@ -275,6 +287,43 @@ fn a_centred_designator_with_a_new_height_stands_at_its_position() {
     assert_eq!((g[132], g[240]), (3, 0), "left bottom");
     assert_eq!(g[13..21], old[13..21], "the same place");
     assert_eq!(g[244..252], old[13..21]);
+    let said = ALIGNED_ANEW.take();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("1 text "), "{said:?}");
+}
+
+#[test]
+fn a_centred_designator_with_a_new_font_and_its_copy_are_reported() {
+    let (path, template) = sample("centred-font");
+    let template = patched(&path, &template, "R1", |g| {
+        (g[132], g[240]) = (5, 1);
+        g.copy_within(13..21, 244);
+    });
+    let bytes = save(&path, &template, |b| {
+        let id = own(b.board(), "R1", TextRole::Designator);
+        add_copy(b);
+        b.text_mut(id).unwrap().font = arial();
+        let copy = own(b.board(), "R9", TextRole::Designator);
+        b.text_mut(copy).unwrap().height = mil(45.0);
+    })
+    .unwrap();
+    for name in ["R1", "R9"] {
+        let g = record(&bytes, name);
+        assert_eq!((g[132], g[240]), (3, 0), "{name}");
+        assert_eq!(g[244..252], g[13..21], "{name}");
+    }
+    let said = ALIGNED_ANEW.take();
+    assert!(
+        said.len() == 1 && said[0].starts_with("2 texts "),
+        "{said:?}"
+    );
+    // a string aligned left bottom already is no news
+    save(&path, &bytes, |b| {
+        let id = own(b.board(), "R1", TextRole::Designator);
+        b.text_mut(id).unwrap().height = mil(50.0);
+    })
+    .unwrap();
+    assert!(ALIGNED_ANEW.take().is_empty());
 }
 
 #[test]

@@ -412,6 +412,36 @@ fn a_part_placed_from_a_library_has_its_via_and_bodies_after_save_and_reopen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The first component of a board, with everything a footprint can hold, on a file without a storage for any of it.
+#[test]
+fn the_first_part_is_saved_on_a_board_file_without_the_storages_it_needs() {
+    let (dir, path) = sample("first");
+    let lib = libs(&dir);
+    std::fs::write(&path, crate::first_objects::bare_board()).unwrap();
+    let before = all_streams(&path);
+    assert!(!before.iter().any(|(n, _)| n.starts_with("/Components6")));
+    let d = design(vec![two_pins("R2", "R0603B")]);
+    let (edited, back, rows) = eco(&path, &d, &lib, &|_| {});
+    assert!(rows.is_empty(), "{rows:?}");
+    let r2 = back.component_by_designator("R2").unwrap();
+    let parts = back.component_parts(r2.id);
+    let counts = (parts.pads.len(), parts.vias.len(), parts.bodies.len());
+    assert_eq!(counts, (2, 1, 2));
+    assert_eq!(header(&path, "Components6"), 1);
+    assert_eq!(header(&path, "ComponentBodies6"), 2);
+    assert_eq!(header(&path, "ShapeBasedComponentBodies6"), 2);
+    assert_eq!(
+        tr_io_refeda::pcbwrite::board_difference_by_value(&edited, &back),
+        None
+    );
+    // the change order adds the nets of the part; every other stream of the file stays
+    let after = all_streams(&path);
+    for (n, data) in before.iter().filter(|(n, _)| !n.starts_with("/Nets6")) {
+        assert!(after.contains(&(n.clone(), data.clone())), "{n} changed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_placed_part_turned_and_flipped_before_the_save_takes_its_via_and_bodies_along() {
     let (dir, path) = sample("flip");
