@@ -10,9 +10,9 @@ use tr_model::sch::ProjectDoc;
 /// Name of the folder.
 pub(crate) const FOLDER: &str = "Free Documents";
 
-/// A tab the close commands work on: a project document, an assembly or a harness library.
+/// A tab the close commands work on: a project document, an assembly, a harness library or fabrication files.
 pub(crate) fn is_closable(tab: &Tab) -> bool {
-    matches!(tab, Tab::Document(_)) || is_free(tab)
+    matches!(tab, Tab::Document(_) | Tab::FabView(_)) || is_free(tab)
 }
 
 /// A document without a project.
