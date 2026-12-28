@@ -731,6 +731,10 @@ fn a_silent_port_does_not_hold_the_link() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+fn is_named(status: &Status, doc: &Path, name: &str, place: Place) {
+    assert!(places(status, doc).contains(&(name.into(), place)));
+}
+
 /// Moves the first component in the design, as a user does it there.
 fn drag(p: &Program, x: f64) {
     let mut d = p.design.lock().unwrap();
@@ -753,13 +757,25 @@ fn moved_on_both_sides_it_is_left_to_the_user() {
     // said once; also a further move here leaves it there
     edit(&doc, |a| shift_board(a, 41));
     assert!(looks(&mut link, &doc).1.is_empty() && p.asked().is_empty());
+    // a new designator still reaches it, and a further move here leaves it there
+    edit(&doc, |a| {
+        let id = a.boards().next().unwrap().id();
+        let mut b = a.remove_board(id).unwrap();
+        b.designator = "MB7".into();
+        a.restore_board(b).unwrap();
+    });
+    let (s, said) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["rename MB1"], "{said:?}");
+    is_named(&s, &doc, "MB7", Place::Elsewhere);
+    edit(&doc, |a| shift_board(a, 43));
+    assert!(looks(&mut link, &doc).1.is_empty() && p.asked().is_empty());
     // put back by hand it follows again
     link.place(&doc, Do::Move, &mut |_, _, _| true).unwrap();
-    assert_eq!(p.asked(), ["move MB1"]);
+    assert_eq!(p.asked(), ["move MB7"]);
     edit(&doc, |a| shift_board(a, 42));
     let (s, _) = looks(&mut link, &doc);
-    assert_eq!(p.asked(), ["move MB1"]);
-    is(&s, &doc, Place::Same, Place::Same);
+    assert_eq!(p.asked(), ["move MB7"]);
+    is_named(&s, &doc, "MB7", Place::Same);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
