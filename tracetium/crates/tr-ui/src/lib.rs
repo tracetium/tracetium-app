@@ -11526,7 +11526,7 @@ impl Viewer<'_> {
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
         painter.rect_filled(rect, 0.0, tr_render::palette::PCB_BG);
-        let bb = fp.board.bbox();
+        let bb = tr_render::board_pick::drawn_box(&fp.board);
         let key = format!("{doc}#{}", fp.name);
         let view = p.views.entry(key).or_insert_with(|| {
             let mut v = tr_render::View::new(rect);
@@ -15806,7 +15806,11 @@ impl Viewer<'_> {
         let size = ui.available_size();
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
-        let bb = lb.board().bbox();
+        // a footprint of a library (`<library>|<footprint>`) has no outline: its silkscreen and bodies count too
+        let bb = match doc.contains('|') {
+            true => tr_render::board_pick::drawn_box(lb.board()),
+            false => lb.board().bbox(),
+        };
         let view = p.views.entry(doc.to_string()).or_insert_with(|| {
             let mut v = tr_render::View::new(rect);
             v.fit(bb, 0.03);
