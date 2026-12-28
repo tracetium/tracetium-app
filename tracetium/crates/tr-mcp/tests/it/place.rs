@@ -1,4 +1,4 @@
-//! Schematic work through the tools only (spec R3 §8 C, D): a project from nothing, parts from the synthetic sample
+//! Schematic work through the tools only: a project from nothing, parts from the synthetic sample
 //! library, wires, net labels, power ports, annotation, validation, save and reopen – and every tool call is one
 //! undo step that Edit › Undo takes back.
 
@@ -476,7 +476,7 @@ fn the_tools_place_what_the_click_places() {
     }
 }
 
-/// Q-162 (D-079): create_project only creates projects in the application's projects folder (created when missing;
+/// create_project only creates projects in the application's projects folder (created when missing;
 /// the default when location is omitted) and in folders allowed with --mcp-root; anywhere else it is refused with
 /// not_allowed and a hint that names the folder to allow. The Create Project window is not limited.
 #[test]
@@ -560,7 +560,7 @@ fn create_project_only_in_the_projects_folder_and_allowed_roots() {
         "{e}"
     );
 
-    // Q-207 (rust.yml 44567886095, ui-script mcp_m1 step 4): a RELATIVE location is the server's working
+    // seen in CI (rust.yml, ui-script mcp_m1 step 4): a RELATIVE location is the server's working
     // directory, not a path inside an allowed folder – it was let through and the project was created there
     struct Gone(PathBuf);
     impl Drop for Gone {
@@ -619,4 +619,37 @@ fn create_project_only_in_the_projects_folder_and_allowed_roots() {
     assert_eq!(e["code"], "not_allowed", "{e}");
     assert!(!other.join("X").exists());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// place_off_sheet_connector places what the click places and tells it from a power port.
+#[test]
+fn an_off_sheet_connector_is_placed_like_by_the_click() {
+    let lib = sample_library("offsheet");
+    let prj = PathBuf::from(&lib).with_file_name("Demo.PrjPcb");
+    let mut c = Client::new();
+    c.ok("open_project", json!({"path": prj.display().to_string()}));
+    let r = c.ok(
+        "place_off_sheet_connector",
+        json!({"document": "Top.SchDoc", "at": pt((6500.0, 2000.0)), "name": "LINK", "style": "Right", "orientation": 90}),
+    );
+    assert_eq!(r["undo"], "Place Off Sheet Connector");
+    assert_eq!(r["object"]["off_sheet_connector"], true);
+    assert_eq!(r["object"]["style"], "Right");
+    assert_eq!(r["object"]["rotation"], 90);
+    let p = c.app.project.as_mut().unwrap();
+    let ed = p.editor("Top.SchDoc").unwrap();
+    let mut got = ed.sheet.objects.last().unwrap().clone();
+    let at = tr_model::units::Point::mil(6500.0, 2000.0);
+    let mut want = tr_io_refeda::schdoc::new::off_sheet_connector(at, "LINK", 1, 1);
+    for o in [&mut got, &mut want] {
+        o.id = tr_model::sch::SchId(0);
+        o.props.remove("UniqueID");
+    }
+    assert_eq!(got, want);
+    // a power port says nothing about connectors
+    let r = c.ok(
+        "place_power_port",
+        json!({"document": "Top.SchDoc", "at": pt((7000.0, 2000.0)), "name": "VCC"}),
+    );
+    assert!(r["object"].get("off_sheet_connector").is_none());
 }

@@ -11,7 +11,8 @@
 //!   of its document (the file it replaces is kept as `<name>.before-restore` in the recovery folder) and reloads it,
 //!   Discard deletes the copies, Later keeps them for the next opening.
 //!
-//! Never-saved documents (Add New, no file yet) and library documents are not auto-saved.
+//! Never-saved documents (Add New, no file yet) and library documents are not auto-saved. Multi-board assemblies have
+//! copies of their own ([`crate::assembly_recovery`]) and share the Recover Documents window.
 //!
 //! A sheet or board of a KiCad project (Q-094) is copied as the text File › Save would write (the file's own text
 //! with the edits patched in, made on the UI thread – the worker only writes it); Restore puts that text in place
@@ -67,6 +68,8 @@ pub struct Prefs {
     /// Edit › Reset Designators on Paste (QUEUE Q-341): pasted schematic parts get `<prefix>?`. Default off: a pasted
     /// copy keeps its designator as before (the installed check kicad_paste relies on it, plan gate A0).
     pub reset_designators_on_paste: bool,
+    /// Tools › Cross Select Mode (QUEUE Q-233, [`crate::cross_select`]).
+    pub cross_select: bool,
 }
 
 impl Default for Prefs {
@@ -81,6 +84,7 @@ impl Default for Prefs {
                 .collect(),
             part_suffix: Default::default(),
             reset_designators_on_paste: false,
+            cross_select: false,
         }
     }
 }
@@ -152,6 +156,8 @@ pub struct AutoSave {
     /// Documents whose copy could not be made in the last round, with the reason (an edit the KiCad writer cannot
     /// express yet): the Messages line is written once per reason, not once per round.
     refused: BTreeMap<String, String>,
+    /// The copies of the open multi-board assemblies (no board project has to be open).
+    pub assemblies: crate::assembly_recovery::State,
 }
 
 /// State of the Recover Documents window.
@@ -317,6 +323,7 @@ impl TracetiumApp {
             }
             self.autosave.stored = Some(self.autosave.prefs.clone());
         }
+        self.assembly_autosave_tick(ctx);
         let Some(dir) = self.autosave.dir.clone() else {
             return;
         };
@@ -530,11 +537,26 @@ impl TracetiumApp {
 
     /// The Recover Documents window.
     pub(crate) fn recover_window(&mut self, ui: &mut egui::Ui) {
-        let Some(r) = self.recover.clone() else {
+        let assemblies = self.autosave.assemblies.offers.clone();
+        if self.recover.is_none() && assemblies.is_empty() {
             return;
-        };
+        }
+        // name and time of every copy: the project's documents, then the assemblies
+        let mut rows: Vec<(String, u64)> = Vec::new();
+        let mut folders: Vec<PathBuf> = Vec::new();
+        if let Some(r) = &self.recover {
+            rows.extend(r.entries.iter().map(|e| (e.doc.clone(), e.saved_unix)));
+            folders.push(r.dir.clone());
+        }
+        for o in &assemblies {
+            rows.push((o.name(), o.saved_unix));
+            folders.extend(o.copy.parent().map(Path::to_path_buf));
+        }
+        folders.sort();
+        folders.dedup();
         let mut open = true;
         let mut act = None;
+        let mut later = false;
         let now = now_unix();
         let resp = crate::prompt_window(ui.ctx(), "Recover Documents")
             .open(&mut open)
@@ -544,9 +566,9 @@ impl TracetiumApp {
             .show(ui.ctx(), |ui| {
                 ui.label("Auto-saved copies of documents that were not saved when Tracetium last ended:");
                 egui::Grid::new("recover_list").num_columns(2).show(ui, |ui| {
-                    for e in &r.entries {
-                        ui.label(&e.doc);
-                        let mins = now.saturating_sub(e.saved_unix) / 60;
+                    for (name, saved_unix) in &rows {
+                        ui.label(name);
+                        let mins = now.saturating_sub(*saved_unix) / 60;
                         ui.label(if mins == 0 {
                             "auto-saved less than a minute ago".to_string()
                         } else {
@@ -555,7 +577,9 @@ impl TracetiumApp {
                         ui.end_row();
                     }
                 });
-                ui.label(format!("Folder: {}", r.dir.display()));
+                for dir in &folders {
+                    ui.label(format!("Folder: {}", dir.display()));
+                }
                 ui.horizontal(|ui| {
                     if ui
                         .button("Restore")
@@ -576,7 +600,7 @@ impl TracetiumApp {
                         .on_hover_text("Keep the copies for the next opening (Esc)")
                         .clicked()
                     {
-                        self.recover = None;
+                        later = true;
                     }
                 });
                 if !ui.ctx().egui_wants_keyboard_input()
@@ -586,11 +610,13 @@ impl TracetiumApp {
                 }
             });
         crate::esc_closes(ui.ctx(), &resp, &mut open);
-        if !open {
+        if !open || later {
             self.recover = None;
+            self.autosave.assemblies.offers.clear();
         }
         if let Some(restore) = act {
             self.recover_apply(restore);
+            self.assembly_recover_apply(restore);
         }
     }
 
@@ -653,6 +679,10 @@ impl TracetiumApp {
                     if self.autosave.prefs.autosave_minutes != m {
                         self.autosave.last = None; // the new interval counts from now
                     }
+                    // what a menu switched while the window was open stays
+                    let now = &self.autosave.prefs;
+                    w.prefs.cross_select = now.cross_select;
+                    w.prefs.reset_designators_on_paste = now.reset_designators_on_paste;
                     self.autosave.prefs = w.prefs;
                     tr_model::sch::set_part_suffix_style(self.autosave.prefs.part_suffix);
                     ui.ctx().request_repaint();
@@ -845,6 +875,7 @@ mod tests {
             autosave_minutes: 0.5,
             harness_libraries: vec!["/x/Syn.TrHlib".into()],
             reset_designators_on_paste: true,
+            cross_select: true,
             ..Prefs::default()
         };
         p.save(&d).unwrap();

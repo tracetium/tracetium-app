@@ -5,7 +5,7 @@
 
 use tr_edit::{BoardEditor, SheetEditor};
 use tr_io_refeda::schdoc::new;
-use tr_model::sch::{SchId, SchKind, SchObject};
+use tr_model::sch::{HalfLock, SchId, SchKind, SchObject};
 use tr_model::units::Point;
 use tr_model::{Coord, Layer, NetId, PadId, TrackId, ViaId};
 
@@ -40,6 +40,20 @@ pub fn power_port_object(
     (
         new::power_port(at, name, style, orientation),
         "Place Power Port",
+    )
+}
+
+/// The Off Sheet Connector a click of Place › Off Sheet Connector makes (style = 0 Left, 1 Right, orientation in 90°
+/// steps), with its undo label.
+pub fn off_sheet_object(
+    at: Point,
+    name: &str,
+    style: i32,
+    orientation: u8,
+) -> (SchObject, &'static str) {
+    (
+        new::off_sheet_connector(at, name, style, orientation),
+        "Place Off Sheet Connector",
     )
 }
 
@@ -252,7 +266,7 @@ pub fn parameter_value_locked(sheet: &tr_model::sch::Sheet, id: SchId) -> bool {
 /// The Messages line of a new value refused by the parameter `c` (Q-340).
 pub fn locked_reason(c: &SchObject) -> String {
     let name = &c.name;
-    if c.locked {
+    if c.lock_closed() {
         format!("parameter {name} is locked – unlock it to edit")
     } else {
         format!(
@@ -261,18 +275,40 @@ pub fn locked_reason(c: &SchObject) -> String {
     }
 }
 
+/// Why the text of `id` cannot be edited: a parameter with a read-only value, or the designator of a part with the lock of its
+/// designator (measured: no edit in Properties and none on the sheet). None when it can.
+pub fn text_locked_reason(sheet: &tr_model::sch::Sheet, id: SchId) -> Option<String> {
+    let o = sheet.get(id)?;
+    if parameter_value_locked(sheet, id) {
+        return Some(locked_reason(o));
+    }
+    let part = o.owner.filter(|_| o.kind == SchKind::Designator)?;
+    let part = sheet.get(part).filter(|c| c.kind == SchKind::Component)?;
+    tr_edit::annotate::PartLock::Designator
+        .is_on(part)
+        .then(|| format!("designator {} is locked – unlock it to edit", o.text))
+}
+
 /// Lock / Unlock of a parameter row as ONE undo step ("Lock <name>" / "Unlock <name>"). None when `id` is not a
 /// parameter or nothing would change. A parameter with only its name or value read-only (`half_lock`) counts as
-/// unlocked; after locking and unlocking it both are free (measured).
+/// unlocked; after locking and unlocking it both are free (measured). A Comment differs (measured): a read-only value
+/// is its closed lock, and unlocked it keeps `ReadOnlyState=1`. UNVERIFIED: the 1 when it is unlocked from 2.
 pub fn set_parameter_locked(ed: &mut SheetEditor, id: SchId, locked: bool) -> Option<String> {
     let c = ed.sheet.get(id)?;
-    if c.kind != SchKind::Parameter || c.locked == locked {
+    if c.kind != SchKind::Parameter || c.lock_closed() == locked {
         return None;
     }
+    let kicad = crate::kicad::is_kicad_document(&ed.sheet.file_name);
+    // only of a part: a directive's own parameter of that name can be renamed, so its unlocked name must be free
+    let of_part = c.is_comment()
+        && c.owner
+            .and_then(|w| ed.sheet.get(w))
+            .is_some_and(|w| w.kind == SchKind::Component);
+    let left = (!locked && of_part && !kicad).then_some(HalfLock::Name);
     let label = format!("{} {}", if locked { "Lock" } else { "Unlock" }, c.name);
     ed.modify(id, &label, |x| {
         x.locked = locked;
-        x.half_lock = None;
+        x.half_lock = left;
     });
     Some(label)
 }
@@ -475,9 +511,9 @@ pub fn text_editable(k: SchKind) -> bool {
 
 /// Accepting an in-place text edit: `stored` (line breaks of a text frame already written as `~1`) becomes the
 /// object's text – a port's name – as ONE undo step ("Edit Text" / "Edit Name"). Returns the undo label; None when
-/// the object does not exist or is a parameter with a read-only value (Q-340).
+/// the object does not exist or its text is locked ([`text_locked_reason`]).
 pub fn edit_text(ed: &mut SheetEditor, id: SchId, stored: &str) -> Option<&'static str> {
-    if parameter_value_locked(&ed.sheet, id) {
+    if text_locked_reason(&ed.sheet, id).is_some() {
         return None;
     }
     let is_name = ed.sheet.get(id)?.kind == SchKind::Port;
@@ -564,6 +600,15 @@ pub fn text_frame_with(
     Some(ed.add(o, "Place Text Frame"))
 }
 
+/// A new drawing of Place › Drawing Tools: free on a sheet, a part of the symbol in the library editor.
+fn drawing(ed: &SheetEditor, o: SchObject) -> SchObject {
+    if ed.sheet.file_name.ends_with(".SchLib") {
+        new::in_symbol(o)
+    } else {
+        o
+    }
+}
+
 /// End of Place › Drawing Tools › Line (Esc / double click): the polyline through `pts` with the Line tool's
 /// paused-Properties width. None for fewer than two vertices – nothing is placed.
 pub fn draw_line(
@@ -571,11 +616,23 @@ pub fn draw_line(
     pts: &[Point],
     d: &crate::SheetPlaceDefaults,
 ) -> Option<SchId> {
+    draw_line_with(ed, pts, d, |_| {})
+}
+
+/// [`draw_line`] with Properties set on the new line before it is placed (the end shapes of the MCP tool) – still one
+/// undo step "Place Line".
+pub fn draw_line_with(
+    ed: &mut SheetEditor,
+    pts: &[Point],
+    d: &crate::SheetPlaceDefaults,
+    style: impl FnOnce(&mut SchObject),
+) -> Option<SchId> {
     if pts.len() < 2 {
         return None;
     }
-    let mut o = new::polyline(pts);
+    let mut o = drawing(ed, new::polyline(pts));
     crate::apply_draw_defaults(&mut o, d, 0);
+    style(&mut o);
     Some(ed.add(o, "Place Line"))
 }
 
@@ -589,7 +646,7 @@ pub fn draw_polygon(
     if pts.len() < 3 {
         return None;
     }
-    let mut o = new::polygon(pts);
+    let mut o = drawing(ed, new::polygon(pts));
     crate::apply_draw_defaults(&mut o, d, 1);
     Some(ed.add(o, "Place Polygon"))
 }
@@ -605,7 +662,7 @@ pub fn draw_rect(
     if a.x == c.x || a.y == c.y {
         return None;
     }
-    let mut o = new::rect(a, c);
+    let mut o = drawing(ed, new::rect(a, c));
     crate::apply_draw_defaults(&mut o, d, 2);
     Some(ed.add(o, "Place Rectangle"))
 }
@@ -622,7 +679,7 @@ pub fn draw_ellipse(
     if rx <= 0 || ry <= 0 {
         return None;
     }
-    let mut o = new::ellipse(m, rx, ry);
+    let mut o = drawing(ed, new::ellipse(m, rx, ry));
     crate::apply_draw_defaults(&mut o, d, 3);
     Some(ed.add(o, "Place Ellipse"))
 }
@@ -640,7 +697,7 @@ pub fn draw_arc(
     if r <= 0 {
         return None;
     }
-    let mut o = new::arc(m, r, start, end);
+    let mut o = drawing(ed, new::arc(m, r, start, end));
     crate::apply_draw_defaults(&mut o, d, 4);
     Some(ed.add(o, "Place Arc"))
 }
@@ -661,6 +718,14 @@ pub fn draw_angle(deg: f64) -> f64 {
     }
 }
 
+/// The lower right corner that the second click of Place › Sheet Symbol gives for the cursor `c` and the upper left
+/// corner `a`: the symbol grows right and down only and is never under 100 mil (measured), so a drag left or up, or a
+/// second click at the same place, makes the smallest one.
+pub fn sheet_symbol_corner(a: Point, c: Point) -> Point {
+    let least = tr_model::units::mil(100.0);
+    Point::new(c.x.max(a.x + least), c.y.min(a.y - least))
+}
+
 /// Second corner of Place › Sheet Symbol: the symbol between the opposite corners `a` and `c` with its sheet name
 /// (designator) and the file name of the child sheet. Returns the top-level ids (the symbol first); empty when
 /// the corners share an X or a Y – the tool waits for another corner.
@@ -674,13 +739,26 @@ pub fn sheet_symbol(
     if a.x == c.x || a.y == c.y {
         return Vec::new();
     }
-    let objs = new::sheet_symbol(
+    let mut objs = new::sheet_symbol(
         Point::new(a.x.min(c.x), a.y.max(c.y)),
         (a.x - c.x).abs(),
         (a.y - c.y).abs(),
         name,
         file,
     );
+    if ed.sheet.file_name.ends_with(".kicad_sch") {
+        // the two texts are named fields there, and the file name stands below the symbol
+        for o in &mut objs {
+            match o.kind {
+                SchKind::SheetName => o.name = "Sheetname".into(),
+                SchKind::SheetFileName => {
+                    o.name = "Sheetfile".into();
+                    o.location.y = a.y.min(c.y) - tr_model::units::mil(100.0);
+                }
+                _ => {}
+            }
+        }
+    }
     ed.paste(&objs, Point::new(0, 0), "Place Sheet Symbol")
 }
 
@@ -759,6 +837,65 @@ pub fn change_footprint(ed: &mut SheetEditor, part: SchId, name: &str) -> Option
     Some(before)
 }
 
+/// The objects that give `part` its first PCB model, the footprint `name` of the library file `lib` (empty = not
+/// named): the part's implementation list, when it has none yet, and the model. `next` = the index the first of them
+/// gets in the sheet.
+pub(crate) fn footprint_model(
+    sheet: &tr_model::sch::Sheet,
+    part: SchId,
+    name: &str,
+    lib: &str,
+    next: u32,
+) -> Vec<SchObject> {
+    let mut out = Vec::new();
+    let list = sheet
+        .children(part)
+        .find(|o| !o.deleted && o.kind == SchKind::ImplementationList)
+        .map(|o| o.id);
+    let list = list.unwrap_or_else(|| {
+        let mut l = SchObject::new(SchId(0), SchKind::ImplementationList);
+        l.owner = Some(part);
+        l.props.set("RECORD", "44".to_string());
+        l.props.set("OwnerIndex", part.0.to_string());
+        out.push(l);
+        SchId(next)
+    });
+    let mut m = SchObject::new(SchId(0), SchKind::Implementation);
+    m.owner = Some(list);
+    m.props.set("RECORD", "45".to_string());
+    m.props.set("OwnerIndex", list.0.to_string());
+    m.props.set("ModelName", name.to_string());
+    m.props.set("ModelType", "PCBLIB".to_string());
+    m.props.set("DatafileCount", "1".to_string());
+    m.props.set("ModelDatafileKind0", "PCBLib".to_string());
+    if !lib.is_empty() {
+        m.props.set("ModelDatafileEntity0", lib.to_string());
+    }
+    m.props.set("IsCurrent", "T".to_string());
+    m.props.set(
+        "UniqueID",
+        crate::eco::new_unique_id(next as u64 + out.len() as u64),
+    );
+    out.push(m);
+    out
+}
+
+/// Accepting Properties › Footprint of a part without a PCB model: the part gets the footprint `name` (trimmed) as
+/// ONE undo step "Add Footprint". False when nothing changed – the part has a PCB model, the name is
+/// empty, too long or holds a `|`.
+pub fn add_footprint(ed: &mut SheetEditor, part: SchId, name: &str) -> bool {
+    let Some(name) = clip_text(name) else {
+        return false;
+    };
+    if current_footprint(&ed.sheet, part).is_some() {
+        return false;
+    }
+    let next = ed.sheet.objects.len() as u32;
+    let new = footprint_model(&ed.sheet, part, &name, "", next);
+    ed.change_and_add(Vec::new(), new, "Add Footprint");
+    true
+}
+
 /// Click of Place › Net Label.
 pub fn net_label(ed: &mut SheetEditor, at: Point, name: &str) -> SchId {
     let (o, label) = net_label_object(at, name);
@@ -774,6 +911,18 @@ pub fn power_port(
     orientation: u8,
 ) -> SchId {
     let (o, label) = power_port_object(at, name, style, orientation);
+    ed.add(o, label)
+}
+
+/// Click of Place › Off Sheet Connector.
+pub fn off_sheet_connector(
+    ed: &mut SheetEditor,
+    at: Point,
+    name: &str,
+    style: i32,
+    orientation: u8,
+) -> SchId {
+    let (o, label) = off_sheet_object(at, name, style, orientation);
     ed.add(o, label)
 }
 
@@ -1133,9 +1282,9 @@ pub fn cutout(
             }
             (layer, "Place Polygon Pour Cutout")
         }
-        tr_model::RegionKind::Copper | tr_model::RegionKind::Cavity => {
-            return Err("not a cutout kind".to_string())
-        }
+        tr_model::RegionKind::Copper
+        | tr_model::RegionKind::Cavity
+        | tr_model::RegionKind::Named => return Err("not a cutout kind".to_string()),
     };
     let outer = crate::pour_edit::region_ring(c);
     Ok(ed.edit_with(label, |b| {

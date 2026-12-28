@@ -24,7 +24,6 @@ fn component_layers_match_pnp_and_pins() {
     for f in tr_out::output_package(&b, &v, &Default::default()) {
         std::fs::write(dir.join(&f.name), &f.bytes).unwrap();
     }
-    let o = b.origin();
     let out = Command::new("python3")
         .arg("-I")
         .arg(concat!(
@@ -32,8 +31,6 @@ fn component_layers_match_pnp_and_pins() {
             "/tests/component_layer_check.py"
         ))
         .arg(&dir)
-        .arg(format!("{}", tr_model::units::to_mm(o.x)))
-        .arg(format!("{}", tr_model::units::to_mm(o.y)))
         .output()
         .unwrap();
     let msg =

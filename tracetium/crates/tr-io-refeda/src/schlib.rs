@@ -3,6 +3,7 @@
 //! into the SchDoc text keys so a placed part is written like any sheet object. Keys are upper case in libraries; they
 //! are mapped to the casing observed in SchDocs ([`SCHDOC_KEYS`]). Clean room: layout derived from library files.
 
+use crate::library_name::{is_taken, same_name};
 use crate::records;
 use std::io::Read;
 use tr_model::sch::{Props, SchId, SchObject};
@@ -340,6 +341,14 @@ fn pascal(b: &[u8], o: &mut usize) -> String {
     s
 }
 
+/// The end of the name and the designator in a pin record (the layout at [`pin_props`]); None when they run past it.
+pub(crate) fn pin_names_end(b: &[u8]) -> Option<usize> {
+    let after = |at: usize| Some(at + 1 + usize::from(*b.get(at)?));
+    let name = after(12)? + 13;
+    let end = after(after(name)?)?;
+    (end <= b.len()).then_some(end)
+}
+
 /// Binary pin record → SchDoc pin properties. Layout (checked on every pin of the library files in the corpus):
 /// u32 record (2), u8, u16 owner part, u8 display mode, 4 × u8 symbols (inner edge, outer edge, inside, outside),
 /// pascal description, u8 formal type, u8 electrical, u8 conglomerate, i16 length, i16 x, i16 y (10 mil units),
@@ -402,20 +411,35 @@ pub fn read_schlib(path: &std::path::Path) -> crate::Result<Vec<LibComponent>> {
 /// Schematic components of every SchLib packed in an IntLib (`SchLib/*` streams: marker byte 2 + zlib, as the
 /// footprint side – see [`crate::pcblib::read_intlib_footprints`]) (R5).
 pub fn read_intlib_components(path: &std::path::Path) -> crate::Result<Vec<LibComponent>> {
-    let mut out = Vec::new();
+    read_intlib_components_reported(path).map(|(parts, _)| parts)
+}
+
+/// [`read_intlib_components`] with the messages of [`read_schlib_reported`] for every library in the file.
+pub fn read_intlib_components_reported(
+    path: &std::path::Path,
+) -> crate::Result<(Vec<LibComponent>, Vec<String>)> {
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
     for raw in crate::pcblib::intlib_streams(path, "/schlib/")? {
-        out.extend(read_schlib_bytes(&raw)?);
+        let (parts, more) = read_schlib_reported(&raw)?;
+        out.extend(parts);
+        notes.extend(more);
     }
     out.sort_by(|a, b| {
         a.name
             .to_ascii_lowercase()
             .cmp(&b.name.to_ascii_lowercase())
     });
-    Ok(out)
+    Ok((out, notes))
 }
 
 /// Read every component of a SchLib (compound-file bytes).
 pub fn read_schlib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibComponent>> {
+    read_schlib_reported(bytes).map(|(parts, _)| parts)
+}
+
+/// [`read_schlib_bytes`] with one message for every storage that holds records but no component (it is left out), for
+/// every component with records that do not decode, and for every name in the library's list without a component.
+pub fn read_schlib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibComponent>, Vec<String>)> {
     let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(bytes))
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     let datas: Vec<String> = comp
@@ -424,7 +448,9 @@ pub fn read_schlib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibComponent>> {
         .map(|e| e.path().to_string_lossy().replace('\\', "/"))
         .collect();
     let mut out = Vec::new();
+    let mut notes = Vec::new();
     for s in datas {
+        let storage = s.trim_end_matches("/Data");
         let mut data = Vec::new();
         comp.open_stream(&s)?.read_to_end(&mut data)?;
         let mut objs: Vec<SchObject> = Vec::new();
@@ -440,6 +466,7 @@ pub fn read_schlib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibComponent>> {
             };
             // QUEUE Q-250: a point count above the record's length is a damaged record, not an allocation
             crate::schdoc::count_key(i, &props, "LocationCount", rec.len().saturating_sub(4))?;
+            crate::sheet_range::check(i, &props)?;
             recs.push(rec.to_vec());
             let k = objs.len() as u32;
             at.push(Some(k));
@@ -468,10 +495,21 @@ pub fn read_schlib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibComponent>> {
             .first()
             .is_none_or(|c| c.kind != tr_model::sch::SchKind::Component)
         {
+            // the file version storage is no component (as in a PcbLib)
+            if storage != "/FileVersionInfo" {
+                notes.push(format!(
+                    "{storage}: left out, its first record is not a component"
+                ));
+            }
             continue;
         }
+        if undecoded > 0 {
+            notes.push(format!(
+                "{storage}: {undecoded} record(s) could not be read"
+            ));
+        }
         out.push(LibComponent {
-            storage: s.trim_end_matches("/Data").to_string(),
+            storage: storage.to_string(),
             records: recs,
             undecoded,
             name: objs[0].props.get("LibReference").unwrap_or("").to_string(),
@@ -488,7 +526,36 @@ pub fn read_schlib_bytes(bytes: &[u8]) -> crate::Result<Vec<LibComponent>> {
             .to_ascii_lowercase()
             .cmp(&b.name.to_ascii_lowercase())
     });
-    Ok(out)
+    // the list is only compared: a library whose list cannot be read still opens
+    let mut data = Vec::new();
+    match comp.open_stream("/FileHeader") {
+        Ok(mut header) => {
+            if let Err(e) = header.read_to_end(&mut data) {
+                notes.push(format!("/FileHeader: the library's list: {e}"));
+                data.clear();
+            } else if data.split_first_chunk::<4>().is_none_or(|(len, text)| {
+                (u32::from_le_bytes(*len) & 0x00FF_FFFF) as usize > text.len()
+            }) {
+                notes.push("/FileHeader: the library's list is cut short".into());
+            }
+        }
+        Err(e) => notes.push(format!("/FileHeader: the library's list: {e}")),
+    }
+    let h = records::parse_props(data.get(4..).unwrap_or(&[]));
+    for (_, name) in h.0.iter().filter(|(k, _)| is_list_key(k)) {
+        // the list may spell a character outside ASCII in another way than the component (`?` or a code page)
+        let comparable = name.is_ascii() && !name.contains('?');
+        if comparable
+            && !out
+                .iter()
+                .any(|c: &LibComponent| c.name.eq_ignore_ascii_case(name))
+        {
+            notes.push(format!(
+                "{name}: in the library's list, but the file has no such component"
+            ));
+        }
+    }
+    Ok((out, notes))
 }
 
 /// The properties the reader gives a record (text: SchDoc key casing, without `IndexInSheet`; pin: decoded binary) –
@@ -803,6 +870,7 @@ fn encode_component(
         if props.get("RECORD").is_none() {
             props.set("RECORD", o.props.get("RECORD").unwrap_or("0"));
         }
+        records::check_text_record(&props, &format!("symbol object {i}"))?;
         data.extend(records::write_text_record(&props));
         owners.push(owner);
     }
@@ -972,6 +1040,32 @@ fn header_props(streams: &[(String, Vec<u8>)]) -> crate::Result<Props> {
         .ok_or_else(|| crate::Error::Format("library without FileHeader".into()))
 }
 
+/// How many components the `FileHeader` lists (its `LibRef<i>` entries). `CompCount` says the same in a sound file; a
+/// damaged count must not drive a loop (QUEUE Q-250), overflow or overwrite an entry.
+fn listed(h: &Props) -> usize {
+    h.0.iter().filter(|(k, _)| is_list_key(k)).count()
+}
+
+/// `LibRef<i>`: the name of component `i` in the `FileHeader` list.
+fn is_list_key(k: &str) -> bool {
+    k.split_at_checked(6).is_some_and(|(p, i)| {
+        p.eq_ignore_ascii_case("LibRef") && !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// List index of a component added to a library that holds `parts` components: the first free one after as many as the
+/// list has (a damaged list may have gaps, no entry is overwritten).
+fn next_listed(h: &Props, parts: usize) -> usize {
+    let mut n = match listed(h) {
+        0 => parts,
+        n => n,
+    };
+    while h.get(&format!("LibRef{n}")).is_some() {
+        n += 1;
+    }
+    n
+}
+
 fn finish(
     template: &[u8],
     streams: &[(String, Vec<u8>)],
@@ -985,13 +1079,9 @@ fn finish(
 }
 
 /// A storage name for a new component: the reference names each component's storage by its library reference (all 42
-/// corpus components); compound-file names are at most 31 characters and cannot hold `/ \ : !`.
+/// corpus components).
 fn storage_name(name: &str) -> crate::Result<String> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
-        return Err(crate::Error::Format(format!(
-            "component name {name:?}: 1–31 characters without / \\ : !"
-        )));
-    }
+    crate::library_name::check("component", name)?;
     Ok(format!("/{name}"))
 }
 
@@ -1005,17 +1095,14 @@ pub fn add_schlib_component(
     path: &std::path::Path,
 ) -> crate::Result<()> {
     let lib = read_schlib_bytes(template)?;
-    if lib.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+    if lib.iter().any(|c| same_name(&c.name, name)) {
         return Err(crate::Error::Format(format!(
             "the library already has {name}"
         )));
     }
     let storage = storage_name(name)?;
     let mut streams = lib_streams(template)?;
-    if streams
-        .iter()
-        .any(|(n, _)| n.starts_with(&format!("{storage}/")))
-    {
+    if is_taken(&streams, name) {
         return Err(crate::Error::Format(format!("storage {storage} exists")));
     }
     let mut rec = match lib.first().and_then(|c| c.records.first()) {
@@ -1035,16 +1122,19 @@ pub fn add_schlib_component(
     ] {
         rec.remove(k);
     }
+    // a "|" or NUL in the name would cut the record (and the header's list entry) where it stands
+    records::check_text_record(&rec, &format!("new component {}", name.escape_debug()))?;
     streams.push((format!("{storage}/Data"), records::write_text_record(&rec)));
     let mut h = header_props(&streams)?;
-    let n = h.get_i64("CompCount").unwrap_or(lib.len() as i64);
+    let n = next_listed(&h, lib.len());
     h.set("CompCount", (n + 1).to_string());
     h.set(&format!("LibRef{n}"), name);
     h.set(&format!("CompDescr{n}"), "");
     h.set(&format!("PartCount{n}"), "2");
     if let Some(w) = h.get_i64("Weight") {
-        h.set("Weight", (w + 1).to_string());
+        h.set("Weight", w.saturating_add(1).to_string());
     }
+    records::check_text_record(&h, "library header")?;
     for (s, d) in streams.iter_mut() {
         if s == "/FileHeader" {
             *d = records::write_text_record(&h);
@@ -1147,17 +1237,13 @@ fn component_with_objects_bytes(
     let (template_bytes, mut streams, others) = match template {
         Some(bytes) => {
             let lib = read_schlib_bytes(bytes)?;
-            if lib.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+            if lib.iter().any(|c| same_name(&c.name, name)) {
                 return Err(crate::Error::Format(format!(
                     "the library already has {name}"
                 )));
             }
             let streams = lib_streams(bytes)?;
-            let taken = format!("{storage}/").to_ascii_lowercase();
-            if streams
-                .iter()
-                .any(|(n, _)| n.to_ascii_lowercase().starts_with(&taken))
-            {
+            if is_taken(&streams, name) {
                 return Err(crate::Error::Format(format!("storage {storage} exists")));
             }
             (bytes.to_vec(), streams, lib.len())
@@ -1184,9 +1270,13 @@ fn component_with_objects_bytes(
         h.set("Weight", count.to_string());
         h.set("CompCount", "0");
     } else if let Some(w) = h.get_i64("Weight") {
-        h.set("Weight", (w + count).to_string());
+        h.set("Weight", w.saturating_add(count).to_string());
     }
-    let n = h.get_i64("CompCount").unwrap_or(others as i64).max(0);
+    // a new library replaces the sample's own entry 0
+    let n = match template {
+        Some(_) => next_listed(&h, others),
+        None => 0,
+    };
     h.set("CompCount", (n + 1).to_string());
     h.set(&format!("LibRef{n}"), name);
     h.set(&format!("CompDescr{n}"), descr);
@@ -1228,16 +1318,7 @@ pub fn remove_schlib_component(
         .filter(|(n, _)| !n.starts_with(&prefix))
         .collect();
     let mut h = header_props(&streams)?;
-    // capped by the `LibRef<i>` entries the header holds (QUEUE Q-250): a damaged count must not drive the loops
-    let refs =
-        h.0.iter()
-            .filter(|(k, _)| {
-                k.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("LibRef"))
-                    && k.len() > 6
-                    && k[6..].bytes().all(|b| b.is_ascii_digit())
-            })
-            .count();
-    let n = (h.get_i64("CompCount").unwrap_or(0).max(0) as u64).min(refs as u64) as usize;
+    let n = (h.get_i64("CompCount").unwrap_or(0).max(0) as u64).min(listed(&h) as u64) as usize;
     let k = (0..n)
         .find(|i| h.get(&format!("LibRef{i}")) == Some(name))
         .ok_or_else(|| crate::Error::Format(format!("{name} not in the FileHeader list")))?;
@@ -1252,7 +1333,12 @@ pub fn remove_schlib_component(
     }
     h.set("CompCount", (n - 1).to_string());
     if let Some(w) = h.get_i64("Weight") {
-        h.set("Weight", (w - comp.records.len() as i64).max(0).to_string());
+        h.set(
+            "Weight",
+            w.saturating_sub(comp.records.len() as i64)
+                .max(0)
+                .to_string(),
+        );
     }
     for (s, d) in streams.iter_mut() {
         if s == "/FileHeader" {

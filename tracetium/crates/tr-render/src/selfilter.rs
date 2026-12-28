@@ -1,5 +1,4 @@
-//! Selection Filter (UX baseline gap 16 [UX-BASE selection filter], parity P-env-0183 / P-pcb-0323 /
-//! P-schematic-0294): which object kinds a click, a selection frame, a drag start and Select All may pick. Kinds that
+//! Selection Filter: which object kinds a click, a selection frame, a drag start and Select All may pick. Kinds that
 //! are switched off stay drawn but cannot be selected (and so not moved or edited). One filter per editor kind
 //! (schematic / board), shared by the Properties panel (nothing selected) and the Active Bar pop-up.
 

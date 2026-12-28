@@ -1067,6 +1067,7 @@ fn remove_loop(
         },
     );
     let at = |p: tr_model::Point| {
+        let p = crate::board_origin::shown(lb.board(), p);
         format!(
             "({:.3}, {:.3}) mm",
             tr_model::units::to_mm(p.x),

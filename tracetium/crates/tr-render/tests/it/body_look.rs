@@ -1,4 +1,4 @@
-//! QUEUE Q-437: the look of 3D bodies in the 2D board view, against the values measured in the reference tool –
+//! The look of 3D bodies in the 2D board view, against the values measured in the reference tool –
 //! colours, strengths, hatch period and direction, draw order, visibility. The frame is rebuilt on the CPU from
 //! egui's own triangles (device pixel centres, premultiplied "over", the GPU's fill rule for shared edges), so the
 //! numbers are pixel values, the same on every machine. Synthetic boards only.

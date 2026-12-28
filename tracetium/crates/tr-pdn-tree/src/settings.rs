@@ -14,13 +14,44 @@ use std::fmt;
 use tr_model::assembly::pin_order;
 use tr_model::our_id::{self, IdKind, IdSource, OurId};
 
+use crate::impedance::ImpedanceInput;
+
 /// A settings document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PowerNetwork {
     pub id: OurId,
+    /// The board document as the project names it; `None`: not chosen yet.
+    pub board: Option<String>,
     pub limits: Limits,
+    pub copper: Copper,
+    pub detail: Detail,
     pub nets: Vec<PowerNet>,
     pub devices: Vec<PowerDevice>,
+    /// Components on a supply net that the user left out on purpose ([`crate::check`] does not ask for them again).
+    pub ignored: Vec<ComponentRef>,
+    /// What the user states for the impedance over frequency, one entry per supply net.
+    pub impedance: Vec<ImpedanceInput>,
+}
+
+/// Physical data of the copper that the board does not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Copper {
+    /// Copper temperature in thousandths of °C. `None`: not given, [`ASSUMED_TEMPERATURE_MC`] is assumed.
+    pub temperature_mc: Option<i64>,
+    /// Thickness of the copper on hole walls in nm. `None`: not given; it is needed where a hole carries current.
+    pub plating_nm: Option<i64>,
+}
+
+/// The copper temperature taken when none is given: 20 °C, where the conductivity of copper is defined.
+pub const ASSUMED_TEMPERATURE_MC: i64 = 20_000;
+
+/// How fine the copper is divided for the computation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Detail {
+    Coarse,
+    #[default]
+    Normal,
+    Fine,
 }
 
 /// One limit of [`Limits`].
@@ -219,6 +250,9 @@ pub struct PowerDevice {
     pub id: OurId,
     pub component: ComponentRef,
     pub kind: DeviceKind,
+    /// The most a source or a regulator can deliver, µA, to compare with its loads. `None`: not given, which stops
+    /// nothing. Other kinds have none.
+    pub max_current_ua: Option<i64>,
 }
 
 /// The class of a [`SettingsError`].
@@ -295,7 +329,29 @@ impl NetRole {
     }
 }
 
+impl Detail {
+    /// Every choice, from the least to the most work.
+    pub const ALL: [Detail; 3] = [Detail::Coarse, Detail::Normal, Detail::Fine];
+
+    /// The stored word.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Detail::Coarse => "coarse",
+            Detail::Normal => "normal",
+            Detail::Fine => "fine",
+        }
+    }
+}
+
 impl DeviceKind {
+    /// A source or a regulator: the kinds that can have [`PowerDevice::max_current_ua`].
+    pub fn delivers(&self) -> bool {
+        matches!(
+            self,
+            DeviceKind::Source { .. } | DeviceKind::Regulator { .. }
+        )
+    }
+
     /// The stored word.
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -400,16 +456,21 @@ impl DeviceKind {
 }
 
 /// Largest magnitude of a value: every integer up to it is exact as `f64`.
-const MAX_VALUE: i64 = 1 << 53;
+pub(crate) const MAX_VALUE: i64 = 1 << 53;
 
 impl PowerNetwork {
     /// A document without nets and devices; the limits are the estimates.
     pub fn new(ids: &mut dyn IdSource) -> PowerNetwork {
         PowerNetwork {
             id: our_id::mint(IdKind::PowerNetwork, ids),
+            board: None,
             limits: Limits::default(),
+            copper: Copper::default(),
+            detail: Detail::default(),
             nets: Vec::new(),
             devices: Vec::new(),
+            ignored: Vec::new(),
+            impedance: Vec::new(),
         }
     }
 
@@ -417,7 +478,9 @@ impl PowerNetwork {
     pub fn set_net(&mut self, net: &str, role: NetRole, ids: &mut dyn IdSource) -> OurId {
         if let Some(known) = self.nets.iter_mut().find(|n| n.net == net) {
             known.role = role;
-            return known.id;
+            let id = known.id;
+            self.release_impedance_nets();
+            return id;
         }
         let id = our_id::mint(IdKind::PowerRail, ids);
         self.nets.push(PowerNet {
@@ -440,6 +503,7 @@ impl PowerNetwork {
             id,
             component,
             kind,
+            max_current_ua: None,
         });
         id
     }
@@ -449,10 +513,14 @@ impl PowerNetwork {
         self.nets.iter().find(|n| n.id == id)
     }
 
-    /// Puts the lists into file order: nets and devices by ID, pins in pin order. The meaning stays the same.
+    /// Puts the lists into file order: nets and devices by ID, pins in pin order,
+    /// ignored components by designator. The meaning stays the same.
     pub fn normalize(&mut self) {
+        self.normalize_impedance();
         self.nets.sort_by_key(|n| n.id);
         self.devices.sort_by_key(|d| d.id);
+        self.ignored
+            .sort_by(|a, b| (&a.designator, &a.source_key).cmp(&(&b.designator, &b.source_key)));
         for d in &mut self.devices {
             if let DeviceKind::Load {
                 current: LoadCurrent::PerPin(pins),
@@ -493,6 +561,20 @@ impl PowerNetwork {
             in_range(limit.value(), &(1..=max), &field)?;
         }
 
+        if let Some(board) = &self.board {
+            not_empty(board, "board")?;
+        }
+        let Copper {
+            temperature_mc,
+            plating_nm,
+        } = self.copper;
+        in_range(
+            temperature_mc,
+            &(-100_000..=300_000),
+            "copper.temperature_mc",
+        )?;
+        in_range(plating_nm, &(1..=1_000_000), "copper.plating_nm")?;
+
         let mut roles: BTreeMap<OurId, NetRole> = BTreeMap::new();
         let mut names = BTreeSet::new();
         for (i, n) in self.nets.iter().enumerate() {
@@ -529,6 +611,12 @@ impl PowerNetwork {
             )?;
             for (key, value, range) in d.kind.values() {
                 in_range(value, &range, &format!("{at}.{key}"))?;
+            }
+            let most = format!("{at}.max_current_ua");
+            in_range(d.max_current_ua, &(0..=MAX_VALUE), &most)?;
+            if d.max_current_ua.is_some() && !d.kind.delivers() {
+                let text = "only a source or a regulator delivers current";
+                return Err(fault(Value, &most, text));
             }
             let mut net_of_pin: BTreeMap<&str, OurId> = BTreeMap::new();
             for (key, t) in d.kind.terminals() {
@@ -579,11 +667,21 @@ impl PowerNetwork {
                 }
             }
         }
-        Ok(())
+
+        let mut ignored = BTreeSet::new();
+        for (i, c) in self.ignored.iter().enumerate() {
+            let field = format!("ignored[{i}].designator");
+            not_empty(&c.designator, &field)?;
+            if !ignored.insert((&c.designator, &c.source_key)) {
+                let text = format!("the component \"{}\" is listed twice", c.designator);
+                return Err(fault(Duplicate, &field, &text));
+            }
+        }
+        self.validate_impedance()
     }
 }
 
-fn not_empty(text: &str, field: &str) -> Result<(), SettingsError> {
+pub(crate) fn not_empty(text: &str, field: &str) -> Result<(), SettingsError> {
     if text.is_empty() {
         return Err(SettingsError::new(
             ErrorKind::Value,
@@ -594,7 +692,7 @@ fn not_empty(text: &str, field: &str) -> Result<(), SettingsError> {
     Ok(())
 }
 
-fn in_range(
+pub(crate) fn in_range(
     value: Option<i64>,
     range: &std::ops::RangeInclusive<i64>,
     field: &str,

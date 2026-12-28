@@ -1,4 +1,4 @@
-//! The tools on a native KiCad project (QUEUE Q-091 phase 9, on top of Q-094): the same tools open, read, edit and
+//! The tools on a native KiCad project: the same tools open, read, edit and
 //! save a `.kicad_pro` project through the code the window uses. What the files of that format cannot hold yet is
 //! said by the tool that made the change (`cannot_save`), and a refused save leaves the file as it was.
 //! Fixture: the synthetic two-sheet project + board of the tr-io-kicad tests (its reference netlist is in
@@ -384,7 +384,7 @@ fn an_edit_the_file_cannot_hold_is_named_at_once_and_save_changes_nothing() {
     assert_eq!(r["cannot_save"][0]["reason"], reason);
     c.ok("undo", json!({"document": CHILD}));
 
-    // Add New works in a KiCad project too (Q-354): the new sheet joins the project
+    // Add New works in a KiCad project too: the new sheet joins the project
     // unsaved, nothing is written to disk until it is saved
     let (_, text, err) = c.tool("add_document", json!({"kind": "schematic"}));
     assert!(!err, "add_document: {text}");
@@ -494,7 +494,7 @@ fn board_edits_are_saved_into_the_kicad_board_and_a_free_pad_is_named_as_not_sav
         "one more segment in the file"
     );
 
-    // a new pour is saved as a zone list of its own (Q-120 part 4): nothing to say
+    // a new pour is saved as a zone list of its own: nothing to say
     let (d, text, err) = c.tool(
         "place_polygon_pour",
         json!({"document": BOARD, "layer": "B.Cu", "net": "GND",
@@ -589,7 +589,7 @@ fn a_prjpcb_project_never_carries_the_note() {
     }
 }
 
-/// The rules of a KiCad project (Q-094 phase 8: net classes and board constraints of the project file shown as
+/// The rules of a KiCad project (net classes and board constraints of the project file shown as
 /// design rules, an edited value written back as one value span): read, changed and saved through the tools. The
 /// fixture is the probe of the tr-io-kicad tests – classes Default 0.3 mm, A 0.5, B 0.2; the other program's own
 /// check reports 3 clearance violations on it and 4 once class B has 0.3 mm (`rules_write.rs`), and the project
@@ -711,7 +711,7 @@ fn project_options_of_a_kicad_project_are_refused_with_the_window_s_sentence() {
     assert_eq!(std::fs::read(dir.join("demo.kicad_pro")).unwrap(), pro);
 }
 
-/// Phase 28: Place › Part on a KiCad sheet through the tools – the window's two columns (list_library_parts) and
+/// Place › Part on a KiCad sheet through the tools – the window's two columns (list_library_parts) and
 /// the symbol on the cursor placed by one click (place_part): a symbol the sheet already holds, a symbol of a
 /// library of the project's table and a power symbol of that library; saved into the sheet's own file.
 #[test]

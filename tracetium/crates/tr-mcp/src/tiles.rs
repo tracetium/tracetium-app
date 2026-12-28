@@ -1,4 +1,4 @@
-//! QUEUE Q-225 phase 3 (D-111): PNG tiles of the schematic sheets for `tracetium --export-design` – no window, no GPU.
+//! PNG tiles of the schematic sheets for `tracetium --export-design` – no window, no GPU.
 //!
 //! The pixels come from the same sheet painter the window and the Smart PDF use ([`tr_render::sheet::sheet_shapes`],
 //! with the file's own colours like every output): the shapes are tessellated by egui exactly as for the screen and
@@ -91,7 +91,7 @@ impl Textures {
 /// A texture to sample from: egui's own, or an embedded sheet image registered for outputs.
 enum Sampler<'a> {
     Egui(&'a Tex),
-    /// Straight RGBA rows from the top (premultiplied while sampling); always nearest ("no smoothing", Q-228).
+    /// Straight RGBA rows from the top (premultiplied while sampling); always nearest ("no smoothing").
     Image(&'a tr_render::sheet::ImagePixels),
     /// No texture known: the vertex colour alone.
     White,
@@ -340,7 +340,12 @@ impl TileRenderer {
         let mut shapes = Vec::new();
         let mut full = self.ctx.run_ui(egui::RawInput::default(), |ui| {
             let painter = ui.ctx().layer_painter(egui::LayerId::background());
-            let paint = || tr_render::sheet::sheet_shapes(&painter, view, sheet).0;
+            // this context does not know the window's textures: the images are painted from their pixels
+            let paint = || {
+                tr_render::sheet::with_image_pixels(|| {
+                    tr_render::sheet::sheet_shapes(&painter, view, sheet).0
+                })
+            };
             shapes = if document {
                 tr_render::palette::with_document_colours(paint)
             } else {
@@ -415,7 +420,7 @@ impl TileRenderer {
         canvas
     }
 
-    /// Q-378: `get_image` of a sheet larger than the window shows it – the area of the window's `view`, drawn again
+    /// `get_image` of a sheet larger than the window shows it – the area of the window's `view`, drawn again
     /// off-screen `width` pixels wide by the same sheet painter, in the window's palette on the window's canvas colour
     /// (selection marks and overlays are not part of it). Returns the PNG, its height and the view it was drawn in.
     pub fn sheet_picture(

@@ -66,7 +66,7 @@ pub struct DrcDialog {
 pub struct DrcRun {
     pub doc: String,
     rx: mpsc::Receiver<BatchResult>,
-    cancel: Arc<AtomicBool>,
+    pub(crate) cancel: Arc<AtomicBool>,
     progress: Arc<Mutex<(usize, usize, String)>>,
     started: std::time::Instant,
     options: BatchOptions,
@@ -97,9 +97,8 @@ pub fn flag_acts(f: DrcFlag) -> bool {
     )
 }
 
-/// The row text of a type whose check is built but whose rules cannot be read from or written to a board file yet.
-pub const ENGINE_ONLY_NOTE: &str =
-    "not checked: no rule of this type can be stored in a board file yet";
+/// The row text of a type this version has no check for (its rules are kept and saved).
+pub const NOT_CHECKED_NOTE: &str = "not checked in this version";
 
 /// Whether the tick of `ty` in `list` can be changed in this version, else the reason shown in the row.
 pub fn tick_state(options: &DrcOptions, list: DrcList, ty: &RuleType) -> Result<(), &'static str> {
@@ -108,11 +107,7 @@ pub fn tick_state(options: &DrcOptions, list: DrcList, ty: &RuleType) -> Result<
     };
     match info.usage {
         RuleUse::Config => return Err("configuration rule – nothing to check"),
-        // the check exists, but the file keys of the type are not known: no board can hold such a rule
-        RuleUse::NotYet if tr_check::more::ENGINE_ONLY.contains(ty) => {
-            return Err(ENGINE_ONLY_NOTE)
-        }
-        RuleUse::NotYet => return Err("not checked in this version"),
+        RuleUse::NotYet => return Err(NOT_CHECKED_NOTE),
         RuleUse::Checked => {}
     }
     if !options.in_file() {
@@ -214,6 +209,31 @@ enum Choice {
     Run,
     Ok,
     Cancel,
+}
+
+/// Asks for a frame from the worker thread of a check, to show its progress or its result – only while the run is
+/// wanted: a cancelled worker goes on to its next step, and what it reports there is shown nowhere.
+pub(crate) struct Wake {
+    ctx: Option<egui::Context>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Wake {
+    pub(crate) fn new(ctx: Option<egui::Context>, cancel: &Arc<AtomicBool>) -> Self {
+        Wake {
+            ctx,
+            cancel: cancel.clone(),
+        }
+    }
+
+    pub(crate) fn wake(&self) {
+        if self.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(ctx) = &self.ctx {
+            ctx.request_repaint();
+        }
+    }
 }
 
 impl crate::TracetiumApp {
@@ -407,7 +427,7 @@ impl crate::TracetiumApp {
             cancel.clone(),
             progress.clone(),
         );
-        let ctx = self.egui_ctx.clone();
+        let wake = Wake::new(self.egui_ctx.clone(), &cancel);
         let spawned = std::thread::Builder::new()
             .name("design-rule-check".into())
             .spawn(move || {
@@ -415,14 +435,10 @@ impl crate::TracetiumApp {
                     if let Ok(mut g) = pr.lock() {
                         *g = (p.step, p.steps, p.what.to_string());
                     }
-                    if let Some(ctx) = &ctx {
-                        ctx.request_repaint();
-                    }
+                    wake.wake();
                 });
                 let _ = tx.send(res);
-                if let Some(ctx) = &ctx {
-                    ctx.request_repaint();
-                }
+                wake.wake();
             });
         if let Err(e) = spawned {
             self.messages = vec![format!(
@@ -853,7 +869,7 @@ fn rules_page(ui: &mut egui::Ui, w: &mut DrcDialog) {
                                 r.on_disabled_hover_text(why);
                             }
                         }
-                        if w.used.contains(&info.ty) && note == "not checked in this version" {
+                        if w.used.contains(&info.ty) && note == NOT_CHECKED_NOTE {
                             ui.colored_label(
                                 ui.visuals().warn_fg_color,
                                 "has rules on this board – not checked in this version",
@@ -919,16 +935,21 @@ mod tests {
         );
         assert_eq!(
             tick_state(o, DrcList::Batch, &RuleType::Creepage),
-            Err("not checked in this version")
+            Err(NOT_CHECKED_NOTE)
         );
         assert_eq!(
             tick_state(o, DrcList::Batch, &RuleType::PolygonConnect),
             Err("configuration rule – nothing to check")
         );
-        // the two types with an engine and no file keys say why they stay unticked
-        for ty in [RuleType::AcuteAngle, RuleType::SmdNeckDown] {
+        // every type without a check says exactly that, whether its rules can be stored or not
+        for info in RULE_TYPES.iter().filter(|i| i.usage == RuleUse::NotYet) {
             for list in [DrcList::Batch, DrcList::Online] {
-                assert_eq!(tick_state(o, list, &ty), Err(ENGINE_ONLY_NOTE));
+                assert_eq!(
+                    tick_state(o, list, &info.ty),
+                    Err(NOT_CHECKED_NOTE),
+                    "{:?}",
+                    info.ty
+                );
             }
         }
         assert_eq!(
@@ -990,5 +1011,25 @@ mod tests {
             "The file also ticks rule kinds this version cannot name – they are kept as they are. Batch: 64, 67."
         );
         assert_eq!(unknown_text(&dialog("0", "0").options), None);
+    }
+
+    /// A worker that notices the cancel late asks for no more frames: they cost work for nothing, and on a loaded
+    /// machine they kept the window from coming to rest after Esc.
+    #[test]
+    fn a_cancelled_check_asks_for_no_more_frames() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ctx = egui::Context::default();
+        let n = asked.clone();
+        ctx.set_request_repaint_callback(move |_| {
+            n.fetch_add(1, Ordering::Relaxed);
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let wake = Wake::new(Some(ctx), &cancel);
+        wake.wake();
+        let shown = asked.load(Ordering::Relaxed);
+        assert_eq!(shown, 1, "progress of a running check is shown");
+        cancel.store(true, Ordering::Relaxed);
+        wake.wake();
+        assert_eq!(asked.load(Ordering::Relaxed), shown);
     }
 }

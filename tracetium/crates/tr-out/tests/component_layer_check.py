@@ -1,7 +1,7 @@
 """Gerber X2 component layers read by an independent parser (gerbonara, Apache-2.0; test-only) and compared with
 the pick-and-place CSV and the CSV pin list of the same package:
-python3 -I component_layer_check.py <package dir> <origin x mm> <origin y mm>
-1. one ComponentMain flash (0.3 mm) per PnP row of that side, at PnP X/Y + origin, with .C / .CRot / .CVal / .CFtp
+python3 -I component_layer_check.py <package dir>
+1. one ComponentMain flash (0.3 mm) per PnP row of that side, at PnP X/Y (one origin for the whole package), with .C / .CRot / .CVal / .CFtp
    equal to Designator / Rotation / Value / Footprint;
 2. ComponentPin flashes (zero size) carry .C + .P and give, per component, exactly the pins of netlist.csv;
 3. ComponentOutline,Body draws carry .C of a placed component; file function per side.
@@ -11,7 +11,7 @@ from pathlib import Path
 warnings.simplefilter("ignore")
 from gerbonara import GerberFile
 
-d = Path(sys.argv[1]); ox, oy = float(sys.argv[2]), float(sys.argv[3])
+d = Path(sys.argv[1])
 errs = []
 def err(m):
     if len(errs) < 40: errs.append(m)
@@ -39,7 +39,7 @@ for side, fname, ff in (("Top", "component_top.gbr", "Component,L1,Top"), ("Bott
             r = rows.get(des)
             if r is None: err(f"{fname}: {des} not in PnP {side}"); continue
             if abs(o.aperture.diameter - 0.3) > 1e-9: err(f"{des}: main aperture {o.aperture.diameter}")
-            if abs(o.x - ox - float(r["X"])) > 0.0011 or abs(o.y - oy - float(r["Y"])) > 0.0011:
+            if abs(o.x - float(r["X"])) > 0.0011 or abs(o.y - float(r["Y"])) > 0.0011:
                 err(f"{des}: at {o.x},{o.y} vs PnP {r['X']},{r['Y']}")
             if abs(float(o.attrs[".CRot"][0]) - float(r["Rotation"])) > 0.0011: err(f"{des}: CRot")
             if o.attrs.get(".CVal", ("",))[0] != r["Value"]: err(f"{des}: CVal")

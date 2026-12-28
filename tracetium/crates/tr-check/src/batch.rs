@@ -9,7 +9,9 @@ use crate::ruleset::RuleSet;
 use crate::violation::{f64_against_limit, mm_pair, mm_text, Severity, Violation, ViolationKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tr_geom::check::{check_all, CheckOpts, Finding, FindingKind, WIDTH_SLACK};
+use tr_geom::check::{
+    check_all, chord_slack, CheckOpts, Finding, FindingKind, GAP_SLACK, WIDTH_SLACK,
+};
 use tr_model::{
     Board, Coord, Layer, ObjKind, ObjectId, Point, PolygonId, Rect, RuleKind, RuleType, RuleUse,
     RULE_TYPES,
@@ -39,6 +41,9 @@ pub struct BatchOptions {
     /// islands that touch no other copper of their net from that size on, and every free copper object without a
     /// net (Q-074). Needs Un-Routed Net ticked, as in the reference. `None` = not looked at.
     pub dead_copper: Option<f64>,
+    /// Acute Angle: degrees below the limit that still pass. 0 = as measured in the reference tool; the DFM check
+    /// gives the rounding of coordinates to the file grid, which turns a drawn 90° into 89.999…°.
+    pub angle_tolerance: f64,
     /// Geometry checks on scoped threads (same result).
     pub parallel: bool,
 }
@@ -63,6 +68,7 @@ impl Default for BatchOptions {
             zero_hole_pads: false,
             broken_planes: false,
             dead_copper: None,
+            angle_tolerance: 0.0,
             parallel: true,
         }
     }
@@ -226,6 +232,21 @@ pub fn pour_view(board: &Board) -> Board {
     b.build()
 }
 
+/// One sentence for each pour whose narrow places are not looked for.
+pub(crate) fn too_large_pours(board: &Board) -> Vec<String> {
+    board
+        .polygons()
+        .iter()
+        .filter(|p| p.fill.as_deref().is_some_and(tr_geom::neck::too_large))
+        .map(|p| {
+            format!(
+                "Polygon {}: larger than 2 m – its narrow places are not checked",
+                p.name
+            )
+        })
+        .collect()
+}
+
 /// The starved thermal reliefs of `board` (report option, [`BatchOptions::starved_thermals`]): every polygon is
 /// poured again by tr-geom on a scratch copy – the stored copper of the board says nothing about spokes – and the
 /// reliefs of the fresh pours (and of plane layers) are counted. A relief is listed when it keeps less than
@@ -243,7 +264,7 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
     if board.polygons().is_empty() && !planes {
         return Vec::new();
     }
-    let view = pour_view(board);
+    let view = pour_view(&board.within_reach().0);
     let mut g = tr_geom::model::from_model(&view);
     let rule = tr_geom::model::ModelClearance::new(&view);
     let mut scratch = tr_model::BoardBuilder::from_board(view);
@@ -266,7 +287,7 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
 
 /// Copper clearance and board-edge clearance as Tools › Design Rule Check has reported them since R3 (also used by
 /// the RefEDA DRC series generator, tr-ui example drc_ladder): the board with every stored pour fill as copper
-/// regions, the copper-clearance violations (per-pair rule with evaluated queries, 1 µm tolerance, pour arc
+/// regions, the copper-clearance violations (per-pair rule with evaluated queries, 50 nm tolerance, pour arc
 /// resolution for poured copper) and the board-edge violations.
 pub fn drc_violations(
     board: &Board,
@@ -275,30 +296,38 @@ pub fn drc_violations(
     Vec<tr_geom::drc::Violation>,
     Vec<tr_geom::drc::Violation>,
 ) {
+    let board = &*board.bounded().0;
     let (poured, _) = poured_board(board);
-    let (v, edge) = clearance_and_edge(board, &poured, true, true, false);
+    let g = tr_geom::model::from_model(&poured);
+    let (v, edge) = clearance_and_edge(board, &poured, &g, true, true, false);
     (poured, v, edge)
 }
 
+/// `g` = the geometry of `poured`.
 fn clearance_and_edge(
     board: &Board,
     poured: &Board,
+    g: &tr_geom::board::GeomBoard,
     clearance: bool,
     edge: bool,
     parallel: bool,
 ) -> (Vec<tr_geom::drc::Violation>, Vec<tr_geom::drc::Violation>) {
     let b = poured;
-    let g = tr_geom::model::from_model(b);
     let mut v = Vec::new();
     if clearance {
-        let rule = tr_geom::model::ModelClearance::new(b);
-        // tolerance: pour-arc resolution for poured copper, 1 µm for other pairs
+        let mut rule = tr_geom::model::ModelClearance::new(b);
+        // the regions `poured_board` added are poured copper
+        let pieces = b.regions().iter().map(|r| r.id);
+        if let Some(id) = pieces.filter(|id| board.region(*id).is_none()).min() {
+            rule.pour_pieces_from(id.0);
+        }
+        // tolerance: pour-arc resolution for poured copper, `pair_slack` for other pairs
         let arc_tol = pour_tolerance(board);
         let is_pour = |id: u64| matches!(b.kind_of(ObjectId(id)), Some(ObjKind::Region));
         let all = if parallel {
-            tr_geom::drc::check_board_par(&g, &rule)
+            tr_geom::drc::check_board_par(g, &rule)
         } else {
-            tr_geom::drc::check_board(&g, &rule)
+            tr_geom::drc::check_board(g, &rule)
         };
         v = all
             .into_iter()
@@ -306,23 +335,41 @@ fn clearance_and_edge(
                 // the rule the reference tool applies to THIS pair (queries such as InComponent / IsPad evaluated)
                 let need =
                     b.clearance_between(ObjectId(x.a), ObjectId(x.b), Layer::Copper(x.layer));
-                clearance_violates(x, is_pour(x.a) || is_pour(x.b), need, arc_tol)
+                let need = kind_table_need(&rule, x, need);
+                clearance_violates(b, x, is_pour(x.a) || is_pour(x.b), need, arc_tol)
             })
             .collect();
     }
     let e = if edge {
-        tr_geom::model::check_board_edge(&g, b)
+        tr_geom::model::check_board_edge(g, b)
     } else {
         Vec::new()
     };
     (v, e)
 }
 
+/// The clearance a pair needs (Q-439): `Board::clearance_between` knows the base value of a rule only, so on a board
+/// whose rules have a clearance matrix the value of the geometry counts, which takes the pair's own cell – a cell
+/// above the base value would be lost otherwise.
+pub(crate) fn kind_table_need(
+    rule: &tr_geom::model::ModelClearance,
+    x: &tr_geom::drc::Violation,
+    base: Coord,
+) -> Coord {
+    if rule.has_kind_tables() {
+        x.required
+    } else {
+        base
+    }
+}
+
 /// Is a copper-clearance finding of the geometry a violation to report? The gap must be short of the rule by more
-/// than the tolerance: the pour-arc resolution when a region is involved (`pour`), 1 µm for other pairs. `need` =
-/// `Board::clearance_between` of the pair. One function for the batch and the online check, so both list the
+/// than the tolerance: the pour-arc resolution when a region is involved (`pour`), [`GAP_SLACK`] for other pairs (plus
+/// what flattened arcs of `b`'s objects may be off). `need` = `Board::clearance_between` of the pair, or its matrix value
+/// ([`kind_table_need`]). One function for the batch and the online check, so both list the
 /// same rows for the same board.
 pub(crate) fn clearance_violates(
+    b: &Board,
     x: &tr_geom::drc::Violation,
     pour: bool,
     need: Coord,
@@ -331,9 +378,14 @@ pub(crate) fn clearance_violates(
     let tol = if pour {
         arc_tol
     } else {
-        tr_model::units::um(1.0)
+        pair_slack(b, x.a, x.b, x.layer)
     };
     x.actual + (tol as f64) < need.min(x.required) as f64
+}
+
+/// [`GAP_SLACK`] plus [`chord_slack`] of both objects.
+fn pair_slack(b: &Board, x: u64, y: u64, layer: u8) -> Coord {
+    GAP_SLACK + chord_slack(b, x, layer) + chord_slack(b, y, layer)
 }
 
 /// What turns findings into [`Violation`]s (texts, rule names, jump boxes) – shared by the batch and the online
@@ -546,7 +598,7 @@ impl Ctx<'_> {
                     )
                 };
                 if f.kind == FindingKind::Keepout {
-                    // same tolerance as copper clearance: pour-arc resolution when a pour is involved, else 1 µm
+                    // same tolerance as copper clearance: pour-arc resolution when a pour is involved, else 50 nm
                     let pour = f
                         .objs
                         .iter()
@@ -554,7 +606,8 @@ impl Ctx<'_> {
                     let tol = if pour {
                         self.arc_tol
                     } else {
-                        tr_model::units::um(1.0)
+                        let other = f.objs.get(1).unwrap_or(&f.objs[0]);
+                        pair_slack(self.board, f.objs[0], *other, f.layer.unwrap_or(0))
                     };
                     if f.actual + tol as f64 >= f.required as f64 {
                         return None;
@@ -1090,6 +1143,10 @@ pub fn run_batch(
     progress: &mut dyn FnMut(Progress),
 ) -> BatchResult {
     let mut res = BatchResult::default();
+    // what a damaged file put outside the coordinate range is left out and said
+    let (board, damaged) = board.bounded();
+    let board = &*board;
+    res.warnings.extend(damaged);
     let steps = 6;
     let mut step = 0;
     let mut next = |what: &str, progress: &mut dyn FnMut(Progress)| -> bool {
@@ -1121,13 +1178,15 @@ pub fn run_batch(
     let mut all: Vec<Violation> = Vec::new();
 
     stop_if_cancelled!("Clearance");
-    let (clr, edge) = clearance_and_edge(
-        board,
-        &poured,
+    let (clearance, outline) = (
         has(RuleType::Clearance),
         has(RuleType::BoardOutlineClearance),
-        opts.parallel,
     );
+    // the geometry of the poured board; the next step makes the one of `board` out of it
+    let geometry = (clearance || outline).then(|| tr_geom::model::from_model(&poured));
+    let (clr, edge) = geometry.as_ref().map_or_else(Default::default, |g| {
+        clearance_and_edge(board, &poured, g, clearance, outline, opts.parallel)
+    });
     all.extend(clr.iter().map(|v| {
         ctx.pair(
             RuleType::Clearance,
@@ -1144,6 +1203,11 @@ pub fn run_batch(
             v,
         )
     }));
+
+    // the board edge check is not ticked: poured copper past the outline is said anyway
+    if !outline {
+        res.warnings.extend(crate::past_outline::warning(board));
+    }
 
     stop_if_cancelled!("Connectivity, holes and widths");
     let geo = CheckOpts {
@@ -1165,11 +1229,27 @@ pub fn run_batch(
         || geo.widths
         || geo.necks;
     if any_geo {
-        let g = tr_geom::model::from_model(board);
+        if geo.necks {
+            res.warnings.extend(too_large_pours(board));
+        }
+        let g = match geometry {
+            Some(g) => {
+                let regions = owner.keys().map(|id| ObjectId(*id));
+                let pours = board.polygons().iter().filter(|p| p.fill.is_some());
+                tr_geom::model::with_other_objects(g, board, regions, pours.map(|p| p.id.into()))
+            }
+            None => tr_geom::model::from_model(board),
+        };
         let found = check_all(&g, board, None, &geo);
         all.extend(found.iter().filter_map(|f| ctx.finding(f)));
     }
     if let Some(percent) = opts.starved_thermals {
+        let said = board.within_reach().1;
+        if !said.is_empty() && !board.polygons().is_empty() {
+            res.warnings.push(
+                "Starved thermals: only copper up to 0.95 m from the origin is checked".into(),
+            );
+        }
         let found = starved_thermal_findings(board, percent, opts.parallel);
         all.extend(found.iter().filter_map(|f| ctx.finding(f)));
     }
@@ -1188,7 +1268,7 @@ pub fn run_batch(
     ));
 
     stop_if_cancelled!("Manufacturing, placement and SMT checks");
-    all.extend(crate::more::connectivity_family(&ctx, &opts.types));
+    all.extend(crate::more::connectivity_family(&ctx, opts));
     all.extend(crate::surface::surface_family(
         &ctx,
         &opts.types,
@@ -1218,10 +1298,6 @@ pub fn run_batch(
         let state = match info.usage {
             RuleUse::Checked if ticked => TypeState::Checked,
             RuleUse::Checked if enabled > 0 => TypeState::NotTicked,
-            // an engine-only type the caller asked for by name was evaluated
-            RuleUse::NotYet if ticked && crate::more::ENGINE_ONLY.contains(&info.ty) => {
-                TypeState::Checked
-            }
             RuleUse::NotYet if enabled > 0 => TypeState::NoCheck,
             _ => continue,
         };
@@ -1241,6 +1317,30 @@ pub fn run_batch(
             .is_some_and(|r| r.enabled && opts.types.contains(&r.ty));
         if checked {
             res.warnings.push(i.message.clone());
+        }
+    }
+    // a rule whose limit could not be read from its record was not evaluated: said, never passed over
+    for ty in [RuleType::AcuteAngle, RuleType::SmdNeckDown] {
+        if !opts.types.contains(&ty) {
+            continue;
+        }
+        for r in rules.of_type(&ty).iter().filter(|r| r.enabled) {
+            let kind = board.rules().get(r.id).map(|m| &m.kind);
+            if matches!(kind, Some(RuleKind::Other { .. })) {
+                res.warnings.push(format!(
+                    "{}: rule {} not checked – its limit is missing or cannot be read",
+                    ty.display_name(),
+                    r.name
+                ));
+            }
+        }
+    }
+    if opts.types.contains(&RuleType::AcuteAngle) {
+        for r in rules.without_a_net(&RuleType::AcuteAngle, &facts) {
+            res.warnings.push(format!(
+                "Acute Angle: rule {} is not used – its scope selects no net, and this rule type is chosen by net (InNet, InNetClass)",
+                r.name
+            ));
         }
     }
     for s in &res.summary {

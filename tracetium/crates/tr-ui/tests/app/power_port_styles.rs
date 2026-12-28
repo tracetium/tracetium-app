@@ -290,3 +290,59 @@ fn a_connector_and_a_power_port_have_no_common_style() {
     assert!(h.query_by_label("2 objects selected").is_some());
     assert!(h.query_by_label("Style").is_none());
 }
+
+/// QUEUE Q-400 step 3: Place › Off Sheet Connector – Tab offers the name and the two styles, Space turns it, a typed
+/// name counts up like that of a port, each click is one undo step.
+#[test]
+fn place_off_sheet_connector_from_the_menu() {
+    let (mut h, dir) = harness();
+    let view = h.state().project.as_ref().unwrap().views[DOC];
+    let at = |x: f64, y: f64| view.to_screen(Point::new(mil(x), mil(y)));
+    let before = ports(&h).len();
+    menu(&mut h, "Off Sheet Connector");
+    click(&mut h, at(1800.0, 1200.0));
+    h.key_press(egui::Key::Space);
+    h.run();
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert!(h.state().placement_paused);
+    assert!(h.query_by_label("Off Sheet Connector").is_some());
+    pick(&mut h, "Left", "Right");
+    h.state_mut().sheet_defaults.off_sheet = Some("OS7".into());
+    h.get_by_label("Resume placement").click();
+    h.run();
+    click(&mut h, at(2200.0, 1200.0));
+    click(&mut h, at(2600.0, 1200.0));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    let placed: Vec<_> = ports(&h)[before..]
+        .iter()
+        .map(|o| {
+            assert!(o.is_off_sheet_connector());
+            (o.text.clone(), o.style, o.orientation)
+        })
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            ("OffSheet1".into(), 0, 0),
+            ("OS7".into(), 1, 1),
+            ("OS8".into(), 1, 1)
+        ]
+    );
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.sheets.get_mut(DOC).unwrap().as_mut().unwrap();
+    assert_eq!(ed.undo_label(), Some("Place Off Sheet Connector"));
+    p.save(DOC).unwrap();
+    let sheet = tr_io_refeda::schdoc::read_schdoc(&dir.join(DOC)).unwrap();
+    let names: Vec<&str> = sheet
+        .objects
+        .iter()
+        .filter(|o| o.is_off_sheet_connector())
+        .map(|o| o.text.as_str())
+        .collect();
+    assert_eq!(names, ["OffSheet1", "OS7", "OS8"]);
+    let ed = p.sheets.get_mut(DOC).unwrap().as_mut().unwrap();
+    assert!(ed.undo());
+    assert_eq!(ports(&h).len(), before + 2);
+}

@@ -13,6 +13,7 @@ use crate::messages::{self, Message, Target};
 use tr_model::sch::{DocKind, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, to_mm, Point, Rect};
 use tr_render::pick;
+use tr_render::sheet::with_system_texts;
 
 /// Most rows one search lists in Messages; the rest is counted in a row of its own.
 pub const MAX_ROWS: usize = 1000;
@@ -64,6 +65,13 @@ pub struct FindText {
     /// Give the text field the keyboard with its text selected (once).
     focus: bool,
     last: Option<Last>,
+}
+
+impl FindText {
+    /// The project of the last search is gone: its matches are too, the query stays.
+    pub(crate) fn forget_results(&mut self) {
+        self.last = None;
+    }
 }
 
 /// The last search: what was asked, of which state of the documents, and its block of Messages lines.
@@ -463,7 +471,7 @@ impl crate::TracetiumApp {
             self.messages.push(format!("Find Text: {NO_SHEET}"));
             return;
         }
-        self.replace_text.close(); // one window with a text to find at a time
+        self.replace_text_close(); // one window with a text to find at a time
         self.find_text.open = true;
         self.find_text.focus = true;
     }
@@ -523,6 +531,7 @@ impl crate::TracetiumApp {
         let mut first = None;
         let mut errors = Vec::new();
         for d in &docs {
+            let texts = p.system_texts(d, self.variant.as_deref());
             let sheet = match p.load(d) {
                 Ok(s) => s,
                 Err(e) => {
@@ -530,9 +539,10 @@ impl crate::TracetiumApp {
                     continue;
                 }
             };
-            let (hits, skipped): (Vec<Hit>, Vec<Hit>) = find_in_sheet(sheet, &q)
-                .into_iter()
-                .partition(|h| q.hidden || !h.hidden);
+            let (hits, skipped): (Vec<Hit>, Vec<Hit>) =
+                with_system_texts(texts, || find_in_sheet(sheet, &q))
+                    .into_iter()
+                    .partition(|h| q.hidden || !h.hidden);
             unseen += skipped.len();
             sheets += usize::from(!hits.is_empty());
             found += hits.len();

@@ -12,6 +12,7 @@
 use crate::project::{plain_text, push_model, OpenProject, SymbolError};
 use std::path::Path;
 use tr_io_kicad::symbols::{Graphic, LibPin, LibSymbol};
+use tr_io_refeda::library_name::same_name;
 use tr_io_refeda::schlib::{comment_object, LibEdit};
 use tr_model::units::{mil, to_mil, Coord, Point};
 
@@ -84,7 +85,7 @@ fn edit(props: tr_model::sch::Props) -> LibEdit {
     }
 }
 
-/// A library object of the sheet constructors: owned by part 1, line colour of the library lines.
+/// A library object of the sheet constructors: a symbol body owned by part 1, line colour of the library lines.
 fn lib_object(mut o: tr_model::sch::SchObject, solid: Option<bool>) -> LibEdit {
     tr_io_refeda::schdoc::sync_props(&mut o);
     o.props.set("OwnerPartId", "1");
@@ -97,6 +98,7 @@ fn lib_object(mut o: tr_model::sch::SchObject, solid: Option<bool>) -> LibEdit {
         Some(false) => o.props.remove("IsSolid"),
         None => {}
     }
+    tr_io_refeda::schdoc::new::symbol_body(&mut o.props);
     edit(o.props)
 }
 
@@ -389,7 +391,7 @@ impl OpenProject {
             }
             if let Some(d) = &doc {
                 let taken = match self.load_lib(d) {
-                    Ok(l) => l.iter().any(|c| c.name.eq_ignore_ascii_case(name)),
+                    Ok(l) => l.iter().any(|c| same_name(&c.name, name)),
                     Err(e) => return Err(Failed(e.clone())),
                 };
                 if taken {

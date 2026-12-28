@@ -1,13 +1,15 @@
 //! Exact numbers: the files hold decimal millimetres, the model 10 pm integers ([`tr_model::units::Coord`]).
 //! No floating point on the way in or out, so a value read and written again is the same value.
 
+use crate::range::MAX_COORD;
 use tr_model::units::Coord;
 
 /// Decimal places of a millimetre in internal units (1 mm = 10^8 units).
 const PLACES: usize = 8;
 
 /// Decimal millimetres as written in a file (`12.7`, `-0.254`, `5`, `.5`, `1e-3`) → internal units.
-/// More than 8 decimals are rounded half away from zero. `None` when the text is not a number.
+/// More than 8 decimals are rounded half away from zero. `None` when the text is not a number or
+/// lies beyond [`MAX_COORD`] ([`crate::range`]).
 pub fn mm_to_coord(text: &str) -> Option<Coord> {
     let t = text.trim();
     let (neg, body) = match t.as_bytes().first()? {
@@ -18,7 +20,10 @@ pub fn mm_to_coord(text: &str) -> Option<Coord> {
     if body.contains(['e', 'E']) {
         // not written by the tool for coordinates; accept through f64
         let v: f64 = t.parse().ok()?;
-        return v.is_finite().then(|| tr_model::units::mm(v));
+        return v
+            .is_finite()
+            .then(|| tr_model::units::mm(v))
+            .filter(in_range);
     }
     let (int, frac) = body.split_once('.').unwrap_or((body, ""));
     if int.is_empty() && frac.is_empty() {
@@ -39,7 +44,11 @@ pub fn mm_to_coord(text: &str) -> Option<Coord> {
         v += 1;
     }
     let v = if neg { -v } else { v };
-    Coord::try_from(v).ok()
+    Coord::try_from(v).ok().filter(in_range)
+}
+
+fn in_range(c: &Coord) -> bool {
+    (-MAX_COORD..=MAX_COORD).contains(c)
 }
 
 /// Internal units → decimal millimetres as the files spell them: no exponent, no trailing zeros, at most
@@ -95,6 +104,17 @@ mod tests {
         }
         // far beyond any board, still no overflow panic
         assert_eq!(mm_to_coord("99999999999999999999999999"), None);
+        assert_eq!(mm_to_coord("1000000"), Some(MAX_COORD));
+        assert_eq!(mm_to_coord("-1000000"), Some(-MAX_COORD));
+        for beyond in [
+            "1000000.00000001",
+            "-1000000.00000001",
+            "92233720368",
+            "1e7",
+            "-1e300",
+        ] {
+            assert_eq!(mm_to_coord(beyond), None, "{beyond}");
+        }
     }
 
     #[test]

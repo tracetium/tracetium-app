@@ -27,7 +27,7 @@ fn clean_board_has_no_violation_and_every_checked_type_in_the_summary() {
     }
     assert_eq!(r.total, 0);
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
-    assert_eq!(r.summary.len(), 22);
+    assert_eq!(r.summary.len(), 24);
     assert!(r
         .summary
         .iter()

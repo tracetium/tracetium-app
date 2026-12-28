@@ -493,6 +493,50 @@ fn eps_eff_from_stackup() {
     assert!(tr_route::model::eps_eff(&b, 0, mm(1.0)) > outer);
 }
 
+/// Two plies between the outer copper and its plane: the whole distance counts, the plies act in series. The expected
+/// value is written out by hand for 0.1 mm of εr 4 and 0.2 mm of εr 5.
+#[test]
+fn eps_eff_takes_every_ply_down_to_the_next_copper() {
+    let mut b = Board::builder(2, mm(1.6));
+    let mut st = tr_model::Stackup::simple(2, mm(1.6));
+    let ply = |d: f64, dk: f64| tr_model::StackEntry::Dielectric {
+        name: String::new(),
+        kind: tr_model::DielectricKind::Prepreg,
+        thickness: mm(d),
+        dk,
+        df: 0.02,
+        material: String::new(),
+    };
+    st.entries.splice(1..2, [ply(0.1, 4.0), ply(0.2, 5.0)]);
+    b.stackup(st);
+    let b = b.build();
+    let er = 0.3 / (0.1 / 4.0 + 0.2 / 5.0);
+    let want = (er + 1.0) / 2.0 + (er - 1.0) / 2.0 / (1.0f64 + 12.0 * 0.3 / 0.6).sqrt();
+    for layer in [0, 1] {
+        let got = tr_route::model::eps_eff(&b, layer, mm(0.6));
+        assert!((got - want).abs() < 1e-9, "layer {layer}: {got} != {want}");
+    }
+}
+
+/// A file without a permittivity gives εr 1 in the model; the delay is then that of the fallback 4.5, not of air.
+#[test]
+fn eps_eff_of_a_dielectric_without_a_value_is_the_fallback() {
+    let simple = Board::builder(4, mm(1.6)).build();
+    let mut b = Board::builder(4, mm(1.6));
+    let mut st = simple.stackup().clone();
+    for e in &mut st.entries {
+        if let tr_model::StackEntry::Dielectric { dk, .. } = e {
+            *dk = 1.0;
+        }
+    }
+    b.stackup(st);
+    let unset = b.build();
+    for layer in 0..4 {
+        let eps = |b: &Board| tr_route::model::eps_eff(b, layer, mm(0.2));
+        assert_eq!(eps(&unset), eps(&simple), "layer {layer}");
+    }
+}
+
 /// Arc corners: the preview carries chords + arcs; the export emits tr-model arcs (no chords);
 /// the rebuilt board is clean and the copper is connected (arc ends meet the legs).
 #[test]

@@ -57,6 +57,12 @@ impl Client {
             _ => panic!("{doc} is not loaded"),
         }
     }
+    fn undo_depth(&self, doc: &str) -> usize {
+        match self.app.project.as_ref().unwrap().boards.get(doc) {
+            Some(Ok(b)) => b.ed.undo_depth(),
+            _ => panic!("{doc} is not loaded"),
+        }
+    }
     fn board(&self, doc: &str) -> &tr_model::Board {
         match self.app.project.as_ref().unwrap().boards.get(doc) {
             Some(Ok(lb)) => lb.board(),
@@ -276,10 +282,17 @@ fn a_part_changes_its_designator_and_comment_and_keeps_its_pins() {
         json!({"document": SCH, "id": id, "text": "R77"}),
     );
     assert_eq!(t["kind"], "Designator");
-    // the sample resistor has no Comment parameter: the tool names the fields the part has
+    // the sample resistor has no Comment in the library: placing gives it one with the part's name (measured)
+    assert_eq!(part["object"]["comment"], "RES");
+    let t = c.ok(
+        "set_text",
+        json!({"document": SCH, "id": id, "text": "1k", "field": "Comment"}),
+    );
+    assert_eq!(t["kind"], "Parameter");
+    // a field the part does not have: the tool names those it has
     let e = c.err(
         "set_text",
-        json!({"document": SCH, "id": id, "text": "x", "field": "Comment"}),
+        json!({"document": SCH, "id": id, "text": "x", "field": "Tolerance"}),
     );
     assert_eq!(e["code"], "not_found");
     let s = c.ok(
@@ -445,6 +458,34 @@ fn board_tools_place_what_the_board_editor_places() {
         json!({"document": PCB, "ids": [vid], "dx": 1.0, "dy": 0}),
     );
     assert_eq!(m["units"], "mm");
+    assert_eq!(m["not_moved"], json!([]));
+    // Q-394: a pad of a component stays in its footprint – alone it is refused and leaves no undo step, beside another
+    // object it is reported, with its component it moves
+    let (pad, owner, at) = {
+        let b = c.board(PCB);
+        let p = b.pads().iter().find(|p| p.component.is_some()).unwrap();
+        (p.id, p.component.unwrap(), p.position)
+    };
+    let place = |c: &Client| c.board(PCB).pad(pad).unwrap().position;
+    let mv = |ids: Value| json!({"document": PCB, "ids": ids, "dx": 1.0, "dy": 0});
+    let steps = c.undo_depth(PCB);
+    let e = c.err("move_objects", mv(json!([pad.0])));
+    assert_eq!(e["code"], "invalid");
+    assert_eq!((place(&c), c.undo_depth(PCB)), (at, steps));
+    let m = c.ok("move_objects", mv(json!([vid, pad.0])));
+    assert_eq!(
+        (&m["moved"], &m["not_moved"]),
+        (&json!([vid]), &json!([pad.0]))
+    );
+    assert_eq!(place(&c), at);
+    let m = c.ok("move_objects", mv(json!([owner.0, pad.0])));
+    assert_eq!(m["moved"], json!([owner.0, pad.0]));
+    assert_eq!(m["not_moved"], json!([]));
+    // (a board move lands on the 2.54 nm steps of the file)
+    let off = place(&c).x - at.x - tr_model::units::mm(1.0);
+    assert!(off.abs() < 254, "1 mm to the right, off by {off}");
+    c.ok("undo", json!({"document": PCB}));
+    c.ok("undo", json!({"document": PCB}));
     let comp =
         c.ok("get_board", json!({"document": PCB, "part": "components"}))["items"][0].clone();
     let cid = comp["id"].as_u64().unwrap();
@@ -865,8 +906,8 @@ fn the_sheets_are_numbered_like_the_sheet_numbering_window_numbers_them() {
     );
 }
 
-/// Q-364: a part placed turned by 180° keeps its designator readable (RefEDA Autoposition, on by default): stored at
-/// 0° / 90° with the justification turned along, and the Smart PDF draws it upright (text matrix cos > 0).
+/// Q-364, Q-466: a part placed turned by 180° keeps its designator readable (RefEDA Autoposition, on by default): stored
+/// level at its automatic place above the body, and the Smart PDF draws it upright (text matrix cos > 0).
 #[test]
 fn a_part_placed_at_180_keeps_its_designator_upright_also_in_the_pdf() {
     let mut c = Client::open("upright");
@@ -889,14 +930,12 @@ fn a_part_placed_at_180_keeps_its_designator_upright_also_in_the_pdf() {
         .find(|o| o.kind == SchKind::Designator && o.owner == Some(id) && !o.deleted)
         .expect("the placed part's designator");
     assert_eq!(d.text, "R180");
-    assert!(
-        d.orientation < 2,
-        "designator upside down: orientation {}",
-        d.orientation
+    // body 200 x 80 mil around the part's origin, pins left and right: the top left corner of the body (measured rule)
+    assert_eq!(
+        (d.location, d.orientation, d.justification),
+        (tr_model::units::Point::mil(900.0, 1040.0), 0, 0)
     );
-    // turned with the string: the library's bottom-left (0) becomes top-right (8), so it covers the same box
-    assert_eq!(d.justification, 8);
-    // File › Save keeps it: the record has no Orientation 2 / 3 and carries Justification=8 (read back after reopen)
+    // File › Save keeps it: the record has neither Orientation nor Justification, as measured (read back after reopen)
     c.ok("save", json!({"document": SCH}));
     let file = c.app.project.as_ref().unwrap().dir.join(SCH);
     let bytes = std::fs::read(&file).unwrap();
@@ -907,9 +946,9 @@ fn a_part_placed_at_180_keeps_its_designator_upright_also_in_the_pdf() {
         .expect("the saved designator R180")
         .to_string()
         + "|";
-    assert!(rec.contains("|Justification=8|"), "{rec}");
+    assert!(rec.contains("|Location.X=90|Location.Y=104|"), "{rec}");
     assert!(
-        !rec.contains("|Orientation=2|") && !rec.contains("|Orientation=3|"),
+        !rec.contains("|Orientation=") && !rec.contains("|Justification="),
         "{rec}"
     );
 

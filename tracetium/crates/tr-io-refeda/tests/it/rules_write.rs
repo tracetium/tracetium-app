@@ -222,44 +222,50 @@ fn new_rule_is_appended_with_a_fresh_unique_id() {
     assert_eq!(ids.len(), 6, "unique ids stay unique");
 }
 
+/// Add a rule record as Update PCB does: priority 1 of its kind, the others one down.
+fn add_first(b: &mut BoardBuilder, ordinal: u16, text: &str) -> tr_model::RuleId {
+    let raw: Vec<(String, String)> = text
+        .split('|')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let id = b.add_rule_record(Some(ordinal), raw);
+    let ty = b.board().rules().get(id).unwrap().rule_type();
+    let mut order = vec![id];
+    order.extend(
+        b.board()
+            .rules_of_type(&ty)
+            .iter()
+            .map(|r| r.id)
+            .filter(|x| *x != id),
+    );
+    b.set_rule_priorities(&order);
+    id
+}
+
+fn room(name: &str, uid: &str) -> String {
+    format!("RULEKIND=RoomDefinition|NAME={name}|SCOPE1EXPRESSION=InComponentClass('{name}')|SCOPE2EXPRESSION=All|ENABLED=TRUE|PRIORITY=1|UNIQUEID={uid}|DEFINEDBYLOGICALDOCUMENT=FALSE")
+}
+
+/// `<name> <priority>` of every record, in file order.
+fn list(file: &[u8]) -> Vec<String> {
+    let (b, _) = read_pcbdoc_bytes("t", file).unwrap();
+    b.rules()
+        .iter()
+        .filter(|r| !r.is_derived())
+        .map(|r| format!("{} {}", r.name, r.param("PRIORITY").unwrap_or("")))
+        .collect()
+}
+
 /// Measured in the reference tool (QUEUE Q-303): what Update PCB adds goes to the start of `Rules6`, rules and rooms
 /// alike, the last added first; the records of the file keep their places and only their `PRIORITY` grows. The same
 /// again on the saved board.
 #[test]
 fn rules_and_rooms_of_the_schematic_are_written_in_front_the_last_added_first() {
-    fn add_first(b: &mut BoardBuilder, ordinal: u16, text: &str) {
-        let raw: Vec<(String, String)> = text
-            .split('|')
-            .filter_map(|kv| kv.split_once('='))
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-        let id = b.add_rule_record(Some(ordinal), raw);
-        let ty = b.board().rules().get(id).unwrap().rule_type();
-        let mut order = vec![id];
-        order.extend(
-            b.board()
-                .rules_of_type(&ty)
-                .iter()
-                .map(|r| r.id)
-                .filter(|x| *x != id),
-        );
-        b.set_rule_priorities(&order);
-    }
     let width = |name: &str, uid: &str| {
         width_rule(name, 1, "InNet('GND')", 15.0)
             .replace("W1PROBEX", uid)
             .replace("DOCUMENT=FALSE", "DOCUMENT=TRUE")
-    };
-    let room = |name: &str, uid: &str| {
-        format!("RULEKIND=RoomDefinition|NAME={name}|SCOPE1EXPRESSION=InComponentClass('{name}')|SCOPE2EXPRESSION=All|ENABLED=TRUE|PRIORITY=1|UNIQUEID={uid}|DEFINEDBYLOGICALDOCUMENT=FALSE")
-    };
-    let list = |file: &[u8]| -> Vec<String> {
-        let (b, _) = read_pcbdoc_bytes("t", file).unwrap();
-        b.rules()
-            .iter()
-            .filter(|r| !r.is_derived())
-            .map(|r| format!("{} {}", r.name, r.param("PRIORITY").unwrap_or("")))
-            .collect()
     };
     let room_ordinal = RuleType::RoomDefinition.info().unwrap().ordinal as u16;
     let (st, bytes, written, _) = edit("front", |b| {
@@ -301,6 +307,54 @@ fn rules_and_rooms_of_the_schematic_are_written_in_front_the_last_added_first() 
         again[..6],
         ["Late 1", "Sheet2 1", "Twin_1 2", "Twin 3", "Bus 4", "Sheet1 2"]
     );
+}
+
+/// Two rooms Update PCB added, their priorities swapped before saving: the records of a kind stand in the order of
+/// their priority, not of their making. The rule added between them keeps its place.
+#[test]
+fn new_records_of_one_kind_follow_their_priority() {
+    let ordinal = RuleType::RoomDefinition.info().unwrap().ordinal as u16;
+    let width = width_rule("Bus", 1, "InNet('GND')", 15.0)
+        .replace("W1PROBEX", "BUSAAAAA")
+        .replace("DOCUMENT=FALSE", "DOCUMENT=TRUE");
+    for (swap, rooms) in [
+        (false, ["Sheet2 1", "Sheet1 2"]),
+        (true, ["Sheet1 1", "Sheet2 2"]),
+    ] {
+        let (st, _, written, _) = edit(if swap { "swap" } else { "asmade" }, |b| {
+            let first = add_first(b, ordinal, &room("Sheet1", "ROOMAAAA"));
+            add_first(b, 2, &width);
+            let second = add_first(b, ordinal, &room("Sheet2", "ROOMBBBB"));
+            if swap {
+                b.set_rule_priorities(&[first, second]);
+            }
+        });
+        assert_eq!((st.added, st.deleted), (3, 0));
+        assert_eq!(
+            list(&written)[..4],
+            [rooms[0], "Bus 1", rooms[1], "Clearance 1"]
+        );
+    }
+}
+
+/// The same for rules appended behind the file's records (made in the rules editor).
+#[test]
+fn appended_rules_of_one_kind_follow_their_priority() {
+    let (_, _, written, _) = edit("behind", |b| {
+        let first = b.new_rule(&RuleType::Width).unwrap();
+        let second = b.new_rule(&RuleType::Width).unwrap();
+        assert!(b.set_rule_param(first, "NAME", "First"));
+        assert!(b.set_rule_param(second, "NAME", "Second"));
+        let rest: Vec<_> = b
+            .board()
+            .rules_of_type(&RuleType::Width)
+            .iter()
+            .map(|r| r.id)
+            .filter(|x| ![first, second].contains(x))
+            .collect();
+        b.set_rule_priorities(&[&[second, first][..], &rest].concat());
+    });
+    assert_eq!(list(&written)[5..], ["Second 1", "First 2"]);
 }
 
 #[test]
@@ -368,7 +422,7 @@ fn priority_swap_round_trips() {
 fn a_value_the_format_cannot_hold_is_refused() {
     let (dir, bytes) = sample("refuse");
     let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
-    for bad in ["a|b", "Ω"] {
+    for bad in ["a|b", "a\0b"] {
         let mut b = BoardBuilder::from_board(board.clone());
         let id = rule(b.board(), "Width").id;
         b.set_rule_param(id, "COMMENT", bad);
@@ -424,4 +478,35 @@ fn mask_rule_edit_keeps_via_tenting_and_pad_openings_in_step_with_the_file() {
         .all(|p| p.solder_mask == tr_model::Expansion::None));
     assert_eq!(back.rule_tented_pads().len(), back.pads().len());
     assert_eq!(back.rules().iter().filter(|r| !r.is_derived()).count(), 8);
+}
+
+/// Q-250: a rule length that cannot be used reads as 0, is named once in the notes of the file, and stays as it is
+/// stored when the board is saved.
+#[test]
+fn a_rule_length_that_cannot_be_used_is_named_and_kept() {
+    let (_, sound) = sample("sound_lengths");
+    assert!(read_pcbdoc_bytes("t", &sound).unwrap().1.notes.is_empty());
+    let dir = std::env::temp_dir().join(format!("tr_rules_lengths_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("rules.PcbDoc");
+    let damaged = width_rule("Width", 1, "All", 10.0).replace("=5mil", "=5e99mil");
+    write_probe_p1_rules(&f, false, true, &[(0, clearance_rule(8.0)), (2, damaged)]).unwrap();
+    let bytes = std::fs::read(&f).unwrap();
+    let (board, st) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    assert_eq!(
+        st.notes,
+        ["rule Width: not a usable length, read as 0: MINLIMIT \"5e99mil\""]
+    );
+    assert!(st.skipped.is_empty(), "{:?}", st.skipped);
+    let RuleKind::Width { width } = &rule(&board, "Width").kind else {
+        panic!("no width rule");
+    };
+    assert_eq!(
+        (width.min, width.preferred, width.max),
+        (0, mil(10.0), mil(100.0))
+    );
+    let out = dir.join("out.PcbDoc");
+    write_pcbdoc(&board, &bytes, &out).unwrap();
+    assert_eq!(records(&std::fs::read(&out).unwrap()), records(&bytes));
+    let _ = std::fs::remove_dir_all(&dir);
 }

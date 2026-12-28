@@ -245,9 +245,9 @@ fn a_repeated_entry_belongs_to_the_port_it_repeats() {
         (n.name.as_str(), n.props.get("IOType")),
         ("Repeat(OUT)", None)
     );
-    assert_eq!(repeated_name("Repeat()"), None);
-    assert_eq!(repeated_name("Repeater"), None);
-    assert_eq!(repeated_name("čřžšěý(A)"), None);
+    assert_eq!(tr_conn::repeated_entry("Repeat()"), None);
+    assert_eq!(tr_conn::repeated_entry("Repeater"), None);
+    assert_eq!(tr_conn::repeated_entry("čřžšěý(A)"), None);
 }
 
 #[test]

@@ -7,7 +7,7 @@ use std::process::Command;
 use tr_out::assembly::{pick_and_place_csv, PnpOptions};
 use tr_out::ipc2581::ipc2581;
 use tr_out::silk_clip::ClipOptions;
-use tr_out::{fabrication_set_with, synth::synth_board_variant, FabOptions};
+use tr_out::{fabrication_set_variant, synth::synth_board_variant, FabOptions};
 
 fn python_has(module: &str) -> bool {
     Command::new("python3")
@@ -133,7 +133,7 @@ fn run(
     let fab = FabOptions {
         silk_clip: gerber_clip,
     };
-    for f in fabrication_set_with(board, &Default::default(), &fab) {
+    for f in fabrication_set_variant(board, variant, &Default::default(), &fab) {
         std::fs::write(dir.join(&f.name), &f.bytes).unwrap();
     }
     std::fs::write(

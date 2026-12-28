@@ -223,3 +223,29 @@ fn tab_in_window_and_unknown_window() {
     assert!(st.log[0].ok && st.log[1].ok, "{:?}", st.log);
     assert!(st.failed && !st.log[2].ok);
 }
+
+/// A name that two lists answer for would run whichever comes first; a step without a script would fail only in the
+/// install test. The `mcp_*` steps are no ui-scripts of this driver.
+#[test]
+fn every_install_step_has_its_script_in_exactly_one_list() {
+    let steps = include_str!("../../../../tools/install_steps.json");
+    let names: Vec<&str> = steps
+        .split("{\"script\": \"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .filter(|n| !n.starts_with("mcp_"))
+        .collect();
+    assert!(names.len() > 300, "{} steps read", names.len());
+    let lists = move || {
+        for name in names {
+            let mut found = usize::from(listed_here(name, "Demo.PrjPcb").is_some());
+            for lookup in scripts::MODULES {
+                found += usize::from(lookup(name, "Demo.PrjPcb").is_some());
+            }
+            assert_eq!(found, 1, "{name}");
+        }
+    };
+    // unoptimised, the match of ui_driver.rs needs more stack than a test thread has
+    let thread = std::thread::Builder::new().stack_size(256 << 20);
+    thread.spawn(lists).unwrap().join().unwrap();
+}

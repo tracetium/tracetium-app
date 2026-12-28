@@ -49,7 +49,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 mesa-vulkan-drivers fontconfig fonts-dejavu-core fonts-liberation
+          sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libssl-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 mesa-vulkan-drivers fontconfig fonts-dejavu-core fonts-liberation
       - name: free disk
         run: df -h
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -69,7 +69,23 @@ jobs:
         env:
           TR_SKIP_GPU_TESTS: ""
         run: env -u TR_SKIP_GPU_TESTS cargo test -p tr-ui --test gpu3d -- --nocapture --skip timing_
+  solidcraft-plugin:   # WebAssembly, the same for every system: built once, every program carries it
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: build the SolidCraft plugin
+        run: |
+          (cd tracetium && rustup target add wasm32-unknown-unknown)   # the toolchain of rust-toolchain.toml
+          tracetium/tools/mcad/solidcraft_plugin.sh solidcraft/tracetium.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: solidcraft-plugin
+          retention-days: 7   # `package` can be run again later
+          if-no-files-found: error
+          path: solidcraft/
   package:
+    needs: solidcraft-plugin
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +101,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: system libraries (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libfuse2
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libssl-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libfuse2
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tracetium
@@ -110,8 +126,14 @@ jobs:
       - name: cargo-packager (pinned)
         if: steps.packager.outputs.cache-hit != 'true'
         run: cargo install --locked --version 0.11.8 --root "$RUNNER_TEMP/cargo-packager" cargo-packager
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: solidcraft-plugin
+          path: solidcraft
       - name: package
         working-directory: tracetium/crates/tracetium
+        env:
+          TRACETIUM_SOLIDCRAFT_PLUGIN: ${{ github.workspace }}/solidcraft/tracetium.zip
         run: |
           # cargo-packager gives its AppRun mode 0764, which today's appimagetool refuses: put the file there first, 0755
           if [ "$RUNNER_OS" = Linux ]; then
@@ -123,6 +145,9 @@ jobs:
           case "$RUNNER_OS" in Windows) f=nsis ;; Linux) f=deb,appimage ;; macOS) f=dmg ;; esac
           "$RUNNER_TEMP/cargo-packager/bin/cargo-packager" --release -f "$f"
           ls -l ../../target/packager
+      - name: the Linux packages cover every linked library
+        if: runner.os == 'Linux'
+        run: tracetium/tools/check_linux_packages.sh tracetium/target/packager
       - name: smoke (macOS, unpacked binary)
         if: runner.os == 'macOS'
         run: mkdir -p out && tracetium/target/release/tracetium --smoke out/smoke.json && cat out/smoke.json
@@ -149,7 +174,7 @@ jobs:
           name: installer-Linux
           path: ${{ runner.temp }}/installer
       - name: system libraries
-        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-x11-0 libwayland-client0 libx11-6 libxcursor1 libxrandr2 libxi6 libxtst6 libgl1-mesa-dri libgl1 libegl1 xvfb xauth fontconfig fonts-dejavu-core fonts-liberation
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-x11-0 libssl3 libwayland-client0 libx11-6 libxcursor1 libxrandr2 libxi6 libxtst6 libgl1-mesa-dri libgl1 libegl1 xvfb xauth fontconfig fonts-dejavu-core fonts-liberation
       - name: installed-app test (Linux deb, real window under Xvfb)
         env:
           GALLIUM_DRIVER: llvmpipe
@@ -289,6 +314,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: installer-*
@@ -304,6 +333,9 @@ jobs:
           short=${GITHUB_SHA::7}; ls -l installers
           title="Nightly $VERSION · $short ($(date -u +%Y-%m-%d)) – Tracetium"
           notes="Tracetium $VERSION (main @ $short) – tester build. In bug reports write the version from Help › About, e.g. $VERSION ($short). Unsigned prototype – Windows: *-setup.exe; Linux: *_amd64.deb (sudo apt install ./file.deb) or *.AppImage. CI run: $GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          # known errors of this build, if any: the change that fixes the last one deletes the file
+          known=.github/nightly-known-errors.md
+          if [ -s "$known" ]; then notes="$notes"$'\n\n'"$(cat "$known")"; fi
           if gh release view nightly -R "$R" > /dev/null 2>&1; then
             gh api -X PATCH "repos/$R/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true --jq '"nightly tag -> " + .object.sha'
           else gh release create nightly --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$notes" -R "$R"; fi

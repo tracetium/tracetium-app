@@ -427,6 +427,28 @@ fn a_kicad_project_gets_values_edited_but_no_columns() {
     assert!(params(s, "R4").contains(&"Comment=5k6".to_string()));
 }
 
+/// A "|" would end the value in the file: the cell keeps its value, the window says why and stays open.
+#[test]
+fn a_value_with_a_bar_is_refused() {
+    let prj = project("bar");
+    let mut h = harness(&prj);
+    let why = "Tolerance \"1|2\" refused – \"|\" cannot be stored (it separates the fields of the file record)";
+    click(&mut h, "R1 Tolerance: 1%");
+    typed(&mut h, "1|2");
+    click(&mut h, "OK");
+    assert!(has(&h, why) && has(&h, "R1 Tolerance: 1%"));
+    // the next value ends the refusal, adding a column checks its value too
+    click(&mut h, "R1 Tolerance: 1%");
+    typed(&mut h, "2%");
+    enter(&mut h);
+    key(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(!has(&h, why) && has(&h, "Waiting for OK or Apply: 1 value"));
+    let m = h.state_mut().param_manager.as_mut().unwrap();
+    assert!(m.add_column("Maker2", "a|b").is_err());
+    click(&mut h, "OK");
+    assert!(params(sheet(&h, CHILD), "R1").contains(&"Tolerance=2%".to_string()));
+}
+
 /// 500 parts with 12 parameters each: only the cells in view are widgets. The times are printed, not asserted (a
 /// loaded machine would fail them).
 #[test]
@@ -533,4 +555,23 @@ fn a_value_waiting_for_a_parameter_locked_meanwhile_is_counted_as_lost() {
     assert_eq!(m.cell(row, col).text, Some("1%"));
     let said = "The sheets were edited meanwhile: 1 change no longer possible";
     assert!(h.query_by_label_contains(said).is_some());
+}
+
+/// A Comment with a read-only value has a closed lock (measured), so its cell is read-only like a locked one; any
+/// other parameter with a read-only value can be written here (measured).
+#[test]
+fn a_comment_with_a_read_only_value_is_a_locked_cell() {
+    let mut h = harness(&project("half-locked"));
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.editor(CHILD).unwrap();
+    for name in ["Comment", "Tolerance"] {
+        let id = ed.sheet.live().find(|o| o.name == name).unwrap().id;
+        let half = Some(tr_model::sch::HalfLock::Value);
+        ed.modify(id, "test", |o| o.half_lock = half);
+    }
+    h.run_steps(4);
+    let m = h.state().param_manager.as_ref().unwrap();
+    let row = m.rows().iter().position(|r| r.designator == "R1").unwrap();
+    let locked = |name: &str| m.cell(row, m.column(name).unwrap()).read_only.is_some();
+    assert_eq!(["Comment", "Tolerance"].map(locked), [true, false]);
 }

@@ -22,7 +22,7 @@ pub struct SheetLink {
     pub doc: String,
     pub object: SchId,
     /// Name of its net – none for an object that connects nothing. A bus line or bus entry: the nets of the members
-    /// that have a net label on its sheet, in the order of the bus name.
+    /// that have a net label on its sheet (in a KiCad project of all members), in the order of the bus name.
     pub nets: Vec<String>,
     /// A pin: its component, as an index in [`Netlist::components`]. Not the designator: two components can get the
     /// same one from the board-level designators.
@@ -155,6 +155,24 @@ impl CrossMap {
             .map(Vec::as_slice)
             .unwrap_or_default()
     }
+}
+
+/// The members of the buses that the bus entries at `touches` lead to.
+pub(crate) fn entry_members(sh: &Sheet, touches: impl Fn(Point) -> bool) -> HashSet<String> {
+    let at = |e: &SchObject| touches(e.location) || e.corner.is_some_and(&touches);
+    let here: HashSet<SchId> = sh
+        .of_kind(SchKind::BusEntry)
+        .filter(|e| at(e))
+        .map(|e| e.id)
+        .collect();
+    if here.is_empty() {
+        return HashSet::new();
+    }
+    buses(sh)
+        .into_iter()
+        .filter(|(id, _)| here.contains(id))
+        .flat_map(|(_, members)| members.to_vec())
+        .collect()
 }
 
 /// The bus lines and bus entries of a sheet with the member names that the net labels, ports and sheet entries on the

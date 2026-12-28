@@ -243,8 +243,8 @@ pub fn html(board: &Board, info: &ReportInfo, opts: &BatchOptions, res: &BatchRe
                     .layer
                     .map(|l| board.stackup().layer_name(l).to_string())
                     .unwrap_or_default();
-                let x = tr_model::units::to_mm(v.at.x - board.origin().x);
-                let y = tr_model::units::to_mm(v.at.y - board.origin().y);
+                let x = tr_model::units::to_mm(v.at.x.saturating_sub(board.origin().x));
+                let y = tr_model::units::to_mm(v.at.y.saturating_sub(board.origin().y));
                 let _ = writeln!(
                     o,
                     "<tr><td>{}</td><td>{}</td><td><a href=\"{}\">{x:.3}, {y:.3}</a></td></tr>",

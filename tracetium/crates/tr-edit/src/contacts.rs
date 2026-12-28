@@ -1,4 +1,4 @@
-//! Moves that do not take the wires along (Edit › Align, Edit › Move › Move Selection by X, Y; QUEUE Q-406, Q-407):
+//! Moves that do not take the wires along (Edit › Align, Edit › Move › Move Selection by X, Y):
 //! the objects are put where the caller says, as one undo step, and the editor tells how many connection points came
 //! apart and how many new ones came about – nothing on the sheet shows it at a glance.
 //!

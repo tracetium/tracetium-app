@@ -1,4 +1,4 @@
-//! Q-163 (D-080): a project linked to a Workspace of the reference tool (ManagedProjectGUID / VaultGUID in the project
+//! A project linked to a Workspace of the reference tool (ManagedProjectGUID / VaultGUID in the project
 //! file). open_project answers a warning, the first save of the session answers it too and still saves; the window's
 //! own warning on open does not block the tools; nothing is refused.
 

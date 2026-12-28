@@ -297,7 +297,7 @@ pub fn is_keepout_obj(board: &Board, o: tr_model::ObjectId) -> bool {
             .is_some_and(|t| ko(t.layer, &t.flags)),
         Some(tr_model::ObjKind::Region) => board
             .region(tr_model::RegionId(o.0))
-            .is_some_and(|t| t.kind == tr_model::RegionKind::Copper && ko(t.layer, &t.flags)),
+            .is_some_and(|t| t.kind.rules_as_copper() && ko(t.layer, &t.flags)),
         _ => false,
     }
 }
@@ -626,10 +626,10 @@ fn import_keepout(w: &mut World, board: &Board, k: &tr_model::Keepout) {
 fn import_region(w: &mut World, board: &Board, r: &tr_model::Region) {
     let n = board.copper_count();
     let tol = arc_tolerance();
-    if r.kind != tr_model::RegionKind::Copper {
+    let ko = keepout_layers(r.layer, &r.flags, n);
+    if !r.kind.rules_as_copper() {
         return;
     }
-    let ko = keepout_layers(r.layer, &r.flags, n);
     let (layers, net): (Vec<LayerId>, NetId) = match (&ko, r.layer) {
         (Some(ls), _) => (ls.clone().collect(), NO_NET),
         (None, Layer::Copper(l)) => (vec![l], net_of(r.net)),
@@ -771,32 +771,40 @@ pub fn eps_eff(board: &Board, layer: LayerId, width: Coord) -> f64 {
     use tr_model::StackEntry;
     let st = board.stackup();
     let n = board.copper_count();
-    // dielectrics directly above / below copper `layer` in stack order
-    let mut seen = 0u8;
-    // (εr, thickness) of the dielectric above / below the layer
+    // Dielectric above / below the layer up to the next copper: (εr, thickness). Several plies between two copper
+    // layers act in series: Σd / Σ(d/ε), with one ply exactly its own εr. Readers store εr 1 when the file has none.
     type Diel = Option<(f64, Coord)>;
-    let (mut above, mut below): (Diel, Diel) = (None, None);
-    let mut last_diel: Diel = None;
+    let ply = |gap: Diel, dk: f64, d: Coord| {
+        let dk = if dk > 1.0 { dk } else { 4.5 };
+        match gap {
+            Some((e, h)) if h > 0 && d > 0 => {
+                let sum = h as f64 + d as f64;
+                Some((sum / (h as f64 / e + d as f64 / dk), h.saturating_add(d)))
+            }
+            Some((_, h)) if h > 0 => gap,
+            _ => Some((dk, d)),
+        }
+    };
+    let mut seen = 0u8;
+    let (mut above, mut gap): (Diel, Diel) = (None, None);
     let mut after = false;
     for e in &st.entries {
         match e {
-            StackEntry::Dielectric { dk, thickness, .. } => {
-                if after && below.is_none() {
-                    below = Some((*dk, *thickness));
-                }
-                last_diel = Some((*dk, *thickness));
-            }
+            StackEntry::Dielectric { dk, thickness, .. } => gap = ply(gap, *dk, *thickness),
             StackEntry::Copper { .. } => {
-                if seen == layer {
-                    above = last_diel;
-                    after = true;
-                } else if after {
+                if after {
                     break;
                 }
+                if seen == layer {
+                    above = gap;
+                    after = true;
+                }
+                gap = None;
                 seen += 1;
             }
         }
     }
+    let below = if after { gap } else { None };
     let outer = layer == 0 || layer + 1 == n;
     let er = |x: Diel| x.map(|v| v.0);
     if !outer {
@@ -849,7 +857,7 @@ pub fn routed_length(board: &Board, net: NetId) -> f64 {
 
 /// Depth of the middle of every copper layer below the board's top surface, by stack index
 /// (copper + dielectric thicknesses of the stack-up, top → bottom).
-fn copper_depths(board: &Board) -> BTreeMap<u8, f64> {
+pub(crate) fn copper_depths(board: &Board) -> BTreeMap<u8, f64> {
     let mut z = 0.0;
     let mut out = BTreeMap::new();
     for e in &board.stackup().entries {

@@ -1,4 +1,4 @@
-//! Integration tests for `tr-mcad` (`Q-237` Step 1/4).
+//! Integration tests for `tr-mcad`.
 //!
 //! Covers:
 //! 1. Single-board RefEDA (`Demo.PrjPcb` / `Demo.PcbDoc` + `SampleBody.PcbLib` with
@@ -8,11 +8,11 @@
 //! 3. `McadModelRef` size and content bound (no inline STEP text, B-rep entities, or meshes)
 //!    plus on-demand STEP export to `--models-dir` via `export_models_dir`.
 //! 4. KiCad external 3D model resolution (`${KIPRJMOD}/x.step` and custom env vars), watch-set
-//!    inclusion, and visible `D-112` placeholder (`unsupported: 3d-model <path>`) + `McadWarning`
-//!    when a model is missing or unresolved (`Q-237-p1-6`, `Q-237-p3-1`).
+//!    inclusion, and visible placeholder (`unsupported: 3d-model <path>`) + `McadWarning`
+//!    when a model is missing or unresolved.
 //! 5. Content-addressed watcher: identical SHA-256 after touch / re-save / checkout returns
-//!    `Ok(None)` (`Q-237-p1-5`).
-//! 6. Partial-write retry success and 5 × 50 ms retry exhaustion (`Q-237-p2-6`: keeps last good
+//!    `Ok(None)`.
+//! 6. Partial-write retry success and 5 × 50 ms retry exhaustion (keeps last good
 //!    snapshot + SHA-256, emits one `ParseRetryExhausted` warning, returns `Ok(None)`, and
 //!    recovers on the next poll once the write completes).
 //! 7. Structural diff (`McadDiff`) across board geometry, component moves, 3D model updates, and
@@ -58,7 +58,7 @@ fn kicad_fixture_dir() -> PathBuf {
 }
 
 /// Build a KiCad project in `dir` from the existing `rules_probe2/probe.kicad_{pro,pcb}` fixture
-/// and inject footprints with `(model ...)` lists (a list `pcb_write.rs` already knows, `Q-237-p3-1`).
+/// and inject footprints with `(model ...)` lists (a list `pcb_write.rs` already knows).
 fn write_kicad_probe_with_models(dir: &Path, models: &[(&str, &str, [f64; 2])]) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let src_dir = kicad_fixture_dir();
@@ -252,7 +252,7 @@ fn single_board_refeda_snapshot_and_bounded_model_refs() {
         assert!(m.bbox_mm[5] <= 1e-6 && m.bbox_mm[2] < 0.0);
     }
 
-    // Verify snapshot JSON never inlines STEP entities or meshes and is well under 256 KiB (Q-237-p2-4).
+    // Verify snapshot JSON never inlines STEP entities or meshes and is well under 256 KiB.
     let json = serde_json::to_string_pretty(&snap).unwrap();
     assert!(json.len() < 32 * 1024, "snapshot JSON size: {}", json.len());
     assert!(!json.contains("ISO-10303-21"));
@@ -261,7 +261,7 @@ fn single_board_refeda_snapshot_and_bounded_model_refs() {
 
     // Verify on-demand STEP export writes valid STEP AP214 files to models_dir.
     let models_dir = tmp.path().join("exported_models");
-    let exported = export_models_dir(&snap, &steps, &models_dir).unwrap();
+    let exported = export_models_dir(&snap, &steps, &models_dir).unwrap().files;
     let board_step_path = exported.get("board:Demo").expect("board STEP exported");
     let board_step_text = std::fs::read_to_string(board_step_path).unwrap();
     assert!(board_step_text.starts_with("ISO-10303-21;"));
@@ -288,7 +288,7 @@ fn kicad_external_3d_model_watch_and_missing_placeholder() {
     assert_eq!(snap.boards.len(), 1);
     let b = &snap.boards[0];
 
-    // Both existing and not-yet-existing `${KIPRJMOD}/*.step` paths join the watch set (Q-237-p1-6).
+    // Both existing and not-yet-existing `${KIPRJMOD}/*.step` paths join the watch set.
     assert!(watched.iter().any(|p| p.ends_with("box.step")));
     assert!(watched.iter().any(|p| p.ends_with("missing_part.step")));
 
@@ -298,7 +298,7 @@ fn kicad_external_3d_model_watch_and_missing_placeholder() {
     assert_eq!(u1.models[0].kind, McadModelKind::ExternalStep);
     assert!((u1.models[0].bbox_mm[3] - 0.8).abs() < 1e-6);
 
-    // U2 (missing file) and U3 (unset env var) emit visible D-112 placeholders + McadWarning.
+    // U2 (missing file) and U3 (unset env var) emit visible placeholders + McadWarning.
     let u2 = b.parts.iter().find(|p| p.designator == "U2").unwrap();
     assert_eq!(
         u2.models[0].kind,
@@ -324,7 +324,7 @@ fn kicad_external_3d_model_watch_and_missing_placeholder() {
     assert_eq!(missing_warnings.len(), 2);
 
     // Non-unit KiCad `(scale (xyz ...))` emits `Unsupported3dModelScale` instead of being
-    // silently ignored (`tracetium#18-r1-4`, `RUNBOOK §0.7` / `D-112`).
+    // silently ignored (`tracetium#18-r1-4`).
     let pcb_path = tmp.path().join("probe.kicad_pcb");
     let scaled_pcb = std::fs::read_to_string(&pcb_path)
         .unwrap()
@@ -514,7 +514,7 @@ fn watcher_partial_write_retry_exhaustion_and_recovery() {
         ProjectWatcher::with_config(ProjectSource::open(&pro_path).unwrap(), cfg).unwrap();
     let initial_sha = watcher.snapshot().content_sha256.clone();
 
-    // Case A: All 5 retries fail on a truncated partial write (`Q-237-p2-6`, `tracetium#18-r1-1`).
+    // Case A: All 5 retries fail on a truncated partial write (`tracetium#18-r1-1`).
     std::fs::write(
         &pcb_path,
         "(kicad_pcb (version 20221018) (footprint \"broken",
@@ -639,7 +639,7 @@ fn watcher_partial_write_retry_exhaustion_and_recovery() {
     // 2. When `Sample.PcbLib` becomes unreadable (e.g. replaced by a directory) or unparseable
     //    (`b"corrupt partial pcblib bytes"`), the board still refreshes with a warning naming
     //    `Sample.PcbLib`, `Sample.PcbLib` stays in `watched_paths()`, and `R1` (which resolves
-    //    its body from `Sample.PcbLib`) receives the visible `D-112` placeholder
+    //    its body from `Sample.PcbLib`) receives the visible placeholder
     //    `unsupported: 3d-model Sample.PcbLib#R0603`.
     // 3. When `Missing.PcbLib`, `Old.PcbLib`, or `Sample.PcbLib` later becomes a valid `.PcbLib`
     //    on disk, `poll()` emits a `WatchEvent` (and `R1` transitions from `Placeholder` to
@@ -731,7 +731,7 @@ fn watcher_partial_write_retry_exhaustion_and_recovery() {
 
     // 1. Replace `Sample.PcbLib` with a directory (`tracetium#18-r2-1`, `tracetium#18-r3-1`):
     //    must stay watched, emit a snapshot warning naming `Sample.PcbLib`, and give `R1` the
-    //    neutral D-112 placeholder (`Missing.PcbLib` is also listed in `.PrjPcb`).
+    //    neutral placeholder (`Missing.PcbLib` is also listed in `.PrjPcb`).
     std::fs::remove_file(&sample_lib).unwrap();
     std::fs::create_dir(&sample_lib).unwrap();
     lib_watcher.invalidate_stat_gate();
@@ -775,7 +775,7 @@ fn watcher_partial_write_retry_exhaustion_and_recovery() {
 
     // 2. Replace with an unparseable `.PcbLib` (`tracetium#18-r2-3`, `tracetium#18-r3-1`):
     //    emits `Unsupported3dModelFormat` naming `Sample.PcbLib` at snapshot level and keeps `R1`
-    //    on the neutral D-112 placeholder.
+    //    on the neutral placeholder.
     std::fs::remove_dir(&sample_lib).unwrap();
     std::fs::write(&sample_lib, b"corrupt partial pcblib bytes").unwrap();
     lib_watcher.invalidate_stat_gate();
@@ -1003,4 +1003,186 @@ fn two_board_project_emits_single_library_warning() {
             b.board_id
         );
     }
+}
+
+/// Two boards name different part bodies alike: each keeps its own, in the model files and in the board files.
+#[test]
+fn boards_of_an_assembly_do_not_share_bodies_of_one_name() {
+    use tr_io_refeda::pcblib;
+    let tmp = TempDir::new("two_bodies");
+    let mut boards = Vec::new();
+    for (name, half) in [("one", 40.0), ("two", 200.0), ("three", 40.0)] {
+        let dir = tmp.path().join(name);
+        let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let lib = dir.join("Sample.PcbLib");
+        let parts = pcblib::read_pcblib(&lib).unwrap();
+        let part = parts.iter().find(|f| f.name == "R0603").unwrap();
+        pcblib::remove_pcblib_footprint(&std::fs::read(&lib).unwrap(), "R0603", &lib).unwrap();
+        let mil = tr_model::mil;
+        let body = pcblib::LibBody {
+            rect: (mil(-half), mil(-20.0), mil(half), mil(20.0)),
+            standoff: 0,
+            overall: mil(18.0),
+            colour: 0x202020,
+            cylinder: false,
+        };
+        pcblib::add_pcblib_footprint_with_bodies(
+            &std::fs::read(&lib).unwrap(),
+            "R0603",
+            "x",
+            mil(20.0),
+            &part.board,
+            &[body],
+            &lib,
+        )
+        .unwrap();
+        boards.push(AssemblyBoardInput {
+            board_id: name.into(),
+            project_or_board_path: prj,
+            transform_4x4: IDENTITY_4X4,
+        });
+    }
+    let src = ProjectSource::multi_board("Set", boards, Vec::new()).unwrap();
+    let (snap, _, steps) = src.load_with_models().unwrap();
+    let files = export_models_dir(&snap, &steps, &tmp.path().join("m"))
+        .unwrap()
+        .files;
+    let mut ids = Vec::new();
+    for b in &snap.boards {
+        let r1 = b.parts.iter().find(|p| p.designator == "R1").unwrap();
+        let m = &r1.models[0];
+        let read = |id: &str| {
+            let text = std::fs::read_to_string(&files[id]).unwrap();
+            tr_3d::p21::parse(&text).unwrap()
+        };
+        let file = tr_mcad::snapshot::step_file_bbox_mm(&read(&m.model_id)).unwrap();
+        assert_eq!(file, m.bbox_mm, "{}", b.board_id);
+        // the corners of the body are in the board file: 5.08 mm only where the wide one is
+        let text = read(&format!("board:{}", b.board_id)).to_step();
+        let wide = text.contains("(5.08,");
+        assert_eq!(wide, b.board_id == "two", "{}", b.board_id);
+        ids.push(m.model_id.clone());
+    }
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(ids[0], ids[2]);
+}
+
+/// A board that is no board document, or cannot be read, does not take the others with it.
+#[test]
+fn an_unreadable_board_leaves_the_others() {
+    use tr_mcad::snapshot::McadWarningKind::UnreadableBoard;
+    use tr_model::{assembly::Assembly, our_id::OsIds};
+    let tmp = TempDir::new("unreadable");
+    let prj = write_sample_project(tmp.path()).unwrap();
+    let mut asm = Assembly::new("Set", &mut OsIds).unwrap();
+    for board in ["Demo.PcbDoc", "Notes.txt", "Set.TrMbd"] {
+        asm.add_board(&mut OsIds, "Demo.PrjPcb", board).unwrap();
+    }
+    let file = tmp.path().join("Set.TrMbd");
+    std::fs::write(&file, asm.to_text().unwrap()).unwrap();
+    let left_out = |path: &Path| {
+        assert!(ProjectSource::open(path).unwrap().load_snapshot().is_err());
+        let s = ProjectSource::open(path).unwrap();
+        let s = s.skipping_unreadable_boards().load_snapshot().unwrap();
+        assert_eq!(s.boards.len(), 1);
+        let w = s.warnings.iter().filter(|w| w.kind == UnreadableBoard);
+        w.map(|w| {
+            w.path
+                .clone()
+                .unwrap()
+                .rsplit('/')
+                .next()
+                .unwrap()
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(left_out(&file), ["Notes.txt", "Set.TrMbd"]);
+
+    // a project with two boards
+    std::fs::write(tmp.path().join("Bad.PcbDoc"), "no board").unwrap();
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let n = text.matches("[Document").count() + 1;
+    let text = format!("{text}\r\n[Document{n}]\r\nDocumentPath=Bad.PcbDoc\r\n");
+    std::fs::write(&prj, text).unwrap();
+    assert_eq!(left_out(&prj), ["Bad.PcbDoc"]);
+
+    // nothing left: the reason, not an empty snapshot
+    std::fs::write(tmp.path().join("Demo.PcbDoc"), "no board").unwrap();
+    let s = ProjectSource::open(&prj).unwrap();
+    assert!(s.skipping_unreadable_boards().load_snapshot().is_err());
+}
+
+/// What may not be read is not opened, and the answer does not tell whether it is there.
+#[test]
+fn a_file_outside_is_not_opened() {
+    use tr_mcad::source::McadError;
+    let (tmp, away) = (TempDir::new("gate"), TempDir::new("gate_away"));
+    write_kicad_probe_with_models(tmp.path(), &[("U1", "unused.step", [0.0, 0.0])]);
+    let step = away.path().join("away.step");
+    std::fs::write(&step, tr_3d::synth::box_part(4.0, 2.0, 3.0).to_step()).unwrap();
+    let away_name = step.to_string_lossy().replace('\\', "/");
+    let kicad = write_kicad_probe_with_models(tmp.path(), &[("U1", &away_name, [0.0, 0.0])]);
+    let inside = |root: &Path, p: &Path| {
+        let real = p.parent().and_then(|d| d.canonicalize().ok());
+        real.is_some_and(|d| d.starts_with(root))
+    };
+    let root = tmp.path().canonicalize().unwrap();
+    let gated = |p: &Path| {
+        let root = root.clone();
+        let s = ProjectSource::open(p).unwrap().skipping_unreadable_boards();
+        s.reading_only(move |p| inside(&root, p)).load_with_models()
+    };
+    let (s, _, steps) = ProjectSource::open(&kicad)
+        .unwrap()
+        .load_with_models()
+        .unwrap();
+    assert_eq!(steps.len(), 1, "{:?}", s.boards[0].warnings);
+    let (s, watched, steps) = gated(&kicad).unwrap();
+    assert!(steps.is_empty());
+    assert!(!watched.contains(&step), "{watched:?}");
+    let said = &s.boards[0].warnings;
+    assert!(
+        said.iter().any(|w| w.message.contains("not opened")),
+        "{said:?}"
+    );
+
+    // a library and a board that a project names
+    write_sample_project(away.path()).unwrap();
+    let away_name = away.path().file_name().unwrap().to_string_lossy();
+    let doc = |file: &str| format!("../../{away_name}/{file}");
+    let sub = tmp.path().join("p");
+    let prj = write_sample_project(&sub).unwrap();
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let n = text.matches("[Document").count() + 1;
+    let with = |d: &str| {
+        let t = format!("{text}\r\n[Document{n}]\r\nDocumentPath={d}\r\n");
+        std::fs::write(&prj, t).unwrap();
+    };
+    with(&doc("Sample.PcbLib"));
+    let (s, watched, _) = gated(&prj).unwrap();
+    assert!(s.warnings.iter().any(|w| w.message.contains("not opened")));
+    assert!(watched.iter().all(|p| inside(&root, p)), "{watched:?}");
+    // there or not: the answer is the same
+    for file in ["Demo.PcbDoc", "Gone.PcbDoc"] {
+        with(&doc(file));
+        let e = gated(&prj).unwrap_err();
+        assert!(matches!(e, McadError::NotAllowed(_)), "{e}");
+    }
+}
+
+/// A board outside the project folder is listed with its full path.
+#[test]
+fn a_board_listed_with_its_full_path_is_read() {
+    let (tmp, away) = (TempDir::new("full"), TempDir::new("full_away"));
+    let prj = write_sample_project(tmp.path()).unwrap();
+    let board = away.path().join("Demo.PcbDoc");
+    std::fs::rename(tmp.path().join("Demo.PcbDoc"), &board).unwrap();
+    let doc = board.to_string_lossy().into_owned();
+    let text = std::fs::read_to_string(&prj).unwrap();
+    let listed = text.replace("DocumentPath=Demo.PcbDoc", &format!("DocumentPath={doc}"));
+    assert_ne!(text, listed);
+    std::fs::write(&prj, listed).unwrap();
+    let s = ProjectSource::open(&prj).unwrap().load_snapshot().unwrap();
+    assert_eq!(s.boards.len(), 1);
 }
