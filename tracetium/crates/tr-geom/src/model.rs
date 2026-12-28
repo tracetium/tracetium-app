@@ -17,6 +17,7 @@ use crate::index::{LayerId, LayerMask, ObjId, Placement};
 pub use crate::land_connect::connect_of;
 use crate::land_connect::layer_connects;
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
+use crate::range::{bounded_gap, edge_distance};
 use crate::shape::*;
 use crate::spokes::AutoSpokes;
 use std::collections::HashMap;
@@ -1949,7 +1950,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    let edge = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    let edge = edge_distance(edge_clearance_for(b, p.net, p.layer, Some("Polygon")));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
@@ -1971,7 +1972,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
-    let cut_edge = crate::pour_edge::cutout_gap(b, p, edge);
+    let cut_edge = edge_distance(crate::pour_edge::cutout_gap(b, p, edge));
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {
@@ -2055,7 +2056,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // keep-out flag their own layer), grown by the clearance rule between the
     // pour and the keep-out object (main's R3 RefEDA DRC finding 1, §6v)
     for (s, kind, comp) in keepout_prims(b, p.layer) {
-        let gap = keepout_gap(b, p, kind, comp);
+        let gap = bounded_gap(keepout_gap(b, p, kind, comp));
         cut.push(boolean::inflated(&s, gap + slack, tol, true));
     }
     if !cut.is_empty() {

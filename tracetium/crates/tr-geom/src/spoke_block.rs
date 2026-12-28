@@ -14,6 +14,7 @@ use crate::dist::{core_dist_below, Core, CoreKind};
 use crate::drc::ClearanceRule;
 use crate::index::LayerId;
 use crate::pour::*;
+use crate::range::grown_ring;
 use crate::shape::*;
 use crate::spokes::SpokeLine;
 use std::borrow::Cow;
@@ -180,7 +181,7 @@ impl SpokeBlock<'_> {
         if !at_edge && near.iter().all(free_of) {
             return true;
         }
-        let mut copper = vec![vec![box_ring(bb)]];
+        let mut copper = rect_shapes(bb);
         if at_edge {
             copper = boolean::intersection(self.zone, &copper);
         }
@@ -303,9 +304,8 @@ impl Spoke {
     /// The spoke between two places of its axis.
     fn rect(&self, a: f64, b: f64) -> Vec<boolean::IP> {
         let w = self.hw;
-        [(a, -w), (b, -w), (b, w), (a, w)]
-            .map(|(t, side)| boolean::ip(self.at(t, side)))
-            .to_vec()
+        let ring = [(a, -w), (b, -w), (b, w), (a, w)].map(|(t, side)| self.at(t, side));
+        grown_ring(ring.to_vec())
     }
 
     /// Where on the axis `body` starts.
@@ -319,11 +319,12 @@ impl Spoke {
     /// `shapes` moved along the axis by half the width.
     fn moved(&self, shapes: &Shapes) -> Shapes {
         let by = self.at(self.hw, 0.0) - self.from;
-        let mut out = shapes.clone();
-        for p in out.iter_mut().flatten().flatten() {
-            *p = boolean::ip(boolean::pt(*p) + by);
-        }
-        out
+        let ring =
+            |r: &Vec<boolean::IP>| grown_ring(r.iter().map(|p| boolean::pt(*p) + by).collect());
+        shapes
+            .iter()
+            .map(|s| s.iter().map(ring).collect())
+            .collect()
     }
 
     /// Does every line along the spoke cross `copper`?
@@ -361,15 +362,4 @@ fn core_of_shapes(s: &Shapes) -> Core {
         .flatten()
         .map(|r| r.iter().map(|p| boolean::pt(*p)).collect());
     Core::new(CoreKind::Area(rings.collect()), 0.0)
-}
-
-fn box_ring(b: BBox) -> Vec<boolean::IP> {
-    [
-        b.min,
-        Pt::new(b.max.x, b.min.y),
-        b.max,
-        Pt::new(b.min.x, b.max.y),
-    ]
-    .map(boolean::ip)
-    .to_vec()
 }
