@@ -529,6 +529,15 @@ impl BoardEditor {
         if d == Point::ORIGIN || ids.is_empty() {
             return;
         }
+        if ids.iter().any(|id| self.is_own_string(*id)) {
+            // the board notes that the string was placed by hand; an undo takes the note back with the move
+            self.structural(label, |b| {
+                for id in &ids {
+                    b.translate(*id, d);
+                }
+            });
+            return;
+        }
         let before = self.before_edit();
         self.translate(&ids, d);
         self.push(BoardTxn {
@@ -1743,6 +1752,31 @@ mod tests {
             b.translate(t, Point::mil(1.0, 0.0));
         });
         assert!(e.is_dirty());
+    }
+
+    /// The board remembers a string moved by hand, not one that went along with its component; undo takes that back.
+    #[test]
+    fn a_string_moved_by_hand_is_noted_until_the_move_is_undone() {
+        let mut b = BoardBuilder::new(2, 0);
+        let part = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, tr_model::Side::Top);
+        b.complete_component_texts(part);
+        let text = b.board().component_parts(part).texts[0].id;
+        let mut e = BoardEditor::new(b.build());
+        let noted = |e: &BoardEditor| e.board.hand_placed_strings().contains(&text);
+        let step = Point::mil(0.001, 0.0);
+        e.move_by(&[part.into()], step, "Move");
+        e.move_by(&[part.into(), text.into()], step, "Move");
+        e.rotate_by(&[part.into()], 1.7, "Rotate");
+        assert!(!noted(&e));
+        let before = e.board.texts().get(text).unwrap().position;
+        e.move_by(&[text.into()], step, "Move");
+        assert!(noted(&e));
+        assert_eq!(e.undo_depth(), 4);
+        assert!(e.undo());
+        assert!(!noted(&e));
+        assert_eq!(e.board.texts().get(text).unwrap().position, before);
+        assert!(e.redo());
+        assert!(noted(&e));
     }
 
     #[test]
