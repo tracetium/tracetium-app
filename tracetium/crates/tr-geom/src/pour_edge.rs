@@ -16,6 +16,12 @@ pub(crate) fn cutout_gap(b: &Board, p: &Polygon, edge: Coord) -> Coord {
     }
 }
 
+/// Does the board outline limit pour `p`? In a RefEDA board a pour passes the edge unless a rule keeps it from there.
+pub(crate) fn outline_limits(b: &Board, p: &Polygon) -> bool {
+    let edge = || crate::model::edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    !b.outline().is_empty() && (!b.pours_pass_edge() || edge() > 0 || crate::model::OUTLINE_SLITS)
+}
+
 /// The first `BoardOutlineClearance` rule by priority that applies to the copper of `p`: `InPolygon` is true for it and
 /// `IsPolygon` is not, the other way round than at the outline. 0 without such a rule.
 fn copper_edge_gap(b: &Board, p: &Polygon) -> Coord {

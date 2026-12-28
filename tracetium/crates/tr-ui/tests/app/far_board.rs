@@ -37,6 +37,13 @@ fn square(x: f64, side: f64) -> Contour {
     Contour::rect(Rect::new(at(x, 0.0), at(x + side, side)))
 }
 
+/// A board shape out of range with a rule that keeps pours from its edge: without one a pour does not look at it.
+fn far_shape(b: &mut BoardBuilder) {
+    b.outline(square(0.0, 1500.0));
+    let gap = RuleKind::BoardOutlineClearance { gap: mm(0.25) };
+    b.add_rule("Edge", 1, Scope::All, Scope::All, gap);
+}
+
 fn pour(b: &mut BoardBuilder, name: &str, x: f64) -> PolygonId {
     let net = b.board().nets().iter().next().map(|n| n.id);
     let set = PourSettings {
@@ -142,7 +149,7 @@ fn the_copper_of_a_pour_that_is_left_is_an_obstacle_whatever_the_order() {
 fn an_edit_that_moves_the_board_shape_away_says_so_once() {
     let mut h = show(app("shape", |b| {
         pour(b, "NEAR", 0.0);
-        b.outline(square(0.0, 1500.0));
+        far_shape(b);
     }));
     let told = |a: &TracetiumApp| {
         let of = |m: &&String| m.contains("cannot be poured");
@@ -190,7 +197,7 @@ fn a_board_with_planes_opens_and_says_what_its_connections_do_not_know() {
 
     let mut h = show(app("plane-shape", |b| {
         with_plane(b);
-        b.outline(square(0.0, 1500.0));
+        far_shape(b);
     }));
     let text = note(h.state()).unwrap();
     assert!(text.contains("the board shape reaches farther"), "{text}");
@@ -219,7 +226,7 @@ fn commands_on_a_board_with_planes_and_a_far_shape_do_not_crash() {
     let mut a = app("plane-commands", |b| {
         with_plane(b);
         pour(b, "NEAR", 0.0);
-        b.outline(square(0.0, 1500.0));
+        far_shape(b);
     });
     a.repour_all(DOC);
     let line = a.messages.last().unwrap();
@@ -322,7 +329,7 @@ fn saving_a_poured_hatched_pour_on_a_far_board_shape_refuses_with_the_reason() {
             let p = b.polygon_mut(id).unwrap();
             p.settings.fill = fill;
             p.fill = Some(vec![Shape::new(square(1.0, 8.0))]);
-            b.outline(square(0.0, 1500.0));
+            far_shape(b);
         });
         let why = tr_ui::polyops::file_form(board(&a)).unwrap_err();
         assert!(why.contains("NEAR"), "{why}");
@@ -352,7 +359,7 @@ fn a_flat_keepout_arc_on_the_board_is_not_taken_for_a_far_object() {
 fn a_far_board_shape_leaves_the_far_objects_out_of_the_plane_board() {
     let a = app("plane-board-far", |b| {
         with_plane(b);
-        b.outline(square(0.0, 1500.0));
+        far_shape(b);
         track(b, (1400.0, 1.0), (1450.0, 1.0));
     });
     let (near, what) = tr_geom::reach::plane_board(board(&a));
@@ -398,7 +405,7 @@ fn a_refused_save_copy_as_leaves_no_file_at_the_destination() {
         let p = b.polygon_mut(id).unwrap();
         p.settings.fill = hatched();
         p.fill = Some(vec![Shape::new(square(1.0, 8.0))]);
-        b.outline(square(0.0, 1500.0));
+        far_shape(b);
     });
     let p = a.project.as_mut().unwrap();
     let source = p.resolve(DOC);
@@ -414,4 +421,130 @@ fn a_refused_save_copy_as_leaves_no_file_at_the_destination() {
     // the retry with the same destination is not blocked by a leftover file
     let again = p.save_copy_as(DOC, &target).unwrap_err();
     assert!(!again.contains("exists"), "{again}");
+}
+
+/// Puts one object on the board, from inside the pour to 1.5 m away.
+type FarObject = (&'static str, fn(&mut BoardBuilder));
+
+const FAR_OBJECTS: [FarObject; 10] = [
+    ("track", |b| track(b, (10.3, 5.0), (10.3, -1500.0))),
+    ("via", |b| {
+        b.add_via(Point::new(mm(5.0), mm(-1500.0)), mm(3100.0), mm(1.0), None);
+    }),
+    ("fill", |b| {
+        let far = far_strip().bbox();
+        b.add_fill(Layer::Copper(0), far.min, far.max, 0.0, None);
+    }),
+    ("copper region", |b| {
+        far_region(b, Layer::Copper(0), RegionKind::Copper)
+    }),
+    ("polygon cut-out", |b| {
+        far_region(b, Layer::Copper(0), RegionKind::PolygonCutout)
+    }),
+    ("board cut-out region", |b| {
+        far_region(b, Layer::MultiLayer, RegionKind::BoardCutout)
+    }),
+    ("board cut-out", |b| {
+        b.add_cutout(far_strip());
+    }),
+    ("keep-out area", |b| {
+        let geom = KeepoutGeom::Area(Shape::new(far_strip()));
+        b.add_keepout(LayerSet::AllCopper, geom, Default::default());
+    }),
+    ("keep-out track", |b| {
+        let geom = KeepoutGeom::Track {
+            start: Point::new(mm(5.0), mm(5.0)),
+            end: Point::new(mm(5.0), mm(-1500.0)),
+            width: mm(0.2),
+        };
+        b.add_keepout(LayerSet::AllCopper, geom, Default::default());
+    }),
+    ("track on the keep-out layer", |b| {
+        let at = |y| Point::new(mm(5.0), mm(y));
+        b.add_track(Layer::KeepOut, at(5.0), at(-1500.0), mm(0.2), None);
+    }),
+];
+
+/// Over the left part of the pour and far below it.
+fn far_strip() -> Contour {
+    let at = |x, y| Point::new(mm(x), mm(y));
+    Contour::rect(Rect::new(at(-1.0, -1500.0), at(3.0, 11.0)))
+}
+
+fn far_region(b: &mut BoardBuilder, layer: Layer, kind: RegionKind) {
+    b.add_region(layer, Shape::new(far_strip()), kind, None);
+}
+
+/// The ends of the tracks a poured pour is saved as.
+fn saved_tracks(b: &Board) -> Vec<(Point, Point, Coord)> {
+    let of_pour = b.tracks().iter().filter(|t| t.pour.is_some());
+    of_pour.map(|t| (t.start, t.end, t.width)).collect()
+}
+
+#[test]
+fn a_far_object_beside_a_hatched_pour_does_not_keep_the_board_from_being_saved() {
+    // lengths on the grid of the file, so that the board can be written
+    let hatched = PourFill::Hatched {
+        track_width: units::mil(12.0),
+        grid: units::mil(40.0),
+        hatch_45: false,
+        lines: Default::default(),
+    };
+    for (tag, fill) in [("far-hatched", hatched), ("far-outline", PourFill::None)] {
+        let mut a = app(tag, |b| {
+            let rect = |lo, hi| Contour::rect(Rect::new(Point::mil(lo, lo), Point::mil(hi, hi)));
+            b.outline(rect(-200.0, 2400.0));
+            let id = pour(b, "NEAR", 0.0);
+            let p = b.polygon_mut(id).unwrap();
+            p.outline = rect(0.0, 400.0);
+            p.settings.fill = fill;
+            p.settings.outline_width = units::mil(12.0);
+        });
+        a.repour_all(DOC);
+        assert!(fill_of(&a, "NEAR").is_some());
+        let form = |a: &TracetiumApp| tr_ui::polyops::file_form(board(a));
+        let want = saved_tracks(&form(&a).unwrap().unwrap());
+        assert!(want.len() >= 4, "{tag}: {}", want.len());
+        for (what, add) in FAR_OBJECTS {
+            let p = a.project.as_mut().unwrap();
+            p.board_editor(DOC).unwrap().edit_with(what, add);
+            // the pour is left with the copper it had, and that copper is what the file gets
+            let left = tr_geom::reach::pourable(board(&a)).left;
+            let name = |id| board(&a).polygon(id).unwrap().name.as_str();
+            assert!(left.keys().any(|id| name(*id) == "NEAR"), "{tag}: {what}");
+            let b = form(&a).unwrap_or_else(|why| panic!("{tag}: {what}: {why}"));
+            assert_eq!(saved_tracks(&b.unwrap()), want, "{tag}: {what}");
+            let p = a.project.as_mut().unwrap();
+            assert!(p.board_editor(DOC).unwrap().undo());
+        }
+        // and all the way to a file: the far track and the copper are in it
+        let p = a.project.as_mut().unwrap();
+        p.board_editor(DOC)
+            .unwrap()
+            .edit_with("far", FAR_OBJECTS[0].1);
+        let target = p.resolve(DOC).with_file_name("Far.PcbDoc");
+        p.save_copy_as(DOC, &target).unwrap();
+        let (file, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&target).unwrap();
+        assert!(file
+            .tracks()
+            .iter()
+            .any(|t| (t.end.y - mm(-1500.0)).abs() < mm(0.001)));
+        assert_eq!(saved_tracks(&file).len(), want.len(), "{tag}");
+    }
+}
+
+#[test]
+fn a_far_board_shape_that_limits_no_pour_stops_neither_pouring_nor_saving() {
+    let poured = |tag: &str, side: f64| {
+        let mut a = app(tag, |b| {
+            b.outline(square(-5.0, side));
+            let id = pour(b, "NEAR", 0.0);
+            b.polygon_mut(id).unwrap().settings.fill = hatched();
+        });
+        a.repour_all(DOC);
+        assert!(!a.messages[0].contains("[Warning]"), "{:?}", a.messages);
+        let form = tr_ui::polyops::file_form(board(&a)).unwrap().unwrap();
+        (fill_of(&a, "NEAR").unwrap(), saved_tracks(&form))
+    };
+    assert_eq!(poured("wide-shape", 1500.0), poured("small-shape", 60.0));
 }

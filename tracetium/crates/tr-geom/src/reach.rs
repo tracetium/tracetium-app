@@ -19,6 +19,11 @@ pub fn contours_in_reach<'a>(contours: impl IntoIterator<Item = &'a Contour>) ->
     contours.into_iter().all(|c| in_reach(c.bbox()))
 }
 
+/// Does the board shape keep pour `p` from being computed: it leaves the range of the polygon engine and limits the pour?
+pub fn shape_hinders(b: &Board, p: &tr_model::Polygon) -> bool {
+    !in_reach(b.outline().bbox()) && crate::pour_edge::outline_limits(b, p)
+}
+
 /// How far the polygon engine reaches, for a sentence to the user.
 pub const REACH_TEXT: &str = "1.07 m from the origin";
 
@@ -148,7 +153,7 @@ pub fn pourable(b: &Board) -> Pourable<'_> {
     for p in b.polygons().iter() {
         let why = if outside(p) {
             Some(LeftWhy::Outline)
-        } else if !shape {
+        } else if shape_hinders(b, p) {
             Some(LeftWhy::BoardShape)
         } else {
             // more than the pour looks at: twice its own reach

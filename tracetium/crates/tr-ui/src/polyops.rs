@@ -722,6 +722,20 @@ pub fn exploded(board: &Board, p: &tr_model::Polygon) -> Exploded {
     e
 }
 
+/// Why [`exploded`] cannot take the pour `p` apart even on a board without far objects: the pour, the board shape or
+/// its copper reaches farther than the polygon engine. `None` = it can.
+fn copper_out_of_reach(board: &Board, p: &tr_model::Polygon) -> Option<String> {
+    // every contour of the stored copper, holes too: `exploded` hands all of them to the engine
+    let copper = p
+        .fill
+        .iter()
+        .flatten()
+        .flat_map(|s| std::iter::once(&s.outer).chain(&s.holes));
+    let shape = tr_geom::reach::shape_hinders(board, p).then(|| board.outline());
+    let own = std::iter::once(&p.outline).chain(copper);
+    contours_refused(&p.name, own.chain(shape))
+}
+
 /// Why the copper of the hatched or outline-only pour `p` cannot be computed (it, the board shape, its copper or an
 /// object in or beside it reaches farther than the polygon engine), `None` = it can. `left` = [`left_pours`].
 fn out_of_reach(
@@ -729,14 +743,7 @@ fn out_of_reach(
     p: &tr_model::Polygon,
     left: &std::collections::BTreeMap<tr_model::PolygonId, tr_geom::reach::LeftWhy>,
 ) -> Option<String> {
-    // every contour of the stored copper, holes too: `exploded` hands all of them to the engine
-    let copper = p
-        .fill
-        .iter()
-        .flatten()
-        .flat_map(|s| std::iter::once(&s.outer).chain(&s.holes));
-    let shape = [&p.outline, board.outline()];
-    contours_refused(&p.name, shape.into_iter().chain(copper)).or_else(|| {
+    copper_out_of_reach(board, p).or_else(|| {
         left.contains_key(&p.id).then(|| {
             let far = tr_geom::reach::REACH_TEXT;
             format!("{} cannot be computed: an object in or beside it reaches farther than {far} – nothing changed", p.name)
@@ -749,8 +756,10 @@ fn out_of_reach(
 /// [`exploded`], and no areas (N-051, measured: hatch tracks 0x000C, border 0x000E, no region). The tracks of any
 /// poured pour that came from the file go (the pour is written anew). Copper the lattice tracks do not cover (the
 /// solid pieces `exploded` gives as regions) is NOT saved – how RefEDA keeps such copper of a hatched pour is not
-/// measured. `Ok(None)` = nothing to change. A poured hatched / outline-only pour whose copper cannot be computed
-/// ([`out_of_reach`]) is refused with the reason: the engine would panic, and its copper cannot be written.
+/// measured. `Ok(None)` = nothing to change. A poured hatched / outline-only pour that cannot be taken apart
+/// ([`copper_out_of_reach`]) is refused with the reason: the engine would panic, and its copper cannot be written. Any
+/// other far object is no reason to refuse: a pour beside it keeps the copper it had without the object, so its tracks
+/// are computed without it too ([`tr_geom::reach::pourable`]).
 pub fn file_form(board: &Board) -> Result<Option<Board>, String> {
     let poured: Vec<&tr_model::Polygon> = board
         .polygons()
@@ -775,12 +784,12 @@ pub fn file_form(board: &Board) -> Result<Option<Board>, String> {
         b.remove(t);
     }
     let poured: Vec<_> = poured.into_iter().filter(|p| hatch(p)).collect();
-    let left = left_pours(board);
-    if let Some(why) = poured.iter().find_map(|p| out_of_reach(board, p, &left)) {
+    if let Some(why) = poured.iter().find_map(|p| copper_out_of_reach(board, p)) {
         return Err(why);
     }
+    let near = tr_geom::reach::pourable(board).board;
     for p in poured {
-        let e = exploded(board, p);
+        let e = exploded(&near, p);
         if !e.arcs.is_empty() {
             return Err(format!(
                 "the outline-only pour {} has arc edges – its border arcs cannot be saved yet (not measured, Q-121)",
