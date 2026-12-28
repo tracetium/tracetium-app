@@ -84,8 +84,8 @@ pub fn split_raw(data: &[u8]) -> crate::Result<Vec<(u8, &[u8])>> {
     Ok(out)
 }
 
-/// [`split_raw`] for a stream whose reader cannot report anything yet and would drop every record on an error: only a
-/// record that runs past the end is one.
+/// [`split_raw`] for a stream whose reader would drop every record on an error: only a record that runs past the end is
+/// one, the reader reports the rest.
 pub(crate) fn split_raw_lenient(data: &[u8]) -> crate::Result<Vec<(u8, &[u8])>> {
     let mut out = Vec::new();
     let mut i = 0usize;

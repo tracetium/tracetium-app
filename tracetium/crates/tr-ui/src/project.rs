@@ -436,12 +436,11 @@ impl OpenProject {
             let path = self.resolve(doc);
             let r = match &self.kicad {
                 Some(k) => k.sheet(doc).map(tr_edit::SheetEditor::new),
-                None => tr_io_refeda::schdoc::read_schdoc(&path)
-                    .map(|s| {
-                        let gone = tr_io_refeda::sheet_range::left_out(&s);
-                        self.reader_notes
-                            .add(&path, crate::reader_notes::Part::Harness, gone);
-                        tr_edit::SheetEditor::new(s)
+                None => tr_io_refeda::schdoc::read_schdoc_reported(&path)
+                    .map(|(sheet, notes)| {
+                        let part = crate::reader_notes::Part::Harness;
+                        self.reader_notes.add(&path, part, notes);
+                        tr_edit::SheetEditor::new(sheet)
                     })
                     .map_err(|e| format!("{}: {e}", path.display())),
             };
