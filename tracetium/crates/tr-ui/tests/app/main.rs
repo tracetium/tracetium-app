@@ -191,6 +191,7 @@ mod vertex_edit;
 mod view3d;
 mod viewcfg_q146;
 mod viewcfg_tab_q232;
+mod wide_count_q548;
 mod wire_modes;
 mod wizard_spec;
 mod wslink;

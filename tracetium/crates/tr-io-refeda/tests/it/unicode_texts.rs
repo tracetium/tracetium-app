@@ -298,3 +298,122 @@ fn a_component_with_accents_is_placed_and_renamed_on_a_board_without_the_table()
         check_table(&saved);
     }
 }
+
+/// A save with its notes (what it repaired in the file).
+fn save_noted(dir: &Dir, edited: &Board, source: &[u8]) -> (Vec<u8>, Vec<String>) {
+    let path = dir.0.join("saved.PcbDoc");
+    let stats = write_pcbdoc(edited, source, &path).unwrap();
+    (std::fs::read(path).unwrap(), stats.notes)
+}
+
+/// The board with the table and the header count `n` in front of bytes the model does not hold.
+fn with_count(tag: &str, file: &[u8], n: u32) -> (Vec<u8>, Vec<u8>) {
+    let mut header = n.to_le_bytes().to_vec();
+    header.extend(b"UNKNOWN_HEADER_TAIL");
+    let file = with_stream(tag, file, "/WideStrings6/Header", Some(&header));
+    (file, header)
+}
+
+/// A wrong count (a board saved by an older build) is repaired by a save without any edit: only the 4 bytes of the
+/// count differ, the save says so, and the next save changes nothing and says nothing (QUEUE Q-548).
+#[test]
+fn a_wrong_count_is_repaired_by_a_save_without_an_edit() {
+    let t = dir("wrong_count");
+    let file = with_table(&t);
+    let n = table(&file).len() as u32;
+    let (file, header) = with_count("wrong_count_h", &file, n - 1);
+    let (saved, notes) = save_noted(&t, &read(&file), &file);
+    let got = &streams(&saved)["/WideStrings6/Header"];
+    assert_eq!(got[..4], n.to_le_bytes());
+    assert_eq!(got[4..], header[4..]);
+    let other = |f: &[u8]| {
+        let mut s = streams(f);
+        s.remove("/WideStrings6/Header");
+        s
+    };
+    assert_eq!(other(&saved), other(&file));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let said = format!("({} in the header, {n} in the table)", n - 1);
+    assert!(
+        notes[0].contains(&said) && notes[0].contains("repaired"),
+        "{notes:?}"
+    );
+    let (again, notes) = save_noted(&t, &read(&saved), &saved);
+    assert_eq!(streams(&again), streams(&saved));
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+/// A right count in front of unknown bytes: the header stays byte for byte and the save says nothing.
+#[test]
+fn a_right_count_is_left_alone_and_nothing_is_said() {
+    let t = dir("right_count");
+    let file = with_table(&t);
+    let n = table(&file).len() as u32;
+    let (file, header) = with_count("right_count_h", &file, n);
+    let (saved, notes) = save_noted(&t, &read(&file), &file);
+    assert_eq!(streams(&saved)["/WideStrings6/Header"], header);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+/// Two entries with the same index count twice: a header that counts them once is repaired.
+#[test]
+fn a_count_that_merges_a_repeated_index_is_repaired() {
+    let t = dir("dup_wrong");
+    let file = with_table(&t);
+    let mut data = streams(&file)["/WideStrings6/Data"].clone();
+    let first_len = 8 + match u32_at(&data, 4) {
+        2 => 0,
+        n => n as usize,
+    };
+    data.extend(data[..first_len].to_vec());
+    let n = table(&file).len() as u32;
+    let file = with_stream("dup_wrong_d", &file, "/WideStrings6/Data", Some(&data));
+    let (file, header) = with_count("dup_wrong_h", &file, n);
+    let (saved, notes) = save_noted(&t, &read(&file), &file);
+    let got = &streams(&saved)["/WideStrings6/Header"];
+    assert_eq!(got[..4], (n + 1).to_le_bytes());
+    assert_eq!(got[4..], header[4..]);
+    assert_eq!(streams(&saved)["/WideStrings6/Data"], data);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+/// A wrong count and a new text in one save: the count is the number of entries after the save, and the save says
+/// what the file held.
+#[test]
+fn a_wrong_count_is_repaired_by_a_save_that_adds_a_text() {
+    let t = dir("wrong_added");
+    let file = with_table(&t);
+    let n = table(&file).len() as u32;
+    let (file, header) = with_count("wrong_added_h", &file, n + 7);
+    let (saved, notes) = save_noted(&t, &added_text(&read(&file), "Zkouška"), &file);
+    let got = &streams(&saved)["/WideStrings6/Header"];
+    assert_eq!(got[..4], (n + 1).to_le_bytes());
+    assert_eq!(got[4..], header[4..]);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let said = format!("({} in the header, {n} in the table)", n + 7);
+    assert!(notes[0].contains(&said), "{notes:?}");
+}
+
+/// A table that cannot be counted, or a header shorter than the count: a save that leaves the texts alone is not
+/// refused and keeps both streams as read, without a word.
+#[test]
+fn a_damaged_table_or_header_is_kept_as_read_by_a_save_without_a_text_edit() {
+    let t = dir("damaged_kept");
+    let file = with_table(&t);
+    let mut cut = streams(&file)["/WideStrings6/Data"].clone();
+    cut.pop();
+    let cut_table = with_stream("damaged_kept_d", &file, "/WideStrings6/Data", Some(&cut));
+    let short_header = with_stream(
+        "damaged_kept_h",
+        &file,
+        "/WideStrings6/Header",
+        Some(&[9, 0]),
+    );
+    for file in [cut_table, short_header] {
+        let (saved, notes) = save_noted(&t, &read(&file), &file);
+        for name in ["/WideStrings6/Data", "/WideStrings6/Header"] {
+            assert_eq!(streams(&saved)[name], streams(&file)[name], "{name}");
+        }
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+}

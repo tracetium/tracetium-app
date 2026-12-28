@@ -55,12 +55,45 @@ pub(super) fn push_entry(table: &mut Vec<u8>, index: u32, text: &str) {
     }
 }
 
-/// After this save changed the table: the header counts its entries. Only the count (the first 4 bytes) is patched,
-/// and only when it differs; the rest of the header stays as read. Entries are counted as they lie in the table (two
-/// entries with the same index count twice). A table whose entries do not fill it exactly, or a header shorter than
-/// the count, is refused, so a damaged table never gets a count that hides it. A missing header is written as a board
-/// made here has it.
-pub(super) fn count_entries(streams: &mut Vec<(String, Vec<u8>)>) -> crate::Result<()> {
+/// The count the header holds and the number of entries that lie in the table, when the two differ (QUEUE Q-548: a
+/// board saved by an older build after a new text or a copied component; RefEDA then shows every text of the board
+/// from its 8-bit string). `None` when they agree and when nothing can be said: no table, no header, a header shorter
+/// than the count, a table whose entries do not fill it exactly.
+pub(super) fn wrong_count(streams: &[(String, Vec<u8>)]) -> Option<(u32, u32)> {
+    let (_, table) = streams.iter().find(|(n, _)| n == DATA)?;
+    let (_, header) = streams.iter().find(|(n, _)| n == HEADER)?;
+    let held = u32::from_le_bytes(header.get(..4)?.try_into().ok()?);
+    let entries = entries_in(table)?;
+    (held != entries).then_some((held, entries))
+}
+
+/// The end of a save. An unchanged table with the right count keeps its header as read (bytes the model does not hold
+/// are not dropped); a table this save `edited` gets its count; a count the file held `wrong` (`wrong_count`, taken
+/// before the save touched the table) is repaired on every save, only its 4 bytes, and `notes` says so (QUEUE Q-548).
+pub(super) fn finish(
+    streams: &mut Vec<(String, Vec<u8>)>,
+    edited: bool,
+    wrong: Option<(u32, u32)>,
+    notes: &mut Vec<String>,
+) -> crate::Result<()> {
+    if edited || wrong.is_some() {
+        count_entries(streams)?;
+    }
+    if let Some((held, entries)) = wrong {
+        notes.push(format!(
+            "The file counted its Unicode texts wrong ({held} in the header, {entries} in the table); \
+             this save repaired the count."
+        ));
+    }
+    Ok(())
+}
+
+/// After this save changed the table, or found a wrong count: the header counts its entries. Only the count (the
+/// first 4 bytes) is patched, and only when it differs; the rest of the header stays as read. Entries are counted as
+/// they lie in the table (two entries with the same index count twice). A table whose entries do not fill it exactly,
+/// or a header shorter than the count, is refused, so a damaged table never gets a count that hides it. A missing
+/// header is written as a board made here has it.
+fn count_entries(streams: &mut Vec<(String, Vec<u8>)>) -> crate::Result<()> {
     let Some((_, table)) = streams.iter().find(|(n, _)| n == DATA) else {
         return Ok(());
     };
