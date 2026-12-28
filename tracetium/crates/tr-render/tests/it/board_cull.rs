@@ -1,4 +1,4 @@
-//! QUEUE Q-445: a frame hands on only the copper near the window, and nothing that shows is missing. The expected
+//! A frame hands on only the copper near the window, and nothing that shows is missing. The expected
 //! triangles come from the scene itself and an exact test "does this triangle reach into the window" that shares no
 //! code with the painter.
 use egui::{Color32, Context, LayerId, Mesh, Pos2, Rect, Shape as EShape};

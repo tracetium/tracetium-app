@@ -278,21 +278,30 @@ pub fn tune_lines(ts: &TuneState, prefs: &super::TunePrefs) -> Vec<String> {
 }
 
 /// The length gauge as one line of text: where the tuned length stands between the length before tuning and the
-/// target (or inside the rules' window).
+/// target (or inside the rules' window), and how much is missing or over.
 pub fn gauge(n: &super::TuneNumbers) -> String {
     const CELLS: usize = 20;
     let (lo, hi) = match n.window {
         Some((lo, hi)) if hi.is_finite() && hi > lo => (lo.min(n.now), hi),
         _ => (n.now.min(n.target), n.now.max(n.target)),
     };
+    // past the end when the pattern is not clipped to the target: the bar is full, the number goes on
     let frac = if hi > lo {
-        ((n.tuned - lo) / (hi - lo)).clamp(0.0, 1.0)
+        ((n.tuned - lo) / (hi - lo)).max(0.0)
     } else {
         1.0
     };
-    let filled = (frac * CELLS as f64).round() as usize;
+    let filled = (frac.min(1.0) * CELLS as f64).round() as usize;
+    let (least, most) = n.window.unwrap_or((n.target, n.target));
+    let rest = if n.tuned < least - n.tolerance {
+        format!("{} missing", mm((least - n.tuned).round() as i64))
+    } else if n.tuned > most + n.tolerance {
+        format!("{} over", mm((n.tuned - most).round() as i64))
+    } else {
+        "on target".to_string()
+    };
     format!(
-        "Gauge [{}{}] {:.0} %",
+        "Gauge [{}{}] {:.0} % · {rest}",
         "=".repeat(filled),
         "-".repeat(CELLS - filled),
         frac * 100.0

@@ -893,10 +893,49 @@ fn acid_traps_are_sharp_corners_and_only_warn() {
     let v = of(&r, DfmCheck::AcidTrap);
     assert_eq!(v.len(), 1, "{:?}", r.findings);
     assert_eq!(v[0].severity, Severity::Warning);
-    assert_eq!(v[0].at, p(10_000, 5_000));
+    // the tip of the notch between the copper edges (Q-431)
+    assert_eq!(v[0].at, tr_model::Point::new(975_857_864, 510_000_000));
     assert!(v[0].message.starts_with("Acid trap: "), "{}", v[0].message);
     assert!(check(&corner((10_000, 8_000)), l()).findings.is_empty());
     assert_eq!(r.summary[8].limit.0, "90° at least");
+}
+
+/// Right angles turned in steps of 1°, their ends rounded to the file grid: no acid trap (Q-431).
+#[test]
+fn turned_right_angles_on_the_file_grid_are_no_acid_traps() {
+    let l = || Limits {
+        acute_angle_deg: Some(Number {
+            value: 90.0,
+            unverified: false,
+        }),
+        ..Default::default()
+    };
+    let f = tr_model::units::file_len;
+    for shape in ["corner", "tee", "pad"] {
+        for deg in 0..360 {
+            let (s, c) = f64::from(deg).to_radians().sin_cos();
+            // `u` along the first track, `v` across it, in µm
+            let at = |u: f64, v: f64| {
+                let (x, y) = (20_000.0 + u * c - v * s, 20_000.0 + u * s + v * c);
+                let um = |v: f64| f((v * UM as f64).round() as i64);
+                tr_model::Point::new(um(x), um(y))
+            };
+            let mut b = empty_board();
+            let a = b.net("A");
+            let from = if shape == "tee" { -3_000.0 } else { 0.0 };
+            b.add_track(TOP, at(from, 0.0), at(3_000.0, 0.0), 200 * UM, Some(a));
+            if shape == "pad" {
+                let side = tr_model::PadShape::rect(1_500 * UM, 600 * UM);
+                let id = b.add_smd_pad(None, "1", at(0.0, 0.0), TOP, side, Some(a));
+                b.pad_mut(id).unwrap().rotation = deg.into();
+            } else {
+                b.add_track(TOP, at(0.0, 0.0), at(0.0, 3_000.0), 200 * UM, Some(a));
+            }
+            let r = check(&b.build(), l());
+            let v = of(&r, DfmCheck::AcidTrap);
+            assert!(v.is_empty(), "{shape} at {deg}°: {}", v[0].message);
+        }
+    }
 }
 
 fn pads(gap_um: i64, expansion: Expansion) -> Board {
@@ -1747,12 +1786,29 @@ fn user_profiles_join_the_bundled_ones_and_a_broken_file_is_named() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The largest synthetic board checked against a bundled 4-layer profile: the check runs to its end.
+fn check_the_budget_board() -> DfmResult {
+    let s = tr_geom::synth::generate(&tr_geom::synth::GenSpec::budget());
+    let profile = bundled_profiles()
+        .into_iter()
+        .find(|p| p.id == "jlcpcb-4l")
+        .unwrap();
+    run(&s.board, &profile, &AtomicBool::new(false), &mut |_| {})
+}
+
+#[test]
+fn the_largest_synthetic_board_is_checked_to_the_end() {
+    let r = check_the_budget_board();
+    assert!(!r.cancelled);
+    assert_eq!(r.summary.len(), DfmCheck::ALL.len());
+}
+
 /// Acceptance 8 (budget): the whole check of the repository's largest synthetic board – 4 layers, 100 × 100 mm,
 /// 2 000 pads, 10 000 track segments, 500 vias – against a bundled 4-layer profile stays under 5 s in a release
 /// build (a debug build only reports its time). The corpus boards are not in the repository: their time is
 /// measured on a local PC, not here.
 #[test]
-fn budget_the_largest_synthetic_board_is_checked_in_under_five_seconds() {
+fn timing_budget_the_largest_synthetic_board_is_checked_in_under_five_seconds() {
     let s = tr_geom::synth::generate(&tr_geom::synth::GenSpec::budget());
     let profile = bundled_profiles()
         .into_iter()

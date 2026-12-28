@@ -777,27 +777,7 @@ fn pair_width_and_gap_are_checked() {
     .is_empty());
 }
 
-// ---------------------------------------------------------------- Acute Angle, SMD Neck-Down (engines only)
-
-/// The violations of an engine-only type: named in the options, as code must (the Design Rule Checker cannot).
-fn engine(b: &Board, ty: RuleType, kind: ViolationKind) -> Vec<Violation> {
-    assert!(
-        !tr_check::checked_types().any(|t| t == ty),
-        "{ty:?} must stay unticked for users: no rule of the type can be stored"
-    );
-    // the default options never run it
-    let r = run_batch(
-        b,
-        &BatchOptions {
-            polygon_necks: false,
-            ..BatchOptions::default()
-        },
-        &AtomicBool::new(false),
-        &mut |_| {},
-    );
-    assert!(r.violations.iter().all(|v| v.detail != kind));
-    check(b, ty, kind)
-}
+// ---------------------------------------------------------------- Acute Angle, SMD Neck-Down
 
 /// A track from (5, 5) to (10, 5) mm and a second one from (10, 5) to `to`.
 fn angle_board(min_angle_deg: f64, to: (i64, i64)) -> BoardBuilder {
@@ -817,11 +797,12 @@ fn angle_board(min_angle_deg: f64, to: (i64, i64)) -> BoardBuilder {
 
 #[test]
 fn acute_angle_is_the_angle_between_two_tracks_at_their_corner() {
-    let c = |b: &Board| engine(b, RuleType::AcuteAngle, ViolationKind::AcuteAngle);
+    let c = |b: &Board| check(b, RuleType::AcuteAngle, ViolationKind::AcuteAngle);
     // the second track turns back at 45° to the first
     let v = c(&angle_board(60.0, (7_000, 8_000)).build());
     assert_eq!(v.len(), 1);
-    assert_eq!(v[0].at, p(10_000, 5_000));
+    // the marker is the tip of the notch: the copper edges cross 0.1 mm / tan 22.5° before the corner
+    assert_eq!(v[0].at, tr_model::Point::new(975_857_864, 510_000_000));
     assert_eq!(v[0].objects.len(), 2);
     assert_eq!(v[0].rule_name, "R");
     assert!(v[0].message.contains("45.0° < 60.0°"), "{}", v[0].message);
@@ -837,44 +818,51 @@ fn acute_angle_is_the_angle_between_two_tracks_at_their_corner() {
 
 #[test]
 fn acute_angle_at_a_t_junction_and_at_an_arc() {
-    let c = |b: &Board| engine(b, RuleType::AcuteAngle, ViolationKind::AcuteAngle);
+    let c = |b: &Board| check(b, RuleType::AcuteAngle, ViolationKind::AcuteAngle);
     // a T: a track from the body of the first one at 45° – the smaller of its two angles counts
     let mut b = angle_board(60.0, (15_000, 5_000));
     let a = b.net("A");
     b.add_track(TOP, p(7_000, 5_000), p(9_000, 7_000), 200 * UM, Some(a));
     let v = c(&b.build());
     assert_eq!(v.len(), 1);
-    assert_eq!(v[0].at, p(7_000, 5_000));
+    assert_eq!(v[0].at, tr_model::Point::new(724_142_136, 510_000_000));
     // a square T passes
     let mut b = angle_board(60.0, (15_000, 5_000));
     let a = b.net("A");
     b.add_track(TOP, p(7_000, 5_000), p(7_000, 7_000), 200 * UM, Some(a));
     assert!(c(&b.build()).is_empty());
     // an arc that goes on tangent to the track is straight (180°); the same arc met head-on by a track along its
-    // chord direction at the far end is not
-    let mut b = empty_board();
-    rule(
-        &mut b,
-        RuleKind::AcuteAngle {
-            min_angle_deg: 60.0,
-            tracks_only: true,
-        },
-    );
-    let a = b.net("A");
-    b.add_track(TOP, p(5_000, 5_000), p(10_000, 5_000), 200 * UM, Some(a));
-    // centre (10, 7), radius 2: from 270° (the point (10, 5), tangent +x) to 0° (the point (12, 7), tangent +y)
-    b.add_arc(TOP, p(10_000, 7_000), 2 * MM, 270.0, 0.0, 200 * UM, Some(a));
-    assert!(c(&b.board().clone()).is_empty());
-    // from the arc's end at (12, 7) a track that comes back down-left: 45° to the arc's tangent there
-    b.add_track(TOP, p(12_000, 7_000), p(11_000, 6_000), 200 * UM, Some(a));
-    let v = c(&b.build());
+    // chord direction at the far end is not. With Check Tracks Only arcs are not looked at (measured, Q-431).
+    let board = |tracks_only: bool, back: bool| {
+        let mut b = empty_board();
+        rule(
+            &mut b,
+            RuleKind::AcuteAngle {
+                min_angle_deg: 60.0,
+                tracks_only,
+            },
+        );
+        let a = b.net("A");
+        b.add_track(TOP, p(5_000, 5_000), p(10_000, 5_000), 200 * UM, Some(a));
+        // centre (10, 7), radius 2: from 270° (the point (10, 5), tangent +x) to 0° (the point (12, 7), tangent +y)
+        b.add_arc(TOP, p(10_000, 7_000), 2 * MM, 270.0, 0.0, 200 * UM, Some(a));
+        if back {
+            // from the arc's end at (12, 7) a track that comes back down-left: 45° to the arc's tangent there
+            b.add_track(TOP, p(12_000, 7_000), p(11_000, 6_000), 200 * UM, Some(a));
+        }
+        b.build()
+    };
+    assert!(c(&board(false, false)).is_empty());
+    assert!(c(&board(true, true)).is_empty());
+    let v = c(&board(false, true));
     assert_eq!(v.len(), 1, "{v:?}");
-    assert_eq!(v[0].at, p(12_000, 7_000));
+    let off = |at: tr_model::Point| (at.x - 12 * MM).abs().max((at.y - 7 * MM).abs());
+    assert!(off(v[0].at) < MM, "{:?}", v[0].at);
 }
 
 #[test]
 fn acute_angle_to_a_pad_edge_only_without_tracks_only() {
-    let c = |b: &Board| engine(b, RuleType::AcuteAngle, ViolationKind::AcuteAngle);
+    let c = |b: &Board| check(b, RuleType::AcuteAngle, ViolationKind::AcuteAngle);
     let board = |tracks_only: bool| {
         let mut b = empty_board();
         rule(
@@ -908,8 +896,8 @@ fn acute_angle_to_a_pad_edge_only_without_tracks_only() {
 }
 
 #[test]
-fn smd_neck_down_is_the_track_width_in_percent_of_the_pad_width() {
-    let c = |b: &Board| engine(b, RuleType::SmdNeckDown, ViolationKind::SmdNeckDown);
+fn smd_neck_down_is_the_track_width_in_percent_of_the_shorter_pad_side() {
+    let c = |b: &Board| check(b, RuleType::SmdNeckDown, ViolationKind::SmdNeckDown);
     let board = |percent: f64, width: i64, shape: PadShape, up: bool| {
         let mut b = empty_board();
         rule(&mut b, RuleKind::SmdNeckDown { percent });
@@ -934,8 +922,11 @@ fn smd_neck_down_is_the_track_width_in_percent_of_the_pad_width() {
         c(&board(59.9, 600 * UM, PadShape::rect(2 * MM, MM), false)).len(),
         1
     );
-    // the same track leaving through the long side sees the pad 2 mm across: 30 %
-    assert!(c(&board(50.0, 600 * UM, PadShape::rect(2 * MM, MM), true)).is_empty());
+    // the shorter side counts whatever side the track leaves through (measured, Q-431)
+    assert_eq!(
+        c(&board(50.0, 600 * UM, PadShape::rect(2 * MM, MM), true)).len(),
+        1
+    );
     // a round pad is as wide as its diameter in every direction
     assert_eq!(
         c(&board(50.0, 600 * UM, PadShape::round(MM), true)).len(),
@@ -945,35 +936,102 @@ fn smd_neck_down_is_the_track_width_in_percent_of_the_pad_width() {
     assert!(c(&board(50.0, 500 * UM, PadShape::rect(2 * MM, MM), false)).is_empty());
 }
 
-#[test]
-fn an_engine_only_type_named_in_the_options_is_summarised_as_checked() {
-    let b = angle_board(60.0, (7_000, 8_000)).build();
-    let o = BatchOptions {
-        types: [RuleType::AcuteAngle].into(),
-        polygon_necks: false,
-        ..BatchOptions::default()
+/// A board saved with one Acute Angle and one SMD Neck-Down rule record (`angle` / `neck` = the kind's own keys) and
+/// read back; then a 45° corner and a 0.6 mm track on a pad 1 mm across are added.
+fn angle_and_neck_file(tag: &str, angle: &str, neck: &str) -> Board {
+    let dir = std::env::temp_dir().join(format!("tr_check_q431_{}_{tag}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let head = |kind: &str, own: &str| {
+        format!("SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|RULEKIND={kind}|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NAME={kind}|ENABLED=TRUE|PRIORITY=1|COMMENT=|UNIQUEID=Q431{}|DEFINEDBYLOGICALDOCUMENT=FALSE|{own}", &kind[..4])
     };
-    let r = run_batch(&b, &o, &AtomicBool::new(false), &mut |_| {});
-    let row = r
-        .summary
-        .iter()
-        .find(|s| s.ty == RuleType::AcuteAngle)
-        .unwrap();
-    assert_eq!((row.state, row.count), (tr_check::TypeState::Checked, 1));
-    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
-    // not named: the rule is on the board, and the summary says that nothing checked it
-    let r = run_batch(
-        &b,
-        &BatchOptions::default(),
-        &AtomicBool::new(false),
-        &mut |_| {},
+    let recs = [
+        (21, head("AcuteAngle", angle)),
+        (47, head("SMDNeckDown", neck)),
+    ];
+    let path = dir.join("q431.PcbDoc");
+    tr_io_refeda::sample::write_probe_p1_rules(&path, false, true, &recs).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("q431", &bytes).unwrap();
+    let out = dir.join("q431_saved.PcbDoc");
+    tr_io_refeda::pcbwrite::write_pcbdoc(&board, &bytes, &out).unwrap();
+    let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&out).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut b = BoardBuilder::from_board(back);
+    let n = b.net("Q431");
+    b.add_track(TOP, p(5_000, 5_000), p(10_000, 5_000), 200 * UM, Some(n));
+    b.add_track(TOP, p(10_000, 5_000), p(7_000, 8_000), 200 * UM, Some(n));
+    let shape = PadShape::rect(2 * MM, MM);
+    b.add_smd_pad(None, "P", p(10_000, 15_000), TOP, shape, Some(n));
+    b.add_track(TOP, p(10_000, 15_000), p(14_000, 15_000), 600 * UM, Some(n));
+    b.build()
+}
+
+#[test]
+fn acute_angle_and_smd_neck_down_rules_of_a_saved_board_find_their_violations() {
+    let types = [RuleType::AcuteAngle, RuleType::SmdNeckDown];
+    let run = |b: &Board| {
+        let o = BatchOptions {
+            types: types.clone().into(),
+            polygon_necks: false,
+            ..BatchOptions::default()
+        };
+        run_batch(b, &o, &AtomicBool::new(false), &mut |_| {})
+    };
+    for t in &types {
+        assert!(tr_check::checked_types().any(|c| c == *t), "{t:?}");
+    }
+    // the values of the factory records, in the file's own spelling
+    let b = angle_and_neck_file(
+        "ok",
+        "MINIMUM= 6.00000000000000E+0001|CHECKTRACKSONLY=TRUE",
+        "PERCENT=50.000",
     );
-    let row = r
-        .summary
-        .iter()
-        .find(|s| s.ty == RuleType::AcuteAngle)
-        .unwrap();
-    assert_eq!((row.state, row.count), (tr_check::TypeState::NoCheck, 0));
+    let r = run(&b);
+    let of = |k: ViolationKind| -> Vec<&str> {
+        r.violations
+            .iter()
+            .filter(|v| v.detail == k)
+            .map(|v| v.message.as_str())
+            .collect()
+    };
+    let (angle, neck) = (
+        of(ViolationKind::AcuteAngle),
+        of(ViolationKind::SmdNeckDown),
+    );
+    assert!(
+        angle.iter().any(|m| m.contains("45.0° < 60.0°")),
+        "{angle:#?}"
+    );
+    assert!(
+        neck.iter().any(|m| m.contains("60.0 % > 50.0 %")),
+        "{neck:#?}"
+    );
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // the limits of the file are the ones used: 30° and 70 % let both pass
+    let b = angle_and_neck_file(
+        "loose",
+        "MINIMUM= 3.00000000000000E+0001|CHECKTRACKSONLY=TRUE",
+        "PERCENT=70.000",
+    );
+    let r = run(&b);
+    assert!(
+        !r.violations
+            .iter()
+            .any(|v| v.message.contains("45.0°") || v.message.contains("60.0 %")),
+        "{:#?}",
+        r.violations
+    );
+    // a limit that cannot be read: nothing is found and the run says that the rule was not checked
+    let b = angle_and_neck_file("damaged", "MINIMUM=NaN|CHECKTRACKSONLY=TRUE", "PERCENT=");
+    let r = run(&b);
+    assert!(r.violations.is_empty(), "{:#?}", r.violations);
+    assert_eq!(
+        r.warnings,
+        [
+            "Acute Angle: rule AcuteAngle not checked – its limit is missing or cannot be read",
+            "SMD Neck-Down: rule SMDNeckDown not checked – its limit is missing or cannot be read",
+        ]
+    );
 }
 
 // ---------------------------------------------------------------- the sample board of the nine checks

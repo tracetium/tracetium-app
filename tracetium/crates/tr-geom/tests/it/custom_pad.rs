@@ -73,6 +73,9 @@ fn board(linked: bool) -> Fixture {
             th_pad_angle: 90.0,
             smd_pad_angle: 90.0,
             via_angle: 90.0,
+            th_pad_auto: None,
+            smd_pad_auto: None,
+            via_auto: None,
         },
     );
     let anchor = b.add_smd_pad(

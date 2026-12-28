@@ -223,7 +223,9 @@ fn a_repeated_sheet_gives_one_class_per_placement() {
     top.symbol("CH_B", "Child.SchDoc", "SYM2");
     let top = top.sheet("Top.SchDoc");
     let child = two_resistors().sheet("Child.SchDoc");
-    let nl = run(&[("Top.SchDoc", &top), ("Child.SchDoc", &child)], PRJ);
+    // Automatic scope takes sheets without a port or a sheet entry for a flat design (measured, Q-418)
+    let prj = PRJ.replacen("[Design]\r\n", "[Design]\r\nHierarchyMode=2\r\n", 1);
+    let nl = run(&[("Top.SchDoc", &top), ("Child.SchDoc", &child)], &prj);
     let cc = &nl.classes.component_classes;
     assert_eq!(class(cc, "CH_A").members, ["R1_CH_A", "R2_CH_A"]);
     assert_eq!(class(cc, "CH_B").members, ["R1_CH_B", "R2_CH_B"]);
@@ -343,6 +345,40 @@ fn two_flagged_nets_named_alike_are_a_pair_and_its_class() {
     let nl = run(&[("Main.SchDoc", &sh)], PRJ);
     assert_eq!(nl.classes.diff_pairs.len(), 1);
     assert_eq!(nl.classes.warnings.len(), 2, "{:?}", nl.classes.warnings);
+}
+
+/// MEASURED: the number of the sheet goes before `_P` / `_N`, also in lower case, so the pair stays and has the number
+/// in its name.
+#[test]
+fn a_pair_stays_a_pair_with_the_number_of_its_sheet() {
+    for lower in [false, true] {
+        let mut b = pair_sheet();
+        for o in b.objs.iter_mut().filter(|o| o.kind == SchKind::NetLabel) {
+            if lower && o.text.starts_with("D_") {
+                o.text = o.text.replace("_P", "_p").replace("_N", "_n");
+            }
+        }
+        for y in [0.0, 1000.0] {
+            b.directive(-300.0, y, &[("DifferentialPair", "True")]);
+        }
+        let mut number = B::obj(SchKind::Parameter, 0.0, 0.0);
+        number.name = "SheetNumber".into();
+        number.text = "20".into();
+        b.add(number);
+        let sh = b.sheet("Main.SchDoc");
+        let prj = format!("[Design]\r\nAppendSheetNumberToLocalNets=1\r\n{PRJ}");
+        let nl = run(&[("Main.SchDoc", &sh)], &prj);
+        let dp = &nl.classes.diff_pairs;
+        assert_eq!(dp.len(), 1, "{dp:?} {:?}", nl.classes.warnings);
+        let names = [&dp[0].name, &dp[0].positive, &dp[0].negative];
+        let want = if lower {
+            ["D_20", "D_20_p", "D_20_n"]
+        } else {
+            ["D_20", "D_20_P", "D_20_N"]
+        };
+        assert_eq!(names, want);
+        assert!(nl.classes.warnings.is_empty(), "{:?}", nl.classes.warnings);
+    }
 }
 
 #[test]

@@ -8,7 +8,7 @@ use std::process::Command;
 use tr_out::assembly::{pick_and_place_csv, PnpOptions};
 use tr_out::odbpp::{odbpp_tgz, OdbOptions};
 use tr_out::silk_clip::ClipOptions;
-use tr_out::{fabrication_set_with, synth::synth_board_variant, FabOptions};
+use tr_out::{fabrication_set_variant, synth::synth_board_variant, FabOptions};
 
 #[test]
 fn odbpp_matches_gerber_set() {
@@ -135,7 +135,7 @@ fn run(
     let fab = FabOptions {
         silk_clip: gerber_clip,
     };
-    for f in fabrication_set_with(board, &Default::default(), &fab) {
+    for f in fabrication_set_variant(board, variant, &Default::default(), &fab) {
         std::fs::write(dir.join(&f.name), &f.bytes).unwrap();
     }
     std::fs::write(
@@ -146,6 +146,7 @@ fn run(
     let job = odbpp_tgz(
         board,
         &OdbOptions {
+            variant: variant.clone(),
             silk_clip: doc_clip,
             ..Default::default()
         },

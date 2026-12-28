@@ -4,15 +4,15 @@
 //! parameter has on parts of the same library reference in every schematic of the open project (A2).
 
 use crate::{
-    inspector_section, place, prop_text, prop_value, text_reason, SchKindAlias, TextLimits,
+    inspector_section, place, prop_value, sheet_text, text_reason, SchKindAlias, TextLimits,
 };
 
 /// The row menu (… button and right-click on the name) of parameter `c`: Lock / Unlock, Show Parameter Name,
 /// Remove (a locked row too, Q-355).
 fn row_menu(ui: &mut egui::Ui, c: &tr_model::sch::SchObject, act: &mut Option<RowAct>) {
-    let lock = if c.locked { "Unlock" } else { "Lock" };
+    let lock = if c.lock_closed() { "Unlock" } else { "Lock" };
     if ui.button(lock).clicked() {
-        *act = Some(RowAct::Lock(c.id, !c.locked));
+        *act = Some(RowAct::Lock(c.id, !c.lock_closed()));
         ui.close();
     }
     let mut shown = c.param_name_shown;
@@ -138,7 +138,9 @@ fn value_menu(
 /// reference tool, and locking and unlocking frees it.
 fn lock_hint(c: &tr_model::sch::SchObject, kicad: bool) -> &'static str {
     use tr_model::sch::HalfLock;
-    match (c.locked, c.half_lock, kicad) {
+    // the name of a Comment is never edited, so its open lock is a plain one
+    let half = c.half_lock.filter(|_| !c.is_comment());
+    match (c.lock_closed(), half, kicad) {
         (true, _, false) => "Locked: name and value are read-only – click to unlock",
         (false, Some(HalfLock::Name), _) => {
             "The name is read-only – lock and unlock the parameter to rename it"
@@ -158,7 +160,7 @@ fn lock_hint(c: &tr_model::sch::SchObject, kicad: bool) -> &'static str {
 
 /// Tooltip of a read-only name or value.
 pub(crate) fn read_only_hint(c: &tr_model::sch::SchObject) -> &'static str {
-    if c.locked {
+    if c.lock_closed() {
         "Locked – unlock to edit"
     } else {
         "Read-only – lock and unlock the parameter to edit"
@@ -167,9 +169,13 @@ pub(crate) fn read_only_hint(c: &tr_model::sch::SchObject) -> &'static str {
 
 /// The Lock box of a parameter outside the grid (its Comment, a selected parameter text): every lock a file can
 /// carry has a place to unlock it (Q-355). One undo step.
-fn lock_box(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sch::SchObject) {
+pub(crate) fn lock_box(
+    ui: &mut egui::Ui,
+    ed: &mut tr_edit::SheetEditor,
+    c: &tr_model::sch::SchObject,
+) {
     let kicad = crate::kicad::is_kicad_document(&ed.sheet.file_name);
-    let mut locked = c.locked;
+    let mut locked = c.lock_closed();
     let r = ui.checkbox(&mut locked, "🔒");
     let n = format!("Lock {}", c.name);
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, locked, &n));
@@ -188,20 +194,19 @@ pub(crate) fn read_only_value(ui: &mut egui::Ui, shown: &str, c: &tr_model::sch:
 fn value_cell(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &tr_model::sch::SchObject) {
     if c.value_locked() {
         read_only_value(ui, &c.text, c);
-    } else if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
+    } else if let Some(t) = sheet_text(ui, ("ptxt", c.id.0), &c.text, &c.name) {
         place::change_parameter(ed, c.id, Some(&t), None);
     }
 }
 
-/// Properties › Comment of a part (the grid below leaves it out): Lock, value, Visible.
+/// Properties › Comment of a part (the grid below leaves it out): value and Visible; its Lock box stands beside the
+/// label, where the default panel width does not cut it off.
 pub(crate) fn comment_cell(
     ui: &mut egui::Ui,
     ed: &mut tr_edit::SheetEditor,
     c: &tr_model::sch::SchObject,
 ) {
     ui.horizontal(|ui| {
-        // first: at the default panel width the right end of the row is cut off
-        lock_box(ui, ed, c);
         value_cell(ui, ed, c);
         let mut vis = !c.hidden;
         if ui.checkbox(&mut vis, "Visible").changed() {
@@ -288,7 +293,7 @@ pub(crate) fn component_parameters(
                 if r.changed() {
                     place::change_parameter(ed, c.id, None, Some(vis));
                 }
-                let mut locked = c.locked;
+                let mut locked = c.lock_closed();
                 let r = ui.checkbox(&mut locked, "");
                 let n = format!("Lock {}", c.name);
                 r.widget_info(|| {
@@ -304,7 +309,7 @@ pub(crate) fn component_parameters(
                         .context_menu(|ui| row_menu(ui, c, &mut act));
                 } else if let Some(n) =
                     prop_value(ui, ("ppn", c.id.0), &c.name, "Parameter Name", |t| {
-                        text_reason(t.trim(), TextLimits::NOT_EMPTY)
+                        text_reason(t.trim(), TextLimits::NOT_EMPTY.on_sheet())
                     })
                 {
                     place::rename_parameter(ed, c.id, n.trim());
@@ -313,7 +318,7 @@ pub(crate) fn component_parameters(
                     ui.add_enabled(false, egui::Label::new(c.text.as_str()))
                         .on_disabled_hover_text(read_only_hint(c))
                         .context_menu(|ui| row_menu(ui, c, &mut act));
-                } else if let Some(v) = prop_text(ui, ("ppv", c.id.0), &c.text) {
+                } else if let Some(v) = sheet_text(ui, ("ppv", c.id.0), &c.text, &c.name) {
                     place::change_parameter(ed, c.id, Some(&v), None);
                 }
                 // own column: a `horizontal` cell would take the whole width and make the grid grow every frame

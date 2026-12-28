@@ -785,7 +785,7 @@ fn lib_add_delete_step(app: &mut TracetiumApp) -> String {
             .unwrap_or(0)
     };
     let n0 = count(p);
-    let added = p.add_lib_component("Sample.SchLib");
+    let added = p.add_lib_component("Sample.SchLib", "");
     let n1 = count(p);
     let removed = p.remove_lib_component("Sample.SchLib", "Component_1");
     let n2 = count(p);
@@ -875,7 +875,7 @@ fn footprint_add_delete_step(app: &mut TracetiumApp) -> String {
             .unwrap_or(0)
     };
     let n0 = count(p);
-    let added = p.add_footprint("Sample.PcbLib");
+    let added = p.add_footprint("Sample.PcbLib", "");
     let n1 = count(p);
     let removed = p.remove_footprint("Sample.PcbLib", "PCBComponent_1");
     let n2 = count(p);

@@ -26,7 +26,7 @@ type BuiltFrom = (u64, bool, Option<String>, u32, BomSource);
 
 /// What the worker thread hands back: the package, its manifest, the parts the compiled schematic added to the
 /// bill of materials and the time the build took (ms).
-type JobResult = Result<(FabPackage, String, usize, f64), String>;
+type JobResult = Result<(FabPackage, String, usize, f64, Option<String>), String>;
 
 /// A package being built on a worker thread (QUEUE Q-149) from a snapshot of the board.
 #[derive(Debug)]
@@ -49,6 +49,54 @@ struct Inputs {
     bom_parts: Vec<tr_conn::protel::SchPart>,
 }
 
+/// How the Messages line about left-out paste begins.
+const PASTE_NOTE: &str = "[Info] No paste for ";
+
+/// The Messages line of an output whose paste layers leave out the parts `variant`, called `name`, does not fit;
+/// `None` when none of them has a surface-mount pad (a through-hole part has no paste to lose).
+pub(crate) fn paste_note(
+    board: &tr_model::Board,
+    variant: &tr_out::assembly::Variant,
+    name: &str,
+) -> Option<String> {
+    let mut parts = variant.not_fitted_ids(board);
+    let smd = |p: &&tr_model::Pad| matches!(p.stack, tr_model::PadStack::Smd { .. });
+    let with_paste: std::collections::HashSet<_> = board
+        .pads()
+        .iter()
+        .filter(smd)
+        .filter_map(|p| p.component)
+        .collect();
+    parts.retain(|c| with_paste.contains(c));
+    let n = parts.len();
+    let parts = if n == 1 { "part" } else { "parts" };
+    (n > 0).then(|| format!("{PASTE_NOTE}{n} {parts} the variant \"{name}\" does not fit"))
+}
+
+/// The lines of [`paste_note`] among the messages of an OutJob output, with the name of the output.
+pub(crate) fn paste_notes_of(messages: &[String], output: &str) -> Vec<String> {
+    let notes = messages.iter().filter(|m| m.starts_with(PASTE_NOTE));
+    notes
+        .map(|m| format!("[Info] {output}: {}", &m["[Info] ".len()..]))
+        .collect()
+}
+
+/// The Messages line of a copper output for poured copper past the board outline (QUEUE Q-456).
+pub(crate) fn outline_warning(board: &tr_model::Board) -> Option<String> {
+    tr_check::past_outline::warning(board).map(|w| format!("[Warning] {w}"))
+}
+
+/// Keep the lines of [`outline_warning`] among `messages` in `notes`, each once: several outputs of one board say
+/// the same.
+pub(crate) fn keep_outline_warnings(notes: &mut Vec<String>, messages: &[String]) {
+    let start = format!("[Warning] {}", tr_check::past_outline::WARNING);
+    for m in messages.iter().filter(|m| m.starts_with(&start)) {
+        if !notes.contains(m) {
+            notes.push(m.clone());
+        }
+    }
+}
+
 /// Build the package and its manifest from `inp` (runs on the worker thread): the texts and the parts as the
 /// single output commands write them – project parameters in special strings, the variant's alternate values in
 /// the BOM and the pick-and-place file, and with [`BomSource::Schematic`] the bill of materials of Reports › Bill
@@ -65,8 +113,8 @@ fn build_package(inp: &Inputs) -> (FabPackage, String, usize) {
     };
     let gopts = tr_out::gerber::GerberOptions {
         software_version: format!("Tracetium {}", VERSION),
-        creation_date: None,
         project_id: Some(inp.project.clone()),
+        ..Default::default()
     };
     let mut pkg = fab_package::build(board, &variant, &gopts, &Default::default());
     let bom_aug = match inp.bom_source {
@@ -93,7 +141,7 @@ fn build_package(inp: &Inputs) -> (FabPackage, String, usize) {
                 f.bytes = tr_out::assembly::pick_and_place_csv(
                     &with(board),
                     &variant,
-                    &Default::default(),
+                    &tr_out::assembly::PnpOptions::order_package(),
                 );
             }
         }
@@ -132,6 +180,8 @@ pub struct OrderWindow {
     /// Parts of the compiled schematic without a footprint on the board that the bill of materials lists
     /// ([`BomSource::Schematic`]).
     pub bom_added: usize,
+    /// Poured copper past the board outline, said in the window ([`tr_check::past_outline`]).
+    pub past_outline: Option<String>,
     /// Sheets the compiled schematic could not take (one line each, [`BomSource::Schematic`]).
     pub bom_notes: Vec<String>,
     /// How long the last build took on its thread (ms).
@@ -260,7 +310,8 @@ pub fn zip_files(files: &[(&str, &[u8])], out: &Path) -> Result<(), String> {
 fn order_take(w: &mut OrderWindow, from: BuiltFrom, res: JobResult) {
     w.from = Some(from);
     match res {
-        Ok((pkg, manifest, added, ms)) => {
+        Ok((pkg, manifest, added, ms, past_outline)) => {
+            w.past_outline = past_outline;
             w.built = Some((pkg, manifest));
             w.bom_added = added;
             w.build_ms = Some(ms);
@@ -403,14 +454,16 @@ impl TracetiumApp {
                     .spawn(move || {
                         let t0 = std::time::Instant::now();
                         let (pkg, manifest, added) = build_package(&inp);
+                        let past = tr_check::past_outline::warning(&inp.board);
                         let ms = t0.elapsed().as_secs_f64() * 1000.0;
-                        let _ = tx.send(Ok((pkg, manifest, added, ms)));
+                        let _ = tx.send(Ok((pkg, manifest, added, ms, past)));
                         if let Some(ctx) = &ctx {
                             ctx.request_repaint();
                         }
                     });
                 w.bom_notes = notes;
                 w.bom_added = 0;
+                w.past_outline = None;
                 w.error = None;
                 match spawned {
                     Ok(_) => w.job = Some(Job { from, rx }),
@@ -535,6 +588,7 @@ impl TracetiumApp {
             )
         });
         let bom_notes = w.bom_notes.clone();
+        let past_outline = w.past_outline.clone().filter(|_| w.built.is_some());
         let build_ms = w.build_ms;
         let rows = w
             .built
@@ -641,6 +695,9 @@ impl TracetiumApp {
                     if let Some(ms) = build_ms {
                         head.on_hover_text(format!("Built in {ms:.0} ms on a worker thread"));
                     }
+                    if let Some(l) = &past_outline {
+                        ui.colored_label(crate::theme::palette(ui.ctx()).wrn, l);
+                    }
                     if let Some(l) = &bom_line {
                         ui.label(l);
                     }
@@ -732,5 +789,32 @@ impl TracetiumApp {
                 self.order_quantity = w.quantity;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod t {
+    use super::*;
+    use tr_model::{mm, Board, Hole, Layer, PadShape, Point, Side};
+
+    /// Only a part with surface-mount pads loses paste: the line does not count a through-hole part, and names the
+    /// variant.
+    #[test]
+    fn the_paste_line_counts_the_parts_that_lose_paste() {
+        let mut b = Board::builder(2, mm(1.6));
+        let (at, land) = (Point::mm(1.0, 1.0), PadShape::round(mm(2.0)));
+        let r1 = b.add_component("R1", "R0603", at, 0.0, Side::Top);
+        b.add_smd_pad(Some(r1), "1", at, Layer::Copper(0), land.clone(), None);
+        let j1 = b.add_component("J1", "HDR1", at, 0.0, Side::Top);
+        b.add_th_pad(Some(j1), "1", at, land, Hole::round(mm(1.0), true), None);
+        let board = b.build();
+        let note = |parts: &[&str]| {
+            let not_fitted = parts.iter().map(|p| p.to_string()).collect();
+            paste_note(&board, &tr_out::assembly::Variant { not_fitted }, "Lite")
+        };
+        let one = "[Info] No paste for 1 part the variant \"Lite\" does not fit";
+        assert_eq!(note(&["R1", "J1"]).as_deref(), Some(one));
+        assert_eq!(note(&["J1"]), None);
+        assert_eq!(note(&[]), None);
     }
 }

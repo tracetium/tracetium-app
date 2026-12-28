@@ -515,8 +515,14 @@ mod tests {
         start: usize,
         target: CfgTarget,
         in_type_list: bool,
+        in_literal: bool,
         container: Option<u8>,
     ) -> (usize, bool) {
+        // `x: value` of a struct literal: the colon introduces an expression, and only a comma or the end of the
+        // literal ends it. In a declaration the colon introduces a type.
+        let field_value = in_literal
+            && target == CfgTarget::Element
+            && tokens.get(start + 1).is_some_and(|t| t.text == b":");
         // A label prefixes a block/loop expression; its colon does not introduce a type.
         let start = if target == CfgTarget::Element
             && tokens[start].text == b"'"
@@ -590,6 +596,7 @@ mod tests {
                     if token.text == b"{" && angles == 0 && !closure_parameters {
                         let body_ends = target == CfgTarget::BodyItem
                             || (target == CfgTarget::Element
+                                && !field_value
                                 && (arm || value_start || block_expression || block_statement));
                         // `else` continues an if-expression; postfixes/operators continue a value.
                         let continues = target == CfgTarget::Element
@@ -645,6 +652,11 @@ mod tests {
                     block_expression = true;
                     type_position = false;
                 }
+                b":" if field_value && i == start + 1 => {
+                    value_start = true;
+                    i += 1;
+                    continue;
+                }
                 b":" | b"->" => type_position = true,
                 b"as" if !type_position => {
                     type_position = true;
@@ -679,6 +691,14 @@ mod tests {
         (i, false)
     }
 
+    /// What the braces of an item declare. The variants of an enum declare fields in braces of their own.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Declares {
+        Nothing,
+        Fields,
+        Variants,
+    }
+
     fn production_source(text: &str) -> String {
         let code = rust_structure(text);
         let tokens = syntax_tokens(&code);
@@ -688,9 +708,30 @@ mod tests {
         // the state back at its end; one in an expression, such as the parameters of a `fn` type, never sets it.
         let mut item_header = false;
         let mut outer_headers = Vec::new();
+        // What the next `{` declares, and what every open group does.
+        let mut declares = Declares::Nothing;
+        let mut declared = Vec::new();
         let mut i = 0;
         while i < tokens.len() {
             if tokens[i].text != b"#" || !tokens.get(i + 1).is_some_and(|t| t.text == b"[") {
+                let in_braces = matches!(containers.last(), None | Some(b'{'));
+                match tokens[i].text {
+                    b"struct" => declares = Declares::Fields,
+                    b"enum" => declares = Declares::Variants,
+                    // also a valid name; an item has its own name after it
+                    b"union"
+                        if tokens.get(i + 1).is_some_and(|t| {
+                            t.text[0].is_ascii_alphabetic() || t.text[0] == b'_'
+                        }) =>
+                    {
+                        declares = Declares::Fields
+                    }
+                    b"{" if in_braces && declared.last() == Some(&Declares::Variants) => {
+                        declares = Declares::Fields
+                    }
+                    b";" if in_braces => declares = Declares::Nothing,
+                    _ => {}
+                }
                 match tokens[i].text {
                     // `fn(u8)` is a type, an item has a name
                     b"fn" => {
@@ -709,6 +750,12 @@ mod tests {
                     b"(" | b"[" | b"{" => {
                         containers.push(tokens[i].text[0]);
                         outer_headers.push(item_header);
+                        // not the braces of a default or a length (`[u8; { N }]`)
+                        declared.push(if tokens[i].text == b"{" && in_braces {
+                            std::mem::replace(&mut declares, Declares::Nothing)
+                        } else {
+                            Declares::Nothing
+                        });
                         if tokens[i].text == b"{" {
                             item_header = false;
                         }
@@ -716,6 +763,7 @@ mod tests {
                     b")" | b"]" | b"}" => {
                         let closed = containers.pop();
                         let outer = outer_headers.pop().unwrap_or(false);
+                        declared.pop();
                         // a body ends its item unless it stands inside another group (`[u8; { N }]`)
                         item_header = outer
                             && (closed != Some(b'{')
@@ -749,8 +797,16 @@ mod tests {
             }
             let target = cfg_target(&tokens, i, containers.last().copied());
             let in_type_list = item_header && matches!(containers.last(), Some(b'(' | b'<'));
-            let (end, consumed_end) =
-                after_cfg_target(&tokens, i, target, in_type_list, containers.last().copied());
+            let in_literal =
+                containers.last() == Some(&b'{') && declared.last() == Some(&Declares::Nothing);
+            let (end, consumed_end) = after_cfg_target(
+                &tokens,
+                i,
+                target,
+                in_type_list,
+                in_literal,
+                containers.last().copied(),
+            );
             let byte_end = if consumed_end {
                 tokens[end - 1].start + tokens[end - 1].text.len()
             } else {
@@ -856,6 +912,92 @@ mod tests {
     fn colour_guard_keeps_production_siblings_of_test_elements() {
         // Exact output checks both ends of the exclusion, every byte and every newline.
         for (prefix, test, suffix) in [
+            // the value of a field in a struct literal is an expression, a declared field has a type
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: a < b,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: a << b,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: a.b() < c,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: |a, b| a < b,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: |a: Map<A, B>, b| (a, b),",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: a as Map<A, B>,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: make::<A, B>(),",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: <Map<A, B> as T<C, D>>::V,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: if a < b { c } else { d } as u8,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: { a } == b,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "fn f() { let v = S {",
+                "#[cfg(test)] x: match a { _ => b } < c,",
+                "y: Color32::RED }; }",
+            ),
+            (
+                "struct S {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] }",
+            ),
+            (
+                "union U {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] }",
+            ),
+            (
+                "enum E { A {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] } }",
+            ),
+            (
+                "enum E { A = { 1 }, B {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] } }",
+            ),
+            (
+                "struct S<const N: usize = { 1 }> where T: Fn(A) {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] }",
+            ),
+            (
+                "struct S; struct T {",
+                "#[cfg(test)] x: Map<A, B>,",
+                "y: [u8; { Color32::RED }] }",
+            ),
             // a comparison after a function type is no generic list
             (
                 "fn outer() { call(x as fn(u8), a < b);",
@@ -1355,7 +1497,7 @@ mod tests {
     fn chrome_and_status_colours_use_semantic_tokens() {
         const WHOLE_FILE_EXEMPT: &[(&str, usize)] = &[
             ("tr-ui/src/theme.rs", 32),
-            ("tr-render/src/palette.rs", 38),
+            ("tr-render/src/palette.rs", 42),
             ("tr-render/src/board.rs", 19),
             ("tr-render/src/sheet.rs", 17),
             ("tr-render/src/viewcfg.rs", 2),
@@ -1367,9 +1509,20 @@ mod tests {
             ("tr-ui/src/lib.rs", "paint_brand_mark", "token-def", 9),
             // design-layer (1 entry, 1 hit)
             ("tr-ui/src/lib.rs", "library_document", "design-layer", 1),
-            // user-color (10 entries, 10 hits)
+            // user-color (19 entries, 27 hits)
+            // the colour the user gives a mechanical part
+            ("tr-ui/src/assembly_parts.rs", "picker", "user-color", 1),
+            // the colour of a wire as its harness file names it
+            (
+                "tr-ui/src/assembly_harness_edit.rs",
+                "colour_menu",
+                "user-color",
+                1,
+            ),
             ("tr-ui/src/connections.rs", "refeda_color", "user-color", 1),
             ("tr-ui/src/editnet.rs", "edit_net_window", "user-color", 1),
+            // the faces of a STEP model in the colours of its file
+            ("tr-ui/src/footprint_model.rs", "faces", "user-color", 1),
             ("tr-ui/src/grids.rs", "color_of", "user-color", 1),
             ("tr-ui/src/grids.rs", "shade", "user-color", 1),
             ("tr-ui/src/grids.rs", "paint_grids_with", "user-color", 1),
@@ -1378,7 +1531,14 @@ mod tests {
             ("tr-ui/src/view3d.rs", "part_order", "user-color", 1),
             ("tr-ui/src/viewcfg.rs", "system_default", "user-color", 1),
             ("tr-ui/src/viewcfg.rs", "sections", "user-color", 1),
-            // canvas-overlay (18 entries, 60 hits)
+            // Q-483: the net colours the user picks, and what makes them readable on the user's paper
+            ("tr-ui/src/net_colours.rs", "<module>", "user-color", 7),
+            ("tr-ui/src/net_colours.rs", "default", "user-color", 1),
+            ("tr-ui/src/net_colours.rs", "board", "user-color", 1),
+            ("tr-render/src/net_colours.rs", "mix", "user-color", 1),
+            ("tr-render/src/net_colours.rs", "dark", "user-color", 2),
+            ("tr-render/src/net_colours.rs", "readable", "user-color", 2),
+            // canvas-overlay (19 entries, 61 hits)
             ("tr-ui/src/assembly_3d.rs", "draw", "canvas-overlay", 1),
             ("tr-ui/src/connections.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/dfm.rs", "paint", "canvas-overlay", 1),
@@ -1410,6 +1570,7 @@ mod tests {
             ),
             ("tr-ui/src/route/mod.rs", "lock_glyph", "canvas-overlay", 2),
             ("tr-ui/src/toast.rs", "show", "canvas-overlay", 1),
+            ("tr-ui/src/via_stitching.rs", "paint", "canvas-overlay", 1),
             ("tr-ui/src/violations.rs", "paint", "canvas-overlay", 2),
             ("tr-ui/src/zoom.rs", "run", "canvas-overlay", 2),
         ];

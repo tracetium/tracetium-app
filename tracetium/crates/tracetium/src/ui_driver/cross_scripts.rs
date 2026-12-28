@@ -1,4 +1,4 @@
-//! ui-script of Tools › Cross Probe (QUEUE Q-233); a module of its own (G22 module split).
+//! ui-scripts of Tools › Cross Probe and Tools › Cross Select Mode (QUEUE Q-233); a module of its own (G22 module split).
 use super::*;
 
 /// QUEUE Q-233: File › Open Project by Path… the sample; Demo.PcbDoc and Child.SchDoc as tabs of one place. Tools ›
@@ -29,22 +29,7 @@ pub(super) fn cross_probe(arg: &str) -> Option<Vec<(String, Step)>> {
         ]
     };
     let said = |s: &str| k(&format!("said: {s}"), Step::WaitContains(c(s)));
-    let mut v = vec![
-        k("File", Step::Click(c("File"))),
-        k(
-            "File › Open Project by Path…",
-            Step::Click(c("Open Project by Path…")),
-        ),
-        k("Open Project › path field", Step::ClickTextInput),
-        k("Open Project › type the path", Step::Type(arg.to_string())),
-        k("Open Project › Open", Step::Click(c("Open"))),
-        k(
-            "Projects panel shows Demo.PrjPcb",
-            Step::WaitLabel(c("Demo.PrjPcb"), 1),
-        ),
-        k("window 1600 × 1000", Step::SetWindowSize(1600.0, 1000.0)),
-        k("settle", Step::Frames(5)),
-    ];
+    let mut v = open_project(arg);
     v.extend(open("Demo.PcbDoc"));
     v.extend(open("Child.SchDoc"));
     v.extend(start());
@@ -125,6 +110,210 @@ pub(super) fn cross_probe(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitEnabled(c("Save  Ctrl+S"), false),
         ),
         key("close the menu (Escape)", egui::Key::Escape),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
+
+/// File › Open Project by Path… `path`, window 1600 × 1000.
+fn open_project(path: &str) -> Vec<(String, Step)> {
+    let k = |name: &str, s: Step| (c(name), s);
+    vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(path.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Demo.PrjPcb",
+            Step::WaitLabel(c("Demo.PrjPcb"), 1),
+        ),
+        k("window 1600 × 1000", Step::SetWindowSize(1600.0, 1000.0)),
+        k("settle", Step::Frames(5)),
+    ]
+}
+
+/// QUEUE Q-233: Demo.PcbDoc and Child.SchDoc open. Tools › Cross Select Mode: R1 clicked on the sheet is selected on
+/// the board, the GND wire added with Ctrl adds the copper of GND, a click on empty paper clears both. On the board a
+/// click on R1 selects the part on the sheet. The mode off: a click beside the board leaves the sheet's selection.
+/// Nothing was edited: File › Save is disabled.
+pub(super) fn cross_select(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |name: &str, s: Step| (c(name), s);
+    let (pcb, child) = (c("Demo.PcbDoc"), c("Child.SchDoc"));
+    let selected = |label: &str, doc: &String, n| k(label, Step::WaitSelected(doc.clone(), n));
+    let click = |label: &str, doc: &String, x, y| k(label, Step::ClickWorld(doc.clone(), x, y));
+    let open = |doc: &str| {
+        [
+            k(
+                &format!("Projects › double-click {doc}"),
+                Step::DoubleClick(c(doc), false),
+            ),
+            k(&format!("{doc} tab open"), Step::WaitTab(c(doc))),
+            k("settle (document fitted)", Step::Frames(10)),
+        ]
+    };
+    let mode = || {
+        [
+            k("Tools", Step::Click(c("Tools"))),
+            k(
+                "Tools › Cross Select Mode",
+                Step::Click(c("Cross Select Mode")),
+            ),
+            k("settle", Step::Frames(5)),
+        ]
+    };
+    let mut v = open_project(arg);
+    v.extend(open(&pcb));
+    v.extend(open(&child));
+    v.extend(mode());
+    v.extend([
+        click("sheet: click R1", &child, 3000.0, 3000.0),
+        selected("sheet: R1 selected", &child, 1),
+        selected("board: R1 selected", &pcb, 1),
+        k(
+            "sheet: Ctrl + click the GND wire",
+            Step::ClickWorldMods(child.clone(), 3000.0, 3700.0, egui::Modifiers::COMMAND),
+        ),
+        selected("sheet: R1 and the wire", &child, 2),
+        selected("board: R1 and the copper of GND", &pcb, GND_AND_R1),
+        click("sheet: click empty paper", &child, 1000.0, 1000.0),
+        selected("sheet: nothing selected", &child, 0),
+        selected("board: nothing selected", &pcb, 0),
+    ]);
+    v.extend(open(&pcb));
+    v.extend([
+        click("board: click R1", &pcb, 600.0, 600.0),
+        selected("board: R1 selected", &pcb, 1),
+        selected("sheet: R1 selected", &child, 1),
+    ]);
+    v.extend(mode());
+    v.extend([
+        click("board: click beside the board", &pcb, 700.0, -60.0),
+        selected("board: nothing selected", &pcb, 0),
+        selected("sheet: R1 stays selected", &child, 1),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save is disabled: nothing was edited",
+            Step::WaitEnabled(c("Save  Ctrl+S"), false),
+        ),
+        k(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
+
+/// Objects `xselect` finds selected on the board for R1 and the GND wire: R1, and the pads and tracks of GND.
+const GND_AND_R1: usize = 3;
+
+/// QUEUE Q-233: Child.SchDoc in a window of its own (tab menu › Move to New Window), Demo.PcbDoc in the main window.
+/// Cross Select Mode carries R1 both ways; a Cross Probe click on the sheet leaves its window in front, Ctrl + click
+/// goes to the board in the main window. Nothing was edited: File › Save is disabled.
+pub(super) fn cross_windows(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |name: &str, s: Step| (c(name), s);
+    let (pcb, child) = (c("Demo.PcbDoc"), c("Child.SchDoc"));
+    let selected = |label: &str, doc: &String, n| k(label, Step::WaitSelected(doc.clone(), n));
+    let click = |label: &str, doc: &String, x, y| k(label, Step::ClickWorld(doc.clone(), x, y));
+    let into = |label: &str, window: &str| k(label, Step::InWindow(c(window)));
+    let open = |doc: &String| {
+        [
+            k(
+                &format!("Projects › double-click {doc}"),
+                Step::DoubleClick(doc.clone(), false),
+            ),
+            k(&format!("{doc} tab open"), Step::WaitTab(doc.clone())),
+            k("settle (document fitted)", Step::Frames(10)),
+        ]
+    };
+    let tools = |entry: &str| {
+        [
+            k("Tools", Step::Click(c("Tools"))),
+            k(&format!("Tools › {entry}"), Step::Click(c(entry))),
+            k("settle", Step::Frames(5)),
+        ]
+    };
+    let mut v = open_project(arg);
+    v.extend(open(&pcb));
+    v.extend(open(&child));
+    v.extend(tools("Cross Select Mode"));
+    v.extend([
+        k(
+            "right-click the Child.SchDoc tab",
+            Step::RightClick(format!("{child} tab")),
+        ),
+        k(
+            "tab menu › Move to New Window",
+            Step::Click(c("Move to New Window")),
+        ),
+        k("one extra window", Step::WaitWindows(1)),
+        k(
+            "the sheet is in it",
+            Step::WaitTabInWindow(child.clone(), true),
+        ),
+        into("in the sheet's window", &child),
+        k("settle", Step::Frames(10)),
+        // the view keeps the scale it had in the larger window
+        k("V", Step::Key(egui::Key::V, egui::Modifiers::NONE)),
+        k(
+            "V, D: the whole sheet",
+            Step::Key(egui::Key::D, egui::Modifiers::NONE),
+        ),
+        k("settle", Step::Frames(10)),
+        click("sheet: click R1", &child, 3000.0, 3000.0),
+        selected("sheet: R1 selected", &child, 1),
+        selected("board: R1 selected", &pcb, 1),
+        click("sheet: click empty paper", &child, 1000.0, 1000.0),
+        selected("board: nothing selected", &pcb, 0),
+        into("in the main window", ""),
+        click("board: click R1", &pcb, 600.0, 600.0),
+        selected("board: R1 selected", &pcb, 1),
+        selected("sheet: R1 selected", &child, 1),
+    ]);
+    v.extend(tools("Cross Select Mode"));
+    v.push(k(
+        "close the menu (Escape)",
+        Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+    ));
+    v.extend(tools("Cross Probe  T, C"));
+    v.extend([
+        k("the tool runs", Step::WaitTool(c("CrossProbe"))),
+        into("in the sheet's window", &child),
+        click("sheet: click R1", &child, 3000.0, 3000.0),
+        into("in the main window (status bar)", ""),
+        k(
+            "said: shown, and nothing about going there",
+            Step::WaitContains(c("Part R1 – shown in Demo.PcbDoc")),
+        ),
+        k("the tool still runs", Step::WaitTool(c("CrossProbe"))),
+        into("in the sheet's window", &child),
+        k(
+            "sheet: Ctrl + click R1",
+            Step::ClickWorldMods(child.clone(), 3000.0, 3000.0, egui::Modifiers::COMMAND),
+        ),
+        k("the tool has ended", Step::WaitTool(c("None"))),
+        k(
+            "board: the rest is dimmed",
+            Step::WaitJumpFocus(pcb.clone(), true),
+        ),
+        k(
+            "the sheet is still in its own window",
+            Step::WaitTabInWindow(child.clone(), true),
+        ),
+        into("in the main window", ""),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save is disabled: nothing was edited",
+            Step::WaitEnabled(c("Save  Ctrl+S"), false),
+        ),
+        k(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
         k("settle", Step::Frames(5)),
     ]);
     Some(v)

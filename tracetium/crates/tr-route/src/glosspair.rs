@@ -2,24 +2,27 @@
 //!
 //! A pair is handled as its centre line: the centre ends are the midpoints of the members' fixed ends, a new centre
 //! line is searched between them (the direct 45° shapes and a walk around with the pair's fat width) and the members
-//! are the centre line offset by ± the member offset, joined to their fixed ends by a straight piece where the offset
-//! end is not the fixed end. Retrace keeps the centre line (the pointwise midpoints of the members, which therefore
-//! must have the same corner count – a zipped pair) and offsets it with the new width / gap.
+//! are the centre line offset by ± the member offset. Retrace keeps the centre line (the pointwise midpoints of the
+//! members, which therefore must have the same corner count – a zipped pair) and offsets it with the new width / gap.
 //!
-//! Staggered ends (Q-142, RefEDA Item 6g): when the members differ by more than one 45° bend-pair residue
-//! (4·off·tan 22.5°), Gloss also tries the centre line with a 45° sideways jog in the middle and joins every member to its
-//! fixed ends with a miter of 2·tan 22.5°·width plus a straight stub – only 45° corners, no hairpin, no arc, the gap kept.
-//! When the stagger is larger than one end's pad offset can take (sample board: pads 1.6 mm apart, stagger 1.5 mm), the
-//! centre line moved sideways as a whole is tried too, so both ends' offsets pull the same way – it wins only a lower
-//! bucket than the jog shapes (not measured in RefEDA; UNVERIFIED there). A straight piece shorter than the miter is
-//! replaced by one diagonal into the pad.
+//! Every member is joined to its fixed ends at 45°: a miter of 2·tan 22.5°·width plus a straight stub, one diagonal into
+//! the pad where the stub would be shorter than that, or straight in where the end already lies on the member's line. An
+//! end nearer to that line than a full miter gets one short diagonal (our choice, not measured in RefEDA). A straight join
+//! at any angle, as before Q-142, is only used where the pair had such tracks or turns above 45° already.
+//!
+//! Staggered ends (Q-142, RefEDA Item 6g): Gloss also tries the centre line with a 45° sideways jog in the middle – only
+//! 45° corners, no hairpin, no arc, the gap kept. When the stagger is larger than one end's pad offset can take (sample
+//! board: pads 1.6 mm apart, stagger 1.5 mm), the centre line moved sideways as a whole is tried too, so both ends'
+//! offsets pull the same way – it wins only a lower bucket than the jog shapes (not measured in RefEDA; UNVERIFIED there).
 //! The result with the mismatch in the lowest residue bucket wins, then the shortest; it may be longer than before (as in
-//! RefEDA: 60 → 16.568 mil there, 13.6 mil here), and a second Gloss keeps it.
+//! RefEDA: 60 → 16.568 mil there, 13.6 mil here). A second Gloss tries the same candidates in the same order and so
+//! keeps the result.
 //!
 //! Pure and deterministic; the caller (`gloss::gloss_with` / `gloss::retrace_with`) hides the members' old copper.
 
 use crate::diffpair::{offset_path, PairStyle, Without};
 use crate::geom::{path_length, simplify, Coord, Pt, PtExt};
+use crate::gloss::{octilinear, OCT_TOL};
 use crate::item::{ClearanceProvider, Item, NetId, Shape};
 use crate::line::{shape, CornerMode};
 use crate::walkaround::{walkaround, TrackStyle, WalkPolicy, WalkStatus};
@@ -124,8 +127,18 @@ pub fn members_fit(
             .all(|a| inn.iter().all(|b| a.gap_to(b) >= min_gap(st, p, n) - 2.0))
 }
 
-/// A Gloss result offered: (residue bucket, pair moved sideways, both members' length, members).
-type Offer = (u32, bool, f64, Vec<Pt>, Vec<Pt>);
+/// The best Gloss result so far.
+struct Offer {
+    /// Mismatch in bend-pair residues.
+    bucket: u32,
+    /// Tracks off 45°, turns above 45°.
+    look: (bool, bool),
+    /// The pair moved sideways as a whole.
+    moved: bool,
+    /// Both members together.
+    length: f64,
+    members: (Vec<Pt>, Vec<Pt>),
+}
 
 /// Gloss of a pair: the shortest clean pair of members between the fixed ends that is shorter (both members together)
 /// than `before` by more than 1 µm. `p` / `n` are the members' present paths (`n` oriented like `p`).
@@ -141,6 +154,14 @@ pub fn gloss_pair(
 ) -> Option<(Vec<Pt>, Vec<Pt>)> {
     let um = tr_model::units::UNITS_PER_NM as f64 * 1000.0;
     let (p0, p1) = (*p.first()?, *p.last()?);
+    // always the same way round: the walk around depends on its direction, and a second Gloss has to try the same
+    // candidates as the first
+    if (p1.x, p1.y) < (p0.x, p0.y) {
+        let back = |m: &[Pt]| m.iter().rev().copied().collect::<Vec<Pt>>();
+        let (p, n) = (back(p), back(n));
+        let (p, n) = gloss_pair(obs, cp, st, &p, &n, strong, max_walk_iterations)?;
+        return Some((back(&p), back(&n)));
+    }
     let (n0, n1) = (*n.first()?, *n.last()?);
     let (c0, c1) = (mid(p0, n0), mid(p1, n1));
     if c0 == c1 {
@@ -148,36 +169,6 @@ pub fn gloss_pair(
     }
     let before = path_length(p) + path_length(n);
     let off = st.member_offset();
-    let mut cands: Vec<Vec<Pt>> = Vec::new();
-    for diagonal_first in [false, true] {
-        let direct = shape(c0, c1, CornerMode::Mitred45 { diagonal_first });
-        cands.push(direct.clone());
-        if strong {
-            let view = Without {
-                inner: obs,
-                nets: [st.net_p, st.net_n],
-            };
-            let style = TrackStyle {
-                width: st.fat_width(),
-                layer: st.layer,
-                net: st.net_p,
-            };
-            let w = walkaround(
-                &view,
-                cp,
-                &style,
-                direct,
-                WalkPolicy::Shortest,
-                max_walk_iterations,
-            );
-            if w.status == WalkStatus::Done
-                && w.path.first() == Some(&c0)
-                && w.path.last() == Some(&c1)
-            {
-                cands.push(w.path);
-            }
-        }
-    }
     // Q-142: the mismatch is counted in bend-pair residues (one 45° bend pair = the difference RefEDA leaves); a result
     // may be longer than before when it brings the mismatch into a lower bucket, never shorter at a worse one
     let residue = bend_pair_residue(off);
@@ -187,34 +178,111 @@ pub fn gloss_pair(
             .floor() as u32
     };
     let before_bucket = bucket(p, n);
-    // a pair moved sideways as a whole (not the shape measured in Item 6g) wins only a lower bucket, not a tie
+    let looks = |a: &[Pt], b: &[Pt]| (off_45(a) || off_45(b), sharp(a) || sharp(b));
+    let before_look = looks(p, n);
+    // What improves on the present copper and what wins among the candidates follow ONE order – a lower bucket, then
+    // the shorter pair – so a second Gloss finds nothing better than the first one's result. A pair moved sideways as a
+    // whole (not the shape measured in Item 6g) needs a lower bucket. Tracks off 45° and turns above 45° only stay
+    // possible where the pair had them already.
     let mut best: Option<Offer> = None;
-    let mut offer = |k: u32, moved: bool, l: f64, mp: Vec<Pt>, mn: Vec<Pt>| {
-        if best
-            .as_ref()
-            .is_none_or(|b| (k, moved) < (b.0, b.1) || ((k, moved) == (b.0, b.1) && l < b.2 - um))
-        {
-            best = Some((k, moved, l, mp, mn));
+    let mut offer = |moved: bool, mp: Vec<Pt>, mn: Vec<Pt>| {
+        let (k, l, look) = (
+            bucket(&mp, &mn),
+            path_length(&mp) + path_length(&mn),
+            looks(&mp, &mn),
+        );
+        let better = k < before_bucket || (k == before_bucket && !moved && l + um < before);
+        if !better || (look.0 && !before_look.0) || (look.1 && !before_look.1) {
+            return;
+        }
+        let key = (k, look, moved);
+        // half the margin of `better`: rounding cannot turn a tie of this pass into an improvement of the next
+        let wins = best.as_ref().is_none_or(|b| {
+            key < (b.bucket, b.look, b.moved)
+                || (key == (b.bucket, b.look, b.moved) && l < b.length - um / 2.0)
+        });
+        if wins && members_fit(obs, cp, st, &mp, &mn) {
+            best = Some(Offer {
+                bucket: k,
+                look,
+                moved,
+                length: l,
+                members: (mp, mn),
+            });
         }
     };
-    for c in cands {
-        let Some((mp, mn)) = members(&c, off, (p0, p1), (n0, n1)) else {
-            continue;
-        };
-        let (k, l) = (bucket(&mp, &mn), path_length(&mp) + path_length(&mn));
-        if k <= before_bucket && l + um < before && members_fit(obs, cp, st, &mp, &mn) {
-            offer(k, false, l, mp, mn);
-        }
+    let ends = ((p0, p1), (n0, n1));
+    for (mp, mn, moved) in mitred_candidates(st, ends.0, ends.1) {
+        offer(moved, mp, mn);
     }
-    if before_bucket > 0 {
-        for (mp, mn, moved) in mitred_candidates(st, (p0, p1), (n0, n1)) {
-            let (k, l) = (bucket(&mp, &mn), path_length(&mp) + path_length(&mn));
-            if (k < before_bucket || l + um < before) && members_fit(obs, cp, st, &mp, &mn) {
-                offer(k, moved, l, mp, mn);
+    let mut centres: Vec<Vec<Pt>> = [false, true]
+        .map(|diagonal_first| shape(c0, c1, CornerMode::Mitred45 { diagonal_first }))
+        .into();
+    if strong {
+        let view = Without {
+            inner: obs,
+            nets: [st.net_p, st.net_n],
+        };
+        let style = TrackStyle {
+            width: st.fat_width(),
+            layer: st.layer,
+            net: st.net_p,
+        };
+        for direct in walk_starts(st, ends.0, ends.1) {
+            let (a, b) = (direct[0], *direct.last()?);
+            let w = walkaround(
+                &view,
+                cp,
+                &style,
+                direct,
+                WalkPolicy::Shortest,
+                max_walk_iterations,
+            );
+            if w.status == WalkStatus::Done
+                && w.path.first() == Some(&a)
+                && w.path.last() == Some(&b)
+            {
+                for c in [
+                    w.path.clone(),
+                    chamfered(&w.path, 1.0),
+                    chamfered(&w.path, 0.5),
+                ] {
+                    if let Some((mp, mn)) = mitred_members(st, &c, ends.0, ends.1) {
+                        offer(false, mp, mn);
+                    }
+                }
+                if a == c0 && b == c1 {
+                    centres.push(w.path);
+                }
             }
         }
     }
-    best.map(|(_, _, _, a, b)| (a, b))
+    for c in centres {
+        if let Some((mp, mn)) = members(&c, off, ends.0, ends.1) {
+            offer(false, mp, mn);
+        }
+    }
+    best.map(|b| b.members)
+}
+
+/// Has the path a track off the eight 45° directions?
+fn off_45(m: &[Pt]) -> bool {
+    m.windows(2).any(|w| !octilinear(w[0], w[1]))
+}
+
+/// Has the path a turn above 45°? Pieces shorter than 1 µm (grid snap) do not count.
+fn sharp(m: &[Pt]) -> bool {
+    let um = tr_model::units::UNITS_PER_NM as f64 * 1000.0;
+    let legs: Vec<(f64, f64)> = m
+        .windows(2)
+        .filter(|w| w[0].dist(w[1]) >= um)
+        .map(|w| ((w[1].x - w[0].x) as f64, (w[1].y - w[0].y) as f64))
+        .collect();
+    // 0.7: a hair above 45°, for legs a few nanometres off their direction
+    legs.windows(2).any(|w| {
+        let ((ax, ay), (bx, by)) = (w[0], w[1]);
+        (ax * bx + ay * by) / (ax.hypot(ay) * bx.hypot(by)) < 0.7
+    })
 }
 
 /// The length difference one 45° bend pair leaves between the two members (inner / outer: 2·off·tan 22.5° each).
@@ -248,7 +316,7 @@ fn at(p: Pt, d: (f64, f64), t: f64) -> Pt {
 /// Q-142 (RefEDA Item 6g): the 45° join of a member whose run ends at `e` going along `w` into its fixed end `f`. The
 /// run is cut back by `t` and a miter of at least `miter` leaves it towards `f`, then a straight piece runs into `f`
 /// (across the run – the pad stub – or along it, whichever is shorter). Returns (t, the points after the cut point,
-/// ending at `f`).
+/// ending at `f`); a single point = no corner, the run goes straight into `f` and the cut point falls away.
 fn end_join(e: Pt, w: (f64, f64), f: Pt, miter: f64) -> Option<(f64, Vec<Pt>)> {
     let nrm = (-w.1, w.0);
     let (dx, dy) = ((f.x - e.x) as f64, (f.y - e.y) as f64);
@@ -257,10 +325,16 @@ fn end_join(e: Pt, w: (f64, f64), f: Pt, miter: f64) -> Option<(f64, Vec<Pt>)> {
     let side = if l >= 0.0 { 1.0 } else { -1.0 };
     let la = l.abs();
     let dmin = miter / std::f64::consts::SQRT_2;
-    if la < dmin - 1.0 {
-        return None;
+    if la <= OCT_TOL as f64 / 2.0 {
+        // the run already ends on the line of `f` (the pair has its final spacing here): straight into it
+        return Some(((-a0).max(0.0), vec![f]));
     }
     let diag = (w.0 + nrm.0 * side, w.1 + nrm.1 * side);
+    if la < dmin - 1.0 {
+        // too close to the line of `f` for a full miter: one short diagonal, then straight into `f`
+        let t = (la - a0).max(0.0);
+        return Some((t, vec![at(at(e, (-w.0, -w.1), t), diag, la), f]));
+    }
     let mut opts: Vec<(f64, f64, f64)> = Vec::new(); // (length, t, diagonal run d)
                                                      // stub across the run: diagonal d along, then straight |l| - d into f
                                                      // a straight piece shorter than the miter is not a 45° look (Item 6g) - then the other option, e.g. one diagonal
@@ -283,9 +357,8 @@ fn end_join(e: Pt, w: (f64, f64), f: Pt, miter: f64) -> Option<(f64, Vec<Pt>)> {
     let (_, t, d) = opts.into_iter().min_by(|x, y| x.0.total_cmp(&y.0))?;
     let cut = at(e, (-w.0, -w.1), t);
     let corner = at(cut, diag, d);
-    let mut v = vec![corner, f];
-    v.dedup();
-    Some((t, v))
+    // (corner == f, one diagonal into the pad, stays two points: one point would mean "no corner")
+    Some((t, vec![corner, f]))
 }
 
 /// Both ends of member `m` (run polyline) cut back and joined at 45° to its fixed ends; None when a cut would eat more
@@ -303,85 +376,215 @@ fn mitre_member(m: &[Pt], s: Pt, e: Pt, miter: f64) -> Option<Vec<Pt>> {
     if (n == 2 && t0 + t1 >= l0) || (n > 2 && (t0 >= l0 || t1 >= l1)) {
         return None;
     }
+    let (straight0, straight1) = (j0.len() == 1, j1.len() == 1);
     let mut v: Vec<Pt> = j0.into_iter().rev().collect();
-    v.push(at(m[0], (-w0.0, -w0.1), t0));
+    if !straight0 {
+        v.push(at(m[0], (-w0.0, -w0.1), t0));
+    }
     v.extend_from_slice(&m[1..n - 1]);
-    v.push(at(m[n - 1], (-w1.0, -w1.1), t1));
+    if !straight1 {
+        v.push(at(m[n - 1], (-w1.0, -w1.1), t1));
+    }
     v.extend(j1);
     v.dedup();
     Some(v)
 }
 
-/// Every turn at most 45° and every segment at least `min_seg` long (the RoutingCorners 45-Degree look of Item 6g).
-fn mitred_ok(m: &[Pt], min_seg: f64) -> bool {
-    m.windows(2).all(|w| w[0].dist(w[1]) >= min_seg)
-        && m.windows(3).all(|w| {
-            let (ax, ay) = ((w[1].x - w[0].x) as f64, (w[1].y - w[0].y) as f64);
-            let (bx, by) = ((w[2].x - w[1].x) as f64, (w[2].y - w[1].y) as f64);
-            (ax * bx + ay * by) / (ax.hypot(ay) * bx.hypot(by))
-                >= std::f64::consts::FRAC_1_SQRT_2 - 1e-6
-        })
+/// Every segment along a 45° direction, every turn at most 45° and every segment at least `min_seg` long (the
+/// RoutingCorners 45-Degree look of Item 6g) – but for the pieces at an end that lies nearly on the member's line.
+fn mitred_ok(m: &[Pt], min_seg: f64, near: (bool, bool)) -> bool {
+    let k = m.len() - 1;
+    m.windows(2).enumerate().all(|(i, w)| {
+        let at_near_end = (near.0 && i < 2) || (near.1 && i + 2 >= k);
+        (at_near_end || w[0].dist(w[1]) >= min_seg) && octilinear(w[0], w[1])
+    }) && m.windows(3).all(|w| {
+        let (ax, ay) = ((w[1].x - w[0].x) as f64, (w[1].y - w[0].y) as f64);
+        let (bx, by) = ((w[2].x - w[1].x) as f64, (w[2].y - w[1].y) as f64);
+        (ax * bx + ay * by) / (ax.hypot(ay) * bx.hypot(by))
+            >= std::f64::consts::FRAC_1_SQRT_2 - 1e-6
+    })
 }
 
-/// Q-142 candidates: the centre line between the end midpoints, shifted sideways at one end by a 45° jog in the
-/// middle or moved sideways as a whole, offset to the two members, each joined to its fixed ends with RefEDA's 45° miters. The shift lets the
-/// member with the nearer fixed end take the longer way round (RefEDA: the pair jogs so the total mismatch drops to
-/// one bend-pair residue; no hairpin, no arcs, gap kept).
+/// The members of centre line `centre`, each joined to its fixed ends with 45° miters; None when that is not possible.
+fn mitred_members(
+    st: &PairStyle,
+    centre: &[Pt],
+    p: (Pt, Pt),
+    n: (Pt, Pt),
+) -> Option<(Vec<Pt>, Vec<Pt>)> {
+    let (off, miter) = (st.member_offset(), miter_len(st.width));
+    let (left, right) = (offset_path(centre, off), offset_path(centre, -off));
+    if left.len() < 2 || right.len() < 2 {
+        return None;
+    }
+    let (mp, mn) = if left[0].dist(p.0) <= left[0].dist(n.0) {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    let join = |m: &[Pt], (s, e): (Pt, Pt)| {
+        let k = m.len();
+        let near = |a: Pt, b: Pt, f: Pt| {
+            let u = octant(a, b)?;
+            let across = (f.y - b.y) as f64 * u.0 - (f.x - b.x) as f64 * u.1;
+            Some(across.abs() < miter / std::f64::consts::SQRT_2 - 1.0)
+        };
+        let near = (near(m[1], m[0], s)?, near(m[k - 2], m[k - 1], e)?);
+        mitre_member(m, s, e, miter).filter(|m| mitred_ok(m, miter - 2.0, near))
+    };
+    Some((join(&mp, p)?, join(&mn, n)?))
+}
+
+/// The 45° centre lines between the end midpoints: the straight one, or both two-leg shapes when the midpoints are not
+/// on a common 45° line.
+fn base_centres(c0: Pt, c1: Pt) -> Vec<Vec<Pt>> {
+    if octilinear(c0, c1) {
+        return vec![vec![c0, c1]];
+    }
+    [false, true]
+        .map(|diagonal_first| shape(c0, c1, CornerMode::Mitred45 { diagonal_first }))
+        .into()
+}
+
+/// Left normals of the first and the last leg of `base`.
+fn end_normals(base: &[Pt]) -> Option<((f64, f64), (f64, f64))> {
+    let k = base.len();
+    let (a, b) = (octant(base[0], base[1])?, octant(base[k - 2], base[k - 1])?);
+    Some(((-a.1, a.0), (-b.1, b.0)))
+}
+
+/// How far a member lies beside its fixed end when the centre line starts at the midpoint of the ends `a` and `b`:
+/// their distance across the run and the pair's differ by twice this.
+fn end_excess(st: &PairStyle, a: Pt, b: Pt, normal: (f64, f64)) -> f64 {
+    let across = ((a.x - b.x) as f64 * normal.0 + (a.y - b.y) as f64 * normal.1).abs();
+    across / 2.0 - st.member_offset()
+}
+
+/// The centre line `base` with its start moved sideways by `s0` and its end by `s1`: a straight one gets a 45° jog in
+/// the middle, a two-leg one keeps its shape.
+fn shifted(base: &[Pt], s0: f64, s1: f64, diagonal_first: bool) -> Option<Vec<Pt>> {
+    let (v0, v1) = end_normals(base)?;
+    let (c0, c1) = (base[0], *base.last()?);
+    let (a0, a1) = (at(c0, v0, s0), at(c1, v1, s1));
+    if base.len() > 2 {
+        return Some(shape(a0, a1, CornerMode::Mitred45 { diagonal_first }));
+    }
+    let jog = (s1 - s0).abs();
+    if jog == 0.0 {
+        return Some(vec![a0, a1]);
+    }
+    let len = c0.dist(c1);
+    if jog > len / 2.0 {
+        return None;
+    }
+    let u = octant(c0, c1)?;
+    let half = at(at(c0, u, len / 2.0 - jog / 2.0), v0, s0);
+    let z = at(at(half, u, jog), v0, s1 - s0);
+    Some(vec![a0, half, z, a1])
+}
+
+/// Centre lines the walk around starts from: the direct ones, and where the ends are a little wider or narrower than
+/// the pair – too little for a 45° miter – the ones moved so that one member runs straight into its end or both have
+/// room for a miter.
+fn walk_starts(st: &PairStyle, p: (Pt, Pt), n: (Pt, Pt)) -> Vec<Vec<Pt>> {
+    let dmin = miter_len(st.width) / std::f64::consts::SQRT_2;
+    let mut out = Vec::new();
+    for (i, base) in base_centres(mid(p.0, n.0), mid(p.1, n.1))
+        .iter()
+        .enumerate()
+    {
+        let Some((v0, v1)) = end_normals(base) else {
+            continue;
+        };
+        let moves = |x: f64| {
+            if x.abs() <= OCT_TOL as f64 / 2.0 || x.abs() >= dmin {
+                vec![0.0]
+            } else {
+                vec![0.0, x, -x, x.abs() + dmin, -x.abs() - dmin]
+            }
+        };
+        for s0 in moves(end_excess(st, p.0, n.0, v0)) {
+            for s1 in moves(end_excess(st, p.1, n.1, v1)) {
+                out.extend(shifted(base, s0, s1, i == 1));
+            }
+        }
+    }
+    out
+}
+
+/// `path` with every right-angle corner replaced by a 45° piece – the walk around hugs an obstacle with right angles.
+/// The piece takes the share `part` of the shorter leg, of half the leg where both its ends are such corners.
+fn chamfered(path: &[Pt], part: f64) -> Vec<Pt> {
+    let k = path.len();
+    let right_angle = |i: usize| {
+        i > 0 && i + 1 < k && {
+            let (a, b, c) = (path[i - 1], path[i], path[i + 1]);
+            let (ax, ay) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+            let (bx, by) = ((c.x - b.x) as f64, (c.y - b.y) as f64);
+            (ax * bx + ay * by).abs() <= 1e-3 * ax.hypot(ay) * bx.hypot(by)
+        }
+    };
+    let mut out = Vec::with_capacity(2 * k);
+    for i in 0..k {
+        if !right_angle(i) {
+            out.push(path[i]);
+            continue;
+        }
+        let room = |j: usize| path[i].dist(path[j]) / if right_angle(j) { 2.0 } else { 1.0 };
+        let cut = part * room(i - 1).min(room(i + 1));
+        for j in [i - 1, i + 1] {
+            let share = cut / path[i].dist(path[j]);
+            let part_of = |a: Coord, b: Coord| a + ((b - a) as f64 * share).round() as Coord;
+            out.push(Pt::new(
+                part_of(path[i].x, path[j].x),
+                part_of(path[i].y, path[j].y),
+            ));
+        }
+    }
+    out.dedup();
+    simplify(&mut out);
+    out
+}
+
+/// Q-142 candidates: the centre line between the end midpoints (its two-leg 45° shapes when they are not on a common
+/// 45° line), shifted sideways at one end by a 45° jog in the middle or moved sideways as a whole, offset to the two
+/// members, each joined to its fixed ends with RefEDA's 45° miters. The shift lets the member with the nearer fixed end
+/// take the longer way round (RefEDA: the pair jogs so the total mismatch drops to one bend-pair residue; no hairpin,
+/// no arcs, gap kept). The third value: moved as a whole.
 fn mitred_candidates(st: &PairStyle, p: (Pt, Pt), n: (Pt, Pt)) -> Vec<(Vec<Pt>, Vec<Pt>, bool)> {
     let (c0, c1) = (mid(p.0, n.0), mid(p.1, n.1));
-    let Some(u) = octant(c0, c1) else {
-        return Vec::new();
-    };
-    let v = (-u.1, u.0);
-    let off = st.member_offset();
-    let miter = miter_len(st.width);
     let stagger = p.1.dist(n.1).max(p.0.dist(n.0));
-    let step = miter / 8.0;
+    let step = miter_len(st.width) / 8.0;
     let kmax = ((2.0 * stagger) / step).ceil().min(400.0) as i64;
-    let len = c0.dist(c1);
     let mut out = Vec::new();
-    for k in -kmax..=kmax {
-        let b = k as f64 * step;
-        // 0: jog towards the far end's shift, 1: towards the start's, 2: the whole centre line moved sideways by `b`
-        // (no jog) - both ends' pad offsets then pull the same way (sample board: pads 1.6 mm apart, stagger 1.5 mm)
-        for mode in 0..3 {
-            if k == 0 && mode > 0 {
-                continue;
+    for (i, base) in base_centres(c0, c1).iter().enumerate() {
+        let Some((v0, v1)) = end_normals(base) else {
+            continue;
+        };
+        let mut add = |s0: f64, s1: f64, moved: bool| {
+            if let Some((mp, mn)) =
+                shifted(base, s0, s1, i == 1).and_then(|c| mitred_members(st, &c, p, n))
+            {
+                out.push((mp, mn, moved));
             }
-            let centre = if k == 0 {
-                vec![c0, c1]
-            } else if mode == 2 {
-                vec![at(c0, v, b), at(c1, v, b)]
-            } else {
-                let jog = b.abs();
-                if jog > len / 2.0 {
-                    continue;
+        };
+        add(0.0, 0.0, false);
+        // ends a little wider or narrower than the pair: one member straight into its end
+        let (x0, x1) = (end_excess(st, p.0, n.0, v0), end_excess(st, p.1, n.1, v1));
+        for s0 in [0.0, x0, -x0] {
+            for s1 in [0.0, x1, -x1] {
+                if (s0, s1) != (0.0, 0.0) {
+                    add(s0, s1, false);
                 }
-                let (s0, s1) = if mode == 0 { (0.0, b) } else { (b, 0.0) };
-                let a0 = at(c0, v, s0);
-                let a1 = at(c1, v, s1);
-                let half = at(at(c0, u, len / 2.0 - jog / 2.0), v, s0);
-                let z = at(at(half, u, jog), v, s1 - s0);
-                vec![a0, half, z, a1]
-            };
-            let (left, right) = (offset_path(&centre, off), offset_path(&centre, -off));
-            if left.len() < 2 || right.len() < 2 {
-                continue;
             }
-            let (mp, mn) = if left[0].dist(p.0) <= left[0].dist(n.0) {
-                (left, right)
-            } else {
-                (right, left)
-            };
-            let (Some(mp), Some(mn)) = (
-                mitre_member(&mp[..], p.0, p.1, miter),
-                mitre_member(&mn[..], n.0, n.1, miter),
-            ) else {
-                continue;
-            };
-            if mitred_ok(&mp, miter - 2.0) && mitred_ok(&mn, miter - 2.0) {
-                out.push((mp, mn, mode == 2));
-            }
+        }
+        for k in (-kmax..=kmax).filter(|k| *k != 0) {
+            let b = k as f64 * step;
+            // jog towards the far end's shift, towards the start's, the whole centre line moved sideways by `b` (no
+            // jog) - both ends' pad offsets then pull the same way (sample board: pads 1.6 mm apart, stagger 1.5 mm)
+            add(0.0, b, false);
+            add(b, 0.0, false);
+            add(b, b, true);
         }
     }
     out

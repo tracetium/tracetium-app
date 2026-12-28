@@ -1,4 +1,4 @@
-//! Handle resize of rectangle-like objects (owner 2026-11-07: text frames could not be resized): corner = both axes,
+//! Handle resize of rectangle-like objects (text frames once could not be resized): corner = both axes,
 //! side = one axis, the opposite side stays, never narrower than 10 mil, location / corner keep their roles.
 use tr_edit::{resize_handles, resize_rect};
 use tr_model::sch::{SchId, SchKind, SchObject};

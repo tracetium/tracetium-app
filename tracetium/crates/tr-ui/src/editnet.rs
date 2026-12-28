@@ -31,17 +31,20 @@ impl EditNet {
             hex: String::new(),
         })
     }
+
+    /// OK would change the net.
+    pub fn changes(&self, board: &tr_model::Board) -> bool {
+        board.net(self.net).is_some_and(|n| {
+            n.hide_connections != self.hide_connections
+                || n.keep_loops == self.remove_loops
+                || n.color != self.color
+        })
+    }
 }
 
 /// Apply the window's switches to the net as ONE undo step; false when nothing changes (no undo step).
 pub fn apply(ed: &mut tr_edit::BoardEditor, w: &EditNet) -> bool {
-    let Some(n) = ed.board.net(w.net) else {
-        return false;
-    };
-    if n.hide_connections == w.hide_connections
-        && n.keep_loops == !w.remove_loops
-        && n.color == w.color
-    {
+    if !w.changes(&ed.board) {
         return false;
     }
     let (hide, keep, color) = (w.hide_connections, !w.remove_loops, w.color);

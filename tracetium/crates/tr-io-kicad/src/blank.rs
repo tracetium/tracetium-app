@@ -10,6 +10,7 @@
 //! program for 8.0 / 9.0 (no fixture of those releases).
 
 use crate::num::{coord_to_mm, mm_to_coord};
+use crate::range::MAX_COORD;
 use crate::sch_read::SheetFile;
 use crate::sch_write::{new_uuid, place_after, DECIMALS, INSTANCES_IN_SYMBOL, NEW_DIALECT};
 use crate::sexpr::{quote, Doc, Node};
@@ -220,6 +221,9 @@ pub fn with_sheet_symbol(
     let (w, h) = (num(SYMBOL_SIZE.0), num(SYMBOL_SIZE.1));
     let name_y = y - num(NAME_ABOVE);
     let file_y = y + h + num(FILE_BELOW);
+    if x > MAX_COORD || file_y > MAX_COORD {
+        return Err("the root sheet has no room for a sheet symbol right of its objects".into());
+    }
     let sheets = top.items().iter().filter(|c| c.is(src, "sheet")).count();
     let page = (sheets + 2).to_string();
     let uuid = new_uuid();

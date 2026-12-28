@@ -60,7 +60,7 @@ fn zero_width_relief_and_45_degrees() {
     assert_eq!(angle, 45.0);
 }
 
-/// Q-438: Conductors Auto and Min Distance are kept in the record but not followed by the pour – the reader says so.
+/// Q-438: Conductors Auto is followed by the pour; a Min Distance without it is not – the reader says so.
 #[test]
 fn unfollowed_connect_options_are_listed_by_the_reader() {
     let dir = std::env::temp_dir().join(format!("tr_probe_rules_ignored_{}", std::process::id()));
@@ -78,7 +78,9 @@ fn unfollowed_connect_options_are_listed_by_the_reader() {
     };
     let (plain, _) = skipped("");
     let (auto, kept) = skipped("|CONDUCTORBYPADEDGE=TRUE|ENABLEMINDISTANCE=TRUE|MINDISTANCE=16mil");
-    assert_eq!(auto.len(), plain.len() + 2, "{auto:?}");
+    assert_eq!(auto, plain);
+    let (lone, _) = skipped("|ENABLEMINDISTANCE=TRUE|MINDISTANCE=16mil");
+    assert_eq!(lone.len(), plain.len() + 1, "{lone:?}");
     assert!(kept, "the record stays as the file has it");
     std::fs::remove_dir_all(&dir).ok();
 }

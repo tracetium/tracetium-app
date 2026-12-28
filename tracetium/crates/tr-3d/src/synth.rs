@@ -2271,7 +2271,7 @@ pub fn cone_frustum(r0: f64, r1: f64, h: f64) -> StepFile {
 /// edge: it is bounded by the two full cap circles only (each a closed edge on
 /// one vertex), as some kernels write a turned part. The side face is the
 /// parameter band between two loops that each wind once around the axis
-/// (QUEUE Q-226). Volume [`cone_frustum_volume`].
+/// Volume [`cone_frustum_volume`].
 pub fn seamless_frustum(r0: f64, r1: f64, h: f64) -> StepFile {
     part_file(
         "SEAMLESS_FRUSTUM",
@@ -2336,7 +2336,7 @@ pub fn cone_frustum_volume(r0: f64, r1: f64, h: f64) -> f64 {
 /// flat discs. The torus face has NO seam edge: it is bounded by the two
 /// tube cross-section circles only (each a closed edge on one vertex), so
 /// both boundaries wind once around the TUBE (the second torus parameter),
-/// as a bent wire or pin is written by some kernels (QUEUE Q-226).
+/// as a bent wire or pin is written by some kernels.
 /// Volume [`bent_tube_volume`].
 pub fn bent_tube(big: f64, small: f64, angle: f64) -> StepFile {
     let mut f = part_file(
@@ -2421,7 +2421,7 @@ pub fn bent_tube(big: f64, small: f64, angle: f64) -> StepFile {
 /// circles; `upper` keeps z ≥ 0, else z ≤ 0. The torus face has NO seam edge:
 /// it is bounded by the inner and the outer equator circle only (each a closed
 /// edge on one vertex) – both wind once around Z, half a tube period apart, so
-/// the band between them can be either half (QUEUE Q-226). Volume
+/// the band between them can be either half. Volume
 /// [`half_torus_volume`].
 pub fn half_torus(big: f64, small: f64, upper: bool) -> StepFile {
     let mut f = part_file(
@@ -2487,7 +2487,7 @@ pub fn half_torus_volume(big: f64, small: f64) -> f64 {
 /// circles, each hemisphere by its one circle only (a closed edge on one
 /// vertex), so each cap is the part of the sphere between that circle and
 /// its pole – the south pole for the bottom cap, the north pole for the top
-/// one (QUEUE Q-226). Volume [`capsule_volume`].
+/// one. Volume [`capsule_volume`].
 pub fn seamless_capsule(r: f64, h: f64) -> StepFile {
     let mut f = part_file(
         "SEAMLESS_CAPSULE",

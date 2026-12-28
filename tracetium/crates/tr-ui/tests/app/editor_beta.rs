@@ -101,7 +101,12 @@ fn editor_beta_warning_emits_once_per_session_and_overlay_does_not_shift_or_bloc
     h.get_by_label("Dismiss");
     let view_before = h.state().project.as_ref().unwrap().views["Top.SchDoc"];
     // click under the banner text area while the banner is shown: wire placement starts at that canvas point
-    let banner_label_center = view_before.screen.min + egui::vec2(80.0, 16.0);
+    let notice = tr_ui::overlay::last(&h.ctx)
+        .into_iter()
+        .find(|o| o.name == "beta notice" && o.doc == "Top.SchDoc")
+        .expect("beta notice drawn");
+    let banner_label_center = notice.content.left_center() + egui::vec2(40.0, 0.0);
+    assert!(notice.rect.contains(banner_label_center));
     h.state_mut().tool = Some(tr_ui::Tool::Wire(Vec::new()));
     h.run();
     click(&mut h, banner_label_center, egui::PointerButton::Primary);

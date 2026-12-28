@@ -9,14 +9,14 @@ use tr_model::{ObjKind, ObjectId};
 use tr_ui::cross_probe::Picked;
 use tr_ui::{messages, Tab, Tool, TracetiumApp};
 
-const BOARD: &str = "Demo.PcbDoc";
-const TOP: &str = "Top.SchDoc";
-const CHILD: &str = "Child.SchDoc";
+pub(super) const BOARD: &str = "Demo.PcbDoc";
+pub(super) const TOP: &str = "Top.SchDoc";
+pub(super) const CHILD: &str = "Child.SchDoc";
 
-type H = Harness<'static, TracetiumApp>;
+pub(super) type H = Harness<'static, TracetiumApp>;
 
 /// The sample project with `docs` open, the last one in front.
-fn harness(docs: &[&str]) -> H {
+pub(super) fn harness(docs: &[&str]) -> H {
     let dir = std::env::temp_dir().join(format!(
         "tr-ui-crossprobe-{}-{:?}",
         std::process::id(),
@@ -38,12 +38,12 @@ fn harness(docs: &[&str]) -> H {
     h
 }
 
-fn tab(doc: &str) -> Tab {
+pub(super) fn tab(doc: &str) -> Tab {
     Tab::Document(doc.into())
 }
 
 /// Put the tabs `docs` into their own part of the document area, right of the others, the last one in front.
-fn split(h: &mut H, docs: &[&str]) {
+pub(super) fn split(h: &mut H, docs: &[&str]) {
     let dock = h.state_mut().dock_mut();
     let mut tabs = Vec::new();
     for d in docs {
@@ -64,14 +64,14 @@ fn split(h: &mut H, docs: &[&str]) {
     h.run();
 }
 
-fn focus_tab(h: &mut H, doc: &str) {
+pub(super) fn focus_tab(h: &mut H, doc: &str) {
     assert!(h.state_mut().activate_tab(&tab(doc)));
     h.state_mut().active_doc = Some(doc.into());
     h.run();
 }
 
 /// Title of the tab that has the keyboard.
-fn focused(h: &H) -> String {
+pub(super) fn focused(h: &H) -> String {
     let dock = h.state().dock();
     let leaf = dock.focused_leaf().expect("a focused leaf");
     let leaf = dock.leaf(leaf).unwrap();
@@ -85,7 +85,7 @@ fn in_front(h: &H, doc: &str) -> bool {
     dock.leaf(at.node_path()).unwrap().active == at.tab
 }
 
-fn click(h: &mut H, doc: &str, at: Point, ctrl: bool, button: egui::PointerButton) {
+pub(super) fn click(h: &mut H, doc: &str, at: Point, ctrl: bool, button: egui::PointerButton) {
     let pos = h.state().project.as_ref().unwrap().views[doc].to_screen(at);
     let modifiers = if ctrl {
         egui::Modifiers::CTRL
@@ -123,35 +123,35 @@ fn start(h: &mut H) {
     assert_eq!(h.state().tool, Some(Tool::CrossProbe));
 }
 
-fn board_sel(h: &H) -> Vec<ObjectId> {
+pub(super) fn board_sel(h: &H) -> Vec<ObjectId> {
     let p = h.state().project.as_ref().unwrap();
     p.board_selection.get(BOARD).cloned().unwrap_or_default()
 }
 
-fn sheet_sel(h: &H, doc: &str) -> Vec<SchId> {
+pub(super) fn sheet_sel(h: &H, doc: &str) -> Vec<SchId> {
     let p = h.state().project.as_ref().unwrap();
     p.selection.get(doc).cloned().unwrap_or_default()
 }
 
-fn board(h: &H) -> &tr_model::Board {
+pub(super) fn board(h: &H) -> &tr_model::Board {
     let p = h.state().project.as_ref().unwrap();
     p.boards[BOARD].as_ref().ok().unwrap().board()
 }
 
-fn comp(h: &H) -> tr_model::ComponentId {
+pub(super) fn comp(h: &H) -> tr_model::ComponentId {
     let b = board(h);
     let c = b.components().iter().find(|c| c.designator == "R1");
     c.unwrap().id
 }
 
-fn part(h: &H) -> SchId {
+pub(super) fn part(h: &H) -> SchId {
     let p = h.state().project.as_ref().unwrap();
     let sh = &p.sheets[CHILD].as_ref().unwrap().sheet;
     let d = sh.of_kind(SchKind::Designator).find(|o| o.text == "R1");
     d.unwrap().owner.unwrap()
 }
 
-fn pin(h: &H, name: &str) -> SchId {
+pub(super) fn pin(h: &H, name: &str) -> SchId {
     let p = h.state().project.as_ref().unwrap();
     let sh = &p.sheets[CHILD].as_ref().unwrap().sheet;
     let mut pins = sh.children(part(h)).filter(|o| o.kind == SchKind::Pin);
@@ -162,7 +162,7 @@ fn said(h: &H) -> String {
     h.state().messages.last().cloned().unwrap_or_default()
 }
 
-fn revisions(h: &H) -> Vec<u64> {
+pub(super) fn revisions(h: &H) -> Vec<u64> {
     let p = h.state().project.as_ref().unwrap();
     let mut v: Vec<u64> = [TOP, CHILD]
         .iter()
@@ -173,11 +173,11 @@ fn revisions(h: &H) -> Vec<u64> {
 }
 
 /// The middle of R1 (mil).
-fn r1_body() -> Point {
+pub(super) fn r1_body() -> Point {
     mil(3000.0, 3000.0)
 }
 
-fn mil(x: f64, y: f64) -> Point {
+pub(super) fn mil(x: f64, y: f64) -> Point {
     Point::mil(x, y)
 }
 

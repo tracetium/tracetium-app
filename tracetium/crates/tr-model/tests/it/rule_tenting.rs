@@ -115,3 +115,35 @@ fn via_tenting_and_pad_openings_follow_the_mask_rules() {
     );
     assert!(b.board().rule_tented_pads().is_empty());
 }
+
+/// A pad closed by the rule that is given a mask of its own keeps it, whatever the rules say later (Q-284).
+#[test]
+fn a_mask_of_its_own_outlives_the_rule_that_tented_the_pad() {
+    for closed_again in [false, true] {
+        let mut b = BoardBuilder::new(2, mm(1.6));
+        let shape = PadShape::Simple {
+            kind: PadShapeKind::Rect,
+            size_x: mm(1.0),
+            size_y: mm(1.0),
+            offset: Point::ORIGIN,
+        };
+        let pad = b.add_smd_pad(None, "1", Point::ORIGIN, Layer::Copper(0), shape, None);
+        let tent = b.add_rule_record(Some(13), mask_rule("Tent", 1, "All", "TRUE"));
+        assert_eq!(b.refresh_rule_tenting(), 1);
+        assert!(b.board().rule_tented_pads().contains(&pad));
+        // an edit that leaves the mask alone keeps the mark
+        b.pad_mut(pad).unwrap().name = "2".into();
+        assert!(b.board().rule_tented_pads().contains(&pad));
+
+        let mut own = Expansion::Manual(mm(0.1));
+        b.pad_mut(pad).unwrap().solder_mask = own;
+        if closed_again {
+            own = Expansion::None;
+            b.pad_mut(pad).unwrap().solder_mask = own;
+            assert!(b.board().rule_tented_pads().is_empty());
+        }
+        assert!(b.remove_rule(tent));
+        b.refresh_rule_tenting();
+        assert_eq!(b.board().pad(pad).unwrap().solder_mask, own);
+    }
+}

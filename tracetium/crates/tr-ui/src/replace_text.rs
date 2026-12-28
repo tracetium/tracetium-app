@@ -278,7 +278,7 @@ fn new_text(sheet: &Sheet, o: &SchObject, old: &str, job: &Job) -> Result<String
         return Err(Why::PlacedPin);
     }
     let owner = o.owner.and_then(|w| sheet.get(w));
-    if o.locked
+    if o.value_locked()
         || (o.kind == SchKind::Designator
             && owner.is_some_and(|w| w.props.flag("DesignatorLocked")))
     {
@@ -393,7 +393,7 @@ pub fn apply(ed: &mut SheetEditor, edits: &[&Edit]) -> Vec<bool> {
     for e in edits {
         let now = changed.get(&e.id).or_else(|| ed.sheet.get(e.id));
         let same = |o: &&SchObject| {
-            !o.deleted && *(if e.is_name { &o.name } else { &o.text }) == e.old && !o.locked
+            !o.deleted && *(if e.is_name { &o.name } else { &o.text }) == e.old && !o.value_locked()
         };
         let Some(mut o) = now.filter(same).cloned() else {
             done.push(false);
@@ -582,10 +582,12 @@ impl crate::TracetiumApp {
         let mut errors = Vec::new();
         for d in &docs {
             let sel = p.selection.get(d).cloned().unwrap_or_default();
+            let texts = p.system_texts(d, self.variant.as_deref());
             match p.load(d) {
                 Err(e) => errors.push(e),
                 Ok(sheet) => {
-                    let one = plan(sheet, d, &job, &sel);
+                    let one =
+                        tr_render::sheet::with_system_texts(texts, || plan(sheet, d, &job, &sel));
                     all.edits.extend(one.edits);
                     all.unseen += one.unseen;
                     all.used.extend(one.used);
@@ -673,6 +675,14 @@ impl crate::TracetiumApp {
                 }
             }
         }
+    }
+
+    /// Find Text takes over: the window closes and a waiting run ends as with Cancel.
+    pub(crate) fn replace_text_close(&mut self) {
+        if let Some(mut run) = self.replace_text.run.take() {
+            self.replace_text_reselect(&mut run);
+        }
+        self.replace_text.close();
     }
 
     fn replace_text_answer(&mut self, a: Answer) {

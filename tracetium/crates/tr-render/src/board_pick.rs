@@ -33,6 +33,45 @@ pub fn component_box(board: &Board, c: tr_model::ComponentId) -> Rect {
     r
 }
 
+/// [`component_box`] of every component, in the order of the board, in one pass over its objects: a pick asks for all
+/// of them, and box by box that is components × objects (Q-397: the pick list picks once per object under the click).
+pub(crate) fn component_boxes(board: &Board) -> Vec<(tr_model::ComponentId, Rect)> {
+    let mut out: Vec<_> = (board.components().iter())
+        .map(|c| (c.id, Rect::EMPTY))
+        .collect();
+    let at: std::collections::HashMap<_, _> = out
+        .iter()
+        .enumerate()
+        .map(|(k, (id, _))| (*id, k))
+        .collect();
+    let mut join = |c: Option<tr_model::ComponentId>, bbox: &dyn Fn() -> Rect| {
+        if let Some(k) = c.and_then(|c| at.get(&c)) {
+            out[*k].1 = out[*k].1.union(bbox());
+        }
+    };
+    for p in board.pads().iter() {
+        join(p.component, &|| p.bbox());
+    }
+    for t in board.tracks().iter() {
+        join(t.component, &|| t.bbox());
+    }
+    for a in board.arcs().iter() {
+        join(a.component, &|| a.bbox());
+    }
+    for v in board.vias().iter() {
+        join(v.component, &|| v.bbox());
+    }
+    for b in board.bodies().iter() {
+        join(b.component, &|| b.outline.bbox());
+    }
+    for (c, r) in &mut out {
+        if r.is_empty() {
+            *r = component_box(board, *c);
+        }
+    }
+    out
+}
+
 /// Bounding box of a pickable object.
 pub fn object_box(board: &Board, id: ObjectId) -> Rect {
     match board.kind_of(id) {
@@ -68,6 +107,12 @@ pub fn object_box(board: &Board, id: ObjectId) -> Rect {
             .regions()
             .get(tr_model::RegionId(id.0))
             .map(region_box)
+            .unwrap_or(Rect::EMPTY),
+        // Q-473: a free 3D body is framed by its outline
+        Some(ObjKind::Body) => board
+            .bodies()
+            .get(tr_model::BodyId(id.0))
+            .map(|b| b.outline.bbox())
             .unwrap_or(Rect::EMPTY),
         _ => Rect::EMPTY,
     }
@@ -140,7 +185,7 @@ fn free_region(r: &tr_model::Region) -> bool {
     r.component.is_none() && r.pad.is_none()
 }
 
-fn seg_dist2(p: Point, a: Point, b: Point) -> f64 {
+pub(crate) fn seg_dist2(p: Point, a: Point, b: Point) -> f64 {
     let (ax, ay, bx, by, px, py) = (
         a.x as f64, a.y as f64, b.x as f64, b.y as f64, p.x as f64, p.y as f64,
     );
@@ -171,8 +216,19 @@ fn in_ring(p: Point, ring: &[Point]) -> bool {
     inside
 }
 
-/// The object under `p` (free via > free track / arc > free pad > free text > free fill > free region > component, smallest component first) on visible
-/// layers.
+/// Is `p` on the box of the string `t` ([`text_box`] before it is turned)?
+fn text_hit(t: &tr_model::Text, p: Point, tol: Coord) -> bool {
+    let w = (t.text.chars().count().max(1) as f64 * t.height as f64 * 0.75) as i64;
+    let (s, co) = (-t.rotation).to_radians().sin_cos();
+    let (dx, dy) = ((p.x - t.position.x) as f64, (p.y - t.position.y) as f64);
+    let (lx, ly) = ((dx * co - dy * s) as i64, (dx * s + dy * co) as i64);
+    let lx = if t.mirrored { -lx } else { lx };
+    lx >= -tol && lx <= w + tol && ly >= -tol && ly <= t.height + tol
+}
+
+/// The object under `p` (free via > free track / arc > free pad > free text > free fill > component > edge of a free 3D
+/// body > free region, smallest component first, a component above
+/// its own designator / comment string) on visible layers.
 pub fn pick_board(
     board: &Board,
     p: Point,
@@ -258,12 +314,7 @@ pub fn pick_board_where(
         .iter()
         .filter(|t| t.component.is_none() && !t.hidden && visible(t.layer) && on(ObjClass::Texts))
     {
-        let w = (t.text.chars().count().max(1) as f64 * t.height as f64 * 0.75) as i64;
-        let (s, co) = (-t.rotation).to_radians().sin_cos();
-        let (dx, dy) = ((p.x - t.position.x) as f64, (p.y - t.position.y) as f64);
-        let (lx, ly) = ((dx * co - dy * s) as i64, (dx * s + dy * co) as i64);
-        let lx = if t.mirrored { -lx } else { lx };
-        if lx >= -tol && lx <= w + tol && ly >= -tol && ly <= t.height + tol && allow(t.id.into()) {
+        if text_hit(t, p, tol) && allow(t.id.into()) {
             return Some(t.id.into());
         }
     }
@@ -283,16 +334,32 @@ pub fn pick_board_where(
             return Some(f.id.into());
         }
     }
-    let comp: Option<ObjectId> = board
-        .components()
-        .iter()
-        .filter(|c| allow(c.id.into()))
-        .map(|c| (c.id, component_box(board, c.id)))
-        .filter(|(_, r)| r.inflate(tol).contains(p))
+    let comp: Option<ObjectId> = component_boxes(board)
+        .into_iter()
+        .filter(|(c, r)| r.inflate(tol).contains(p) && allow((*c).into()))
         .min_by_key(|(_, r)| (r.width() as i128) * (r.height() as i128))
         .map(|(c, _)| c.into());
     if comp.is_some() {
         return comp;
+    }
+    // the designator / comment string of a component beside its body: picked on its own, so it can be moved. Over a
+    // component the component is taken; the list of overlapping objects and the Selection Filter still reach the string
+    let own = |t: &&tr_model::Text| {
+        t.component.is_some() && t.role != tr_model::TextRole::Free && !t.hidden
+    };
+    for t in (board.texts().iter().filter(own))
+        .filter(|t| visible(t.layer) && on(ObjClass::Texts) && text_hit(t, p, tol))
+    {
+        if allow(t.id.into()) {
+            return Some(t.id.into());
+        }
+    }
+    // the edge of a free 3D body (Q-473; a body of a part is picked as its part above); its area is taken like a pour's
+    if let Some(id) = body_edges_at(board, p, tol, visible)
+        .into_iter()
+        .find(|id| allow(*id))
+    {
+        return Some(id);
     }
     // free regions (UX baseline gap 8, Place › Solid Region; cutouts since Q-053) – lowest priority, smallest first:
     // inside the outer ring and in no hole, or within `tol` of the outer ring
@@ -346,6 +413,18 @@ pub fn polygons_at(
     p: Point,
     visible: &dyn Fn(Layer) -> bool,
 ) -> Vec<tr_model::PolygonId> {
+    pours_at(board, p, visible)
+        .into_iter()
+        .map(|x| x.0)
+        .collect()
+}
+
+/// [`polygons_at`] with the sizes of their boxes.
+fn pours_at(
+    board: &Board,
+    p: Point,
+    visible: &dyn Fn(Layer) -> bool,
+) -> Vec<(tr_model::PolygonId, i128)> {
     let inside = |pts: &[Point]| {
         let mut c = false;
         let n = pts.len();
@@ -376,12 +455,74 @@ pub fn polygons_at(
         })
         .collect::<Vec<_>>();
     found.sort_by_key(|x| x.1);
-    found.into_iter().map(|x| x.0).collect()
+    found
+}
+
+/// The free 3D bodies on visible layers that `hit` accepts by their outline ring, with the size of their boxes.
+fn free_bodies(
+    board: &Board,
+    p: Point,
+    tol: Coord,
+    visible: &dyn Fn(Layer) -> bool,
+    hit: &dyn Fn(&[Point]) -> bool,
+) -> Vec<(i128, ObjectId)> {
+    if !crate::viewcfg::shown(ObjClass::Bodies) {
+        return Vec::new();
+    }
+    let mut found: Vec<(i128, ObjectId)> = board
+        .bodies()
+        .iter()
+        .filter(|b| b.component.is_none() && visible(b.layer))
+        .filter_map(|b| {
+            let ring = b.outline.flatten(tr_model::units::mil(0.5));
+            let bb = bbox_of(ring.iter().copied());
+            (ring.len() >= 3 && bb.inflate(tol).contains(p) && hit(&ring))
+                .then(|| ((bb.width() as i128) * (bb.height() as i128), b.id.into()))
+        })
+        .collect();
+    found.sort_by_key(|x| x.0);
+    found
+}
+
+/// The free 3D bodies whose outline runs within `tol` of `p`, smallest first.
+pub fn body_edges_at(
+    board: &Board,
+    p: Point,
+    tol: Coord,
+    visible: &dyn Fn(Layer) -> bool,
+) -> Vec<ObjectId> {
+    let r2 = (tol as f64).powi(2);
+    let near = |ring: &[Point]| {
+        (0..ring.len()).any(|i| seg_dist2(p, ring[i], ring[(i + 1) % ring.len()]) <= r2)
+    };
+    let found = free_bodies(board, p, tol, visible, &near);
+    found.into_iter().map(|x| x.1).collect()
+}
+
+fn bodies_around(
+    board: &Board,
+    p: Point,
+    visible: &dyn Fn(Layer) -> bool,
+) -> Vec<(i128, ObjectId)> {
+    free_bodies(board, p, 0, visible, &|ring| in_ring(p, ring))
+}
+
+/// The areas `p` lies in, smallest first: polygon pours and free 3D bodies (Q-473). An enclosure covers the whole board
+/// as a pour does, so both are taken only where nothing else is under the pointer.
+pub fn areas_at(board: &Board, p: Point, visible: &dyn Fn(Layer) -> bool) -> Vec<ObjectId> {
+    let mut all = bodies_around(board, p, visible);
+    all.extend(
+        pours_at(board, p, visible)
+            .into_iter()
+            .map(|(g, a)| (a, g.into())),
+    );
+    all.sort_by_key(|x| x.0);
+    all.into_iter().map(|x| x.1).collect()
 }
 
 /// Every object under `p` that `allow` accepts, in the order a plain click takes them ([`pick_board_where`] first,
-/// then the next one with the earlier ones left out) – the overlap chooser of QUEUE Q-097. Polygon pours are not
-/// included (see [`polygons_at`]).
+/// then the next one with the earlier ones left out) – the overlap chooser of QUEUE Q-097. Areas are not
+/// included (see [`areas_at`]).
 pub fn pick_all_board_where(
     board: &Board,
     p: Point,
@@ -519,7 +660,9 @@ pub fn selection_color() -> Color32 {
 pub fn region_class(r: &tr_model::Region) -> ObjClass {
     match r.kind {
         tr_model::RegionKind::Copper | tr_model::RegionKind::BoardCutout => ObjClass::Regions,
-        tr_model::RegionKind::PolygonCutout | tr_model::RegionKind::Cavity => ObjClass::Cutouts,
+        tr_model::RegionKind::PolygonCutout
+        | tr_model::RegionKind::Cavity
+        | tr_model::RegionKind::Named => ObjClass::Cutouts,
     }
 }
 
@@ -649,11 +792,13 @@ pub fn in_area(
             out.push(r.id.into());
         }
     }
-    for c in board.components().iter() {
-        if take(&component_box(board, c.id)) {
-            out.push(c.id.into());
-        }
-    }
+    // the components from left to right, at the same X in their order on the board (measured: commands that take the
+    // selection one by one follow it)
+    let mut comps: Vec<_> = (board.components().iter())
+        .filter(|c| take(&component_box(board, c.id)))
+        .collect();
+    comps.sort_by_key(|c| c.position.x);
+    out.extend(comps.iter().map(|c| ObjectId::from(c.id)));
     out
 }
 
@@ -672,13 +817,24 @@ fn dim_text_corners(t: &tr_model::DimText) -> [Point; 4] {
     [at(0.0, 0.0), at(w, 0.0), at(w, h), at(0.0, h)]
 }
 
+/// Every straight piece that is drawn for a dimension, its arcs in steps of 5 degrees, with the width.
+fn dimension_strokes(d: &tr_model::Dimension) -> impl Iterator<Item = (Point, Point, Coord)> + '_ {
+    let lines = d.lines.iter().map(|l| (l.start, l.end, l.width));
+    let arcs = d.arcs.iter().flat_map(|a| {
+        let p = a.points(5.0);
+        let pieces: Vec<_> = p.windows(2).map(|w| (w[0], w[1], a.width)).collect();
+        pieces
+    });
+    lines.chain(arcs)
+}
+
 /// Bounding box of a dimension: its generated lines (with their widths) and its value text box.
 pub fn dimension_box(d: &tr_model::Dimension) -> Rect {
     let mut r = Rect::EMPTY;
-    for l in &d.lines {
-        r = r.union(Rect::new(l.start, l.end).inflate(l.width / 2));
+    for (a, b, width) in dimension_strokes(d) {
+        r = r.union(Rect::new(a, b).inflate(width / 2));
     }
-    if let Some(t) = &d.text {
+    for t in d.texts() {
         for p in dim_text_corners(t) {
             r.include(p);
         }
@@ -701,11 +857,11 @@ pub fn dimension_at(
         .rev()
         .filter(|(_, d)| visible(d.layer) && crate::viewcfg::shown(ObjClass::Dimensions))
         .find(|(_, d)| {
-            let on_line = d.lines.iter().any(|l| {
-                let r = (tol + l.width / 2) as f64;
-                seg_dist2(p, l.start, l.end) <= r * r
+            let on_line = dimension_strokes(d).any(|(a, b, width)| {
+                let r = (tol + width / 2) as f64;
+                seg_dist2(p, a, b) <= r * r
             });
-            let in_text = d.text.as_ref().is_some_and(|t| {
+            let in_text = d.texts().any(|t| {
                 let c = dim_text_corners(t);
                 // point in the (convex) text box: same side of every edge
                 let side = |a: Point, b: Point| {
@@ -735,8 +891,8 @@ pub fn dimensions_in_area(
         .filter(|(_, d)| visible(d.layer) && crate::viewcfg::shown(ObjClass::Dimensions))
         .filter(|(_, d)| {
             if touching {
-                d.lines.iter().any(|l| seg_touches(l.start, l.end, &area))
-                    || d.text.as_ref().is_some_and(|t| {
+                dimension_strokes(d).any(|(a, b, _)| seg_touches(a, b, &area))
+                    || d.texts().any(|t| {
                         let c = dim_text_corners(t);
                         (0..4).any(|i| seg_touches(c[i], c[(i + 1) % 4], &area))
                             || area.contains(c[0])
@@ -784,6 +940,116 @@ mod tests {
     use super::*;
     use tr_model::units::mil;
     use tr_model::BoardBuilder;
+
+    /// The boxes of one pass over the board are the boxes component by component (Q-397): every kind of object alone,
+    /// far from its component, then all of them, and a component without any.
+    #[test]
+    fn component_boxes_are_the_box_of_every_component() {
+        const KINDS: usize = 5;
+        let mut b = BoardBuilder::new(2, tr_model::units::mm(1.6));
+        for k in 0..KINDS + 2 {
+            let at = Point::new(mil(1000.0) * k as i64, mil(50.0));
+            let c = b.add_component(&format!("U{k}"), "FP", at, 0.0, tr_model::Side::Top);
+            let to = |kind: i64| Point::new(at.x + mil(100.0) * kind, at.y + mil(300.0));
+            let has = |kind: usize| k == kind || k == KINDS;
+            if has(0) {
+                let shape = tr_model::PadShape::Simple {
+                    kind: tr_model::PadShapeKind::Rect,
+                    size_x: mil(35.0),
+                    size_y: mil(30.0),
+                    offset: Point::new(0, 0),
+                };
+                b.add_smd_pad(Some(c), "1", to(0), Layer::Copper(0), shape, None);
+            }
+            if has(1) {
+                let t = b.add_track(Layer::Copper(0), to(1), to(2), mil(8.0), None);
+                b.track_mut(t).unwrap().component = Some(c);
+            }
+            if has(2) {
+                let a = b.add_arc(
+                    Layer::Copper(0),
+                    to(3),
+                    mil(20.0),
+                    0.0,
+                    90.0,
+                    mil(8.0),
+                    None,
+                );
+                b.arc_mut(a).unwrap().component = Some(c);
+            }
+            if has(3) {
+                let v = b.add_via(to(4), mil(24.0), mil(12.0), None);
+                b.via_mut(v).unwrap().component = Some(c);
+            }
+            if has(4) {
+                let (top, model) = (tr_model::Side::Top, tr_model::BodyModel::Extruded);
+                let id = b.add_body(Some(c), Layer::Overlay(top), top, model, to(5), [0.0; 3], 0);
+                let ring = [to(5), to(6), Point::new(to(6).x, to(6).y + mil(40.0))];
+                b.body_mut(id).unwrap().outline = tr_model::shape::Contour::from_points(ring);
+            }
+        }
+        let b = b.build();
+        let all = component_boxes(&b);
+        assert_eq!(all.len(), KINDS + 2);
+        for (k, (id, r)) in all.into_iter().enumerate() {
+            assert_eq!(r, component_box(&b, id), "U{k}");
+            let place = b.component(id).unwrap().position;
+            assert_eq!(r.contains(place), k == KINDS + 1, "U{k}: {r:?}");
+        }
+    }
+
+    /// Q-473: a free 3D body is picked by its edge (within the tolerance) and is an area inside, the smaller of two
+    /// nested ones first, never on a hidden layer; a body of a part still picks the part; the selection frame is the box
+    /// of the outline.
+    #[test]
+    fn a_free_3d_body_is_picked_by_its_outline() {
+        let mut b = BoardBuilder::new(2, tr_model::units::mm(1.6));
+        let p = |x: f64, y: f64| Point::new(mil(x), mil(y));
+        let (top, model) = (tr_model::Side::Top, tr_model::BodyModel::Extruded);
+        let body = |b: &mut BoardBuilder, c, x0: f64, y0: f64, x1: f64, y1: f64| {
+            let id = b.add_body(
+                c,
+                Layer::Mechanical(1),
+                top,
+                model.clone(),
+                p(x0, y0),
+                [0.0; 3],
+                0,
+            );
+            let r = Rect::new(p(x0, y0), p(x1, y1));
+            b.body_mut(id).unwrap().outline = tr_model::shape::Contour::rect(r);
+            id
+        };
+        let big = body(&mut b, None, 0.0, 0.0, 400.0, 300.0);
+        let small = body(&mut b, None, 100.0, 100.0, 200.0, 200.0);
+        let u1 = b.add_component("U1", "FP", p(1000.0, 0.0), 0.0, top);
+        let owned = body(&mut b, Some(u1), 950.0, -50.0, 1050.0, 50.0);
+        let b = b.build();
+        let all = |_: Layer| true;
+        let tol = mil(5.0);
+        let at = |x, y| pick_board(&b, p(x, y), tol, &all);
+        assert_eq!(at(403.0, 150.0), Some(big.into()), "beside the edge");
+        assert_eq!(at(397.0, 150.0), Some(big.into()));
+        assert_eq!(at(420.0, 150.0), None);
+        assert_eq!(at(50.0, 50.0), None, "inside it is an area");
+        assert_eq!(at(1000.0, 0.0), Some(u1.into()), "the body of a part");
+        let areas = |x, y| areas_at(&b, p(x, y), &all);
+        assert_eq!(areas(50.0, 50.0), [ObjectId::from(big)]);
+        assert_eq!(areas(150.0, 150.0), [small.into(), ObjectId::from(big)]);
+        assert!(areas(403.0, 150.0).is_empty() && areas(1000.0, 0.0).is_empty());
+        let none = |l: Layer| l != Layer::Mechanical(1);
+        assert_eq!(pick_board(&b, p(400.0, 150.0), tol, &none), None);
+        assert!(areas_at(&b, p(50.0, 50.0), &none).is_empty());
+        let not_small = |id: ObjectId| id != small.into();
+        let edge = p(100.0, 150.0);
+        assert_eq!(pick_board(&b, edge, tol, &all), Some(small.into()));
+        assert_eq!(pick_board_where(&b, edge, tol, &all, &not_small), None);
+        assert_eq!(
+            object_box(&b, small.into()),
+            Rect::new(p(100.0, 100.0), p(200.0, 200.0))
+        );
+        assert!(!b.bodies().get(owned).unwrap().outline.is_empty());
+    }
 
     /// Q-096 phase 7 (found by M1 step 11): two SMD pads 60 mil apart and a pick tolerance wider than the gap between
     /// them (a zoomed-out view) – the pad under the cursor is taken, and its net, not the first pad of the list.

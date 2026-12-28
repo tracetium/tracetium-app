@@ -1,4 +1,4 @@
-//! QUEUE Q-228 phase 3: a sheet entry is drawn as measured in the reference – body inside its sheet symbol from the
+//! A sheet entry is drawn as measured in the reference – body inside its sheet symbol from the
 //! edge, shape by I/O type and arrow kind, harness type in its own colours, name 50 mil after the body
 //! (`tr_render::sheet_entry`), on screen and in the vector output. Synthetic objects only.
 use egui::{Context, LayerId, Pos2, Rect, Shape};

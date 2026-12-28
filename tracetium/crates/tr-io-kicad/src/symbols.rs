@@ -450,6 +450,8 @@ pub enum SymbolFileError {
     TooNew(u32),
     /// `(version …)` is written but is no version number (text, negative, or larger than any version); as written.
     BadVersion(String),
+    /// A position or size beyond [`crate::range::MAX_COORD`] (the sentence which one).
+    OutOfRange(String),
 }
 
 impl std::fmt::Display for SymbolFileError {
@@ -461,6 +463,9 @@ impl std::fmt::Display for SymbolFileError {
                 "the symbol library file is {n} bytes long – more than the {MAX_SYM_FILE_BYTES} bytes a symbol library file is read up to"
             ),
             SymbolFileError::Parse(e) => write!(f, "the symbol library file does not parse ({e})"),
+            SymbolFileError::OutOfRange(e) => {
+                write!(f, "the symbol library file is damaged ({e})")
+            }
             SymbolFileError::NotLibrary(r) if r.is_empty() => {
                 write!(f, "the file is not a symbol library (it is empty)")
             }
@@ -522,6 +527,7 @@ pub fn read_symbol_lib_text(text: &str) -> Result<SymbolLibFile, SymbolFileError
     if version > NEWEST_SYM_VERSION {
         return Err(SymbolFileError::TooNew(version));
     }
+    crate::range::check(root, src).map_err(SymbolFileError::OutOfRange)?;
     let generator = root
         .prop(src, "generator")
         .map(|g| g.into_owned())

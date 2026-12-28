@@ -1,8 +1,8 @@
-//! Q-401 (S1, owner's MCP session on 0.8.129): delete_objects of 14 wires and 2 junctions, then save and
+//! Reported from an MCP session on 0.8.129: delete_objects of 14 wires and 2 junctions, then save and
 //! open_project – in the file the children of part J3 (pins, designator, comment) pointed one record too far
 //! (OwnerIndex + 1), the part's body was doubled and 3 wires shared one UniqueID. The deleted objects come before
 //! the part in record order and the sheet was saved before (the raw records re-read after a save are what the next
-//! save writes, Q-375). After every save the reopened file must hold exactly the live sheet: every part keeps its own
+//! save writes). After every save the reopened file must hold exactly the live sheet: every part keeps its own
 //! children, nothing doubled, every UniqueID once.
 
 use serde_json::{json, Value};
@@ -73,7 +73,7 @@ fn shape(sheet: &Sheet) -> Vec<String> {
         .collect()
 }
 
-/// Children per part designator: what the owner saw broken (J3's pins, designator and comment).
+/// Children per part designator: what the report saw broken (J3's pins, designator and comment).
 fn parts(sheet: &Sheet) -> Vec<(String, usize)> {
     let mut v: Vec<(String, usize)> = sheet
         .live()
@@ -173,7 +173,7 @@ fn deleting_wires_and_junctions_before_a_part_keeps_the_part_whole_after_save_an
     assert!(parts(&before).iter().any(|(d, n)| d == "J3" && *n > 1));
     assert_reopen_equals(&prj, &file, &before, "save with J3");
 
-    // the owner's step: delete the 14 wires and 2 junctions, save, open_project
+    // the reported step: delete the 14 wires and 2 junctions, save, open_project
     let d = c.ok("delete_objects", json!({"document": SCH, "ids": gone}));
     assert_eq!(d["deleted"].as_array().unwrap().len(), 16);
     c.ok("save", json!({"document": SCH}));
