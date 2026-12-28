@@ -10,6 +10,7 @@
 pub mod blank;
 mod model_checksum;
 pub mod outjob;
+mod own_connect;
 pub mod pcbdoc;
 pub mod pcbgrid;
 pub mod pcblib;

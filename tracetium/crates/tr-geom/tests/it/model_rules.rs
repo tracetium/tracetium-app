@@ -786,3 +786,157 @@ fn every_land_kind_gets_its_own_spoke_angle() {
         }
     }
 }
+
+/// Q-438: a connection set on the pad or via itself replaces the rule for that land only – style, spoke angle,
+/// Conductors Auto and the width of a closed gap (measured in RefEDA).
+#[test]
+fn a_land_with_its_own_connection_does_not_follow_the_rule() {
+    let rule_style = ConnectStyle::Relief {
+        conductor_width: 300 * UM,
+        entries: 4,
+        air_gap: 400 * UM,
+    };
+    let own = |entries| ConnectStyle::Relief {
+        conductor_width: 300 * UM,
+        entries,
+        air_gap: 400 * UM,
+    };
+    let detail = |angle, auto| tr_model::ConnectDetail {
+        angle,
+        auto,
+        closed_gap: None,
+    };
+    let closed = tr_model::ConnectDetail {
+        closed_gap: Some(700 * UM),
+        ..Default::default()
+    };
+    // (style, detail, copper right of the land, on its diagonal); the rule has four spokes at 90
+    type Case = (ConnectStyle, tr_model::ConnectDetail, bool, bool);
+    let cases: [Case; 6] = [
+        (own(4), detail(Some(45.0), None), false, true),
+        (own(4), detail(None, None), true, false),
+        // Auto: round lands have their spokes on the diagonals, the square pad on its sides (below)
+        (own(4), detail(Some(90.0), Some(0)), false, true),
+        (own(2), detail(Some(45.0), None), false, true),
+        (ConnectStyle::Direct, Default::default(), true, true),
+        (ConnectStyle::NoConnect, closed, false, false),
+    ];
+    for (style, detail, right, diagonal) in cases {
+        let (mut b, poly, _) = pour_board(None, PourSettings::default());
+        b.add_rule(
+            "pc",
+            1,
+            Scope::All,
+            Scope::All,
+            RuleKind::PolygonConnectFull {
+                th_pad: rule_style,
+                smd_pad: rule_style,
+                via: rule_style,
+                th_pad_angle: 90.0,
+                smd_pad_angle: 90.0,
+                via_angle: 90.0,
+                th_pad_auto: None,
+                smd_pad_auto: None,
+                via_auto: None,
+            },
+        );
+        let (pads, via) = {
+            let b = b.board();
+            let pads: Vec<_> = b.pads().iter().map(|p| p.id).collect();
+            (pads, b.vias().iter().next().unwrap().id)
+        };
+        let ctx = format!("{style:?} {detail:?}");
+        let check = |b: &BoardBuilder, set: [bool; 3]| {
+            let g = from_model(b.board());
+            let rule = ModelClearance::new(b.board());
+            let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+            let lands = [
+                (5, 1000 * UM, 1000 * UM),
+                (12, 700 * UM, 950 * UM),
+                (19, 500 * UM, 500 * UM),
+            ];
+            for ((x, r, diag), set) in lands.into_iter().zip(set) {
+                let at = Point::new(x * MM, 10 * MM);
+                let got = (spoke_at(&fill, at, r, 0.0), spoke_at(&fill, at, diag, 45.0));
+                let rectangle = detail.auto.is_some() && x == 12;
+                let want = match set {
+                    true if rectangle => (true, false),
+                    true => (right, diagonal),
+                    false => (true, false),
+                };
+                assert_eq!(got, want, "land at {x} mm: {ctx}");
+            }
+            fill
+        };
+        check(&b, [false; 3]);
+        {
+            let v = b.via_mut(via).unwrap();
+            (v.connect, v.connect_detail) = (Some(style), detail);
+        }
+        let fill = check(&b, [false, false, true]);
+        if style == ConnectStyle::NoConnect {
+            // the gap has the land's own width, not the clearance of the rules
+            let r = b.board().via(via).unwrap().diameter / 2;
+            let at = Point::new(19 * MM, 10 * MM);
+            assert!(!spoke_at(&fill, at, r + 690 * UM, 0.0));
+            assert!(spoke_at(&fill, at, r + 710 * UM, 0.0));
+        }
+        for p in pads {
+            let p = b.pad_mut(p).unwrap();
+            (p.connect, p.connect_detail) = (Some(style), detail);
+        }
+        check(&b, [true; 3]);
+    }
+}
+
+/// Q-438: a pad with its own shape per layer has its own connection per layer; a layer without one follows the rule.
+#[test]
+fn a_connection_for_one_layer_leaves_the_others_to_the_rule() {
+    let own = tr_model::LayerConnect {
+        style: ConnectStyle::NoConnect,
+        detail: tr_model::ConnectDetail {
+            closed_gap: Some(700 * UM),
+            ..Default::default()
+        },
+    };
+    for (on_top, open) in [(true, false), (false, true)] {
+        let (mut b, poly, [th, ..]) = pour_board(None, PourSettings::default());
+        let style = ConnectStyle::Direct;
+        b.add_rule(
+            "pc",
+            1,
+            Scope::All,
+            Scope::All,
+            RuleKind::PolygonConnect { style },
+        );
+        let layers = &mut b.pad_mut(tr_model::PadId(th.0)).unwrap().layer_connects;
+        *(if on_top {
+            &mut layers.top
+        } else {
+            &mut layers.bottom
+        }) = Some(own);
+        let g = from_model(b.board());
+        let rule = ModelClearance::new(b.board());
+        let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+        // the pour is on the top layer; the pad has a radius of 0.8 mm
+        let at = Point::new(5 * MM, 10 * MM);
+        assert_eq!(spoke_at(&fill, at, 1400 * UM, 0.0), open, "top: {on_top}");
+        assert!(spoke_at(&fill, at, 1600 * UM, 0.0));
+    }
+}
+
+/// The closed gap around a rectangular pad has square corners like a relief (measured on a poured board, Q-438).
+#[test]
+fn the_closed_gap_of_a_square_pad_has_square_corners() {
+    let (mut b, poly, [_, smd, ..]) = pour_board(None, PourSettings::default());
+    let p = b.pad_mut(tr_model::PadId(smd.0)).unwrap();
+    p.connect = Some(ConnectStyle::NoConnect);
+    p.connect_detail.closed_gap = Some(500 * UM);
+    let g = from_model(b.board());
+    let rule = ModelClearance::new(b.board());
+    let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+    // pad 1 x 1 mm at (12, 10), so the gap ends 1 mm from its middle on both axes
+    let corner = |d| Point::new(12 * MM + d, 10 * MM + d);
+    assert!(!inside(&fill, corner(990 * UM)));
+    assert!(inside(&fill, corner(1010 * UM)));
+}
