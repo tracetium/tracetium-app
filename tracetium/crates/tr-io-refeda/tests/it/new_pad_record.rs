@@ -200,7 +200,8 @@ try:
     import pcbnew as p
 except ImportError:
     sys.exit(77)
-b = p.IO_MGR.PluginFind(p.IO_MGR.ALTIUM_DESIGNER).Load(sys.argv[1], None)
+readers = filter(None, map(p.IO_MGR.PluginFind, range(20)))
+b = next(r for r in readers if r.GetFileExtension() == 'PcbDoc').Load(sys.argv[1], None)
 for q in sorted(b.GetPads(), key=lambda q: q.GetNumber()):
     s, d = q.GetSize(), q.GetDrillSize()
     print(q.GetNumber(), s.x, s.y, d.x, int(q.IsOnLayer(p.F_Cu)), int(q.IsOnLayer(p.B_Cu)))
