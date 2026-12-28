@@ -1,7 +1,8 @@
 //! Net highlight on the sheets (QUEUE Q-386): Alt + click on a wire, bus, net label, port, power port or pin shows its
 //! net on every sheet of the project at full strength and dims the rest. Alt + click or click on free paper, and
 //! Shift+C, end it. Edit › Highlight Net and the right-click menu do the same. Edit › Select › Connection selects the
-//! net's objects on the sheet that was clicked.
+//! net's objects on the sheet that was clicked and dims the rest of that sheet; the pins of the net stay bright
+//! though a pin is not selected. Wires that reach no pin and have no name are a net to both commands.
 //!
 //! What is kept is the object that was clicked, not its net: net names change with every edit. After an edit the
 //! highlight shows the net the object has now; it ends when the object is gone or has no net any more. An object of a
@@ -37,6 +38,7 @@ const MENU_CLEAR: &str = "Clear Net Highlight  Shift+C";
 const NO_SHEET: &str = "Open a schematic of the project first";
 const NONE_ON: &str = "No net is highlighted";
 const NO_OBJECT: &str = "click a wire, a bus, a net label, a port or a pin";
+const UNNAMED: &str = "wiring without a net name";
 
 /// The highlighted net and where it is.
 #[derive(Debug, Clone)]
@@ -47,6 +49,35 @@ struct Shown {
     /// Another net of the project has one of these names.
     namesake: bool,
     objects: HashMap<String, HashSet<SchId>>,
+    /// Select Connection: only the sheet of the seed is dimmed.
+    sheet_only: bool,
+    /// Select Connection: the objects that Shift+click added after the seed.
+    more: Vec<SchId>,
+}
+
+impl Shown {
+    /// Select Connection: what the net has on the sheet of the click alone. `before`: what Shift+click adds to, when
+    /// it is a selection of the same sheet.
+    fn on_its_sheet(mut self, before: Option<&Shown>) -> Shown {
+        let doc = self.seed.0.clone();
+        self.objects.retain(|d, _| *d == doc);
+        self.sheet_only = true;
+        if let Some(b) = before.filter(|b| b.sheet_only && b.seed.0 == doc) {
+            let mine = self.objects.entry(doc.clone()).or_default();
+            mine.extend(b.objects.get(&doc).into_iter().flatten().copied());
+            let new: Vec<String> = std::mem::take(&mut self.nets);
+            self.nets = b.nets.clone();
+            self.nets
+                .extend(new.into_iter().filter(|n| !b.nets.contains(n)));
+            self.namesake |= b.namesake;
+            self.more = b.more.clone();
+            if self.seed.1 != b.seed.1 && !self.more.contains(&self.seed.1) {
+                self.more.push(self.seed.1);
+            }
+            self.seed = b.seed.clone();
+        }
+        self
+    }
 }
 
 /// The net highlight of an open project (session state).
@@ -78,9 +109,15 @@ impl NetHighlight {
         self.shown.take().is_some()
     }
 
+    /// Is the sheet `doc` dimmed around the highlighted objects? After Highlight Net every sheet is, after Select
+    /// Connection the sheet of the selection alone.
+    pub fn dims(&self, doc: &str) -> bool {
+        (self.shown.as_ref()).is_some_and(|s| !s.sheet_only || s.seed.0 == doc)
+    }
+
     /// What is drawn over the dimmed sheet `doc`; `None`: the sheet is not dimmed.
     pub(crate) fn picture(&mut self, doc: &str, ed: &tr_edit::SheetEditor) -> Option<Arc<Sheet>> {
-        let shown = self.shown.as_ref()?;
+        let shown = self.shown.as_ref().filter(|_| self.dims(doc))?;
         let known = self.made.as_ref().is_some_and(|m| m.has(doc));
         let empty = HashSet::new();
         let ids = shown
@@ -105,28 +142,39 @@ impl NetHighlight {
     }
 }
 
+/// The pieces of wiring `l` belongs to: its nets, else the wiring without a name it is part of.
+fn pieces(l: &tr_conn::cross::SheetLink) -> Vec<usize> {
+    match l.net_ids.is_empty() {
+        true => l.island.into_iter().collect(),
+        false => l.net_ids.clone(),
+    }
+}
+
 /// Where the net of `object` is. `Err`: the end of the sentence that says why there is none.
 fn find(design: &tr_conn::Netlist, doc: &str, object: SchId) -> Result<Shown, String> {
     let own = |l: &&tr_conn::cross::SheetLink| l.object == object && l.doc == doc;
-    let mut placed = design.links.iter().filter(own);
-    let (nets, ids) = placed
-        .next()
-        .map_or_else(Default::default, |l| (l.nets.clone(), l.net_ids.clone()));
-    let mut others: Vec<&str> = placed
-        .filter(|l| l.net_ids != ids)
-        .flat_map(|l| l.nets.iter().map(String::as_str))
-        .collect();
-    if !others.is_empty() {
-        others.extend(nets.iter().map(String::as_str));
-        others.sort_by(|a, b| tr_conn::natural(a, b));
-        others.dedup();
+    let placed: Vec<&tr_conn::cross::SheetLink> = design.links.iter().filter(own).collect();
+    let first = placed.first();
+    let (nets, ids) = first.map_or_else(Default::default, |l| (l.nets.clone(), pieces(l)));
+    // every place of the sheet counts, also one where the object has no net at all: none of them is guessed
+    if placed.iter().any(|l| pieces(l) != ids) {
+        let mut each: Vec<String> = Vec::new();
+        for l in &placed {
+            match (l.nets.is_empty(), l.island) {
+                (false, _) => each.extend(l.nets.iter().cloned()),
+                (true, Some(_)) => each.push(UNNAMED.into()),
+                (true, None) => each.push("no net".into()),
+            }
+        }
+        each.sort_by(|a, b| tr_conn::natural(a, b));
+        each.dedup();
         return Err(format!(
             "this sheet is placed more than once and the object has a different net in each place ({}) – click the \
              net on the sheet above",
-            some_of(&others)
+            some_of(&each)
         ));
     }
-    if nets.is_empty() {
+    if ids.is_empty() {
         return Err("this object has no net".into());
     }
     let wanted: HashSet<usize> = ids.into_iter().collect();
@@ -134,7 +182,7 @@ fn find(design: &tr_conn::Netlist, doc: &str, object: SchId) -> Result<Shown, St
     let mut objects: HashMap<String, HashSet<SchId>> = HashMap::new();
     for l in &design.links {
         // a bus belongs to the net when it carries it
-        if l.net_ids.iter().any(|n| wanted.contains(n)) {
+        if pieces(l).iter().any(|n| wanted.contains(n)) {
             let on = objects.entry(l.doc.clone()).or_default();
             on.insert(l.object);
         }
@@ -146,7 +194,25 @@ fn find(design: &tr_conn::Netlist, doc: &str, object: SchId) -> Result<Shown, St
         nets,
         namesake,
         objects,
+        sheet_only: false,
+        more: Vec::new(),
     })
+}
+
+/// `old` looked up again after an edit. A connection that Shift+click added and that is gone is left out.
+fn again(design: &tr_conn::Netlist, old: &Shown) -> Result<Shown, String> {
+    let (doc, object) = &old.seed;
+    let first = find(design, doc, *object)?;
+    if !old.sheet_only {
+        return Ok(first);
+    }
+    let mut shown = first.on_its_sheet(None);
+    for id in &old.more {
+        if let Ok(next) = find(design, doc, *id) {
+            shown = next.on_its_sheet(Some(&shown));
+        }
+    }
+    Ok(shown)
 }
 
 /// At most eight names of a list.
@@ -159,8 +225,11 @@ fn some_of<T: AsRef<str>>(names: &[T]) -> String {
 }
 
 fn title(nets: &[String]) -> String {
-    let s = if nets.len() == 1 { "" } else { "s" };
-    format!("Net{s} {}", some_of(nets))
+    match nets.len() {
+        0 => "Wiring without a net name".into(),
+        1 => format!("Net {}", nets[0]),
+        _ => format!("Nets {}", some_of(nets)),
+    }
 }
 
 impl OpenProject {
@@ -171,12 +240,13 @@ impl OpenProject {
         if self.net_highlight.made.as_ref() == Some(&now) {
             return None;
         }
-        let (doc, object) = self.net_highlight.shown.as_ref()?.seed.clone();
+        let old = self.net_highlight.shown.clone()?;
+        let (doc, object) = old.seed.clone();
         let there = matches!(self.sheets.get(&doc), Some(Ok(ed))
             if ed.sheet.get(object).is_some_and(|o| !o.deleted));
         let found = if there {
             let design = self.compiled_design();
-            design.and_then(|(_, design)| find(design, &doc, object))
+            design.and_then(|(_, design)| again(design, &old))
         } else {
             Err("the object it started from is gone".into())
         };
@@ -327,14 +397,21 @@ impl TracetiumApp {
                     1 => String::new(),
                     _ => format!(" · the net is on {on} sheets"),
                 };
-                format!("{net}: {n} object{s} selected on this sheet{more}{own}")
+                format!(
+                    "{net}: {n} object{s} selected on this sheet{more}{own} · the rest of the sheet is dimmed, \
+                     Shift+C ends"
+                )
             }
         };
-        if let Some(p) = self
-            .project
-            .as_mut()
-            .filter(|_| what == NetClick::Highlight)
-        {
+        if let Some(p) = self.project.as_mut() {
+            let shown = match what {
+                NetClick::Highlight => shown,
+                // the selected connection replaces a highlighted net; Shift+click adds to a selection
+                NetClick::Select => {
+                    let before = p.net_highlight.shown.take().filter(|_| add);
+                    shown.on_its_sheet(before.as_ref())
+                }
+            };
             p.net_highlight.clear();
             p.net_highlight.shown = Some(shown);
             p.net_highlight.made = p.sheets_now();
@@ -422,7 +499,7 @@ impl TracetiumApp {
         let b = ui.add_enabled(front.is_some(), egui::Button::new(label));
         let b = b.on_hover_text(match what {
             NetClick::Highlight => "Then click a wire, a net label, a port or a pin: its net stays bright on every sheet, the rest is dimmed",
-            NetClick::Select => "Then click a wire, a net label or a port: everything of its net on this sheet is selected",
+            NetClick::Select => "Then click a wire, a net label or a port: everything of its net on this sheet is selected, the rest of the sheet is dimmed",
         });
         if b.on_disabled_hover_text(NO_SHEET).clicked() {
             self.pick_cmd = None;
@@ -438,10 +515,69 @@ impl TracetiumApp {
         }
         if let Some(s) = (self.project.as_ref()).and_then(|p| p.net_highlight.shown.as_ref()) {
             ui.separator();
-            ui.label(format!("Highlight: {}", some_of(&s.nets)))
-                .on_hover_text(
-                    "Alt+click highlights another net; a click on free paper or Shift+C ends it",
-                );
+            let what = match s.nets.is_empty() {
+                true => UNNAMED.to_string(),
+                false => some_of(&s.nets),
+            };
+            ui.label(format!("Highlight: {what}")).on_hover_text(
+                "Alt+click highlights another net; a click on free paper or Shift+C ends it",
+            );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find;
+    use tr_conn::cross::SheetLink;
+    use tr_model::sch::SchId;
+
+    fn link(object: u32, net: Option<(&str, usize)>, island: Option<usize>) -> SheetLink {
+        SheetLink {
+            doc: "Child.SchDoc".into(),
+            object: SchId(object),
+            nets: net.iter().map(|(n, _)| n.to_string()).collect(),
+            net_ids: net.iter().map(|(_, id)| *id).collect(),
+            island,
+            component: None,
+            pads: Vec::new(),
+            bus: false,
+        }
+    }
+
+    /// Review tracetium-app#208 r1-2: a wire of a sheet that is placed twice, on a net in one place and on none in
+    /// the other, has no one net – whichever place comes first, and whether the other place is wiring without a name
+    /// or nothing at all.
+    #[test]
+    fn a_net_in_one_place_and_none_in_the_other_is_refused_in_both_orders() {
+        let named = link(1, Some(("NetJ1_1", 7)), Some(7));
+        for (other, word) in [
+            (link(1, None, Some(9)), "wiring without a net name"),
+            (link(1, None, None), "no net"),
+        ] {
+            for order in [[&named, &other], [&other, &named]] {
+                let mut design = tr_conn::Netlist::default();
+                design.links.extend(order.into_iter().cloned());
+                let why = find(&design, "Child.SchDoc", SchId(1)).unwrap_err();
+                let both = why.contains("placed more than once")
+                    && why.contains("NetJ1_1")
+                    && why.contains(word);
+                assert!(both, "{why}");
+            }
+        }
+        // the same net in both places is one net, and so is the same unnamed wiring
+        for same in [named.clone(), link(1, None, Some(9))] {
+            let mut design = tr_conn::Netlist::default();
+            design.links.extend([same.clone(), same.clone()]);
+            let shown = find(&design, "Child.SchDoc", SchId(1)).unwrap();
+            assert_eq!(shown.nets, same.nets);
+        }
+        // an object that is nothing in every place
+        let mut design = tr_conn::Netlist::default();
+        design
+            .links
+            .extend([link(1, None, None), link(1, None, None)]);
+        let why = find(&design, "Child.SchDoc", SchId(1)).unwrap_err();
+        assert_eq!(why, "this object has no net");
     }
 }

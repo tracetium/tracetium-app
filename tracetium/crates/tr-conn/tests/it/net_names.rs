@@ -391,3 +391,26 @@ fn the_objects_of_separate_nets_of_one_name_have_numbers_of_their_own() {
         assert_eq!(of("A.SchDoc") != of("B.SchDoc"), separate == 2, "{scope:?}");
     }
 }
+
+/// Review tracetium-app#208 r1-3: the wiring an object is part of has a number whether it has a net name or not. The
+/// label X of a part's pin is a net; the pin of the other part touches nothing and is part of no wiring.
+#[test]
+fn every_object_of_a_net_has_the_number_of_its_wiring() {
+    let project = Project::of(vec![
+        ("A.SchDoc", Draw::default().part("A1", true, &[Label("X")])),
+        ("B.SchDoc", Draw::default().part("B1", true, &[Label("X")])),
+    ]);
+    let nl = project.compile_with(&options(Scope::Hierarchical, false, false, false));
+    let mut named = 0;
+    for l in nl.links.iter().filter(|l| !l.bus) {
+        match l.net_ids.first() {
+            Some(id) => {
+                assert_eq!(l.island, Some(*id), "{l:?}");
+                named += 1;
+            }
+            // without a net: only a pin has no wiring at all
+            None => assert!(l.island.is_none() == l.component.is_some(), "{l:?}"),
+        }
+    }
+    assert!(named >= 6, "pin, wire and label on two sheets: {named}");
+}

@@ -196,15 +196,19 @@ impl NetColours {
             let now = at.get(&(e.doc.as_str(), e.object));
             let mut ids: Vec<usize> = now.cloned().unwrap_or_default();
             if ids.is_empty() {
-                // the object is gone: its net is the one of that name, of several the one that looks like it
+                // the object is gone: its net is the one of that name whose other objects had the colour so far.
+                // The name alone does not tell: the one net left with it can be a separate net of that name
                 for same in e.nets.iter().filter_map(|n| ids_of.get(n)) {
                     let colour = e.colour;
                     let like = |id: &&usize| match colour {
                         Some(c) => had.contains(&(**id, c)),
                         None => !had.iter().any(|(h, _)| h == *id),
                     };
-                    let one = same.len() == 1;
-                    ids.extend(same.iter().filter(|id| one || like(id)));
+                    ids.extend(same.iter().filter(like));
+                }
+                if ids.is_empty() {
+                    // nothing of its net is left: the click says nothing about the nets there are now
+                    continue;
                 }
             } else {
                 e.nets = ids.iter().map(|id| name_of[id].clone()).collect();

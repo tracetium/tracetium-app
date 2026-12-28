@@ -11,7 +11,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// File › Open Project by Path… the sample. Alt + click on the SIG wire of Child.SchDoc highlights the net and says
 /// that the SIG of Top.SchDoc is another one, the status bar names the net there too, a click on free paper ends it. Edit › Highlight Net with the GND wire, Shift+C ends
-/// it. Edit › Select › Connection selects the net's objects on the sheet. The right-click menu highlights the net under
+/// it. Edit › Select › Connection selects the net's objects on the sheet and dims the rest of it. The right-click menu highlights the net under
 /// the pointer and clears it. Nothing was edited: File › Save is disabled.
 fn net_highlight(arg: &str) -> Vec<(String, Step)> {
     let k = |what: &str, s: Step| (c(what), s);
@@ -82,6 +82,7 @@ fn net_highlight(arg: &str) -> Vec<(String, Step)> {
             Step::ClickWorld(child(), 4000.0, 2000.0),
         ),
         said("3 objects selected on this sheet"),
+        said("the rest of the sheet is dimmed"),
         k(
             "wire, port and junction selected",
             Step::WaitSelected(child(), 3),

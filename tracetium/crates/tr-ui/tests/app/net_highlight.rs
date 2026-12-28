@@ -279,7 +279,7 @@ fn the_commands_of_the_menus() {
     h.get_by_label("Clear Net Highlight  Shift+C").click();
     h.run();
     assert!(nets(&h).is_empty());
-    // Edit › Select › Connection: the objects on this sheet, Shift adds, no highlight
+    // Edit › Select › Connection: the objects on this sheet, Shift adds; the rest of this sheet is dimmed
     edit_menu(&mut h);
     h.get_by_label("Select ⏵").click();
     h.run();
@@ -288,7 +288,11 @@ fn the_commands_of_the_menus() {
     plain(&mut h, TOP, at(3500.0, 4500.0));
     assert_eq!(selected(&h, TOP).len(), 3);
     assert!(said(&h).contains("3 objects selected on this sheet"));
-    assert!(selected(&h, LEFT).is_empty() && nets(&h).is_empty());
+    assert!(said(&h).contains("the rest of the sheet is dimmed"));
+    assert!(selected(&h, LEFT).is_empty());
+    assert_eq!(nets(&h), ["LINK"]);
+    assert_eq!(bright(&h, TOP), sorted(selected(&h, TOP)));
+    assert!(dims(&h, TOP) && !dims(&h, LEFT) && !dims(&h, RIGHT));
     h.key_press(Key::Escape);
     h.run();
     assert_eq!(h.state().tool, None);
@@ -411,4 +415,163 @@ fn the_highlight_follows_the_net_identifier_scope() {
     h.run();
     assert_eq!(nets(&h), ["X"]);
     assert_eq!(kinds(&h, RIGHT), LOCAL_NET);
+}
+
+fn dims(h: &H, doc: &str) -> bool {
+    h.state().project.as_ref().unwrap().net_highlight.dims(doc)
+}
+
+fn bright(h: &H, doc: &str) -> Vec<SchId> {
+    h.state()
+        .project
+        .as_ref()
+        .unwrap()
+        .net_highlight
+        .objects(doc)
+}
+
+fn sorted(mut ids: Vec<SchId>) -> Vec<SchId> {
+    ids.sort_by_key(|id| id.0);
+    ids
+}
+
+/// The first object of a kind on a sheet at the height `y` (mil): its location, or a point of its line.
+fn object(h: &H, doc: &str, kind: SchKind, y: f64) -> SchId {
+    let sheet = &h.state().project.as_ref().unwrap().sheets[doc];
+    let sheet = &sheet.as_ref().unwrap().sheet;
+    let there = |o: &&tr_model::sch::SchObject| {
+        o.location.y == mil(y) || o.points.iter().any(|p| p.y == mil(y))
+    };
+    sheet.of_kind(kind).find(there).unwrap().id
+}
+
+/// Review tracetium-app#208 r1-1: two separate nets X, each with a colour. The objects of one are deleted: the other
+/// keeps its own colour – whichever of the two was coloured last – and so does the name on a board.
+#[test]
+fn deleting_one_net_of_a_name_leaves_the_colour_of_the_other() {
+    use egui::Color32;
+    let (red, blue) = (Color32::RED, Color32::BLUE);
+    let on = |h: &H, doc: &str| -> Vec<Color32> {
+        let p = h.state().project.as_ref().unwrap();
+        let sheet = p.net_colours.sheet(doc);
+        sheet.map_or_else(Vec::new, |s| s.values().copied().collect())
+    };
+    for (tag, first) in [("gone-last", RIGHT), ("gone-first", LEFT)] {
+        let mut h = two_local_nets(tag);
+        let second = if first == LEFT { RIGHT } else { LEFT };
+        for doc in [first, second] {
+            let label = object(&h, doc, SchKind::NetLabel, 3800.0);
+            let colour = if doc == LEFT { red } else { blue };
+            assert!(h.state_mut().set_net_colour(doc, Some(label), Some(colour)));
+        }
+        assert_eq!((on(&h, LEFT), on(&h, RIGHT)), (vec![red; 3], vec![blue; 3]));
+        // the wire and the label of the red net go; the pin stays with its part and touches nothing
+        let gone = [
+            object(&h, LEFT, SchKind::NetLabel, 3800.0),
+            object(&h, LEFT, SchKind::Wire, 3400.0),
+        ];
+        edit(&mut h, LEFT, |ed| ed.delete(&gone, "Delete"));
+        assert_eq!(
+            (on(&h, LEFT), on(&h, RIGHT)),
+            (vec![], vec![blue; 3]),
+            "{tag}"
+        );
+        let p = h.state().project.as_ref().unwrap();
+        assert_eq!(p.net_colours.nets().get("X"), Some(&blue), "{tag}");
+        // the deleted net comes back with Undo, and its colour with it
+        edit(&mut h, LEFT, |ed| {
+            ed.undo();
+        });
+        assert_eq!(
+            (on(&h, LEFT), on(&h, RIGHT)),
+            (vec![red; 3], vec![blue; 3]),
+            "{tag}"
+        );
+    }
+}
+
+/// Review tracetium-app#208 r1-3: two joined wires that reach no pin and have no name are a net to Alt + click and
+/// to Select Connection.
+#[test]
+fn wires_without_a_net_name_are_highlighted_and_selected() {
+    let mut records = channel("R1");
+    records.push(wire(&[(800, 100), (900, 100)]));
+    records.push(wire(&[(900, 100), (900, 200)]));
+    let mut h = open("unnamed", &[(LEFT, records)]);
+    alt(&mut h, LEFT, at(8500.0, 1000.0));
+    assert!(nets(&h).is_empty());
+    assert_eq!(kinds(&h, LEFT), [SchKind::Wire, SchKind::Wire]);
+    let line = said(&h);
+    assert!(
+        line.contains("Wiring without a net name highlighted on 1 sheet"),
+        "{line}"
+    );
+    assert!(dims(&h, LEFT));
+    h.get_by_label("Highlight: wiring without a net name");
+    // a net with a name is not part of it, nor the other way round
+    alt(&mut h, LEFT, at(3000.0, 3700.0));
+    assert_eq!(nets(&h), ["GND"]);
+    assert_eq!(kinds(&h, LEFT).len(), 3);
+    let one = object(&h, LEFT, SchKind::Wire, 1000.0);
+    assert!(h
+        .state_mut()
+        .net_click(LEFT, Some(one), NetClick::Select, false));
+    assert_eq!(selected(&h, LEFT).len(), 2);
+    assert_eq!(bright(&h, LEFT), sorted(selected(&h, LEFT)));
+    let line = said(&h);
+    assert!(
+        line.contains("Wiring without a net name: 2 objects selected on this sheet"),
+        "{line}"
+    );
+}
+
+/// Review tracetium-app#208 r1-4: Select Connection dims the rest of its sheet. The pins of the net stay bright
+/// though they are not selected, a net that was highlighted before gives way, Shift adds, an edit keeps it and
+/// Shift+C ends it.
+#[test]
+fn select_connection_dims_the_rest_of_its_sheet() {
+    let mut h = three_sheets("selectdims");
+    focus_tab(&mut h, LEFT);
+    // another net is highlighted on every sheet
+    alt(&mut h, LEFT, at(3000.0, 3700.0));
+    assert_eq!(nets(&h), ["GND"]);
+    assert!(dims(&h, LEFT) && dims(&h, TOP));
+    let select = NetClick::Select;
+    let sig = object(&h, LEFT, SchKind::Wire, 2000.0);
+    assert!(h.state_mut().net_click(LEFT, Some(sig), select, false));
+    h.run();
+    assert_eq!(nets(&h), ["LINK"]);
+    assert_eq!(kinds(&h, LEFT), CHILD_NET);
+    assert!(dims(&h, LEFT) && !dims(&h, TOP) && !dims(&h, RIGHT));
+    assert!(bright(&h, TOP).is_empty() && bright(&h, RIGHT).is_empty());
+    // the pin is bright and not selected
+    let chosen = sorted(selected(&h, LEFT));
+    let lit = bright(&h, LEFT);
+    assert_eq!(chosen.len(), 2);
+    assert!(chosen.iter().all(|id| lit.contains(id)));
+    assert_eq!(lit.len(), 3);
+    // Shift adds GND: both stay bright
+    let gnd = object(&h, LEFT, SchKind::Wire, 3400.0);
+    assert!(h.state_mut().net_click(LEFT, Some(gnd), select, true));
+    h.run();
+    assert_eq!(nets(&h), ["LINK", "GND"]);
+    assert_eq!(bright(&h, LEFT).len(), 6);
+    assert_eq!(selected(&h, LEFT).len(), 4);
+    // an edit elsewhere on the sheet keeps both
+    edit(&mut h, LEFT, |ed| {
+        let mut copy = ed.sheet.get(gnd).unwrap().clone();
+        copy.points.iter_mut().for_each(|p| p.x += mil(4000.0));
+        ed.add(copy, "Wire");
+    });
+    assert_eq!(nets(&h), ["LINK", "GND"]);
+    assert_eq!(bright(&h, LEFT).len(), 6);
+    assert!(dims(&h, LEFT) && !dims(&h, TOP));
+    // without Shift the next connection is alone again
+    assert!(h.state_mut().net_click(LEFT, Some(gnd), select, false));
+    h.run();
+    assert_eq!(nets(&h), ["GND"]);
+    assert_eq!(bright(&h, LEFT).len(), 3);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::C);
+    h.run();
+    assert!(nets(&h).is_empty() && !dims(&h, LEFT));
 }
