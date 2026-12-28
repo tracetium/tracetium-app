@@ -10,6 +10,16 @@ const VARIANT_WIDTH: f32 = 140.0;
 /// Height of the panel under the table.
 const DETAIL_HEIGHT: f32 = 170.0;
 
+/// What a click in the table asks for.
+enum Act {
+    Select(String, usize),
+    Fit(String, usize, bool),
+    Head(usize),
+    Copy(usize),
+    Rename(usize),
+    Remove(usize),
+}
+
 /// What the buttons ask for.
 #[derive(Default)]
 struct Ask {
@@ -54,8 +64,7 @@ impl VariantsWindow {
                     .on_hover_text("Takes the rows of these parts out of every variant.")
                     .clicked();
             });
-            if remove {
-                self.commit();
+            if remove && self.commit() {
                 self.forget_missing();
             }
         }
@@ -85,14 +94,7 @@ impl VariantsWindow {
 
     /// Add, Copy, Rename, Remove. The last three work on the variant of the selected cell or column head.
     fn variant_buttons(&mut self, ui: &mut Ui) {
-        let v = self
-            .selected
-            .as_ref()
-            .map(|(_, v)| *v)
-            .or(match self.variants.len() {
-                1 => Some(0),
-                _ => None,
-            });
+        let v = self.current_variant();
         let name = |v: usize| self.variants[v].name.clone();
         let mut form = None;
         let mut remove = None;
@@ -107,7 +109,7 @@ impl VariantsWindow {
             let mut on = |label: &str, hint: &str| {
                 ui.add_enabled(v.is_some(), Button::new(label))
                     .on_hover_text(hint)
-                    .on_disabled_hover_text("Click a cell of the variant first.")
+                    .on_disabled_hover_text("Click the head of the variant's column first.")
                     .clicked()
             };
             if on(
@@ -126,8 +128,13 @@ impl VariantsWindow {
                 ui.weak(format!("Variant: {}", name(v)));
             }
         });
-        if form.is_some() || remove.is_some() {
-            self.commit();
+        self.start(form, remove);
+    }
+
+    /// Open the name form or remove a variant – after the value being typed was taken over.
+    fn start(&mut self, form: Option<(Form, String)>, remove: Option<usize>) {
+        if (form.is_some() || remove.is_some()) && !self.commit() {
+            return;
         }
         if let Some((f, text)) = form {
             self.problem = None;
@@ -192,11 +199,10 @@ impl VariantsWindow {
         }
         if self.parts.is_empty() {
             ui.label("The schematic has no parts with a designator yet.");
-            return;
         }
         let rows = self.shown();
         let h = ui.spacing().interact_size.y;
-        let mut pick: Option<(String, usize, bool)> = None;
+        let mut pick: Option<Act> = None;
         egui::ScrollArea::horizontal()
             .id_salt("variants_columns")
             .show(ui, |ui| {
@@ -214,8 +220,8 @@ impl VariantsWindow {
                     };
                     head(ui, PART_WIDTH, "Designator");
                     head(ui, COMMENT_WIDTH, "Comment");
-                    for v in &self.variants {
-                        head(ui, VARIANT_WIDTH, &v.name);
+                    for v in 0..self.variants.len() {
+                        self.head_ui(ui, v, h, &mut pick);
                     }
                 });
                 egui::ScrollArea::vertical()
@@ -227,25 +233,56 @@ impl VariantsWindow {
                         }
                     });
             });
-        if let Some((des, v, turn)) = pick {
-            self.commit();
-            if turn {
-                let on = self.fit(v, &des) == Fit::NotFitted;
-                self.set_fitted(v, &des, on);
-            }
+        match pick {
             // a click elsewhere leaves the name form open for the variant it was opened for
-            self.selected = Some((des, v));
+            Some(Act::Select(des, v)) => {
+                self.select(&des, v);
+            }
+            Some(Act::Fit(des, v, on)) => {
+                if self.select(&des, v) {
+                    self.set_fitted(v, &des, on);
+                }
+            }
+            Some(Act::Head(v)) => {
+                self.choose_variant(v);
+            }
+            Some(Act::Copy(v)) => {
+                let name = format!("{} copy", self.variants[v].name);
+                self.start(Some((Form::Copy(v), name)), None);
+            }
+            Some(Act::Rename(v)) => {
+                let name = self.variants[v].name.clone();
+                self.start(Some((Form::Rename(v), name)), None);
+            }
+            Some(Act::Remove(v)) => self.start(None, Some(v)),
+            None => {}
         }
     }
 
-    fn row_ui(
-        &self,
-        ui: &mut Ui,
-        i: usize,
-        h: f32,
-        pal: &Palette,
-        pick: &mut Option<(String, usize, bool)>,
-    ) {
+    /// The head of a variant column: a click makes it the variant of Copy / Rename / Remove; right-click offers them.
+    fn head_ui(&self, ui: &mut Ui, v: usize, h: f32, pick: &mut Option<Act>) {
+        let name = &self.variants[v].name;
+        let on = self.column == Some(v);
+        let b = Button::selectable(on, RichText::new(name).strong()).truncate();
+        let r = ui.add_sized([VARIANT_WIDTH, h], b);
+        r.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Button,
+                true,
+                on,
+                format!("Variant {name}"),
+            )
+        });
+        let r = r.on_hover_text(format!(
+            "Variant {name}\nClick: Copy, Rename and Remove work on it. Right-click: its commands."
+        ));
+        if r.clicked() {
+            *pick = Some(Act::Head(v));
+        }
+        r.context_menu(|ui| variant_menu(ui, v, pick));
+    }
+
+    fn row_ui(&self, ui: &mut Ui, i: usize, h: f32, pal: &Palette, pick: &mut Option<Act>) {
         let p = &self.parts[i];
         ui.horizontal(|ui| {
             let cell = |ui: &mut Ui, w: f32, t: RichText| {
@@ -300,11 +337,32 @@ impl VariantsWindow {
                 let r = r.on_hover_text(format!(
                     "{label}\nDouble-click: fit the part or leave it out."
                 ));
-                if r.double_clicked() && !p.missing {
-                    *pick = Some((p.designator.clone(), v, true));
+                let fit = self.fit(v, &p.designator);
+                if r.double_clicked() && !p.missing && !matches!(fit, Fit::Alternate(_)) {
+                    *pick = Some(Act::Fit(p.designator.clone(), v, fit == Fit::NotFitted));
                 } else if r.clicked() {
-                    *pick = Some((p.designator.clone(), v, false));
+                    *pick = Some(Act::Select(p.designator.clone(), v));
                 }
+                r.context_menu(|ui| {
+                    let why = match fit {
+                        Fit::Alternate(_) => Some(ALTERNATE),
+                        _ if p.missing => Some("The part is not in the schematic any more."),
+                        _ => None,
+                    };
+                    let des = &p.designator;
+                    for (label, on) in [("Fitted", true), ("Not Fitted", false)] {
+                        let now = (fit == Fit::NotFitted) != on;
+                        let b = ui
+                            .add_enabled(why.is_none() && !now, Button::new(label))
+                            .on_disabled_hover_text(why.unwrap_or("It is so already."));
+                        if b.clicked() {
+                            *pick = Some(Act::Fit(des.clone(), v, on));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    variant_menu(ui, v, pick);
+                });
             }
         });
     }
@@ -337,8 +395,7 @@ impl VariantsWindow {
             let off = ui
                 .add_enabled(!fixed, egui::RadioButton::new(out, "Not Fitted"))
                 .on_disabled_hover_text(why);
-            if (on.clicked() && out) || (off.clicked() && !out) {
-                self.commit();
+            if ((on.clicked() && out) || (off.clicked() && !out)) && self.commit() {
                 self.set_fitted(v, &des, out);
             }
             if fixed {
@@ -497,8 +554,7 @@ impl crate::TracetiumApp {
         if !esc && inner {
             w.form = None;
         } else if !open || !esc {
-            w.commit();
-            if w.pending() {
+            if !w.commit() || w.pending() {
                 w.ask_discard = true;
             } else {
                 ask.close = true;
@@ -516,6 +572,21 @@ impl crate::TracetiumApp {
         }
         if ask.close && done {
             self.variants_window = None;
+        }
+    }
+}
+
+/// Copy, Rename and Remove of variant `v` in a right-click menu.
+fn variant_menu(ui: &mut Ui, v: usize, pick: &mut Option<Act>) {
+    let items: [(&str, fn(usize) -> Act); 3] = [
+        ("Copy Variant…", Act::Copy),
+        ("Rename Variant…", Act::Rename),
+        ("Remove Variant", Act::Remove),
+    ];
+    for (label, act) in items {
+        if ui.button(label).clicked() {
+            *pick = Some(act(v));
+            ui.close();
         }
     }
 }

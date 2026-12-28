@@ -251,11 +251,11 @@ fn damaged_sections_are_refused_or_kept_and_never_panic() {
     let high = text().replace("Variation3=", "Variation4294967295=");
     assert!(set_fitted(&high, 0, &part("R9", ""), false).is_err());
     let beyond = text().replace("Variation3=", "Variation99999999999=");
-    // the reader sees that row, the editor cannot number it: it stays as it is
-    assert_eq!(
-        set_fitted(&beyond, 0, &part("U1", ""), true).unwrap(),
-        beyond
-    );
+    // the reader sees that row, the editor cannot number it: refused with the reason, never an Ok that changed nothing
+    assert!(parse_variants(&beyond)[0].not_fitted.contains("U1"));
+    let e = set_fitted(&beyond, 0, &part("U1", ""), true).unwrap_err();
+    assert!(e.contains("Variation99999999999"), "{e}");
+    assert!(forget_part(&beyond, 0, "U1").is_err());
     let section = text().replace("[ProjectVariant1]", "[ProjectVariant99999999999]");
     assert!(add_variant(&section, "Two", "X").is_err());
     assert!(!remove_variant(&section, 0).unwrap().contains("Lite"));
@@ -296,4 +296,50 @@ fn a_latin_1_file_keeps_its_bytes_and_refuses_what_it_cannot_hold() {
         b"[Design]\r\nOwner=M\xfcller\r\n[ProjectVariant1]\r\nDescription=Gr\xf6\xdfer\r\n[X]\r\n";
     assert_eq!(std::fs::read(&f).unwrap(), want);
     std::fs::remove_file(&f).unwrap();
+}
+
+#[test]
+fn an_edited_row_keeps_the_fields_this_program_does_not_know() {
+    // tracetium-app#213-r1-1: only the asked-for field changes, unknown fields keep their place
+    let t = text()
+        .replace(
+            "Kind=0|AlternatePart=4k7\r\n",
+            "Kind=0|AlternatePart=4k7|Keep=opaque\r\n",
+        )
+        .replace("VariantValue=4k7\r\n", "VariantValue=4k7|Keep=param\r\n");
+    let off = set_fitted(&t, 0, &part("R2", "\\R2"), false).unwrap();
+    let want = t.replace(
+        "Kind=0|AlternatePart=4k7|Keep",
+        "Kind=1|AlternatePart=4k7|Keep",
+    );
+    assert_eq!(off, want);
+    assert_eq!(set_fitted(&off, 0, &part("R2", "\\R2"), true).unwrap(), t);
+    let v = set_parameter(&t, 0, &part("R2", "\\R2"), "Comment", Some("22k")).unwrap();
+    let want = t
+        .replace(
+            "Kind=0|AlternatePart=4k7|Keep",
+            "Kind=0|AlternatePart=22k|Keep",
+        )
+        .replace("VariantValue=4k7|Keep=param", "VariantValue=22k|Keep=param");
+    assert_eq!(v, want);
+    assert_eq!(parse_variants(&v)[0].params["R2"]["Comment"], "22k");
+}
+
+#[test]
+fn a_kind_the_editor_does_not_know_is_refused_and_kept() {
+    // tracetium-app#213-r1-2 B: a forward / unknown state never becomes Fitted silently
+    for kind in ["Kind=9", "Kind=", "Kxnd=0"] {
+        let t = text().replace("UniqueId=\\R2|Kind=0", &format!("UniqueId=\\R2|{kind}"));
+        let e = set_parameter(&t, 0, &part("R2", "\\R2"), "Comment", Some("22k")).unwrap_err();
+        assert!(
+            e.contains("R2") && e.contains("cannot change"),
+            "{kind}: {e}"
+        );
+        assert!(
+            set_fitted(&t, 0, &part("R2", "\\R2"), false).is_err(),
+            "{kind}"
+        );
+    }
+    let e = set_fitted(&text(), 0, &part("C1", ""), false).unwrap_err();
+    assert!(e.contains("alternate part"), "{e}");
 }

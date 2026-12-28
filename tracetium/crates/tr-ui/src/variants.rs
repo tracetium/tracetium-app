@@ -101,6 +101,9 @@ pub struct VariantsWindow {
     pub only_differences: bool,
     /// The selected cell: designator and variant.
     selected: Option<(String, usize)>,
+    /// The variant Copy / Rename / Remove work on: that of the selected cell or the clicked column head, also with no
+    /// part in the schematic.
+    column: Option<usize>,
     /// The parameter value that is being typed.
     typing: Option<(String, String)>,
     form: Option<(Form, String, bool)>,
@@ -160,6 +163,9 @@ impl VariantsWindow {
         if !self.selected.as_ref().is_some_and(there) {
             self.selected = None;
             self.typing = None;
+        }
+        if self.column.is_some_and(|v| v >= self.variants.len()) {
+            self.column = None;
         }
     }
 
@@ -325,14 +331,19 @@ impl VariantsWindow {
         let done = self.change(edit::add_variant(&self.text, name, &new_id()));
         if done {
             self.origin.push(None);
+            self.column = Some(self.variants.len().saturating_sub(1));
         }
         done
     }
     pub fn copy(&mut self, v: usize, name: &str) -> bool {
         let done = self.change(edit::copy_variant(&self.text, v, name, &new_id()));
         if done {
-            // the copy stands in front of its source
+            // the copy stands in front of its source: the cells behind it move one variant on
             self.origin.insert(v, None);
+            if let Some((_, s)) = self.selected.as_mut().filter(|(_, s)| *s >= v) {
+                *s += 1;
+            }
+            self.column = Some(v);
         }
         done
     }
@@ -344,6 +355,7 @@ impl VariantsWindow {
         if done {
             self.origin.remove(v);
             self.selected = None;
+            self.column = None;
             self.typing = None;
         }
         done
@@ -409,18 +421,66 @@ impl VariantsWindow {
         self.change(Ok(t));
     }
 
-    /// Take over the parameter value that is being typed.
-    fn commit(&mut self) {
-        if let (Some((name, value)), Some((des, v))) = (self.typing.take(), self.selected.clone()) {
-            let shown = self
-                .values(v, &des)
-                .and_then(|m| m.get(&name))
-                .map(String::as_str)
-                .or_else(|| self.schematic_value(&des, &name));
-            if shown != Some(value.as_str()) {
-                self.set_value(v, &des, &name, &value);
-            }
+    /// Take over the parameter value that is being typed. False = the value was refused: it stays in its field with
+    /// the reason, and nothing that would lose it (another cell, OK, Apply, closing) goes on.
+    pub fn commit(&mut self) -> bool {
+        let (Some((name, value)), Some((des, v))) = (self.typing.take(), self.selected.clone())
+        else {
+            return true;
+        };
+        let shown = self
+            .values(v, &des)
+            .and_then(|m| m.get(&name))
+            .map(String::as_str)
+            .or_else(|| self.schematic_value(&des, &name));
+        if shown == Some(value.as_str()) || self.set_value(v, &des, &name, &value) {
+            return true;
         }
+        self.typing = Some((name, value));
+        false
+    }
+
+    /// The variant Copy / Rename / Remove work on.
+    pub fn current_variant(&self) -> Option<usize> {
+        let one = (self.variants.len() == 1).then_some(0);
+        self.column.or(one)
+    }
+
+    /// Click on the head of a variant column.
+    pub fn choose_variant(&mut self, v: usize) -> bool {
+        if v >= self.variants.len() || !self.commit() {
+            return false;
+        }
+        if self.selected.as_ref().is_some_and(|(_, s)| *s != v) {
+            self.selected = None;
+        }
+        self.column = Some(v);
+        true
+    }
+
+    /// Click on a cell: the part in that variant.
+    pub fn select(&mut self, designator: &str, v: usize) -> bool {
+        if !self.commit() {
+            return false;
+        }
+        self.selected = Some((designator.to_string(), v));
+        self.column = Some(v);
+        true
+    }
+
+    /// Type a value into the field of a parameter of the selected cell (the field keeps it until it is taken over).
+    pub fn type_value(&mut self, name: &str, value: &str) {
+        self.typing = Some((name.to_string(), value.to_string()));
+    }
+
+    /// The value that waits in its field, refused or not taken over yet.
+    pub fn typed(&self) -> Option<(&str, &str)> {
+        self.typing.as_ref().map(|(n, v)| (n.as_str(), v.as_str()))
+    }
+
+    /// Why the last change was not done.
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
     }
 }
 
@@ -553,7 +613,14 @@ impl crate::TracetiumApp {
         let Some(mut w) = self.variants_window.take() else {
             return false;
         };
-        w.commit();
+        if !w.commit() {
+            let e = w.problem.clone().unwrap_or_default();
+            self.messages.push(format!(
+                "[Error] {TITLE}: a value was refused, nothing written: {e}"
+            ));
+            self.variants_window = Some(w);
+            return false;
+        }
         let done = !w.pending() || self.write_variants(&mut w);
         self.variants_window = Some(w);
         done

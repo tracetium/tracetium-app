@@ -446,3 +446,129 @@ fn the_bodies_of_a_part_that_is_not_fitted_are_left_out() {
     assert_eq!(left, [Some(r2), None]);
     assert!(out(&[]).is_none() && out(&["R9"]).is_none());
 }
+
+/// tracetium-app#213-r1-3: a typed value the project file cannot hold stays in its field with the reason; OK and Apply
+/// write nothing (also not a rename that waits with it) and say so in Messages.
+#[test]
+fn a_refused_value_stays_and_nothing_is_written() {
+    let prj = four_parts("refused");
+    let mut h = harness(&prj);
+    assert!(window(h.state_mut()).add("Lite") && h.state_mut().apply_variants());
+    let before = text(&prj);
+    let w = window(h.state_mut());
+    assert!(w.rename(0, "Small"));
+    assert!(w.select("R1", 0));
+    w.type_value("Comment", "invalid|value");
+    assert!(!h.state_mut().apply_variants());
+    let w = window(h.state_mut());
+    assert_eq!(w.typed(), Some(("Comment", "invalid|value")));
+    assert!(
+        w.problem().is_some_and(|e| e.contains('|')),
+        "{:?}",
+        w.problem()
+    );
+    // the field keeps it while another cell is clicked
+    assert!(!w.select("R2", 0));
+    assert_eq!(w.typed(), Some(("Comment", "invalid|value")));
+    assert_eq!(text(&prj), before);
+    assert!(h
+        .state()
+        .messages
+        .iter()
+        .any(|m| m.contains("a value was refused, nothing written")));
+    h.run_steps(3);
+    click(&mut h, "OK");
+    assert!(h.state().variants_window.is_some(), "OK closed the window");
+    assert_eq!(text(&prj), before);
+    // corrected, it is written with the rename
+    window(h.state_mut()).type_value("Comment", "47k");
+    assert!(h.state_mut().apply_variants());
+    let v = parse_variants(&text(&prj));
+    assert_eq!(v[0].name, "Small");
+    assert_eq!(v[0].params["R1"]["Comment"], "47k");
+}
+
+/// The sample project with sheets but no part on them, and no variant.
+fn no_parts(tag: &str) -> PathBuf {
+    let prj = sample(tag);
+    let d = prj.parent().unwrap();
+    let title =
+        "|RECORD=41|Location.X=0|Location.Y=0|Text=sheet|Name=Title|IsHidden=T|Color=8388608";
+    for s in ["Top.SchDoc", "Child.SchDoc"] {
+        tr_io_refeda::sample::write_schdoc_records(&d.join(s), &[title]).unwrap();
+    }
+    let t = text(&prj);
+    let end = t.find("[ProjectVariant1]").unwrap();
+    std::fs::write(&prj, &t[..end]).unwrap();
+    prj
+}
+
+/// tracetium-app#213-r1-4 and r1-7: with no part in the schematic a variant is chosen by its column head; Copy, Rename
+/// and Remove work on it from the buttons and from the right-click menu of the head.
+#[test]
+fn a_variant_is_chosen_by_its_head_without_parts() {
+    let prj = no_parts("heads");
+    let mut h = harness(&prj);
+    assert!(has(&h, "The schematic has no parts with a designator yet."));
+    let w = window(h.state_mut());
+    assert!(w.add("A") && w.add("B"));
+    assert_eq!(
+        w.current_variant(),
+        Some(1),
+        "a new variant is the chosen one"
+    );
+    h.run_steps(3);
+    click(&mut h, "Variant A");
+    assert_eq!(window(h.state_mut()).current_variant(), Some(0));
+    assert!(!h
+        .get_by_label("Rename Variant…")
+        .accesskit_node()
+        .is_disabled());
+    click(&mut h, "Remove Variant");
+    let names: Vec<String> = window(h.state_mut())
+        .variants()
+        .iter()
+        .map(|v| v.name.clone())
+        .collect();
+    assert_eq!(names, ["B"]);
+    // the right-click menu of a head
+    assert!(window(h.state_mut()).add("C"));
+    h.run_steps(3);
+    h.get_by_label("Variant B").click_secondary();
+    h.run_steps(4);
+    menu(&mut h, "Copy Variant…");
+    click(&mut h, "Copy");
+    h.get_by_label("Variant C").click_secondary();
+    h.run_steps(4);
+    menu(&mut h, "Remove Variant");
+    let names: Vec<String> = window(h.state_mut())
+        .variants()
+        .iter()
+        .map(|v| v.name.clone())
+        .collect();
+    assert_eq!(names, ["B copy", "B"]);
+}
+
+/// tracetium-app#213-r1-7: the right-click menu of a cell fits a part or leaves it out.
+#[test]
+fn a_cell_menu_fits_and_leaves_out() {
+    let prj = four_parts("cellmenu");
+    let mut h = harness(&prj);
+    assert!(window(h.state_mut()).add("Lite"));
+    h.run_steps(3);
+    let cell = "R2 in Lite: Fitted";
+    assert!(has(&h, cell), "no cell {cell:?}");
+    h.get_by_label(cell).click_secondary();
+    h.run_steps(4);
+    assert!(h.get_by_label("Fitted").accesskit_node().is_disabled());
+    click(&mut h, "Not Fitted");
+    assert_eq!(window(h.state_mut()).fit(0, "R2"), Fit::NotFitted);
+}
+
+/// Click the item of the open right-click menu (the buttons above the table have the same names).
+fn menu(h: &mut H, label: &str) {
+    let n = h.query_all_by_label(label).count();
+    assert_eq!(n, 2, "{label:?}: the menu is not open");
+    h.query_all_by_label(label).last().unwrap().click();
+    h.run_steps(4);
+}

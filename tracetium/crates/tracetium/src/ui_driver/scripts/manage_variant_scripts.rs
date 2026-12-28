@@ -10,7 +10,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// QUEUE Q-494: File › Open Project by Path… the sample; Manage Variants… shows R1 left out of one variant and with an
 /// alternate part in the other. Add Variant… Lite without R1; Copy Variant… "Lite copy" that fits R1 with the Comment
-/// 47k; Apply; Undo Last Apply and Redo Last Apply; Remove Variant takes Without R1 away; OK. Then Lite is the
+/// 47k; Apply; Undo Last Apply and Redo Last Apply; the column head chooses Without R1 and Remove Variant of its
+/// right-click menu takes it away; OK. Then Lite is the
 /// current variant and the 3D view of the board says that one part is left out. The install tests read the variants
 /// from the project file; screenshot variants.png.
 fn manage(arg: &str) -> Option<Vec<(String, Step)>> {
@@ -82,9 +83,21 @@ fn manage(arg: &str) -> Option<Vec<(String, Step)>> {
         settle(),
         click("Redo Last Apply"),
         sees("R1 in Lite: Not Fitted"),
-        click("R1 in Without R1: Not Fitted"),
+        // tracetium-app#213-r1-4 / r1-7: the head of a column chooses its variant; its right-click menu removes it
+        click("Variant Without R1"),
+        k(
+            "Rename Variant… works on it",
+            Step::WaitEnabled(c("Rename Variant…"), true),
+        ),
+        k(
+            "right-click the head Without R1",
+            Step::RightClick(c("Variant Without R1")),
+        ),
         settle(),
-        click("Remove Variant"),
+        k(
+            "its menu › Remove Variant",
+            Step::ClickNth(c("Remove Variant"), 1),
+        ),
         k(
             "Without R1 is gone",
             Step::WaitGone(c("R1 in Without R1: Not Fitted")),

@@ -45,6 +45,41 @@ fn field<'a>(fields: &'a str, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v)
 }
 
+/// `fields` with the values of `set` put in: a field that is there keeps its place and the way its name is written,
+/// one that is not there goes to the end. Fields this program does not know stay as they are.
+fn patch(fields: &str, set: &[(&str, &str)]) -> String {
+    let mut done = vec![false; set.len()];
+    let mut out: Vec<String> = fields
+        .split('|')
+        .map(|f| {
+            let Some((k, _)) = f.split_once('=') else {
+                return f.to_string();
+            };
+            match set.iter().position(|(n, _)| k.eq_ignore_ascii_case(n)) {
+                Some(i) if !done[i] => {
+                    done[i] = true;
+                    format!("{k}={}", set[i].1)
+                }
+                _ => f.to_string(),
+            }
+        })
+        .collect();
+    let missing = set.iter().zip(done).filter(|(_, d)| !d);
+    out.extend(missing.map(|((n, v), _)| format!("{n}={v}")));
+    out.join("|")
+}
+
+/// `<prefix>N=` with a number N that does not fit into a row number: the reader sees that row, the editor cannot
+/// number it.
+fn too_high(raw: &str, prefix: &str) -> bool {
+    let n = seen(raw)
+        .split_once('=')
+        .and_then(|(k, _)| k.strip_prefix(prefix));
+    n.is_some_and(|n| {
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u32>().is_err()
+    })
+}
+
 /// The project text by lines, each with its line end.
 struct Lines {
     lines: Vec<String>,
@@ -167,10 +202,16 @@ impl Lines {
     }
 
     /// A section whose rows can be edited: a number stands for one row only (else it is a damaged file, and the row
-    /// that would change is not known).
+    /// that would change is not known), and every number fits (else a row the reader sees could not be changed).
     fn sound(&self, index: usize) -> Result<Range<usize>, String> {
         let sec = self.variant(index)?;
         for p in ["Variation", "ParamVariation", "ParamDesignator"] {
+            if let Some(raw) = self.lines[sec.clone()].iter().find(|l| too_high(l, p)) {
+                let key = seen(raw).split_once('=').map_or("", |(k, _)| k);
+                return Err(format!(
+                    "the project file has a row {key} in this variant, a number too high to change"
+                ));
+            }
             let mut seen = std::collections::BTreeSet::new();
             let rows = self.lines[sec.clone()].iter().filter_map(|l| row(l, p));
             if let Some((n, _)) = rows.into_iter().find(|(n, _)| !seen.insert(*n)) {
@@ -425,7 +466,7 @@ pub fn set_fitted(
     let mut l = Lines::new(text);
     let sec = l.sound(index)?;
     let rows = l.variations(&sec, des);
-    refuse_alternate(&rows, des)?;
+    refuse_unknown(&rows, des)?;
     let out = rows.iter().any(|(_, v)| field(v, "Kind") == Some("1"));
     if out != fitted {
         return Ok(text.to_string());
@@ -433,8 +474,8 @@ pub fn set_fitted(
     let own = l.param_value(&sec, des, "Comment").unwrap_or_default();
     match (fitted, l.param_rows(&sec, des, None).is_empty()) {
         (true, true) => remove_variations(&mut l, index, des)?,
-        (true, false) => put_variation(&mut l, index, part, 0, &own)?,
-        (false, _) => put_variation(&mut l, index, part, 1, &own)?,
+        (true, false) => put_variation(&mut l, index, part, 0, &own, false)?,
+        (false, _) => put_variation(&mut l, index, part, 1, &own, false)?,
     }
     read_back(l, index, |v| v.not_fitted.contains(des) != fitted)
 }
@@ -449,11 +490,26 @@ fn check_part(part: &VariantPart) -> Result<&str, String> {
     Ok(des)
 }
 
-fn refuse_alternate(rows: &[(u32, String)], des: &str) -> Result<(), String> {
-    match rows.iter().any(|(_, v)| field(v, "Kind") == Some("2")) {
-        true => Err(format!("{des} has an alternate part in this variant")),
-        false => Ok(()),
+/// Only rows of a part that is fitted with other values (`Kind=0`) or left out (`Kind=1`) are changed: an alternate
+/// part, a kind this program does not know or a row without one would be turned into another state.
+fn refuse_unknown(rows: &[(u32, String)], des: &str) -> Result<(), String> {
+    for (_, v) in rows {
+        match field(v, "Kind") {
+            Some("0" | "1") => {}
+            Some("2") => return Err(format!("{des} has an alternate part in this variant")),
+            Some(k) => {
+                return Err(format!(
+                    "{des} has a row of kind {k} in this variant, which this program cannot change"
+                ))
+            }
+            None => {
+                return Err(format!(
+                "{des} has a row without a kind in this variant, which this program cannot change"
+            ))
+            }
+        }
     }
+    Ok(())
 }
 
 /// Take the `VariationN` rows of a part away.
@@ -486,13 +542,15 @@ fn remove_params(l: &mut Lines, index: usize, des: &str, name: Option<&str>) -> 
     l.recount(index, "ParamVariationCount", "ParamDesignator")
 }
 
-/// Write the `VariationN` row of a part: over the one it has, else behind the last row.
+/// Write the `VariationN` row of a part: in the one it has only its `Kind` (and `AlternatePart` when `name_it`), the
+/// other fields stay; else a new row behind the last one.
 fn put_variation(
     l: &mut Lines,
     index: usize,
     part: &VariantPart,
     kind: u8,
     alternate: &str,
+    name_it: bool,
 ) -> Result<(), String> {
     let sec = l.variant(index)?;
     let (des, uid) = (&part.designator, &part.uid_path);
@@ -501,10 +559,18 @@ fn put_variation(
             "Variation{n}=Designator={des}|UniqueId={uid}|Kind={kind}|AlternatePart={alternate}"
         )
     };
-    if let Some((n, _)) = l.variations(&sec, des).first() {
+    if let Some((n, old)) = l.variations(&sec, des).first() {
+        let kind = kind.to_string();
+        let mut set = vec![("Kind", kind.as_str())];
+        if name_it {
+            set.push(("AlternatePart", alternate));
+        }
+        let new = format!("Variation{n}={}", patch(old, &set));
         let is = |raw: &String| row(raw, "Variation").is_some_and(|(k, _)| k == *n);
         if let Some(i) = l.lines[sec.clone()].iter().position(is) {
-            l.replace(sec.start + i, &content(*n));
+            if seen(&l.lines[sec.start + i]) != new {
+                l.replace(sec.start + i, &new);
+            }
         }
         return Ok(());
     }
@@ -557,7 +623,7 @@ pub fn set_parameter(
     let mut l = Lines::new(text);
     let sec = l.sound(index)?;
     let rows = l.variations(&sec, des);
-    refuse_alternate(&rows, des)?;
+    refuse_unknown(&rows, des)?;
     if rows.iter().any(|(_, v)| field(v, "Kind") == Some("1")) {
         return Err(format!("{des} is not fitted in this variant"));
     }
@@ -572,7 +638,7 @@ pub fn set_parameter(
         Some(value) => {
             if rows.is_empty() {
                 let own = l.param_value(&sec, des, "Comment").unwrap_or_default();
-                put_variation(&mut l, index, part, 0, &own)?;
+                put_variation(&mut l, index, part, 0, &own, true)?;
             }
             put_param(&mut l, index, des, name, value)?;
         }
@@ -583,7 +649,7 @@ pub fn set_parameter(
     if l.param_rows(&sec, des, None).is_empty() {
         remove_variations(&mut l, index, des)?;
     } else if name == "Comment" {
-        put_variation(&mut l, index, part, 0, value.unwrap_or_default())?;
+        put_variation(&mut l, index, part, 0, value.unwrap_or_default(), true)?;
     }
     read_back(l, index, |v| {
         let own = v.params.get(des).and_then(|p| p.get(name));
@@ -591,7 +657,8 @@ pub fn set_parameter(
     })
 }
 
-/// Write a parameter row pair: over the one that is there, else behind the last one.
+/// Write a parameter row pair: in the one that is there only its `VariantValue`, the other fields stay; else a new pair
+/// behind the last one.
 fn put_param(
     l: &mut Lines,
     index: usize,
@@ -604,9 +671,15 @@ fn put_param(
     let content = |n: u32| format!("ParamVariation{n}=ParameterName={name}|VariantValue={value}");
     if !rows.is_empty() {
         for i in sec {
-            if let Some((n, _)) = row(&l.lines[i], "ParamVariation") {
+            if let Some((n, old)) = row(&l.lines[i], "ParamVariation") {
                 if rows.contains(&n) {
-                    l.replace(i, &content(n));
+                    let new = format!(
+                        "ParamVariation{n}={}",
+                        patch(old, &[("VariantValue", value)])
+                    );
+                    if seen(&l.lines[i]) != new {
+                        l.replace(i, &new);
+                    }
                 }
             }
         }
