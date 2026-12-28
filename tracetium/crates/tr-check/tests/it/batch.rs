@@ -265,7 +265,7 @@ fn allowed_short_circuit_rule_drops_the_short() {
         200 * UM,
         Some(other),
     );
-    let r = run(&b.build(), &BatchOptions::default());
+    let r = run(b.board(), &BatchOptions::default());
     let shorts: Vec<_> = r
         .violations
         .iter()
@@ -279,6 +279,21 @@ fn allowed_short_circuit_rule_drops_the_short() {
     );
     assert_eq!(shorts[0].nets, ["AGND", "SIG"]);
     assert_eq!(shorts[0].rule_name, "NoShorts");
+    // the pair that may touch is no Clearance row either, the pair that may not still is one
+    let clearance = |b: &tr_model::Board| -> Vec<Vec<String>> {
+        let r = run(b, &BatchOptions::default());
+        let rows = r.violations.into_iter();
+        rows.filter(|v| v.detail == ViolationKind::Clearance)
+            .map(|v| v.nets)
+            .collect()
+    };
+    let sig = [["AGND".to_string(), "SIG".to_string()].to_vec()];
+    assert_eq!(clearance(b.board()), sig);
+    // copper of the two nets that comes close without touching stays a row
+    b.add_track(top, p(30_000, 5_250), p(33_000, 5_250), 200 * UM, Some(s2));
+    let rows = clearance(b.board());
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.contains(&vec!["AGND".to_string(), "DGND".to_string()]));
 }
 
 #[test]

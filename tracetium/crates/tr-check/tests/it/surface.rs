@@ -248,6 +248,46 @@ fn a_mask_sliver_is_the_strip_between_two_openings() {
     assert!(c(&sliver_board(200 * UM, 200 * UM)).is_empty());
 }
 
+/// Measured in RefEDA: the strip between two openings is a row although other openings join them round the back,
+/// and a U of tracks on the mask layer has one between its legs.
+#[test]
+fn a_mask_sliver_inside_joined_openings_is_reported() {
+    let rows = |b: &Board| {
+        let ty = RuleType::MinimumSolderMaskSliver;
+        let v = check(b, ty, ViolationKind::MaskSliver).violations;
+        v.iter()
+            .map(|v| v.objects.iter().map(|o| o.0).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    };
+    let mask = Layer::SolderMask(Side::Top);
+    let mut b = BoardBuilder::from_board(sliver_board(200 * UM, 50 * UM));
+    let pads: Vec<u64> = b.board().pads().iter().map(|p| p.id.0).collect();
+    let way = [
+        p(10_000, 10_000),
+        p(10_000, 12_000),
+        p(11_250, 12_000),
+        p(11_250, 10_000),
+    ];
+    for w in way.windows(2) {
+        b.add_track(mask, w[0], w[1], 400 * UM, None);
+    }
+    assert_eq!(rows(&b.build()), [pads]);
+    let mut b = empty_board();
+    let rule_kind = RuleKind::MinSolderMaskSliver { width: 200 * UM };
+    rule(&mut b, rule_kind);
+    let u = [
+        p(10_000, 12_000),
+        p(10_000, 10_000),
+        p(10_350, 10_000),
+        p(10_350, 12_000),
+    ];
+    let t: Vec<u64> = u
+        .windows(2)
+        .map(|w| b.add_track(mask, w[0], w[1], 200 * UM, None).0)
+        .collect();
+    assert_eq!(rows(&b.build()), [[t[0], t[2]]]);
+}
+
 // ---------------------------------------------------------------- Component Clearance
 
 /// A two-pad component: 0.8 mm pads at x ± 0.6 mm. Its box is 2 mm wide and 0.8 mm high.
