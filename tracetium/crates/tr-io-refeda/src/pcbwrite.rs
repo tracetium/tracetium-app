@@ -5213,6 +5213,7 @@ fn write_pcbdoc_on(
             .map(|(k, id)| (id, kept + k))
             .collect()
     };
+    let model_angles = angles::of_body_records(edited, &map);
     let mut wide_done: std::collections::HashSet<u32> = Default::default();
     for (name, data) in streams.iter_mut() {
         let key = name.trim_start_matches('/');
@@ -5319,6 +5320,9 @@ fn write_pcbdoc_on(
             let mut r = data[*s..*e].to_vec();
             if let Some(xf) = p.get(&ix) {
                 patch_record(rec, shape_based, &mut r, xf, &flip_layer)?;
+                if rec == Rec::Bodies && xf.turns() {
+                    angles::body_angle(&mut r, model_angles.get(&ix).copied())?;
+                }
             }
             if let Some(pp) = structure.props.get(&(rec, ix)) {
                 if r.len() < 14 {
@@ -5534,6 +5538,10 @@ fn write_pcbdoc_on(
                             .to_vec(),
                     };
                     patch_record(rec, shape_based, &mut r, &c.xf, &flip_layer)?;
+                    if rec == Rec::Bodies && c.xf.turns() {
+                        let body = edited.bodies().get(tr_model::BodyId(pid.0));
+                        angles::body_angle(&mut r, body.map(|x| x.rotation[2]))?;
+                    }
                     let g = if rec == Rec::Pads {
                         pad_geometry_offset(&r)?
                     } else {
