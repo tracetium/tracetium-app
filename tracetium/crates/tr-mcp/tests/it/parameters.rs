@@ -1,4 +1,4 @@
-//! Phase 17 (spec R3 §11): `set_parameter` = Properties › Parameters of a schematic part – Add, a new value, the
+//! `set_parameter` = Properties › Parameters of a schematic part – Add, a new value, the
 //! Visible box, the ✕ of a row. The tool makes what the panel's own entry points make (one undo step each), the
 //! parameters are read back with get_sheet, and a `ClassName` parameter becomes a component class of the design
 //! (list_parts) that Update PCB Document brings to the board (get_board).
@@ -419,8 +419,8 @@ fn refusals_of_set_parameter_change_nothing() {
     assert_eq!(c.sheet_depth(), depth + 1);
 }
 
-/// Q-340: a locked parameter keeps its name and value – in the panel's entry points and in the tool – but is removed
-/// like any other (Q-355); its Visible box still works; Lock and Show Parameter Name are one undo step each.
+/// A locked parameter keeps its name and value – in the panel's entry points and in the tool – but is removed
+/// like any other; its Visible box still works; Lock and Show Parameter Name are one undo step each.
 #[test]
 fn a_locked_parameter_keeps_its_value_but_can_be_removed() {
     let mut c = Client::open("locked");
@@ -469,7 +469,7 @@ fn a_locked_parameter_keeps_its_value_but_can_be_removed() {
     );
     assert_eq!(e["code"], "invalid", "{e}");
     assert!(e["message"].as_str().unwrap().contains("locked"), "{e}");
-    // the lock does not protect the row from removal (measured, Q-355); Undo brings it back locked
+    // the lock does not protect the row from removal (measured); Undo brings it back locked
     let r = c.ok(
         "set_parameter",
         json!({"document": CHILD, "id": r1, "name": "Power", "remove": true}),

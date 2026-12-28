@@ -427,6 +427,28 @@ fn a_kicad_project_gets_values_edited_but_no_columns() {
     assert!(params(s, "R4").contains(&"Comment=5k6".to_string()));
 }
 
+/// A "|" would end the value in the file: the cell keeps its value, the window says why and stays open.
+#[test]
+fn a_value_with_a_bar_is_refused() {
+    let prj = project("bar");
+    let mut h = harness(&prj);
+    let why = "Tolerance \"1|2\" refused – \"|\" cannot be stored (it separates the fields of the file record)";
+    click(&mut h, "R1 Tolerance: 1%");
+    typed(&mut h, "1|2");
+    click(&mut h, "OK");
+    assert!(has(&h, why) && has(&h, "R1 Tolerance: 1%"));
+    // the next value ends the refusal, adding a column checks its value too
+    click(&mut h, "R1 Tolerance: 1%");
+    typed(&mut h, "2%");
+    enter(&mut h);
+    key(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(!has(&h, why) && has(&h, "Waiting for OK or Apply: 1 value"));
+    let m = h.state_mut().param_manager.as_mut().unwrap();
+    assert!(m.add_column("Maker2", "a|b").is_err());
+    click(&mut h, "OK");
+    assert!(params(sheet(&h, CHILD), "R1").contains(&"Tolerance=2%".to_string()));
+}
+
 /// 500 parts with 12 parameters each: only the cells in view are widgets. The times are printed, not asserted (a
 /// loaded machine would fail them).
 #[test]

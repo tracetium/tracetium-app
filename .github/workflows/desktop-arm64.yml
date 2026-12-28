@@ -16,11 +16,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: system libraries
-        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 xvfb xauth fonts-dejavu-core
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libssl-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dri libgl1 libegl1 xvfb xauth fonts-dejavu-core
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: tracetium
       - run: cargo install --locked --version 0.11.8 --root "$RUNNER_TEMP/packager" cargo-packager
+      - name: the SolidCraft plugin the program carries
+        working-directory: tracetium
+        run: |
+          rustup target add wasm32-unknown-unknown
+          tools/mcad/solidcraft_plugin.sh "$RUNNER_TEMP/tracetium.zip"
+          echo "TRACETIUM_SOLIDCRAFT_PLUGIN=$RUNNER_TEMP/tracetium.zip" >> "$GITHUB_ENV"
       - name: package
         working-directory: tracetium/crates/tracetium
         run: '"$RUNNER_TEMP/packager/bin/cargo-packager" --release -f deb'

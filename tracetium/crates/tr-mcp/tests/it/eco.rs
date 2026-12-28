@@ -1,4 +1,4 @@
-//! Phase 7 (spec R3 §3 "grows with the heavy-block items", after Q-044): `update_pcb` = Design › Update PCB Document.
+//! `update_pcb` = Design › Update PCB Document.
 //! The tool opens the Engineering Change Order window's own state, runs its Validate Changes and Execute Changes and
 //! closes it again: the same rows, the same single undo step and the same Messages lines as the window; a dry run and
 //! a refused call change nothing and leave no window behind.
@@ -403,7 +403,7 @@ fn what_stops_the_command_in_the_window_is_the_tool_s_error_and_nothing_changes(
     let mut c = Client::open("failing");
     c.two_new_parts();
     c.ok("get_board", json!({"document": PCB}));
-    // the board loses R1's schematic part: delete R1 on the sheet → Remove Component. Since Q-096 that row is saved
+    // the board loses R1's schematic part: delete R1 on the sheet → Remove Component. That row is saved
     // into a board file – unless the file has a stream the removal pass does not know: one is put into it here, so
     // the row still fails its check ("cannot be saved in this version: the board file's stream … is not known")
     {
@@ -512,7 +512,7 @@ fn refused_while_the_window_is_open_and_while_the_user_holds_a_tool() {
     assert_eq!(e["code"], "wrong_document_kind", "{e}");
 }
 
-/// Phase 23 (Q-096 on main): a part deleted on the sheet is taken off the board by the transfer – the Remove
+/// A part deleted on the sheet is taken off the board by the transfer – the Remove
 /// Component row passes its check, runs inside the one undo step and is SAVED into the board file.
 #[test]
 fn a_part_deleted_on_the_sheet_is_removed_from_the_board_and_saved() {

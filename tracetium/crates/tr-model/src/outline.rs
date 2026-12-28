@@ -1,5 +1,5 @@
 //! Closed outlines traced from the CENTRE LINES of tracks and arcs (Tools › Convert › Create … from Selected
-//! Primitives, Design › Board Shape › Define Board Shape from Selected Objects – QUEUE Q-053 spec §4.2).
+//! Primitives, Design › Board Shape › Define Board Shape from Selected Objects).
 //!
 //! [`trace`] joins segment ends that coincide within a tolerance and returns every closed chain as a [`Contour`]
 //! (arcs stay arcs). It never guesses: an end without a partner, a point where more than two segments meet and a

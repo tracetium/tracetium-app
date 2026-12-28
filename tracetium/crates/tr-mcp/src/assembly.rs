@@ -1,4 +1,4 @@
-//! The tools of a multi-board assembly (`.TrMbd`, QUEUE Q-215 phase 4): `assembly_summary` and `assembly_check`.
+//! The tools of a multi-board assembly (`.TrMbd`): `assembly_summary` and `assembly_check`.
 //! Both only read: the assembly open in the window as its tab holds it, or a file from the disk for this one call.
 //! Messages, the tab's `Last check` line, the undo history and every file stay as they are.
 
@@ -208,6 +208,10 @@ fn finding_target_json(d: &AssemblyDoc, target: &tr_model::assembly_check::Targe
         Target::Pair { connection, a, b } => json!({"connection": connection.to_string(),
             "name": connection_name(connection), "pair": [a, b]}),
         Target::SystemNet(name) => json!({"system_net": name}),
+        Target::Harness(id) => json!({"harness": id.to_string(),
+            "name": asm.harness(*id).map(|h| h.designator.clone())}),
+        Target::Wire { harness, wire } => json!({"harness": harness.to_string(),
+            "name": asm.harness(*harness).map(|h| h.designator.clone()), "wire": wire.to_string()}),
     }
 }
 

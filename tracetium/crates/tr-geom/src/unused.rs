@@ -177,6 +177,17 @@ pub fn from_model_resolved(b: &Board) -> GeomBoard {
     g
 }
 
+/// [`from_model_resolved`] without the named regions: the copper that is made. The rule check takes them as copper,
+/// but they are on no output (Q-520), so they carry no current.
+pub fn made_copper(b: &Board) -> GeomBoard {
+    let mut g = from_model_resolved(b);
+    let named = |r: &&tr_model::Region| r.kind == tr_model::RegionKind::Named;
+    for r in b.regions().iter().filter(named) {
+        g.remove(r.id.0);
+    }
+    g
+}
+
 /// Unused inner pad shapes of a model board as `(pad, copper index)`, sorted
 /// – the presence query for outputs (Gerber / ODB++ / IPC-2581 / 3D) so they
 /// draw exactly what [`crate::stored::check_stored`] checks.

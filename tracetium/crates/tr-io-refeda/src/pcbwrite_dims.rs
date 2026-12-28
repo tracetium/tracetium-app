@@ -228,9 +228,7 @@ pub(crate) fn as_read_back(
     let mut b = BoardBuilder::from_board(edited.clone());
     let mut changed = false;
     for k in (0..edited.dimensions().len()).rev() {
-        // a radius or a diameter is never free in the file: without its arc it has no length
-        let of_arc = matches!(edited.dimensions()[k].kind, 3 | 9 | 10);
-        let follows = of_arc || edited.dimension_is_associative(k);
+        let follows = edited.dimension_is_associative(k);
         let kept = edited.dimension_source(k).and_then(|s| written.get(&s));
         let record = kept.map(|r| r.as_slice());
         let record = record.or_else(|| edited.dimension_record(k));

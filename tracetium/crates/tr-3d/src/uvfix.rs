@@ -152,7 +152,7 @@ pub fn conflicts(loops: &[Vec<P>], eps: f64) -> Vec<Conflict> {
     }
     let mut seen: HashSet<(usize, usize)> = HashSet::new();
     let mut out = vec![];
-    // cells in key order (Q-226): the conflict list (and so the untangling) must not follow the hash order
+    // cells in key order: the conflict list (and so the untangling) must not follow the hash order
     let mut cells: Vec<(&(i64, i64), &Vec<usize>)> = grid.iter().collect();
     cells.sort_unstable_by_key(|c| *c.0);
     for (_, cellv) in cells {
@@ -389,7 +389,7 @@ fn flip_pass(
     max_passes: usize,
 ) {
     // flips only improve quality (every flip leaves a valid triangulation),
-    // so they stop at the own-mesher budget too (run 12: 8 passes over 170 k
+    // so they stop at the own-mesher budget too (8 passes over 170 k
     // triangles ran ≈ 2 s past the budget on an overflowing torus)
     for _ in 0..max_passes {
         if budget::expired() {
@@ -687,7 +687,7 @@ mod rect_tests {
 }
 
 /// Budget of the own mesher on the current thread (wall clock; the nominal work clock for deterministic
-/// meshes, Q-226).
+/// meshes).
 ///
 /// Refinement loops are bounded by point counts, but on hostile geometry
 /// (an extreme radius next to a millimetre-sized boundary) those bounds still
@@ -702,10 +702,10 @@ pub mod budget {
     thread_local! {
         static END: Cell<Option<Instant>> = const { Cell::new(None) };
         static CUT: Cell<usize> = const { Cell::new(0) };
-        /// Tests only (Q-157): a work clock – origin, cost of one unit of work, units done. Without it the budget
+        /// Tests only: a work clock – origin, cost of one unit of work, units done. Without it the budget
         /// runs on the real clock.
         static WORK: Cell<Option<(Instant, Duration, u32)>> = const { Cell::new(None) };
-        /// Q-226: the nominal work clock of a deterministic tessellation – origin, nominal nanoseconds spent
+        /// The nominal work clock of a deterministic tessellation – origin, nominal nanoseconds spent
         /// ([`spend`]), and the wall-clock cap (factor on every budget set while it runs).
         static NOMINAL: Cell<Option<(Instant, u64, u32)>> = const { Cell::new(None) };
         /// Wall-clock safety deadline under the nominal clock (work the clock does not count cannot run unbounded).
@@ -716,7 +716,7 @@ pub mod budget {
     }
 
     /// Nominal cost of one new vertex in a refinement call of the CDT (ns; measured ≈ 0.85 µs in the 2-core
-    /// container, Q-226 phase 9 step 6).
+    /// container).
     pub const NS_REFINE_NEW: u64 = 900;
     /// Nominal cost per vertex already in the CDT when a refinement call starts (ns; the call scans the whole
     /// triangulation again: ≈ 0.4–0.6 µs per vertex measured).
@@ -801,7 +801,7 @@ pub mod budget {
         }
     }
 
-    /// Run this thread's budget on the nominal clock (Q-226): a budget then ends after the same work on every
+    /// Run this thread's budget on the nominal clock: a budget then ends after the same work on every
     /// machine and at every load, so the same input gives the same mesh. Every budget set while it runs also
     /// gets a wall-clock cap of `wall_cap` times its length (work the clock does not count stays bounded);
     /// a refinement stopped by that cap is counted ([`take_wall_cut`]) – the only case the mesh may differ.
