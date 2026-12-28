@@ -80,8 +80,8 @@ fn a_new_component_name_with_a_bar_or_nul_is_refused_and_the_file_stays() {
         let e = add_schlib_component(&before, bad, &path)
             .unwrap_err()
             .to_string();
-        assert!(e.to_ascii_lowercase().contains("libreference"), "{e}");
-        assert!(e.contains("cannot store"), "{e}");
+        assert!(e.contains(&format!("component name {bad:?}")), "{e}");
+        assert!(e.contains("| or control characters"), "{e}");
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
     // a plain name still goes in and reads back whole
