@@ -83,11 +83,16 @@ pub fn set_document_paths(paths: Vec<String>) {
 /// full path, `..`, the file name). A path of three parts or fewer is shown whole (UNVERIFIED); without a known path
 /// the file name alone.
 pub fn title_block_file(sheet: &Sheet) -> String {
-    let paths = DOCUMENT_PATHS.lock().unwrap_or_else(|e| e.into_inner());
-    let full = paths.iter().find(|p| {
-        p.rsplit(['/', '\\'])
-            .next()
-            .is_some_and(|f| f.eq_ignore_ascii_case(&sheet.file_name))
+    // the painted sheet's own path first: two sheets of a project can have one name (Q-383)
+    let own = super::system_texts::value(super::SystemText::DocumentFullPathAndName);
+    let full = own.or_else(|| {
+        let paths = DOCUMENT_PATHS.lock().unwrap_or_else(|e| e.into_inner());
+        let named = |p: &&String| {
+            p.rsplit(['/', '\\'])
+                .next()
+                .is_some_and(|f| f.eq_ignore_ascii_case(&sheet.file_name))
+        };
+        paths.iter().find(named).cloned()
     });
     let Some(full) = full else {
         return sheet.file_name.clone();
@@ -95,7 +100,7 @@ pub fn title_block_file(sheet: &Sheet) -> String {
     let sep = if full.contains('\\') { '\\' } else { '/' };
     let parts: Vec<&str> = full.split(['/', '\\']).collect();
     if parts.len() <= 3 {
-        return full.clone();
+        return full;
     }
     let file = parts[parts.len() - 1];
     format!("{}{sep}{}{sep}..{sep}{file}", parts[0], parts[1])

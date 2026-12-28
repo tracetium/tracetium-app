@@ -45,6 +45,8 @@ const TH_TAIL: &str = concat!(
 const VIA_BOTTOM: usize = 241;
 /// (value, mode byte) offsets in the body of a via.
 const VIA_SOLDER: (usize, usize) = (54, 66);
+/// Switch "the solder value counts from the edge of the hole" of a via (measured, Q-284).
+const VIA_HOLE_EDGE: usize = 258;
 
 /// The changed mask settings of one record; `None` = that setting did not change.
 #[derive(Debug, Clone, Default)]
@@ -166,6 +168,33 @@ pub(super) fn plan_masks(
         }
     }
     Ok(())
+}
+
+/// The mask settings of the added via `v` of the board `b` in its framed record `r`, a copy of another via's: that one
+/// may have a manual mask where the new one follows the rules, or the other way round.
+pub(super) fn new_via_masks(r: &mut [u8], v: &tr_model::Via, b: &Board) -> crate::Result<()> {
+    let g = r.get_mut(5..).unwrap_or_default();
+    let ruled = v.solder_mask == Expansion::FromRules;
+    if ruled && g.get(VIA_SOLDER.1) != Some(&MODE_MANUAL) {
+        return Ok(());
+    }
+    let by_rule = tr_model::Via {
+        solder_mask: Expansion::FromRules,
+        tented_top: false,
+        tented_bottom: false,
+        ..v.clone()
+    };
+    let rule = |side| b.via_mask_expansion_on(&by_rule, side);
+    let sides = (rule(Side::Top), rule(Side::Bottom));
+    let mask = MaskPatch {
+        solder: Some(Setting::new(v.solder_mask, sides)?),
+        paste: None,
+        tented: Some((!ruled && v.tented_top, !ruled && v.tented_bottom)),
+    };
+    if let Some(x) = g.get_mut(VIA_HOLE_EDGE) {
+        *x = 0;
+    }
+    patch_via(g, &mask)
 }
 
 /// Write the changed masks into a framed `Pads6` / `Vias6` record. The record keeps its length – one too short to hold
@@ -337,7 +366,7 @@ fn rule_value(v: Option<Coord>) -> crate::Result<i32> {
 }
 
 /// The geometry block of a framed pad record, cut to its stored length.
-fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
+pub(crate) fn pad_geometry(r: &mut [u8]) -> crate::Result<&mut [u8]> {
     let at = pad_geometry_offset(r)?;
     let n = u32_at(r, at - 4)?;
     at.checked_add(n)
@@ -403,6 +432,7 @@ pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Opti
 /// [`new_pad_record`]); `None` = the file has no such pad.
 pub(super) fn pad_source(
     p: &tr_model::Pad,
+    recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<Option<(usize, bool)>> {
@@ -421,10 +451,15 @@ pub(super) fn pad_source(
             && q.solder_mask == p.solder_mask
             && q.paste_mask == p.paste_mask
             && q.clearance == p.clearance
-            && q.connect == p.connect
+            && (q.connect, q.connect_detail) == (p.connect, p.connect_detail)
+            && q.layer_connects == p.layer_connects
             && !q.flags.keepout
     };
-    let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
+    // a record whose own polygon connection cannot be read is no pattern: the new pad would get it
+    let rec_of = |q: &tr_model::Pad| {
+        let ix = map.recs.get(&tr_model::ObjectId::from(q.id).0)?.1;
+        crate::own_connect::pad_can_be_copied(recs.get(ix)?).then_some(ix)
+    };
     // the sides of the masks go with a copied pad: a record whose sides differ in another way is no source for it, or
     // the new pad would get or lose the paste or the opening of one side
     let sides = p.mask_sides();

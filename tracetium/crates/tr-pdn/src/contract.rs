@@ -183,6 +183,15 @@ pub struct Terminal {
     pub pin: PinRef,
     /// Contact patches, one per copper layer the pad touches.
     pub contacts: Vec<LayerContact>,
+    /// Layer where the component's lead is soldered, for a through-hole pad (contacts on several layers around a
+    /// [`Barrel`] of its net). With it, the device connects on that layer's contact only and the current reaches the
+    /// other layers through the pad's plating, which is checked like a via barrel. Without it, all contacts are held
+    /// at one potential, the plating carries no current, and the solver names such pads in a
+    /// [`Assumption::PAD_PLATING_NOT_CHECKED`] entry. The same holds where the barrels inside the pad do not join
+    /// every layer of it to the soldered one (overlapping holes that match no drill, a blind via that ends short of
+    /// the soldered layer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soldered: Option<LayerIndex>,
 }
 
 /// Everything a solver needs to know about the copper of one net.
@@ -203,16 +212,29 @@ pub struct NetCopper {
 }
 
 impl NetCopper {
-    /// Identifiers of the plated holes inside a pad that touches several layers. The component's pin joins these
-    /// layers in the model, so the current in the wall of such a hole is not known: the result has 0 A there.
-    pub fn pin_holes(&self) -> BTreeSet<&str> {
+    /// Identifiers of the plated holes inside a pad that touches several layers and is held at one potential: its
+    /// soldered layer is not given, or `result` names the pad under [`Assumption::PAD_PLATING_NOT_CHECKED`]. The
+    /// component's pin joins these layers in the model, so the current in the wall of such a hole is not known: the
+    /// result has 0 A there. A pad whose soldered layer the solve used has its plating solved like a via.
+    pub fn pin_holes(&self, result: &DcResult) -> BTreeSet<&str> {
         let within = |b: &Barrel, ring: &[Point]| {
             let between = |v: f64, of: fn(&Point) -> f64| {
                 ring.iter().any(|q| of(q) <= v) && ring.iter().any(|q| of(q) >= v)
             };
             between(b.at.x, |q| q.x) && between(b.at.y, |q| q.y)
         };
-        let pads = || self.terminals.iter().filter(|t| t.contacts.len() > 1);
+        let held = |t: &Terminal| {
+            let tag = format!("({})", t.pad_id);
+            t.soldered.is_none()
+                || result.assumptions.iter().any(|a| {
+                    a.code == Assumption::PAD_PLATING_NOT_CHECKED && a.detail.contains(&tag)
+                })
+        };
+        let pads = || {
+            self.terminals
+                .iter()
+                .filter(move |t| t.contacts.len() > 1 && held(t))
+        };
         let filled =
             |b: &&Barrel| pads().any(|t| t.contacts.iter().any(|c| within(b, &c.poly.outer)));
         let holes = self.barrels.iter().filter(filled);
@@ -449,7 +471,9 @@ pub struct PinResult {
     pub pin: PinRef,
     /// Net of the pin.
     pub net: NetKey,
-    /// Average voltage over the pin's contact patches, volts.
+    /// Voltage of the pin, volts: of its contacts, which are one node; for a through-hole pad whose soldered layer
+    /// is used ([`Terminal::soldered`]), of its contact on that layer, where the lead joins the copper (its other
+    /// layers sit lower or higher by the drop in the plating).
     pub voltage: f64,
     /// Current flowing from the copper into the pin, amperes (negative = out of the pin into the copper).
     pub current: f64,
@@ -502,7 +526,7 @@ pub struct BarrelResult {
 /// on the way (a load whose two ends both carry a floating supply of their own still keeps its supply's limit on
 /// both), and it starts at the end with fewer parts to the output. Paths of equal length with different `v_drop`s
 /// each keep their own reference (later parts shift them all, so any of them can end up deciding); equal ones are one,
-/// and a net with more than 4096 different ones is rejected with [`crate::PdnError::TooManyReferences`] when a drop
+/// and a net that takes more than 4096 different ones from one supply is rejected with [`crate::PdnError::TooManyReferences`] when a drop
 /// limit is given; without one, that net and the nets reached from it are left unjudged and named in a
 /// [`Assumption::NET_NOT_A_RAIL`] entry. A nominal within 1 nV of 0 is 0 (12 V less 12 V of drops, in any order). An output behind parts is a rail of its own nominal, however small, and each
 /// supply keeps its own signed nominal to the end: of several, those of the lowest |nominal| decide (+5 V and −5 V
@@ -662,6 +686,12 @@ impl Assumption {
     /// A net's copper falls into separate pieces that each carry device terminals (for example a ground cut under a
     /// regulator); the pieces are joined only through the devices, as drawn.
     pub const NET_SPLIT: &'static str = "net-split";
+    /// Through-hole pads whose soldered layer cannot be used ([`Terminal::soldered`]): it is not given, the pad has
+    /// no contact on it, or no plating or copper of the net joins every layer of the pad to it. All their contacts
+    /// are held at one potential and the current in their plating is not compared with [`Limits::max_barrel_current`].
+    /// Also named: pads whose layers are joined, but by no barrel inside the pad (its own hole matches no drill), so
+    /// the current between them goes through the net's copper and barrels elsewhere.
+    pub const PAD_PLATING_NOT_CHECKED: &'static str = "pad-plating-not-checked";
 
     /// Creates an assumption from one of the codes above (or a new one) and an explanation.
     pub fn new(code: &str, detail: impl Into<String>) -> Self {

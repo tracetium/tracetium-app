@@ -1,0 +1,20 @@
+{
+  "id": "tracetium",
+  "name": "Tracetium",
+  "version": "0.1.0",
+  "description": "Opens Tracetium boards (.PcbDoc) with the 3D models of their parts, straight from the project",
+  "capabilities": ["formats@0.2"],
+  "runtime": {
+    "module": "tracetium.wasm",
+    "commands": [],
+    "entries": [
+      {
+        "name": "board",
+        "kind": "importer",
+        "label": "Tracetium board",
+        "extensions": ["pcbdoc"]
+      }
+    ],
+    "limits": { "fuel": 1000000000, "memory_mib": 128, "deadline_ms": 10000 }
+  }
+}

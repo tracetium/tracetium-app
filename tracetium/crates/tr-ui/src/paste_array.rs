@@ -2,9 +2,9 @@
 //! of every copy under the pointer, and the click that places them all as one undo step. The places and the names come
 //! from [`tr_edit::PasteArray`]; the preview is drawn from the same calculation.
 //!
-//! OUR choices (UNVERIFIED against the reference tool): a line takes one click, the first copy goes there; a circle takes
-//! its centre first (or from the window) and then the first copy; the pad increment starts at the span of the copied pad
-//! numbers, so a copied pair 1, 2 goes on with 3, 4.
+//! As the reference tool does (measured in 26.10.1): a line takes one click, the first copy goes there; a circle takes
+//! its centre first and then the first copy. OUR choices: the centre can also come from the window, and the pad increment
+//! starts at the span of the copied pad numbers, so a copied pair 1, 2 goes on with 3, 4.
 use crate::{project::LoadedBoard, propfield, Action, BoardPasteReq, TracetiumApp};
 use std::sync::Arc;
 use tr_edit::{BoardClip, BoardEditor, PasteArray, PasteOptions, Spread};

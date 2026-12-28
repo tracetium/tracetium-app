@@ -221,6 +221,8 @@ pub enum Step {
     /// dash-dot style, with at least .2 dashes and dots in all (paint stats `styled_lines` / `style_marks`, QUEUE
     /// Q-228).
     WaitLineStyles(String, usize, usize),
+    /// The sheet draws this many line end shapes (QUEUE Q-404).
+    WaitLineEnds(String, usize),
     /// Wait until the sheet painter of this document drew exactly .1 ports in the measured look with exactly .2
     /// arrow tips on them in all (paint stats `ports` / `port_tips`, QUEUE Q-228).
     WaitPorts(String, usize, usize),
@@ -2370,6 +2372,14 @@ impl DriverState {
                     self.finish_step(false, d);
                 }
             }
+            Step::WaitLineEnds(doc, n) => {
+                let st = self.paint.get(&doc).copied().unwrap_or_default();
+                let ok = st.line_ends == n && st.objects > 0;
+                if ok || timeout {
+                    let d = format!("line ends {} objects {}", st.line_ends, st.objects);
+                    self.finish_step(ok, d);
+                }
+            }
             Step::WaitPorts(doc, n, tips) => {
                 let st = self.paint.get(&doc).copied().unwrap_or_default();
                 let d = format!(
@@ -3500,7 +3510,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             k("Demo.OutJob tab open", Step::WaitTab(c("Demo.OutJob"))),
             k(
                 "OutJob › Settings of Pick Place",
-                Step::WaitContains(c("mm, CSV, columns: Designator / Comment / Footprint")),
+                Step::WaitContains(c("mm, CSV + text, columns: Designator / Comment / Footprint")),
             ),
             k(
                 "OutJob › Generate Content",
@@ -4655,6 +4665,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "schclip" => clip_scripts::sch_clip(arg),
         "pinplace" => lib_scripts::pin_place(arg), // Q-342 step 2 (G23)
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
+        "fabview" => fab_scripts::fab_view(arg), // Q-357
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
         "offplace" => erc_scripts::place_off_sheet_connector(arg), // Q-400 step 3
         "repeatsheet" => erc_scripts::repeated_sheet(arg), // Q-418 (G23)
@@ -5993,6 +6004,22 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k(
                     "the pair has its own value now",
                     Step::WaitContains(c("1 object pairs differ from the minimum clearance")),
+                ),
+                k("settle (matrix shown)", Step::Frames(20)),
+                // the pairs differ: the minimum clearance is "N/A" and a value typed there is every pair's
+                k(
+                    "Minimum Clearance › field (N/A)",
+                    Step::ClickField(c("Minimum Clearance field")),
+                ),
+                k("Minimum Clearance › select all", ctrl_a()),
+                k("Minimum Clearance › type 0.2", Step::Type(c("0.2"))),
+                k(
+                    "Minimum Clearance › Enter",
+                    Step::Key(egui::Key::Enter, egui::Modifiers::NONE),
+                ),
+                k(
+                    "no pair has a value of its own",
+                    Step::WaitContains(c("every pair of object kinds uses the minimum clearance")),
                 ),
                 k("settle (matrix shown)", Step::Frames(20)),
                 // Q-438: No Connect can be chosen for a polygon connect rule, the grid follows
@@ -8404,6 +8431,18 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitLabel(c("Undo Rotate  Ctrl+Z"), 1),
                 ),
                 key("close the menu (Escape)", egui::Key::Escape),
+                k(
+                    "board: click the string R7 beside its component",
+                    Step::ClickWorld(pcb.clone(), 690.0, 655.0),
+                ),
+                k(
+                    "Properties shows Designator",
+                    Step::WaitLabel(c("Designator"), 1),
+                ),
+            ]);
+            // the designator string moves on its own
+            v.extend(retype("17.272mm", 8, "30mm"));
+            v.extend([
                 k("File", Step::Click(c("File"))),
                 k("File › Save", Step::Click(c("Save  Ctrl+S"))),
                 k("File", Step::Click(c("File"))),
@@ -22935,8 +22974,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // pour is cut in the same undo step), a click on the cutout's edge selects it (Properties › Region with
             // the Kind list), a drag moves it, the corner handle reshapes it, Properties › Kind makes it a Board
             // Cutout; Design › Board Shape › Define Board Cutout draws a second one, Delete removes it; a second
-            // polygon pour cutout stays; File › Save (install_test checks the region records: KIND=1 on TOP, KIND=3 on
-            // MULTILAYER).
+            // polygon pour cutout stays; File › Save (install_test checks the region records: KIND=1 on TOP, a board
+            // cutout on MULTILAYER).
             let pcb = c("Demo.PcbDoc");
             let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
             let undo_offered = |what: &str| {
@@ -25262,6 +25301,10 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitLineStyles(top.clone(), 3, 12),
                 ),
                 k(
+                    "the dotted polyline ends in an arrow (Q-404)",
+                    Step::WaitLineEnds(top.clone(), 1),
+                ),
+                k(
                     "none of them is a placeholder",
                     Step::WaitUnsupported(top.clone(), 0),
                 ),
@@ -26126,6 +26169,7 @@ mod drc_scripts;
 mod eco_scripts;
 mod env_scripts;
 mod erc_scripts;
+mod fab_scripts;
 mod fill_scripts;
 mod find_scripts;
 mod kicad_scripts;

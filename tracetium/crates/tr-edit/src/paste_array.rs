@@ -5,8 +5,9 @@
 //! Every copy is placed from the original, never from the copy before it, so nothing adds up: copy `k` stands at exactly
 //! `k` steps, on a circle at `k` times the angle, on the length grid of the file.
 //!
-//! OUR choices (UNVERIFIED against the reference tool): the first copy is not turned; designators take the next free
-//! number at the given step; pad numbers move on by whole steps until none of them is taken by another free pad.
+//! As the reference tool does (measured in 26.10.1): the first copy is not turned, designators count on from the
+//! original at the given step and skip taken ones. OUR choice, different there: pad numbers of any number of copied pads
+//! move on by whole steps until none of them is taken by another free pad.
 use crate::board::{paste_into, BoardClip, BoardEditor, PasteOptions};
 use std::collections::HashSet;
 use tr_model::units::{file_len, norm_deg, Angle, Point};
