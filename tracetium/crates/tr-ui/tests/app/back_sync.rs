@@ -834,6 +834,59 @@ fn the_part_properties_show_and_change_the_footprint() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn the_part_properties_give_a_footprint_to_a_part_without_one() {
+    let (mut h, dir) = harness("propadd");
+    h.state_mut().open_document(CHILD);
+    let (c, model) = r1_ids(h.state());
+    {
+        let ed = h.state_mut().project.as_mut().unwrap();
+        let ed = ed.editor(CHILD).unwrap();
+        let list = ed.sheet.get(model).unwrap().owner.unwrap();
+        ed.delete(&[model, list], "Delete");
+        assert!(tr_ui::place::current_footprint(&ed.sheet, c).is_none());
+    }
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.selection.insert(CHILD.to_string(), vec![c]);
+    h.run();
+    let row = h.get_by_label("Footprint").rect().center().y;
+    h.query_all(by().role(Role::TextInput))
+        .find(|n| (n.rect().center().y - row).abs() < 6.0)
+        .expect("the Footprint field")
+        .focus();
+    h.run();
+    h.query_all(by().role(Role::TextInput))
+        .find(|n| n.is_focused())
+        .expect("focused field")
+        .type_text("R0805");
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.run();
+    let p = h.state_mut().project.as_mut().unwrap();
+    let ed = p.editor(CHILD).unwrap();
+    assert_eq!(ed.undo_label(), Some("Add Footprint"));
+    // the saved sheet has the footprint
+    p.save(CHILD).unwrap();
+    let mut again = TracetiumApp::new();
+    let prj = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| Some(e.ok()?.path()))
+        .find(|p| p.extension().is_some_and(|x| x == "PrjPcb"))
+        .expect("the project file");
+    again.open_project(&prj).unwrap();
+    again.open_document(CHILD);
+    let sheet = &again.project.as_mut().unwrap().editor(CHILD).unwrap().sheet;
+    let names: Vec<String> = sheet
+        .objects
+        .iter()
+        .filter(|o| o.kind == SchKind::Component)
+        .filter_map(|o| Some(tr_ui::place::current_footprint(sheet, o.id)?.1))
+        .collect();
+    assert!(names.contains(&"R0805".to_string()), "{names:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Take the link of the board component `des` away (a board that was pasted or placed by hand).
 fn unlink(app: &mut TracetiumApp, des: &str) {
     let id = board(app).component_by_designator(des).unwrap().id;

@@ -85,6 +85,9 @@ pub fn sanitize(s: &mut Stored) {
     if tr_render::power::style_name(d.power_style).is_none() {
         d.power_style = f.power_style;
     }
+    if d.power_direction > 3 {
+        d.power_direction = f.power_direction;
+    }
     d.off_sheet_style = tr_render::off_sheet::drawn_style(d.off_sheet_style).0;
     if !name_ok(&d.text) {
         d.text = f.text.clone();

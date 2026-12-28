@@ -3,11 +3,14 @@
 Usage: python3 -I gerbonara_ipc.py <file>  -> one line per test record:
   net|refdes|pin|x_um|y_um|hole_um|plated|access|w_um|h_um|rot_deg|mask
 """
-import sys, math, warnings
+import sys, math, pathlib, warnings
 warnings.simplefilter("ignore")
 from gerbonara.ipc356 import Netlist
 
-n = Netlist.open(sys.argv[1])
+# gerbonara knows no record 307 (blind or buried via, the same columns as 317) and no line 027 (its size)
+lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+lines = ["317" + l[3:74] if l.startswith("307") else l for l in lines if not l.startswith("027")]
+n = Netlist.from_string("\n".join(lines), "netlist.ipc")
 assert all(r.unit.shorthand == "mm" for r in n.test_records)
 u = lambda v: "" if v is None else str(int(round(v * 1000)))
 for r in n.test_records:

@@ -476,7 +476,7 @@ pub struct Facts<'a> {
     pub diff_pair: Option<&'a str>,
 
     /// Object kind: "Pad" (through-hole), "SMDPad", "Via", "Track", "Arc", "Fill", "Region", "Cutout" (polygon
-    /// cut-out region), "BoardCutout", "Polygon", "Text", "Component", "Object" (anything else).
+    /// cut-out region), "BoardCutout", "NamedRegion", "Polygon", "Text", "Component", "Object" (anything else).
     pub kind: Option<&'a str>,
     /// The object's layer.
     pub layer: Option<Layer>,
@@ -803,7 +803,7 @@ fn call(name: &str, args: &[Expr], f: &Facts) -> Option<Value> {
         ("istrack", 0) => kind_is(f, &["Track"]),
         ("isarc", 0) => kind_is(f, &["Arc"]),
         ("isfill", 0) => kind_is(f, &["Fill"]),
-        ("isregion", 0) => kind_is(f, &["Region", "Cutout", "BoardCutout"]),
+        ("isregion", 0) => kind_is(f, &["Region", "Cutout", "BoardCutout", "NamedRegion"]),
         ("iscopperregion", 0) => kind_is(f, &["Region"]),
         ("iscutoutregion", 0) => kind_is(f, &["Cutout"]),
         ("isboardcutoutregion", 0) => kind_is(f, &["BoardCutout"]),

@@ -1,0 +1,71 @@
+{
+  "format": "tracetium-assembly",
+  "version": 1,
+  "id": "asm_2a8e80d0bea7e5b71420e7b229e50edf",
+  "name": "Drive",
+  "boards": [],
+  "connectors": [],
+  "connections": [],
+  "harnesses": [
+    {
+      "id": "hin_dd2169ea44e4f7ef7a3ebb97cd6931fb",
+      "designator": "W1",
+      "file": "W1.TrHar",
+      "ends": [
+        ["hcn_54fea26b3a9fd7d0be4e4d1aabd232b3", "mcn_0c43ac9281dd2ee08c5ae071f5463881"],
+        ["hcn_cd8bc8e74e122e76bf684bcef261efa1", "mcn_4b6d168bfb0fbc09a742ca562fbb0b63"]
+      ],
+      "routes": []
+    }
+  ],
+  "parts": [
+    {
+      "id": "mpt_435e0c66ba169dbd13b49d65d1086da1",
+      "designator": "Battery",
+      "file": "mech/battery.step",
+      "transform": {
+        "origin": [0, 0, 0],
+        "rotation": [
+          [1000000000, 0, 0],
+          [0, 1000000000, 0],
+          [0, 0, 1000000000]
+        ]
+      },
+      "colour": null,
+      "opacity": 100,
+      "connectors": [
+        {
+          "id": "mcn_4b6d168bfb0fbc09a742ca562fbb0b63",
+          "designator": "Lead",
+          "pins": ["1", "2", "10"],
+          "at": [1000000000, 0, 0],
+          "out": [0, 0, 1000000000]
+        }
+      ]
+    },
+    {
+      "id": "mpt_464d29cb0fbde7d146baf81ef4d01eb2",
+      "designator": "Motor",
+      "file": "mech/motor.step",
+      "transform": {
+        "origin": [0, 10000000000, 0],
+        "rotation": [
+          [0, -1000000000, 0],
+          [1000000000, 0, 0],
+          [0, 0, 1000000000]
+        ]
+      },
+      "colour": null,
+      "opacity": 100,
+      "connectors": [
+        {
+          "id": "mcn_0c43ac9281dd2ee08c5ae071f5463881",
+          "designator": "J1",
+          "pins": ["1", "2"],
+          "at": [500000000, 0, 0],
+          "out": [1000000000, 0, 0]
+        }
+      ]
+    }
+  ]
+}

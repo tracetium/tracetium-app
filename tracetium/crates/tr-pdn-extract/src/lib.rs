@@ -12,9 +12,10 @@
 //!   extraction lists that as an assumption.
 //! - The board does not say whether hole sizes are drilled or finished; they are taken as drilled, and the
 //!   extraction lists that as an assumption.
-//! - A through-hole pad of a component contacts every layer it has copper on: its lead joins them, so the solver sees
-//!   (almost) no current in that barrel. A pad without a component has no lead and contacts its uppermost copper only;
-//!   its barrel carries the current like a via.
+//! - A through-hole pad of a component contacts every layer it has copper on, and its lead is taken as soldered on
+//!   the copper layer farthest from the component ([`Terminal::soldered`], listed as an assumption): the current to
+//!   the other layers flows through the pad's plating, which the solver checks like a via. A pad without a component
+//!   has no lead and contacts its uppermost copper only; its barrel carries the current like a via.
 //! - Pieces that only meet in a point are reported as not connected. Their polygons share that vertex, so a mesh that
 //!   merges equal points still carries current through it.
 //! - The board model holds no plating thickness, so the caller states it ([`Plating`]).
@@ -23,6 +24,7 @@
 //! Nothing is left out silently: see [`Finding`].
 //!
 //! [`Barrel::drill_m`]: tr_pdn::Barrel::drill_m
+//! [`Terminal::soldered`]: tr_pdn::Terminal::soldered
 
 #![forbid(unsafe_code)]
 

@@ -486,7 +486,8 @@ pub fn mm2_text(area_um2: u64) -> String {
     format!("{s} mm²")
 }
 
-fn mm_text(len: i64) -> String {
+/// A length as mm for messages (3 decimals, trailing zeros dropped).
+pub fn mm_text(len: i64) -> String {
     let s = format!("{:.3}", crate::units::to_mm(len));
     let s = s.trim_end_matches('0').trim_end_matches('.');
     format!("{s} mm")

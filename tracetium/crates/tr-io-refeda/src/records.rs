@@ -41,22 +41,29 @@ fn check_tail(data: &[u8], end: usize) -> crate::Result<()> {
 }
 
 /// Whether `body` (of a record of `kind`) holds whole records behind its own data: its length is damaged and swallowed
-/// them. A text ends at its NUL; what follows a pin's names is not known, so the records may start anywhere there.
+/// them. A text ends at its NUL; what follows a pin's names is not known, so the records may start anywhere there. The
+/// numbers before the names can look like a record, so they are not searched when the names can be read.
 fn swallowed(kind: u8, body: &[u8]) -> bool {
     match kind {
         0 => body
             .iter()
             .position(|b| *b == 0)
             .is_some_and(|end| only_records(&body[end + 1..])),
-        1 => (1..body.len()).any(|at| only_records(&body[at..])),
+        1 => (crate::schlib::pin_names_end(body).unwrap_or(1)..body.len())
+            .any(|at| only_records(&body[at..])),
         _ => false,
     }
 }
 
-/// Whether `b` is one or more whole records (a text starts with `|`, a pin with its record number 2) and nothing else.
+/// Whether `b` is one or more records (a text starts with `|`, a pin with its record number 2) and nothing else but the
+/// zeros that may end a stream. The end mark of the last one may be missing: alone behind the damaged record it is a
+/// zero as well, which [`check_tail`] lets pass.
 fn only_records(mut b: &[u8]) -> bool {
-    let any = !b.is_empty();
+    let mut any = false;
     while let Some((head, rest)) = b.split_first_chunk::<4>() {
+        if any && b.iter().all(|b| *b == 0) {
+            return true;
+        }
         let len = u32::from_le_bytes([head[0], head[1], head[2], 0]) as usize;
         let start: &[u8] = match head[3] {
             0 => b"|",
@@ -64,11 +71,15 @@ fn only_records(mut b: &[u8]) -> bool {
             _ => return false,
         };
         match rest.split_at_checked(len) {
-            Some((body, next)) if body.starts_with(start) => b = next,
+            Some((body, next)) if body.starts_with(start) => {
+                any = true;
+                b = next;
+            }
+            None if len == rest.len() + 1 => return rest.starts_with(start),
             _ => return false,
         }
     }
-    any && b.is_empty()
+    any && b.iter().all(|b| *b == 0)
 }
 
 /// Split a stream into raw records: (type, full record bytes incl. the 4-byte header, payload range start). A record
@@ -84,8 +95,8 @@ pub fn split_raw(data: &[u8]) -> crate::Result<Vec<(u8, &[u8])>> {
     Ok(out)
 }
 
-/// [`split_raw`] for a stream whose reader cannot report anything yet and would drop every record on an error: only a
-/// record that runs past the end is one.
+/// [`split_raw`] for a stream whose reader would drop every record on an error: only a record that runs past the end is
+/// one, the reader reports the rest.
 pub(crate) fn split_raw_lenient(data: &[u8]) -> crate::Result<Vec<(u8, &[u8])>> {
     let mut out = Vec::new();
     let mut i = 0usize;
@@ -111,6 +122,23 @@ pub(crate) fn cp1252_encode(c: char) -> Option<u8> {
         return Some(u as u8);
     }
     (0x80u8..0xA0).find(|&b| cp1252(b) == c)
+}
+
+/// Why [`write_text_record`] cannot hold `p`: a "|" would start the next field and a NUL ends the record, so the rest
+/// of the text would be lost without a word. `what` names the object in the message.
+pub(crate) fn check_text_record(p: &Props, what: &str) -> crate::Result<()> {
+    let bad = |t: &str| t.contains(['|', '\0']);
+    let Some((k, v)) = p.0.iter().find(|(k, v)| bad(k) || bad(v)) else {
+        return Ok(());
+    };
+    let mut shown: String = v.chars().take(40).collect();
+    if shown.len() < v.len() {
+        shown.push('…');
+    }
+    let k = k.replace(['|', '\0'], "?");
+    Err(crate::Error::Format(format!(
+        "{what}: {k} {shown:?} holds a \"|\" or a NUL character, which the file cannot store – change the text and save again"
+    )))
 }
 
 /// Serialise properties as a text record (u32 header, `|K=V…` payload, NUL). Values that Windows-1252 cannot hold are
@@ -144,7 +172,7 @@ pub fn write_text_record(p: &Props) -> Vec<u8> {
 }
 
 /// Decode one byte as Windows-1252 (the common Western code page; other code pages come in `%UTF8%` keys).
-fn cp1252(b: u8) -> char {
+pub(crate) fn cp1252(b: u8) -> char {
     const HI: [u16; 32] = [
         0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
         0x2039, 0x0152, 0x8D, 0x017D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013,

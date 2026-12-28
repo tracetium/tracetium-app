@@ -1365,7 +1365,7 @@ fn pins_are_ordered_by_number_then_text() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// the assembly's own harness libraries (QUEUE Q-258, Q-216 spec §5.7 / §6)
+// the assembly's own harness libraries
 
 /// The canonical sample with a harness library list after `name`.
 fn with_libraries(list: &str) -> String {
@@ -1395,7 +1395,7 @@ fn harness_libraries_round_trip_in_the_users_order() {
 
 #[test]
 fn harness_libraries_absent_or_empty_read_as_none_and_are_not_written() {
-    // a file without the key (every file written before Q-258) keeps its bytes
+    // a file without the key (every file written before the key existed) keeps its bytes
     let read = Assembly::from_text(CANONICAL).unwrap();
     assert!(read.harness_libraries().is_empty());
     assert_eq!(read.to_text().unwrap(), CANONICAL);
@@ -1565,7 +1565,7 @@ fn damaged_harness_library_lists_never_panic() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// block places of the block view (QUEUE Q-215 phase 4b, spec §7e.2)
+// block places of the block view
 
 /// The canonical sample with a block place written in MB1's entry (the first `side_up` of the file).
 fn with_block(value: &str) -> String {
