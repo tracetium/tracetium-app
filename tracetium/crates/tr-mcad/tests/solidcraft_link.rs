@@ -673,7 +673,7 @@ fn a_reason_goes_when_the_board_is_read_by_hand() {
 
 /// Another program took the port of a SolidCraft that was killed.
 #[test]
-fn a_silent_port_does_not_hold_the_link() {
+fn timing_a_silent_port_does_not_hold_the_link() {
     let (dir, doc) = assembly("silent");
     let control = dir.join("control");
     std::fs::create_dir_all(&control).unwrap();
