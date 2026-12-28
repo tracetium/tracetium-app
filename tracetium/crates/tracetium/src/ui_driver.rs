@@ -11,6 +11,8 @@ use egui::accesskit::{Node, NodeId, Role, Toggled};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// For so many frames a text field has to stay where it is before a pointer click goes to it.
+const STILL_FRAMES: u32 = 3;
 /// Minimum time between two scripted pointer clicks, longer than egui's double-click window (0.3 s).
 const CLICK_GAP: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -443,6 +445,8 @@ pub struct DriverState {
     pub selected: HashMap<String, usize>,
     /// Current layer per board document (`Debug` form of the layer), set by the host after every frame.
     pub current_layer: HashMap<String, String>,
+    /// Where the target of this step was and for how many frames since (see `stands_still`).
+    still: Option<(egui::Pos2, u32)>,
     /// When the last pointer press was delivered (see [`CLICK_GAP`]).
     last_press: Option<std::time::Instant>,
     /// What the last frame painted per document, set by the host after every frame.
@@ -502,6 +506,7 @@ impl DriverState {
         DriverState {
             steps,
             timeout_frames: 600,
+            still: None,
             ..Default::default()
         }
     }
@@ -633,7 +638,18 @@ impl DriverState {
         ]
     }
 
+    /// The target of this step was at `at` in the last [`STILL_FRAMES`] frames too. A list scrolls to its target over
+    /// up to 0.3 s: on a machine with fast frames a pointer click after a few of them hits what passes by.
+    fn stands_still(&mut self, at: egui::Pos2) -> bool {
+        match &mut self.still {
+            Some((pos, frames)) if *pos == at => *frames += 1,
+            other => *other = Some((at, 0)),
+        }
+        self.still.is_some_and(|(_, frames)| frames >= STILL_FRAMES)
+    }
+
     fn finish_step(&mut self, ok: bool, detail: String) {
+        self.still = None;
         let (path, step) = self.steps[self.next].clone();
         self.log.push(StepLog {
             path,
@@ -1062,13 +1078,16 @@ impl DriverState {
                     .collect();
                 v.sort_by_key(|n| n.order);
                 match v.first().map(|n| n.rect.center()) {
-                    Some(c) => {
+                    Some(c) if self.stands_still(c) => {
                         self.queue
                             .extend(Self::click_events(c, egui::Modifiers::NONE, false));
                         self.finish_step(true, format!("at [{:.1} {:.1}]", c.x, c.y));
                     }
+                    Some(_) if timeout => {
+                        self.finish_step(false, format!("text field {t:?} never stands still"))
+                    }
                     None if timeout => self.finish_step(false, format!("no text field {t:?}")),
-                    None => {}
+                    _ => {}
                 }
             }
             s @ (Step::ScrollToField(_) | Step::ScrollTo(_)) => {
