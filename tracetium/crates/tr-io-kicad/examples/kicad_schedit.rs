@@ -56,6 +56,22 @@ fn shift(o: &mut SchObject, d: Point) {
 }
 
 /// The object and everything it owns, by position.
+/// Points where the pin ends of two or more different symbols meet.
+fn pin_contacts(s: &Sheet) -> std::collections::BTreeSet<Point> {
+    let mut owners: std::collections::BTreeMap<Point, std::collections::BTreeSet<SchId>> =
+        std::collections::BTreeMap::new();
+    for o in s.live().filter(|o| o.kind == SchKind::Pin) {
+        if let Some(owner) = o.owner {
+            owners.entry(o.pin_end()).or_default().insert(owner);
+        }
+    }
+    owners
+        .into_iter()
+        .filter(|(_, v)| v.len() > 1)
+        .map(|(p, _)| p)
+        .collect()
+}
+
 fn family(s: &Sheet, top: SchId) -> Vec<usize> {
     let mut v = vec![top.0 as usize];
     let mut k = 0;
@@ -187,7 +203,7 @@ fn edit(s: &mut Sheet, mode: &str, counter: &mut usize) {
                 SchKind::BusEntry => o.corner,
                 _ => None,
             }));
-            let touches = |p: Point| {
+            let touches = |spots: &[Point], p: Point| {
                 spots.contains(&p)
                     || segments.iter().any(|(a, b)| {
                         (a.x == b.x && p.x == a.x && p.y >= a.y.min(b.y) && p.y <= a.y.max(b.y))
@@ -197,6 +213,7 @@ fn edit(s: &mut Sheet, mode: &str, counter: &mut usize) {
                                 && p.x <= a.x.max(b.x))
                     })
             };
+            let contacts_before = pin_contacts(s);
             for t in tops {
                 let c = s.objects[t.0 as usize].location;
                 let members = family(s, t);
@@ -223,14 +240,30 @@ fn edit(s: &mut Sheet, mode: &str, counter: &mut usize) {
                 // pin ends that moved onto something that was there
                 let lands = members.iter().zip(&before).any(|(i, was)| {
                     let o = &s.objects[*i];
-                    o.kind == SchKind::Pin && o.pin_end() != was.pin_end() && touches(o.pin_end())
+                    o.kind == SchKind::Pin
+                        && o.pin_end() != was.pin_end()
+                        && touches(&spots, o.pin_end())
                 });
                 if lands && mode != "back" {
                     for (i, was) in members.iter().zip(before) {
                         s.objects[*i] = was;
                     }
                     *counter += 1;
+                } else {
+                    // the pin ends where they are now: a symbol turned later must not land on them either (two
+                    // turned symbols whose pin ends meet are the same chance contact as above)
+                    spots.extend(
+                        members
+                            .iter()
+                            .map(|i| &s.objects[*i])
+                            .filter(|o| o.kind == SchKind::Pin)
+                            .map(|o| o.pin_end()),
+                    );
                 }
+            }
+            let new_contacts = pin_contacts(s).difference(&contacts_before).count();
+            if new_contacts > 0 && mode != "back" {
+                eprintln!("new pin contacts after the edit: {new_contacts}");
             }
         }
         "addpin" => {

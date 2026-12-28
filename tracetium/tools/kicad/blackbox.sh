@@ -96,7 +96,9 @@ for mode in ${MODES_SCH:-none move fields refs addpin delete add paste place pla
         # every symbol turned about its own point leaves its wires: there is no netlist to expect from the original.
         # The saved project as the tool reads it must be the saved project as this crate reads it (the writer itself
         # refuses to hand out a text that does not read back as the edited sheet).
-        if "$X/kicad_netcmp" "$work/s_$mode/$k/$name" "$work/$k.$mode.net" | tail -1 | grep -q "problems=0"; then ok=$((ok+1)); elif known netlist "$name"; then :; else bad=$((bad+1)); echo "NETLIST of the saved project ($mode): $name"; fi ;;
+        # on a difference the first lines of the comparison name the pins and nets (what to look at next)
+        nc=$("$X/kicad_netcmp" "$work/s_$mode/$k/$name" "$work/$k.$mode.net" -v -n)
+        if echo "$nc" | tail -1 | grep -q "problems=0"; then ok=$((ok+1)); elif known netlist "$name"; then :; else bad=$((bad+1)); echo "NETLIST of the saved project ($mode): $name :: $(echo "$nc" | tail -1 | cut -c1-240)"; echo "$nc" | grep -E '^(NAME|PIN|NET|COMP) ' | head -12 | cut -c1-240 | sed 's/^/  /'; fi ;;
       place|placelib|placefirst)
         if python3 "$here/netdiff.py" "$work/$k.orig.net" "$work/$k.$mode.net" "$mode" "${nlet:-0}" > "$work/$k.$mode.diff"; then ok=$((ok+1)); else bad=$((bad+1)); echo "NETLIST after save ($mode): $name :: $(cut -c1-240 "$work/$k.$mode.diff")"; fi
         if [ "$has_erc" = 1 ] && [ "$mode" = placelib ]; then
