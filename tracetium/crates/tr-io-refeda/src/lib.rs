@@ -32,6 +32,7 @@ mod pcbwrite_stats;
 mod pcbwrite_templates;
 mod polygon_name;
 pub mod project;
+pub mod project_variants;
 pub mod records;
 pub mod sample;
 pub mod sample_dims;

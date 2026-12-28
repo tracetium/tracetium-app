@@ -159,6 +159,8 @@ impl TracetiumApp {
             make_schlib,
             param_manager,
             lib_update,
+            variants_window,
+            variants_undo,
             // what stays: `STAYS` in the test below
             ..
         } = self;
@@ -285,6 +287,8 @@ impl TracetiumApp {
         *sheet_choice = None;
         *make_schlib = None;
         *param_manager = None;
+        *variants_window = None;
+        *variants_undo = None;
     }
 
     /// Snap guides are selected by document name and row: the next project's board must not inherit the rows.
@@ -368,6 +372,7 @@ impl TracetiumApp {
                 .as_ref()
                 .is_some_and(|w| !w.executed && !w.rows.is_empty());
             let parameters = self.param_manager.as_ref().is_some_and(|w| w.pending());
+            let variants = self.variants_window.as_ref().is_some_and(|w| w.pending());
             let nets = self.net_match.as_ref().is_some_and(|w| !w.pairs.is_empty());
             for (on, title) in [
                 (annotate, "Annotate"),
@@ -376,6 +381,7 @@ impl TracetiumApp {
                 (options, "Project Options"),
                 (nets, "Match Nets"),
                 (parameters, crate::param_manager::LABEL),
+                (variants, crate::variants::TITLE),
             ] {
                 if on {
                     out.push(title.to_string());

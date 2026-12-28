@@ -157,6 +157,7 @@ pub mod toast;
 pub mod tour;
 pub mod update_footprints;
 pub mod update_from_libs;
+pub mod variants;
 pub mod via_stitching;
 pub mod view3d;
 pub mod view3d_presets;
@@ -1913,6 +1914,9 @@ pub struct TracetiumApp {
     pub param_manager: Option<param_manager::ParamManager>,
     /// The open Update From Libraries window (Q-492).
     pub lib_update: Option<update_from_libs::LibUpdate>,
+    /// Project › Variants › Manage Variants…: the open window and its last applied change (Q-494).
+    pub variants_window: Option<variants::VariantsWindow>,
+    pub variants_undo: Option<variants::Applied>,
     /// D-080 (Q-163): the warning window of a project linked to a Workspace (on open; before the first save).
     pub ws_ask: Option<wslink::WsAsk>,
     /// Q-442: the open project file ends with a sheet – Repair Project File in the Messages panel.
@@ -2141,6 +2145,8 @@ impl TracetiumApp {
             annotate_confirm: None,
             param_manager: None,
             lib_update: None,
+            variants_window: None,
+            variants_undo: None,
             ws_ask: None,
             prj_end: None,
             sheet_numbering: None,
@@ -4333,6 +4339,7 @@ impl TracetiumApp {
                 C::ReplaceText => self.replace_text_open(),
                 C::ParameterManager => self.open_param_manager(),
                 C::UpdateFromLibraries => self.open_update_from_libs(),
+                C::ManageVariants => self.open_variants(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::AddStitchingVias => self.open_stitching(),
@@ -6354,6 +6361,7 @@ impl TracetiumApp {
         self.annotate_confirm_window(ui);
         self.param_manager_window(ui);
         self.update_from_libs_window(ui);
+        self.variants_window_ui(ui); // Q-494
         self.ws_window(ui);
         self.convert_window(ui);
         self.prims_window(ui);
@@ -6658,6 +6666,9 @@ impl TracetiumApp {
         let Some(p) = self.project.as_ref() else {
             return Err("No project is open.".into());
         };
+        if let Some(e) = self.unknown_variant() {
+            return Err(e.trim_start_matches("[Error] ").to_string()); // Q-494
+        }
         let prj_name = p
             .file
             .file_stem()
@@ -6835,6 +6846,10 @@ impl TracetiumApp {
         kind: OutputKind,
         reader: CsvReader,
     ) -> Vec<std::path::PathBuf> {
+        if let Some(e) = self.unknown_variant() {
+            self.messages = vec![e]; // Q-494
+            return Vec::new();
+        }
         let Some(p) = self.project.as_mut() else {
             return Vec::new();
         };
@@ -7112,8 +7127,15 @@ impl TracetiumApp {
                 ]
             }
             OutputKind::Step => {
+                // the parts the variant does not fit are left out, as in the 3D view (Q-494)
                 let models =
-                    board_models::BoardModels::of(board, Some(&board_path), kicad_models.as_ref());
+                    board_models::BoardModels::of(board, Some(&board_path), kicad_models.as_ref())
+                        .without(&variant.not_fitted);
+                let mut skipped = Vec::new();
+                if models.bodies_left_out > 0 {
+                    let what = "3D bodies of parts the variant does not fit";
+                    skipped.push((what, models.bodies_left_out));
+                }
                 match models.export(&stem) {
                     Ok((text, notes)) => {
                         self.step_live.new_notes(&board_path, &notes);
@@ -7121,7 +7143,7 @@ impl TracetiumApp {
                         vec![tr_out::OutFile {
                             name: format!("{stem}.step"),
                             bytes: text.into_bytes(),
-                            skipped: Vec::new(),
+                            skipped,
                         }]
                     }
                     Err(e) => {
@@ -7343,6 +7365,7 @@ impl TracetiumApp {
                         } else {
                             None
                         };
+                        notes.extend(self.unknown_variant().map(|e| format!("{e} ({})", o.name)));
                         written.extend(self.generate_outputs(b, k));
                         notes.extend(order::paste_notes_of(&self.messages, &o.name));
                         order::keep_outline_warnings(&mut notes, &self.messages);
@@ -9239,6 +9262,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                 }
+                self.variants_menu(ui); // Q-494
             });
             ui.separator();
             if ui
@@ -15724,7 +15748,9 @@ impl Viewer<'_> {
             scene.mask,
             scene.bottom_bodies
         );
+        let label = v3.with_variant(label);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &label));
+        v3.paint_left_out(&painter, rect, ui.visuals().warn_fg_color);
         painter.text(
             rect.left_bottom() + egui::vec2(8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
@@ -15900,6 +15926,7 @@ impl Viewer<'_> {
                 let file = p.kicad.as_ref()?.boards.get(doc)?;
                 Some(board_models::KicadModels::of(file, &p.dir))
             };
+            v3.left_out = p.left_out.parts.clone(); // Q-494
             Self::board_3d(ui, v3, lb.board(), path, kicad, rev, doc);
             return;
         }

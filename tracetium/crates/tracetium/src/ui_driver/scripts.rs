@@ -21,6 +21,7 @@ mod hierarchy_scripts;
 mod image_scripts;
 mod kicad3d_scripts;
 mod lib_update_scripts;
+mod manage_variant_scripts;
 mod net_colour_scripts;
 mod net_highlight_scripts;
 mod pdn_scripts;
@@ -64,6 +65,7 @@ pub(super) const MODULES: &[Lookup] = &[
     lib_update_scripts::script,
     footprint_update_scripts::script,
     net_highlight_scripts::script,
+    manage_variant_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     report_scripts::script,

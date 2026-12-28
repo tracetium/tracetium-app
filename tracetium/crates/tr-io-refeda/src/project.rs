@@ -128,8 +128,7 @@ pub fn parse_variants(text: &str) -> Vec<ProjectVariant> {
         if line.starts_with('[') {
             let sec = line.trim_matches(|c| c == '[' || c == ']');
             flush(out.last_mut(), &mut pending);
-            in_var =
-                sec.starts_with("ProjectVariant") && sec[14..].chars().all(|c| c.is_ascii_digit());
+            in_var = numbered(sec, "ProjectVariant");
             if in_var {
                 out.push(ProjectVariant::default());
             }
@@ -146,7 +145,7 @@ pub fn parse_variants(text: &str) -> Vec<ProjectVariant> {
             .and_then(|r| r.split_once('='))
             .filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
         {
-            let props = crate::records::parse_props(rest.as_bytes());
+            let props = row_fields(rest);
             if let Some(name) = props.get("ParameterName") {
                 pending.entry(n.to_string()).or_default().0 = Some((
                     name.to_string(),
@@ -166,7 +165,7 @@ pub fn parse_variants(text: &str) -> Vec<ProjectVariant> {
             if !rest.0.chars().all(|c| c.is_ascii_digit()) || rest.0.is_empty() {
                 continue;
             }
-            let props = crate::records::parse_props(rest.1.as_bytes());
+            let props = row_fields(rest.1);
             let des = props.get("Designator").unwrap_or("").to_string();
             match props.get("Kind") {
                 Some("1") => {
@@ -182,6 +181,24 @@ pub fn parse_variants(text: &str) -> Vec<ProjectVariant> {
     }
     flush(out.last_mut(), &mut pending);
     out
+}
+
+/// The `name=value|name=value` fields of a project-file row. The text is decoded already ([`project_text`]), so a
+/// value keeps its characters outside ASCII.
+fn row_fields(row: &str) -> tr_model::sch::Props {
+    if row.contains("%UTF8%") {
+        return crate::records::parse_props(row.as_bytes());
+    }
+    let fields = row.split('|').filter_map(|f| f.split_once('='));
+    tr_model::sch::Props(fields.map(|(k, v)| (k.into(), v.into())).collect())
+}
+
+/// The text of a project file: UTF-8, else Latin-1 – what every change of the file works on.
+pub fn project_text(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) => e.as_bytes().iter().map(|&b| b as char).collect(),
+    }
 }
 
 /// Project text with one more `[DocumentN]` section (`DocumentPath=<doc>`, N = highest number + 1), inserted right after
@@ -253,7 +270,7 @@ pub fn add_document_text(text: &str, doc: &str) -> Result<String, String> {
 }
 
 /// The line ending of a project text: CR LF when the text has one, else LF.
-fn line_end(text: &str) -> &'static str {
+pub(crate) fn line_end(text: &str) -> &'static str {
     if text.contains("\r\n") {
         "\r\n"
     } else {
@@ -353,16 +370,24 @@ fn rewrite_project(
 ) -> Result<(), String> {
     let bytes = std::fs::read(prj).map_err(|e| format!("{}: {e}", prj.display()))?;
     let latin1 = String::from_utf8(bytes.clone()).is_err();
-    let text = String::from_utf8(bytes.clone())
-        .unwrap_or_else(|_| bytes.iter().map(|&b| b as char).collect());
-    let new = end_after_documents(f(&text)?);
+    let new = end_after_documents(f(&project_text(bytes))?);
     let out: Vec<u8> = if latin1 {
+        if let Some(c) = new.chars().find(|c| *c as u32 > 0xFF) {
+            return Err(format!(
+                "the project file is stored in Latin-1, which has no character {c}"
+            ));
+        }
         new.chars().map(|c| c as u32 as u8).collect()
     } else {
         new.into_bytes()
     };
+    replace_project_bytes(prj, &out)
+}
+
+/// Put `bytes` in place of a project file (temp + rename), e.g. to take a change back.
+pub fn replace_project_bytes(prj: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = crate::temp::Temp::beside(prj, "PrjPcb").map_err(|e| e.to_string())?;
-    std::fs::write(tmp.path(), &out).map_err(|e| format!("{}: {e}", tmp.path().display()))?;
+    std::fs::write(tmp.path(), bytes).map_err(|e| format!("{}: {e}", tmp.path().display()))?;
     tmp.replace(prj).map_err(|e| e.to_string())
 }
 
@@ -489,7 +514,7 @@ pub fn edit_section(
 }
 
 /// Is `name` the section name `<base><digits>` (case-insensitive base)?
-fn numbered(name: &str, base: &str) -> bool {
+pub(crate) fn numbered(name: &str, base: &str) -> bool {
     name.len() > base.len()
         && name.is_char_boundary(base.len())
         && name[..base.len()].eq_ignore_ascii_case(base)
