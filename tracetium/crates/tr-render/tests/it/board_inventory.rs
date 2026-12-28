@@ -479,6 +479,22 @@ fn every_primitive_kind_lists_its_layer() {
     assert_eq!(inv.silent(), 0);
 }
 
+/// A board or footprint made from nothing: both overlays can be drawn on, the layers without an object stay away.
+#[test]
+fn an_empty_board_offers_its_copper_and_both_overlays() {
+    let board = BoardBuilder::new(2, mm(1.6)).build();
+    let scene = tr_render::board::build_scene(&board);
+    assert_eq!(
+        scene.present_layers(),
+        [
+            Layer::Copper(0),
+            Layer::Copper(1),
+            Layer::Overlay(Side::Top),
+            Layer::Overlay(Side::Bottom),
+        ]
+    );
+}
+
 /// What the user gets: the layers are offered (layer tabs, View Configuration) in the tab order, the ones that
 /// were off by default stay off, and the scene holds each layer once, drawn from the bottom of the board up.
 #[test]
