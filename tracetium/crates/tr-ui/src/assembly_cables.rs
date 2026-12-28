@@ -364,12 +364,8 @@ impl Cables {
         scene.finish();
     }
 
-    /// The harness whose cable is under `pos`, the one nearest to the viewer.
-    pub fn pick(&self, cam: &Camera, rect: egui::Rect, pos: egui::Pos2) -> Option<&Tube> {
-        self.pick_near(cam, rect, pos).map(|(_, t)| t)
-    }
-
-    /// [`Self::pick`] with how near to the viewer its middle line is there (the depth of [`Camera::project`]).
+    /// The cable under `pos` that is nearest to the viewer, with how near its middle line is there (the depth of
+    /// [`Camera::project`]).
     pub fn pick_near(
         &self,
         cam: &Camera,
