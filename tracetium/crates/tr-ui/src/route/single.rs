@@ -23,7 +23,8 @@ pub struct RouteSession {
     pub width: Option<tr_model::Coord>,
     /// Via diameter / hole typed in the Inspector (None = the via-style rule's preferred values).
     pub via: (Option<tr_model::Coord>, Option<tr_model::Coord>),
-    /// Length of the copper committed in this session (Inspector LENGTH = this + the head preview).
+    /// Length of the copper placed by the clicks of the route in progress, after its end of the last one (Inspector
+    /// LENGTH = this + the head preview).
     pub routed: tr_model::Coord,
     /// Shoved copper of the preview (new geometry of moved tracks: start, end, width, copper layer).
     pub moved: Vec<(tr_model::Point, tr_model::Point, tr_model::Coord, u8)>,
@@ -932,6 +933,7 @@ pub(crate) fn frame(
             let n = tr_render::board_pick::net_at(lb.board(), at, tol, Some(layer));
             rs.start = Some((at, li, n));
             rs.origin = rs.start;
+            rs.routed = 0;
             rs.own.clear();
             rs.covered.clear();
             rs.follow = None;
