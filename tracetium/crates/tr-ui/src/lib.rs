@@ -18139,12 +18139,13 @@ impl Viewer<'_> {
                         // while Selection Filter "Other" allows guides
                         begin_guide_drag(ui, doc, lb.board(), gi, start, sel);
                         dims_map.remove(doc);
-                    } else if let Some(id) = tr_render::board_pick::pick_board_where(
+                    } else if let Some(id) = tr_render::board_pick::grab_board_where(
                         lb.board(),
                         start,
                         tol,
                         &vis,
                         &|id| sf.allows_board(lb.board(), id) && rf_allows_board(lb.board(), id),
+                        sel,
                     ) {
                         // Q-042 spec §3: a press-drag on FREE routed copper (track segment, track corner, via) slides
                         // it through the router; Ctrl, the "Move" preference and a drag of a multi-object selection
