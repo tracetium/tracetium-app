@@ -22,6 +22,7 @@ mod junctions_move_undo;
 mod keep_connections;
 mod library_update;
 mod ortho;
+mod place_line;
 mod resize;
 mod rotate_any;
 mod sheet_entry;

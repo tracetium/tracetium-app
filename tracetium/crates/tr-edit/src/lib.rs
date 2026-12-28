@@ -18,6 +18,7 @@ pub mod board;
 mod contacts;
 pub mod junctions;
 pub mod libupdate;
+mod place_line;
 pub mod turning;
 pub mod was;
 pub mod wiring;

@@ -83,7 +83,7 @@ fn drawn(h: &Harness<'static, TracetiumApp>) -> Option<usize> {
 fn a_click_that_connects_ends_the_wire_and_the_command_goes_on() {
     let mut h = harness("connect", Tool::Wire(Vec::new()));
     let before = lines(&h, SchKind::Wire).len();
-    // a pin end, the middle of a wire, a port (where the wire of the port ends, too)
+    // a pin end, the middle of a wire, a port (where the wire of the port ends, too, drawn thinner)
     for (n, (from, to)) in [
         ((4000.0, 3000.0), (3000.0, 3400.0)),
         ((4000.0, 1500.0), (4000.0, 2000.0)),
@@ -104,6 +104,15 @@ fn a_click_that_connects_ends_the_wire_and_the_command_goes_on() {
         // both shown segments are placed
         assert_eq!(last.len(), if from.0 == to.0 { 2 } else { 3 });
     }
+    // a wire that goes on from the end of the last one becomes part of it
+    click(&mut h, 5000.0, 1500.0);
+    click(&mut h, 5500.0, 1500.0);
+    esc(&mut h);
+    let wires = lines(&h, SchKind::Wire);
+    assert_eq!(wires.len(), before + 3);
+    let points = [(5500.0, 1500.0), (5000.0, 1500.0), (5000.0, 2000.0)];
+    let want: Vec<Point> = points.iter().map(|c| p(c.0, c.1)).collect();
+    assert_eq!(wires.last(), Some(&want));
     esc(&mut h);
     assert_eq!(drawn(&h), None, "no wire being placed: the command ends");
 }
@@ -121,6 +130,34 @@ fn a_wire_that_starts_on_a_pin_goes_on_into_the_empty_sheet() {
     // the body of the pin (its end is at 3400) is no connection: R1 pin 1 runs from 3200 to 3400
     click(&mut h, 3000.0, 3300.0);
     assert!(drawn(&h) > Some(2), "{:?}", drawn(&h));
+}
+
+/// Of the two shown segments a click into the empty sheet fixes the first one, the second one goes on with the cursor.
+#[test]
+fn a_click_into_the_empty_sheet_fixes_one_segment() {
+    for (tag, tool, kind) in [
+        ("seg-wire", Tool::Wire(Vec::new()), SchKind::Wire),
+        ("seg-bus", Tool::Bus(Vec::new()), SchKind::Bus),
+    ] {
+        let mut h = harness(tag, tool);
+        click(&mut h, 6000.0, 1000.0);
+        click(&mut h, 6500.0, 1500.0);
+        assert_eq!(drawn(&h), Some(2));
+        click(&mut h, 7000.0, 1200.0);
+        assert_eq!(drawn(&h), Some(3));
+        // the second click at one place fixes the second segment
+        click(&mut h, 7000.0, 1200.0);
+        assert_eq!(drawn(&h), Some(4));
+        esc(&mut h);
+        let want = [
+            (6000.0, 1000.0),
+            (6500.0, 1000.0),
+            (7000.0, 1000.0),
+            (7000.0, 1200.0),
+        ];
+        let want: Vec<Point> = want.iter().map(|c| p(c.0, c.1)).collect();
+        assert_eq!(lines(&h, kind).last(), Some(&want));
+    }
 }
 
 #[test]
