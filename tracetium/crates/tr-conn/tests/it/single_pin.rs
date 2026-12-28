@@ -1,6 +1,6 @@
 //! The project option "Allow Single Pin Nets" (`NetlistSinglePinNets`): which pads have a net on the board. The table
-//! is MEASURED in the reference tool (one sheet of eleven resistors, six projects, Update PCB on an empty board, the nets
-//! read from the saved boards); the expected lists are that measurement, not computed.
+//! is MEASURED in the reference tool (one sheet of eleven resistors, six projects, Update PCB on an empty board, the
+//! nets read from the saved boards); the expected lists are that measurement, not computed.
 use crate::classes::B;
 use crate::net_names::with_entry_out;
 use crate::off_sheet::{Draw, On, On::*, Project};

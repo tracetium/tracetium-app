@@ -11,9 +11,9 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// QUEUE Q-477: Child.SchDoc – Place › Wire: a click on the end of R1 pin 1 ends the wire from (4000,3000), the next
 /// click starts another one, which a click on the wire of R1 pin 2 at (4000,2000) ends; the third one (6000,1000) →
-/// (6500,1000) goes on after a double-click and is ended by Esc; a click at (6500,2000) fixes only the first segment of the
-/// fourth one from (6000,1500), and the fifth one, which goes on from its end, becomes part of it; Esc with only a start
-/// point gives that up, the next one ends the command. The install tests check the four saved wires.
+/// (6500,1000) goes on after a double-click and is ended by Esc; a click at (6500,2000) fixes only the first segment of
+/// the fourth one from (6000,1500), and the fifth one, which goes on from its end, becomes part of it; Esc with only a
+/// start point gives that up, the next one ends the command. The install tests check the four saved wires.
 fn wire_end(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let key = |name: &str, kk: egui::Key| (c(name), Step::Key(kk, egui::Modifiers::NONE));

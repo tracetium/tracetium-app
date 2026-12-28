@@ -521,8 +521,9 @@ pub struct Options {
     /// PrjPcb `NetlistSinglePinNets` (Project Options "Allow Single Pin Nets", [`single_pin_nets_allowed`]): with it on
     /// every visible pin gives the board a net, also one without a wire (`NetR5_1`); a hidden pin that touches nothing
     /// has none. Off: a net that reaches one pad only is part of what a board is compared with
-    /// ([`CompiledComponent::pins`]) when [`Net::kept_with_one_pin`] says so (all MEASURED). The netlist itself ([`Netlist::nets`]) lists such nets either way. With
-    /// [`Options::kicad_names`] a pin that touches nothing has no net in either case.
+    /// ([`CompiledComponent::pins`]) when [`Net::kept_with_one_pin`] says so (all MEASURED). The netlist itself
+    /// ([`Netlist::nets`]) lists such nets either way. With [`Options::kicad_names`] a pin that touches nothing has no
+    /// net in either case.
     pub single_pin_nets: bool,
     /// A port names a net that has no label or power port ([`ports_name_nets`]). Off = such a net is named after a
     /// pin. The nets themselves are the same either way.

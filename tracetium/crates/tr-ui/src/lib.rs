@@ -12309,7 +12309,8 @@ impl Viewer<'_> {
                             tr_edit::wiring::undo_segment(pts, &mut marks);
                         }
                     }
-                    // the click that connects a line ends it, the command goes on; a double-click ends only a bus (Q-477)
+                    // the click that connects a line ends it, the command goes on; a double-click ends only a bus
+                    // (Q-477)
                     let mut connected = false;
                     // paused by Tab (gap 17 slice 6): Properties edits the width, clicks add no vertex
                     if click && !paused {

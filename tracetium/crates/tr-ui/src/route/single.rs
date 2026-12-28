@@ -65,8 +65,8 @@ pub struct RouteSession {
 }
 
 /// The sizes chosen for Interactive Routing on a board: what was typed in the panel and where keys `3` and `4` stand.
-/// The board keeps them when the command ends, so the next one starts with them; Use rule values clears them. Min and Max
-/// are kept as such: their numbers are those of the net being routed ([`RouteSession::settings`]).
+/// The board keeps them when the command ends, so the next one starts with them; Use rule values clears them. Min and
+/// Max are kept as such: their numbers are those of the net being routed ([`RouteSession::settings`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RouteSizes {
     width: Option<tr_model::Coord>,

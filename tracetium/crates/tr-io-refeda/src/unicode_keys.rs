@@ -205,6 +205,32 @@ pub(crate) fn place_of_new_key(text: &[u8]) -> usize {
     end
 }
 
+/// The records of a stream of text records.
+pub(crate) fn text_records(data: &[u8]) -> Vec<Props> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= data.len() {
+        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        let end = (i + 4).saturating_add(n).min(data.len());
+        out.push(props(&data[i + 4..end]));
+        i = end;
+    }
+    out
+}
+
+/// [`text_records`] borrowed from `data`, for streams whose records are only looked up.
+pub(crate) fn text_views(data: &[u8]) -> Vec<PropsView<'_>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= data.len() {
+        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        let end = (i + 4).saturating_add(n).min(data.len());
+        out.push(view(&data[i + 4..end]));
+        i = end;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{place_of_new_key, props, view};
