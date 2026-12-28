@@ -22,6 +22,7 @@ mod ortho;
 mod resize;
 mod rotate_any;
 mod sheet_entry;
+mod slanted_lines;
 mod undo_move_every_kind;
 mod wire_vertex;
 mod wiring;
