@@ -84,3 +84,43 @@ fn a_string_over_copper_is_picked_before_the_copper() {
     assert_eq!(grab(&[track]), Some(track));
     assert_eq!(grab(&[free]), Some(own));
 }
+
+/// The board is drawn from below: a string on the bottom overlay lies under the copper, one on the top overlay over it.
+#[test]
+fn a_string_below_the_copper_is_picked_after_it() {
+    let mut b = BoardBuilder::new(2, 0);
+    let part = b.add_component("R1", "R0603", Point::mil(0.0, 900.0), 0.0, Side::Bottom);
+    let mut string = |layer: Layer, x: f64, own: bool| {
+        let id = b.add_text(layer, Point::mil(x, 0.0), mil(40.0), "R1");
+        if own {
+            let t = b.text_mut(id).unwrap();
+            (t.component, t.role) = (Some(part), TextRole::Designator);
+        }
+        ObjectId::from(id)
+    };
+    let below = string(Layer::Overlay(Side::Bottom), 0.0, true);
+    let above = string(Layer::Overlay(Side::Top), 200.0, false);
+    let copper = string(Layer::Copper(1), 400.0, false);
+    let same = string(Layer::Copper(0), 600.0, false);
+    let under_via = string(Layer::Overlay(Side::Bottom), 800.0, false);
+    let (from, to) = (Point::mil(-500.0, 20.0), Point::mil(700.0, 20.0));
+    let track = b.add_track(Layer::Copper(0), from, to, mil(10.0), None);
+    let via = b.add_via(Point::mil(820.0, 20.0), mil(30.0), mil(12.0), None);
+    let (track, via) = (ObjectId::from(track), ObjectId::from(via));
+    let board = b.build();
+    let pick = |x: f64, y: f64| pick_board(&board, Point::mil(x, y), mil(8.0), &|_| true);
+    assert_eq!(pick(20.0, 20.0), Some(track));
+    assert_eq!(pick(220.0, 20.0), Some(above));
+    assert_eq!(pick(420.0, 20.0), Some(track));
+    assert_eq!(pick(620.0, 20.0), Some(same));
+    assert_eq!(pick(820.0, 20.0), Some(via));
+    // beside the copper the string is in sight
+    assert_eq!(pick(20.0, 30.0), Some(below));
+    assert_eq!(pick(845.0, 20.0), Some(under_via));
+    // hidden or filtered out copper covers nothing, and the list has both, the copper first
+    let at = Point::mil(420.0, 20.0);
+    let no_top = |l: Layer| l != Layer::Copper(0);
+    assert_eq!(pick_board(&board, at, 0, &no_top), Some(copper));
+    let list = pick_all_board_where(&board, at, 0, &|_| true, &|_| true);
+    assert_eq!(list, [track, copper]);
+}

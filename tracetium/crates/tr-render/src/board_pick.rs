@@ -241,9 +241,66 @@ fn own_string(t: &tr_model::Text) -> bool {
     t.component.is_some() && t.role != tr_model::TextRole::Free && !t.hidden
 }
 
-/// The string `p` lies on, for a pick before the copper: strings are drawn over all copper, so one that crosses a track
-/// is what the pointer is on. Only the string itself, without the pick tolerance: beside it the copper is taken. The
-/// strings of a component stay behind a component they lie on.
+/// Free copper at `p` that `allow` accepts is drawn over a string on `layer`: over one on the bottom overlay, under one
+/// on the top overlay. (The active layer, which the view draws last, is not known here.)
+fn under_copper(
+    board: &Board,
+    p: Point,
+    layer: Layer,
+    visible: &dyn Fn(Layer) -> bool,
+    allow: &dyn Fn(ObjectId) -> bool,
+) -> bool {
+    let order = crate::board::draw_order(board);
+    let rank = |l: Layer| order.iter().position(|x| *x == l);
+    let over = |l: Layer| rank(l) > rank(layer);
+    let shown = crate::viewcfg::shown;
+    let n = board.copper_count();
+    let via = |v: &tr_model::Via| {
+        let r = i128::from(v.diameter / 2);
+        (0..n).any(|i| v.spans(i) && visible(Layer::Copper(i))) && dist2(p, v.position) <= r * r
+    };
+    let track = |t: &tr_model::Track| {
+        let r = (t.width / 2) as f64;
+        visible(t.layer) && over(t.layer) && seg_dist2(p, t.start, t.end) <= r * r
+    };
+    let arc = |a: &tr_model::Arc| {
+        let off = (dist2(p, a.center) as f64).sqrt() - a.radius as f64;
+        let on = off.abs() <= (a.width / 2) as f64 && a.bbox().contains(p);
+        visible(a.layer) && over(a.layer) && on
+    };
+    let pad = |x: &tr_model::Pad| {
+        let l = match x.stack {
+            tr_model::PadStack::Smd { layer, .. } => layer,
+            _ => Layer::MultiLayer,
+        };
+        over(l) && x.bbox().contains(p)
+    };
+    let vias = || {
+        let mut free = board.vias().iter().filter(|v| v.component.is_none());
+        over(Layer::MultiLayer) && free.any(|v| via(v) && allow(v.id.into()))
+    };
+    let tracks = || {
+        let free = |t: &&tr_model::Track| t.component.is_none() && t.pour.is_none();
+        let mut free = board.tracks().iter().filter(free);
+        free.any(|t| track(t) && allow(t.id.into()))
+    };
+    let arcs = || {
+        let mut free = board.arcs().iter().filter(|a| a.component.is_none());
+        free.any(|a| arc(a) && allow(a.id.into()))
+    };
+    let pads = || {
+        let mut free = board.pads().iter().filter(|x| x.component.is_none());
+        free.any(|x| pad(x) && allow(x.id.into()))
+    };
+    (shown(ObjClass::Vias) && vias())
+        || (shown(ObjClass::Tracks) && tracks())
+        || (shown(ObjClass::Arcs) && arcs())
+        || (shown(ObjClass::Pads) && pads())
+}
+
+/// The string `p` lies on, for a pick before the copper: a string drawn over the copper it crosses is what the pointer
+/// is on; one below it ([`under_copper`]) waits for its turn. Only the string itself, without the pick tolerance: beside
+/// it the copper is taken. The strings of a component stay behind a component they lie on.
 fn string_on_top(
     board: &Board,
     p: Point,
@@ -269,6 +326,7 @@ fn string_on_top(
         .filter(|t| visible(t.layer) && text_hit(board, t, p, 0) && allow(t.id.into()))
         // a component without a comment has an empty string: there is nothing to see over the copper
         .filter(|t| !crate::board::shown_text(board, t).trim().is_empty())
+        .filter(|t| !under_copper(board, p, t.layer, visible, allow))
         .find(|t| t.component.is_none() || !behind())
         .map(|t| t.id.into())
 }
