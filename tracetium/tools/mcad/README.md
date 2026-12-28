@@ -1,3 +1,11 @@
+# Mechanical design programs
+
+- **SolidCraft:** the live link is part of Tracetium: Assembly or Tools › Live Link to SolidCraft…. It installs the plugin
+  `crates/tr-solidcraft-plugin` into SolidCraft, places boards and assemblies in the open design and updates them after a
+  save. `solidcraft_plugin.sh` builds the plugin package; a program built with `TRACETIUM_SOLIDCRAFT_PLUGIN=<package>`
+  carries it.
+- **Fusion:** the add-in below.
+
 # Boards from Tracetium in Fusion
 
 The add-in `tracetium_fusion_live` shows the boards of a Tracetium project or multi-board assembly in a Fusion design and
