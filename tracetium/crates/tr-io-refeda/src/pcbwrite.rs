@@ -4999,8 +4999,9 @@ fn xf_plain_rings(body: &mut [u8], from: usize, xf: &Xf) -> crate::Result<()> {
 
 /// Shape-based record body: outer ring of 37-byte vertices (arc vertices: centre + angles turn too), holes plain.
 /// `body`: the closing vertex of a 3D body turns only its x / y (Item 6i: centre and angles stay as in the library).
+/// A ring without vertices has no closing vertex either (`shape_based_from_plain`, PR 264 r1-1).
 fn xf_shape_rings(body: &mut [u8], from: usize, xf: &Xf, is_body: bool) -> crate::Result<()> {
-    let n = u32_at(body, from)? + 1;
+    let n = u32_at(body, from).map(|n| if n == 0 { 0 } else { n + 1 })?;
     let mut o = from + 4;
     if o + n * 37 > body.len() {
         return Err(err("shape-based ring runs past its record"));
@@ -5053,11 +5054,12 @@ fn xf_record_with_props(
         set_key(&mut props, "MODEL.2D.X", |_| mil_text(p.x))?;
         set_key(&mut props, "MODEL.2D.Y", |_| mil_text(p.y))?;
         if xf.turns() {
-            // tr-model `ComponentBody::extruded_origin`: a body without an outline turns as before (ROTZ)
+            // body without an outline (`extruded_origin`): turns via ROTZ; a flip adds 180° to STEP only (`flip_component`)
             let ring = u32_at(r, ps + pl).unwrap_or(0) > 0;
             match grab("MODEL.MODELTYPE").trim() {
                 kind if kind == "1" || !ring => set_key(&mut props, "MODEL.3D.ROTZ", |v| {
-                    format!("{:.3}", xf.a_body(num_of(v)))
+                    let over = 180.0 * f64::from(u8::from(kind != "1" && xf.mirror.is_some()));
+                    format!("{:.3}", norm_deg(xf.a_body(num_of(v)) - over))
                 })?,
                 // extruded (RefEDA session Item 6i, Q-319): ROTZ stays, the turn lives in the vertices; a new
                 // MODELID / CHECKSUM per turned shape (identical shapes keep sharing one), from the old id and the

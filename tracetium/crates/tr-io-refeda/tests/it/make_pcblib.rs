@@ -629,8 +629,9 @@ fn body_values(file: &[u8], key: &str) -> Vec<String> {
     plain
 }
 
-/// The side a 3D body is projected to follows its part, for a STEP model, an extruded body and a cylinder: measured 0 on the top side and 1 on the bottom side. A
-/// flip there and back gives the first value again; a turn alone does not touch it.
+/// The side a 3D body is projected to follows its part, for a STEP model, an extruded body and a cylinder: measured
+/// 0 on the top side and 1 on the bottom side. A flip there and back gives the first value again; a turn alone does
+/// not touch it.
 #[test]
 fn a_body_is_projected_to_the_side_of_its_part() {
     const TOP_FIRST: [&str; 6] = ["0", "1", "0", "0", "1", "1"];
@@ -668,6 +669,104 @@ fn a_body_is_projected_to_the_side_of_its_part() {
             .unwrap()
             .0;
         assert_eq!(body_values(&bytes, "BODYPROJECTION"), want);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The outline vertex count of each body record of `stream` (shape-based: no closing vertex when it is 0).
+fn outline_counts(file: &[u8], stream: &str) -> Vec<u32> {
+    use std::io::Read;
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
+    let mut d = Vec::new();
+    c.open_stream(stream).unwrap().read_to_end(&mut d).unwrap();
+    let u32_at = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+    let (mut o, mut out) = (0, Vec::new());
+    while o + 5 <= d.len() {
+        let ring = o + 27 + u32_at(o + 23) as usize;
+        out.push(u32_at(ring));
+        o += 5 + u32_at(o + 1) as usize;
+    }
+    out
+}
+
+/// PR 264 r1-1: a 3D body without an outline (0 vertices) is flipped and turned with its part. The board saves each
+/// time, the side the body is projected to follows the part, the turn goes into its angle, and the outline stays
+/// empty in both body streams (no closing vertex in the shape-based one).
+#[test]
+fn a_body_without_an_outline_flips_and_turns() {
+    let dir = dir("no_outline");
+    let lib = body_library(&dir);
+    let mut p = lib
+        .iter()
+        .find(|f| f.name == "R0603B")
+        .unwrap()
+        .placed("SampleBody.PcbLib");
+    for body in &mut p.parts.bodies {
+        body.outline = tr_model::Contour::default();
+    }
+    let mut records = (*p.records).clone();
+    records.data = edited(&records.data, &["/ComponentBodies6/Data"], |d| {
+        let u32_at =
+            |d: &[u8], o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap()) as usize;
+        let (mut o, mut out) = (0, Vec::new());
+        while o + 5 <= d.len() {
+            let end = o + 5 + u32_at(d, o + 1);
+            let mut r = d[o..o + 27 + u32_at(d, o + 23)].to_vec();
+            r.extend(0u32.to_le_bytes());
+            let len = (r.len() - 5) as u32;
+            r[1..5].copy_from_slice(&len.to_le_bytes());
+            out.extend(r);
+            o = end;
+        }
+        *d = out;
+    });
+    let (mut bytes, mut board) = saved(&dir, |b| {
+        let mut c = p.component.clone();
+        c.designator = "X".into();
+        c.source = Some(tr_model::SourceLink {
+            footprint_library: "SampleBody.PcbLib".into(),
+            ..Default::default()
+        });
+        let id = b.add_component_copy(&c, &p.parts);
+        b.set_footprint_records(id, std::sync::Arc::new(records));
+        b.translate(id, Point::new(mil(1000.0), mil(1000.0)));
+    });
+    let start = body_values(&bytes, "BODYPROJECTION");
+    assert!(
+        !start.is_empty() && start.iter().all(|v| v == "0"),
+        "{start:?}"
+    );
+    let path = dir.join("Turned.PcbDoc");
+    for (flip, side) in [(true, "1"), (false, "1"), (true, "0")] {
+        let angles = body_values(&bytes, "MODEL.3D.ROTZ");
+        let (id, at) = (board.components().iter())
+            .find(|c| c.designator == "X")
+            .map(|c| (c.id, c.position))
+            .unwrap();
+        let mut b = BoardBuilder::from_board(board);
+        if flip {
+            b.flip_component(id, at.x);
+        } else {
+            b.rotate_component(id, at, 90.0);
+        }
+        tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &bytes, &path).unwrap();
+        bytes = std::fs::read(&path).unwrap();
+        board = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Turned", &bytes)
+            .unwrap()
+            .0;
+        assert!(body_values(&bytes, "BODYPROJECTION")
+            .iter()
+            .all(|v| v == side));
+        if !flip {
+            assert_ne!(body_values(&bytes, "MODEL.3D.ROTZ"), angles);
+        }
+        for stream in ["/ComponentBodies6/Data", "/ShapeBasedComponentBodies6/Data"] {
+            let counts = outline_counts(&bytes, stream);
+            assert!(
+                !counts.is_empty() && counts.iter().all(|&n| n == 0),
+                "{stream}: {counts:?}"
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
