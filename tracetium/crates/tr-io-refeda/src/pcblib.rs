@@ -7,6 +7,7 @@
 //! two readers cannot disagree. An IntLib stores its PcbLib(s) as `PCBLib/<n>.pcblib` streams: one marker byte (2)
 //! followed by a zlib stream.
 use crate::library_name::is_taken;
+use crate::pcblib_model::{stated_height, StatedHeight};
 use crate::records::parse_props;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -693,9 +694,12 @@ pub fn write_pcblib_footprint(
 /// The end of a note about sound records that the footprint view has no layer for.
 const NOT_SHOWN: &str = "on inner copper layers not shown (kept when the library is saved)";
 
+/// A note about a height in a unit or form the reader does not know.
+const HEIGHT_UNKNOWN: &str = "its height is not read and stays as it is, only mil and mm are known";
+
 /// `note` names a limit of the reader, not damage of the file.
 pub fn is_limit(note: &str) -> bool {
-    note.ends_with(NOT_SHOWN)
+    note.ends_with(NOT_SHOWN) || note.contains(HEIGHT_UNKNOWN)
 }
 
 /// Is `id` a signal layer between the outer ones, or an internal plane?
@@ -777,9 +781,18 @@ pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, V
             ));
         }
         let (name, bytes, skipped) = footprint_pcbdoc(&lib, &data, &models)?;
-        let params = stream_noted(&mut c, &format!("/{s}/Parameters"), &mut notes)
-            .map(|p| parse_props(p.get(4..).unwrap_or(&[])))
-            .unwrap_or_default();
+        let params = stream_noted(&mut c, &format!("/{s}/Parameters"), &mut notes);
+        let params = params.as_deref().and_then(|p| p.get(4..)).unwrap_or(&[]);
+        let height = match stated_height(params) {
+            StatedHeight::None => 0,
+            StatedHeight::Length(c) => c,
+            StatedHeight::Unknown(t) => {
+                let t: String = t.chars().take(40).collect();
+                notes.push(format!("/{s}: {HEIGHT_UNKNOWN} ({t})"));
+                0
+            }
+        };
+        let params = parse_props(params);
         let (board, stats, map) = crate::pcbdoc::read_pcbdoc_mapped(&name, &bytes)?;
         // limits of the model that a sound library meets too, not lost records
         let limits = [
@@ -798,7 +811,7 @@ pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, V
         let unplaceable = unplaceable_bodies(&bytes, &board, &map)?;
         out.push(LibFootprint {
             description: params.get("DESCRIPTION").unwrap_or("").to_string(),
-            height: crate::pcbdoc::length(params.get("HEIGHT").unwrap_or("0mil")),
+            height,
             name: params.get("PATTERN").map(String::from).unwrap_or(name),
             board,
             skipped,
