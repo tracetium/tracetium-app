@@ -348,6 +348,11 @@ fn impedance(arg: &str) -> Vec<(String, Step)> {
             "which one, where",
             Step::WaitLabel(c("1. 10 µF like C1 at C5"), 1),
         ),
+        k("Write Report…", Step::Click(c("Write Report…"))),
+        k(
+            "Messages: report written",
+            Step::WaitPrefix(c("Power Analysis: report ")),
+        ),
         k("File", Step::Click(c("File"))),
         k("File › Save", Step::Click(c("Save  Ctrl+S"))),
         k("Messages: setup saved", Step::WaitPrefix(c("Saved "))),

@@ -14,6 +14,7 @@ pub mod change;
 pub mod field;
 pub mod impedance;
 mod impedance_panel;
+mod impedance_report;
 pub mod impedance_session;
 pub mod impedance_view;
 pub mod map;

@@ -15,6 +15,7 @@ use tr_render::power_map::PowerScene;
 
 use super::change::Change;
 use super::map::Drawn;
+use super::results::NO_RESULT;
 use super::run::{self, Analysis, Inputs, RunError, Stage, WayOut, UNITS_PER_M};
 use super::setup::Basis;
 use super::tables::{self, Place};
@@ -482,18 +483,15 @@ impl TracetiumApp {
 
     /// `Write Report…`: the page `Power Analysis - <board>.html` in the output folder of the project.
     pub fn write_power_report(&mut self, board: &str) -> Result<PathBuf, String> {
-        let p = self.project.as_ref().ok_or("Open a project first")?;
-        let done = self.pdn.runs.done(board).ok_or("Run the analysis first")?;
+        let done = self.pdn.runs.done(board).ok_or(NO_RESULT)?;
         let a = &done.analysis;
-        let stem = p.file.file_stem().map(|s| s.to_string_lossy().to_string());
-        let project = stem.unwrap_or_default();
         let limits = a.inputs.limits().entries();
         let origin = a.board.origin();
         let info = ReportInfo {
             board: tab_name(board).to_string(),
-            project: project.clone(),
-            date: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
-            version: format!("Tracetium {} ({})", crate::VERSION, crate::COMMIT),
+            project: self.project_stem(),
+            date: today(),
+            version: version(),
             detail: format!("{:?}", a.inputs.detail),
             outdated: done.outdated,
             origin: Point::new(origin.x as f64 / UNITS_PER_M, origin.y as f64 / UNITS_PER_M),
@@ -506,17 +504,49 @@ impl TracetiumApp {
             },
             temperature_assumed: a.inputs.temperature_assumed(),
         };
-        let page = tr_pdn_report::html(&a.problem, &a.result, &info);
-        let dir = p.dir.join(format!("Project Outputs for {project}"));
-        let path = dir.join(tr_pdn_report::file_name(board));
+        let (rails, _) = self.impedance_of_board(board);
+        let rails: Vec<_> = rails.iter().filter_map(|r| r.for_report()).collect();
+        // the rails were looked up, which can load the board; the result is still there
+        let a = &self.pdn.runs.done(board).ok_or(NO_RESULT)?.analysis;
+        let page = tr_pdn_report::html_with_impedance(&a.problem, &a.result, &info, &rails);
+        self.write_output(&tr_pdn_report::file_name(board), &page)
+    }
+
+    /// Writes a file to the output folder of the project.
+    pub(super) fn write_output(&self, name: &str, text: &str) -> Result<PathBuf, String> {
+        let p = self.project.as_ref().ok_or("Open a project first")?;
+        let dir = p
+            .dir
+            .join(format!("Project Outputs for {}", self.project_stem()));
+        let path = dir.join(name);
         std::fs::create_dir_all(&dir)
-            .and_then(|_| std::fs::write(&path, page))
+            .and_then(|_| std::fs::write(&path, text))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(path)
     }
 
+    /// Name of the project file without its extension.
+    pub(super) fn project_stem(&self) -> String {
+        let file = self.project.as_ref().and_then(|p| p.file.file_stem());
+        file.map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default()
+    }
+
     pub(super) fn power_report_command(&mut self, board: &str) {
-        match self.write_power_report(board) {
+        let written = self.write_power_report(board);
+        self.report_written(board, written);
+    }
+
+    /// Tells of a written page, and which rails are not in it.
+    pub(super) fn report_written(&mut self, board: &str, written: Result<PathBuf, String>) {
+        if written.is_ok() {
+            for net in self.impedance_of_board(board).1 {
+                self.messages.push(format!(
+                    "Impedance of {net}: outdated and not in the report; calculate it again"
+                ));
+            }
+        }
+        match written {
             Ok(path) => {
                 self.messages
                     .push(format!("Power Analysis: report {}", path.display()));
@@ -548,6 +578,15 @@ impl TracetiumApp {
             self.cancel_power_analysis();
         }
     }
+}
+
+/// Date and time as they stand on a page.
+pub(super) fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()
+}
+
+pub(super) fn version() -> String {
+    format!("Tracetium {} ({})", crate::VERSION, crate::COMMIT)
 }
 
 fn basis((about, limit): (LimitEstimate, Limit)) -> LimitBasis {

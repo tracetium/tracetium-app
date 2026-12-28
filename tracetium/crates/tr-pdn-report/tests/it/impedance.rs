@@ -8,7 +8,10 @@ use tr_pdn_ac::{
     PlacedRegulator, PlanePair, Port, Regulator, Site, Spreading, Sweep, SweepRange,
     TargetImpedance, ZPoint, RELATIONS,
 };
-use tr_pdn_report::{html, html_with_impedance, LimitBasis, RailImpedance};
+use tr_pdn_report::{
+    html, html_with_impedance, impedance_file_name, impedance_html, LimitBasis, PageAbout,
+    RailImpedance,
+};
 
 use crate::report::{confirmed, info, key, problem, result, row, section, ESTIMATE};
 
@@ -644,4 +647,42 @@ fn names_cannot_add_markup_and_nothing_is_loaded() {
     for word in ["http:", "https:", "<link", "url("] {
         assert!(!bad.contains(word), "{word}");
     }
+}
+
+/// The page without a voltage drop has the same section and nothing that needs a result of the drop.
+#[test]
+fn the_impedance_has_a_page_of_its_own() {
+    let mut rail = Rail::new(two_capacitors());
+    rail.assumptions = vec!["C1 < C2".into()];
+    rail.target = Some((
+        volts_and_amperes(),
+        LimitBasis::Estimate {
+            reason: "typical".into(),
+        },
+    ));
+    let about = PageAbout {
+        board: "A & B.PcbDoc",
+        project: "",
+        date: "2026-01-02 03:04",
+        version: "1.2",
+    };
+    let page = impedance_html(&about, &[rail.view()]);
+    assert!(page.starts_with("<!DOCTYPE html>") && page.ends_with("</body></html>\n"));
+    assert!(page.contains("<h1>Impedance – A &amp; B.PcbDoc</h1>"));
+    assert!(page.contains(tr_pdn_report::NOT_MEASURED));
+    assert!(!page.contains("<th>Project</th>"));
+    let heads: Vec<&str> = page
+        .split("<h2>")
+        .skip(1)
+        .filter_map(|p| p.split("</h2>").next())
+        .collect();
+    assert_eq!(heads, ["Impedance", "Assumptions (2)", "Version"]);
+    let list = section(&page, "Assumptions (2)");
+    assert!(list.contains("Impedance of net:1 at U1</td><td>C1 &lt; C2"));
+    assert!(list.contains("target (estimate)"));
+    // the same section as on the page of the voltage drop, but for the name of the net
+    let own = impedance(&page).replace("net:1", "P3V3");
+    assert_eq!(own, impedance(&rail.page()));
+    let name = impedance_file_name("boards/Main.PcbDoc");
+    assert_eq!(name, "Impedance - Main.html");
 }
