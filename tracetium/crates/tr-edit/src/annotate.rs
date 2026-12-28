@@ -325,7 +325,7 @@ fn part_centre(sheet: &Sheet, comp: SchId) -> Option<Point> {
         {
             continue;
         }
-        add(o.location);
+        add(o.anchor());
         if o.kind == SchKind::Pin {
             add(o.pin_end());
         }
@@ -809,6 +809,29 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(names(&propose(&parts, &cur, &s, &rows)), want, "{o:?}");
+        }
+    }
+
+    /// A part whose symbol is drawn with a curve or a polygon counts from where it lies: such a line has no location.
+    #[test]
+    fn a_part_drawn_with_points_is_taken_from_its_own_place() {
+        let mut sh = sheet();
+        for (x, kind) in [(2000.0, SchKind::Rectangle), (4000.0, SchKind::Polyline)] {
+            let owner = comp(&mut sh, x, 5000.0, "R?", "RES", 1, 1);
+            let mut o = SchObject::new(SchId(sh.objects.len() as u32), kind);
+            o.owner = Some(owner);
+            let (a, b) = (
+                Point::new(mil(x), mil(5000.0)),
+                Point::new(mil(x + 100.0), mil(5100.0)),
+            );
+            if kind == SchKind::Rectangle {
+                (o.location, o.corner) = (a, Some(b));
+            } else {
+                o.points = vec![a, b];
+            }
+            let want = Point::new(mil(x + 50.0), mil(5050.0));
+            sh.objects.push(o);
+            assert_eq!(part_centre(&sh, owner), Some(want), "{kind:?}");
         }
     }
 
