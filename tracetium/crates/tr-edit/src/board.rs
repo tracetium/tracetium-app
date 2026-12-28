@@ -217,6 +217,12 @@ pub struct BoardEditor {
     lost_references: usize,
 }
 
+/// [`BoardEditor::strings_stay`] for a board without its editor.
+pub fn strings_stay(board: &Board) -> bool {
+    let ext = std::path::Path::new(board.name()).extension();
+    ext.is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb"))
+}
+
 /// How many revision steps [`BoardEditor::changes_since`] can look back.
 const JOURNAL_STEPS: usize = 64;
 
@@ -560,19 +566,37 @@ impl BoardEditor {
             }
         });
     }
-    /// The objects among `ids` a move takes: all but the pads of components and the free 3D bodies. Such a pad can be
-    /// selected on its own (Select Connected Copper, Find Similar), but it stays in its footprint and moves only with
-    /// the component. The PcbDoc writer cannot save a changed free body: one moved body made the whole board
-    /// unsaveable (Q-473).
+    /// The objects among `ids` a move takes. A pad of a component can be selected on its own (Select Connected Copper,
+    /// Find Similar), but it moves only with the component. The designator / comment string does move on its own, and
+    /// only once when its component moves as well; on a KiCad board it stays ([`strings_stay`]). A free 3D body stays:
+    /// the PcbDoc writer cannot save a changed one, and one moved body made the whole board unsaveable (Q-473).
     pub fn movable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
-        let part_of = |id: ObjectId| match self.board.kind_of(id)? {
-            ObjKind::Pad => self.board.pad(tr_model::PadId(id.0))?.component,
-            _ => None,
+        let takes = |id: &ObjectId| match self.part_of(*id) {
+            Some(c) => self.is_own_string(*id) && !self.strings_stay() && !ids.contains(&c.into()),
+            None => !self.is_free_body(*id),
         };
-        ids.iter()
-            .copied()
-            .filter(|id| part_of(*id).is_none() && !self.is_free_body(*id))
-            .collect()
+        ids.iter().copied().filter(takes).collect()
+    }
+
+    /// Do the designator / comment strings of this board move only with their component? The writer of KiCad boards
+    /// refuses the whole board when one was moved on its own.
+    pub fn strings_stay(&self) -> bool {
+        strings_stay(&self.board)
+    }
+
+    /// The component the pad or string `id` belongs to.
+    fn part_of(&self, id: ObjectId) -> Option<tr_model::ComponentId> {
+        match self.board.kind_of(id)? {
+            ObjKind::Pad => self.board.pad(tr_model::PadId(id.0))?.component,
+            ObjKind::Text => self.board.texts().get(tr_model::TextId(id.0))?.component,
+            _ => None,
+        }
+    }
+
+    /// Is `id` the designator / comment string of a component (not another text of its footprint)?
+    fn is_own_string(&self, id: ObjectId) -> bool {
+        let t = self.board.texts().get(tr_model::TextId(id.0));
+        t.is_some_and(|t| t.component.is_some() && t.role != tr_model::TextRole::Free)
     }
 
     fn is_free_body(&self, id: ObjectId) -> bool {
@@ -580,18 +604,14 @@ impl BoardEditor {
         body.is_some_and(|b| b.component.is_none())
     }
 
-    /// The objects among `ids` a move leaves where they are: pads whose component is not among `ids`, free 3D bodies.
+    /// The objects among `ids` a move leaves where they are: what [`BoardEditor::movable`] leaves out and no component
+    /// among `ids` takes along.
     pub fn left_behind(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
-        let stays = |id: &ObjectId| {
-            let pad = (self.board.kind_of(*id) == Some(ObjKind::Pad))
-                .then(|| self.board.pad(tr_model::PadId(id.0)))
-                .flatten();
-            pad.and_then(|p| p.component)
-                .is_some_and(|c| !ids.contains(&c.into()))
-        };
+        let movable = self.movable(ids);
+        let along = |id: &ObjectId| self.part_of(*id).is_some_and(|c| ids.contains(&c.into()));
         ids.iter()
             .copied()
-            .filter(|id| stays(id) || self.is_free_body(*id))
+            .filter(|id| !movable.contains(id) && !along(id))
             .collect()
     }
 
@@ -1596,6 +1616,38 @@ mod tests {
         assert!(e.undo() && e.undo());
         assert_eq!(at(&e), Point::mil(30.0, 0.0));
         assert_eq!(e.board.track(track).unwrap().start, Point::mil(30.0, 0.0));
+    }
+
+    /// The designator string of a component moves on its own, and once when its component is selected with it.
+    #[test]
+    fn a_designator_string_moves_alone_and_once_with_its_component() {
+        let mut b = BoardBuilder::new(2, 0);
+        let top = tr_model::Side::Top;
+        let comp = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, top);
+        let text = b.add_text(Layer::Overlay(top), Point::ORIGIN, mil(60.0), "R1");
+        let t = b.text_mut(text).unwrap();
+        (t.component, t.role) = (Some(comp), tr_model::TextRole::Designator);
+        let mut e = BoardEditor::new(b.build());
+        let at = |e: &BoardEditor| {
+            let part = e.board.component(comp).unwrap().position;
+            (part.x, e.board.texts().get(text).unwrap().position.x)
+        };
+        let d = Point::mil(5.0, 0.0);
+        e.move_by(&[text.into()], d, "Move");
+        assert_eq!(at(&e), (0, mil(5.0)));
+        e.move_by(&[text.into(), comp.into()], d, "Move");
+        assert_eq!(at(&e), (mil(5.0), mil(10.0)));
+        assert!(e.undo() && e.undo());
+        assert_eq!(at(&e), (0, 0));
+        assert_eq!(e.delete(&[text.into()], "Delete"), 0, "it stays");
+        // a KiCad board cannot be saved with a string moved on its own: it moves only with its component
+        e.board.set_name("demo.kicad_pcb");
+        assert_eq!(e.left_behind(&[text.into()]), [text.into()]);
+        e.move_by(&[text.into()], d, "Move");
+        assert_eq!(at(&e), (0, 0));
+        assert!(e.left_behind(&[text.into(), comp.into()]).is_empty());
+        e.move_by(&[text.into(), comp.into()], d, "Move");
+        assert_eq!(at(&e), (mil(5.0), mil(5.0)));
     }
 
     /// Q-473: the PcbDoc writer refuses a board with a changed free 3D body, so a move leaves it, and says so.

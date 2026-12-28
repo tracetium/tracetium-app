@@ -1542,6 +1542,8 @@ struct CloneSet {
     /// The component's own designator / comment strings that are not copies of template texts: written as new
     /// stroke text records.
     own_texts: Vec<tr_model::TextId>,
+    /// See [`string_moves::manual_strings`].
+    manual: Vec<&'static str>,
     /// New `UNIQUEID` of the copy (8 capital letters, unique in the file).
     uid: String,
 }
@@ -3369,6 +3371,7 @@ fn plan(
         )*}}
         owned!(pads, tracks, arcs, fills, regions, texts, bodies, vias);
     }
+    string_moves::plan_string_moves(&mut expect, e, map, &mut st);
     macro_rules! free {
         ($store:ident, $anchor:expr) => {
             for x in e.$store().iter().filter(|x| x.component.is_none()) {
@@ -4595,6 +4598,8 @@ mod bodies;
 mod flips;
 #[path = "pcbwrite_masks.rs"]
 pub(crate) mod masks;
+#[path = "pcbwrite_string_moves.rs"]
+mod string_moves;
 #[path = "pcbwrite_text_place.rs"]
 pub(crate) mod text_place;
 #[path = "pcbwrite_wide.rs"]
@@ -5341,6 +5346,10 @@ fn write_pcbdoc_on(
                 }
                 for (o, v) in &pp.i32s {
                     set_i32(&mut r, 5 + o, *v)?;
+                }
+                if rec == Rec::Texts && pp.i32s.iter().any(|(o, _)| matches!(o, 13 | 17)) {
+                    // a component's string moved on its own
+                    text_place::stands_at_position(text_place::geometry(&mut r)?);
                 }
                 for (o, v) in &pp.f64s {
                     set_f64(&mut r, 5 + o, *v)?;

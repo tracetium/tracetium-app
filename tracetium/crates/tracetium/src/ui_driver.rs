@@ -8431,6 +8431,18 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitLabel(c("Undo Rotate  Ctrl+Z"), 1),
                 ),
                 key("close the menu (Escape)", egui::Key::Escape),
+                k(
+                    "board: click the string R7 beside its component",
+                    Step::ClickWorld(pcb.clone(), 690.0, 655.0),
+                ),
+                k(
+                    "Properties shows Designator",
+                    Step::WaitLabel(c("Designator"), 1),
+                ),
+            ]);
+            // the designator string moves on its own
+            v.extend(retype("17.272mm", 8, "30mm"));
+            v.extend([
                 k("File", Step::Click(c("File"))),
                 k("File › Save", Step::Click(c("Save  Ctrl+S"))),
                 k("File", Step::Click(c("File"))),
