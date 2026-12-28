@@ -954,6 +954,7 @@ fn all_of(f: &LibFootprint) -> ComponentParts {
             ComponentParts {
                 $($list: f.board.$list().iter().cloned().collect(),)*
                 copper: f.board.copper_count(),
+                hand_placed: Default::default(),
             }
         };
     }

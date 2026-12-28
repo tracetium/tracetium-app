@@ -1,4 +1,4 @@
-//! Phase 14 (spec R3 §11): `annotate` mode update = the Annotate window through its own model – configuration,
+//! `annotate` mode update = the Annotate window through its own model – configuration,
 //! Reset All / Reset Duplicates, Update Changes List, Accept Changes, Execute Changes. The proposal and the written
 //! designators are the ones the window gives with the same configuration; a dry run writes nothing.
 
@@ -26,7 +26,7 @@ impl Client {
             server: Server::new(),
             id: 0,
         };
-        // D-079: the test folder stands in for the application's projects folder
+        // the test folder stands in for the application's projects folder
         c.app.projects_dir = Some(dir.clone());
         c.ok(
             "create_project",

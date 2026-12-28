@@ -649,6 +649,7 @@ fn holes_of_component_pins_are_named_as_not_checked() {
         ),
     };
     p.nets[0].terminals.push(Terminal {
+        soldered: None,
         pad_id: "pad:1".into(),
         pin: PinRef::new("J1", "1"),
         contacts: vec![patch(0), patch(1)],
@@ -657,6 +658,37 @@ fn holes_of_component_pins_are_named_as_not_checked() {
     let page = html(&p, &r, &info());
     assert!(row(&page, "<td>via:7").contains(">Not checked (component pin)</td>"));
     assert!(row(&page, "<td>via:8").contains(">Over limit (estimate)</td>"));
+    assert!(section(&page, "Assumptions").contains("hold a component pin: 1."));
+}
+
+#[test]
+fn a_hole_whose_soldered_layer_the_solve_used_is_judged_like_a_via() {
+    let (mut p, mut r) = (problem(), result());
+    let patch = |layer| LayerContact {
+        layer: LayerIndex(layer),
+        poly: Poly::rect(
+            Point::new(8.0 * MM, 0.5 * MM),
+            Point::new(10.0 * MM, 1.5 * MM),
+        ),
+    };
+    p.nets[0].terminals.push(Terminal {
+        soldered: Some(LayerIndex(1)),
+        pad_id: "pad:1".into(),
+        pin: PinRef::new("J1", "1"),
+        contacts: vec![patch(0), patch(1)],
+    });
+    r.barrels[0].current = 0.0;
+    // the solve used the soldered layer: the wall current is a result
+    let page = html(&p, &r, &info());
+    assert!(!row(&page, "<td>via:7").contains("component pin"));
+    assert!(!section(&page, "Assumptions").contains("hold a component pin"));
+    // the solve could not use it and says so: not checked, as without a soldered layer
+    r.assumptions.push(Assumption::new(
+        Assumption::PAD_PLATING_NOT_CHECKED,
+        "through-hole pads J1.1 (pad:1): the plating inside the pad does not join all its layers",
+    ));
+    let page = html(&p, &r, &info());
+    assert!(row(&page, "<td>via:7").contains(">Not checked (component pin)</td>"));
     assert!(section(&page, "Assumptions").contains("hold a component pin: 1."));
 }
 

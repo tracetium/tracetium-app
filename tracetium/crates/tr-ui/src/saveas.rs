@@ -253,6 +253,7 @@ impl OpenProject {
             return Err(e);
         }
         let template = self.template_bytes(doc)?;
+        let mut notes = String::new();
         let written = if self.is_new(doc) && library_extension(doc).is_some() {
             // a never-saved library is exactly its bytes (D1 d)
             create_new(target, &template)?;
@@ -269,7 +270,7 @@ impl OpenProject {
                 &template,
                 target,
             )
-            .map(|_| ())
+            .map(|st| notes = st.notes_text())
             .map_err(|e| e.to_string())
         } else {
             let Some(Ok(ed)) = self.sheets.get(doc) else {
@@ -284,7 +285,7 @@ impl OpenProject {
             return Err(format!("Not saved – {}: {e}", target.display()));
         }
         Ok(format!(
-            "Saved a copy of {doc} as {} (the project still uses {doc})",
+            "Saved a copy of {doc} as {} (the project still uses {doc}){notes}",
             target.display()
         ))
     }
@@ -319,7 +320,12 @@ impl OpenProject {
         self.new_docs.insert(key.clone(), template.clone());
         let replace = if was_new { None } else { Some(doc) };
         match self.save_new_replacing(&key, replace) {
-            Ok(m) => Ok((key, m)),
+            Ok(m) => {
+                if let Some(Ok(lb)) = self.boards.get_mut(&key) {
+                    lb.stats.repaired_by_save = false;
+                }
+                Ok((key, m))
+            }
             Err(e) => {
                 // back to the state before: same name, same "never saved" flag
                 self.new_docs.remove(&key);

@@ -70,7 +70,7 @@ pub(super) fn set_parameter(app: &mut TracetiumApp, args: &Value) -> ToolResult 
             if comment {
                 return Err(ToolError::new(
                     "invalid",
-                    "The Comment of a part is not removed (Properties has no ✕ for it)",
+                    "The Comment of a part is not removed (Properties has no delete button for it)",
                 )
                 .hint("set value \"\" to empty it"));
             }

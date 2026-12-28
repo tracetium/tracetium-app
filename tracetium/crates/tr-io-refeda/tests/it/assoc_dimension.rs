@@ -46,8 +46,8 @@ fn associative_dimensions_follow_moved_pads_and_tracks() {
     }
     let f = follow_associative(&board, &bb.build());
     assert_eq!(f.len(), 1);
-    let (k1, d1, r1) = &f[0];
-    assert_eq!(*k1, 1);
+    let (d1, r1) = (&f[0].dimension, &f[0].record);
+    assert_eq!(f[0].index, 1);
     assert_eq!(d1.text.as_ref().unwrap().text, "7.62mm");
     assert_eq!(get(r1, "REFERENCE0POINTX"), "300mil");
     assert_eq!(get(r1, "REFERENCE1POINTX"), "600mil");
@@ -61,8 +61,8 @@ fn associative_dimensions_follow_moved_pads_and_tracks() {
     let after = bb.build();
     let f = follow_associative(&board, &after);
     assert_eq!(f.len(), 2, "both dimensions follow");
-    let (k0, d0, r0) = &f[0];
-    assert_eq!(*k0, 0);
+    let (d0, r0) = (&f[0].dimension, &f[0].record);
+    assert_eq!(f[0].index, 0);
     assert_eq!(d0.text.as_ref().unwrap().text, "15.24mm");
     assert_eq!(get(r0, "REFERENCE1POINTX"), "900mil");
     assert_eq!(get(r0, "REFERENCE0POINTX"), "300mil");
@@ -72,15 +72,15 @@ fn associative_dimensions_follow_moved_pads_and_tracks() {
         "still associative"
     );
     assert_eq!(get(r0, "Y1"), "750mil", "the dimension line stays");
-    let (_, d1, r1) = &f[1];
+    let (d1, r1) = (&f[1].dimension, &f[1].record);
     assert_eq!(d1.text.as_ref().unwrap().text, "12.70mm");
     assert_eq!(get(r1, "REFERENCE0POINTY"), "250mil");
     assert_eq!(get(r1, "Y1"), "200mil");
 
     // replaced in the board and saved: the records are written in place and read back equal
     let mut bb = BoardBuilder::from_board(after);
-    for (k, d, r) in f {
-        assert!(bb.replace_dimension(k, d, r));
+    for f in f {
+        assert!(bb.replace_dimension(f.index, f.dimension, f.record));
     }
     let edited = bb.build();
     let out = std::env::temp_dir().join(format!("tr_assocdim_{}.PcbDoc", std::process::id()));

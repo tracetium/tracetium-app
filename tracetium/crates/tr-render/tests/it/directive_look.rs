@@ -1,4 +1,4 @@
-//! QUEUE Q-228: a directive (Parameter Set, record 43) is drawn as measured in the reference – Large (stem + circle +
+//! A directive (Parameter Set, record 43) is drawn as measured in the reference – Large (stem + circle +
 //! "i" + label that never turns), Tiny (small hairline circle, no text) and the differential-pair directive (two
 //! zig-zags with a pale shadow) – on screen and in the vector output (`tr_render::directive`). Layout of the reference
 //! scratch sheet: Large at Orientation 0..3 on y 6000, Tiny on y 4500, the pairs at y 3000. Synthetic objects only.

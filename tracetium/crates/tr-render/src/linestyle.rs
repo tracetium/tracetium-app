@@ -1,4 +1,4 @@
-//! Dashed / dotted / dash-dot sheet lines and polylines (QUEUE Q-228 phase 1).
+//! Dashed / dotted / dash-dot sheet lines and polylines.
 //!
 //! Two looks, both measured in RefEDA on one scratch sheet (16 lines 1600 mil long, style × width, and 4 polylines
 //! with two 45° legs; screen captures at two zoom levels and the vector export):

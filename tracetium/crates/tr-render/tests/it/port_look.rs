@@ -1,4 +1,4 @@
-//! QUEUE Q-228 phase 2: a sheet port is drawn as measured in the reference – shape from its I/O type and the end a
+//! A sheet port is drawn as measured in the reference – shape from its I/O type and the end a
 //! wire touches, name placed by its Alignment (`tr_render::port`), on screen and in the vector output. Synthetic
 //! objects only.
 use egui::{Context, LayerId, Pos2, Rect, Shape};
@@ -297,7 +297,7 @@ fn the_pdf_page_has_the_port_outline() {
     assert!(hit, "{}", page.content);
 }
 
-/// A port of Height 50 is drawn 100 mil high (Q-235) and is picked by that body; an imported single-point port keeps
+/// A port of Height 50 is drawn 100 mil high and is picked by that body; an imported single-point port keeps
 /// its own plain box and its stored height.
 #[test]
 fn the_pick_box_has_the_drawn_height() {
