@@ -24,6 +24,8 @@ pub struct LoadedBoard {
     pub ghost_meshes: Vec<tr_render::board::LayerMesh>,
     /// The data at the pointer (Q-495).
     pub cursor_info: crate::cursor_info::CursorInfo,
+    /// The track and via sizes chosen for Interactive Routing, kept while the board is open.
+    pub route_sizes: crate::route::RouteSizes,
 }
 
 impl LoadedBoard {
@@ -633,6 +635,7 @@ impl OpenProject {
                             ghost: Vec::new(),
                             ghost_meshes: Vec::new(),
                             cursor_info: Default::default(),
+                            route_sizes: Default::default(),
                             stats: Default::default(),
                         })
                         .ok_or_else(|| format!("{lib}: no footprint {name}")),
@@ -670,6 +673,7 @@ impl OpenProject {
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),
+                        route_sizes: Default::default(),
                     }
                 });
                 self.boards.insert(doc.to_string(), r);
@@ -695,6 +699,7 @@ impl OpenProject {
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),
+                        route_sizes: Default::default(),
                         stats,
                     }
                 })
