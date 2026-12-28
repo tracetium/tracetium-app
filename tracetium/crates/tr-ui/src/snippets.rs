@@ -334,11 +334,12 @@ impl TracetiumApp {
                 ctx.memory_mut(|m| m.data.insert_temp(id, true));
                 notes
             }
-            Snippet::Board(board, bytes) => {
+            Snippet::Board(board, bytes, read) => {
                 let Some(Ok(target)) = p.boards.get(&doc) else {
                     return Ok(());
                 };
                 let (clip, notes) = file::board_clip(*board, &bytes, target.board().stackup())?;
+                let notes = read.into_iter().chain(notes).collect::<Vec<_>>();
                 self.board_clipboard = clip;
                 self.guide_clipboard.clear();
                 let id = egui::Id::new(("bpaste_req", doc.as_str()));

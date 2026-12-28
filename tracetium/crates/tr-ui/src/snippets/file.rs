@@ -56,8 +56,9 @@ impl Kind {
 #[derive(Clone, Debug)]
 pub enum Snippet {
     Sheet(Box<Sheet>, Vec<EmbeddedImage>),
-    /// The board and the bytes it was read from (what a component needs to be stored on another board).
-    Board(Box<Board>, Vec<u8>),
+    /// The board, the bytes it was read from (what a component needs to be stored on another board) and what the reader
+    /// could not take from the file, one sentence each ([`read_notes`]).
+    Board(Box<Board>, Vec<u8>, Vec<String>),
 }
 
 /// Read a snippet file; the error is a sentence without the path.
@@ -78,11 +79,21 @@ pub fn read(path: &Path) -> Result<Snippet, String> {
         }
         Kind::Board => {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes(&stem, &bytes)
+            let (board, stats) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes(&stem, &bytes)
                 .map_err(|e| e.to_string())?;
-            Ok(Snippet::Board(Box::new(board), bytes))
+            Ok(Snippet::Board(Box::new(board), bytes, read_notes(&stats)))
         }
     }
+}
+
+/// What the board reader skipped or could not use, one sentence each, for the panel and Messages: a snippet read in
+/// part is never shown or inserted as though it were whole (review PR 229 r1-3).
+pub fn read_notes(stats: &tr_io_refeda::pcbdoc::PcbReadStats) -> Vec<String> {
+    let skipped = stats
+        .skipped
+        .iter()
+        .map(|s| format!("not read from the file: {s}"));
+    skipped.chain(stats.notes.iter().cloned()).collect()
 }
 
 // ---- sheets
@@ -575,14 +586,10 @@ pub fn board_clip(
     file: &[u8],
     to: &Stackup,
 ) -> Result<(BoardClip, Vec<String>), String> {
-    let everywhere = Rect::new(
-        Point::new(-(1 << 50), -(1 << 50)),
-        Point::new(1 << 50, 1 << 50),
-    );
-    let ids = tr_render::board_pick::in_area(&board, everywhere, true, &|_| true);
     let dims: Vec<usize> = (0..board.dimensions().len()).collect();
     let from = board.stackup().clone();
     let ed = BoardEditor::new(board);
+    let ids = snippet_objects(&ed);
     let kept = without_keepouts(&ed.board, &ids);
     let (mut clip, dims_left) = ed.copy_with_dimensions(&kept, &dims);
     if clip.is_empty() {
@@ -591,13 +598,39 @@ pub fn board_clip(
     take_components(&mut clip, &ed.board, file)?;
     fit_layers(&mut clip, &from, to)?;
     let mut notes = Vec::new();
-    if kept.len() < ids.len() {
-        notes.push(keepouts_note(ids.len() - kept.len()));
+    let own = ed.board.keepouts().iter().filter(|k| k.component.is_none());
+    let keepouts = ids.len() - kept.len() + own.count();
+    if keepouts > 0 {
+        notes.push(keepouts_note(keepouts));
+    }
+    let left = kept.len().saturating_sub(clip.len());
+    if left > 0 {
+        notes.push(format!("{left} object(s) of the file cannot be inserted"));
     }
     if dims_left > 0 {
         notes.push(format!("{dims_left} dimension(s) are not inserted"));
     }
     Ok((clip, notes))
+}
+
+/// Every object of a snippet's board the clipboard takes: components with their parts, polygon pours and the free
+/// objects, hidden ones too. From the board itself, not the canvas picker, which leaves out pours and what the View
+/// Configuration hides – the file is the snippet, not what the view shows (review PR 229 r1-2).
+fn snippet_objects(ed: &BoardEditor) -> Vec<ObjectId> {
+    let b = &ed.board;
+    let free: Vec<ObjectId> = (b.tracks().iter().map(|x| ObjectId::from(x.id)))
+        .chain(b.arcs().iter().map(|x| x.id.into()))
+        .chain(b.vias().iter().map(|x| x.id.into()))
+        .chain(b.pads().iter().map(|x| x.id.into()))
+        .chain(b.fills().iter().map(|x| x.id.into()))
+        .chain(b.regions().iter().map(|x| x.id.into()))
+        .chain(b.texts().iter().map(|x| x.id.into()))
+        .chain(b.polygons().iter().map(|x| x.id.into()))
+        .collect();
+    // pours and the free ones; the parts of components and the copper of pours go with their owner
+    let mut ids = ed.deletable(&free);
+    ids.extend(b.components().iter().map(|c| ObjectId::from(c.id)));
+    ids
 }
 
 #[cfg(test)]
@@ -622,7 +655,7 @@ mod tests {
 
     fn board_of(s: Snippet) -> Board {
         match s {
-            Snippet::Board(b, _) => *b,
+            Snippet::Board(b, ..) => *b,
             Snippet::Sheet(..) => panic!("a sheet"),
         }
     }
@@ -1060,7 +1093,7 @@ mod tests {
             let blank =
                 tr_io_refeda::blank::blank_pcbdoc_bytes_of((4000.0, 4000.0), inner, &[]).unwrap();
             let (b, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("x", &blank).unwrap();
-            let Snippet::Board(s, bytes) = read(&to).unwrap() else {
+            let Snippet::Board(s, bytes, _) = read(&to).unwrap() else {
                 panic!("a sheet")
             };
             let (clip, _) = board_clip(*s, &bytes, b.stackup()).unwrap();

@@ -138,6 +138,7 @@ mod sheet_align;
 mod sheet_duplicate;
 mod sheet_page;
 mod sheet_snap;
+mod snippet_files;
 mod snippets;
 mod statusbar;
 mod sync_options;

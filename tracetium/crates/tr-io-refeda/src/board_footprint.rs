@@ -25,6 +25,43 @@ use tr_model::{
 /// once more at its new place; parts turned by 90° do not move at all.
 pub const GRID_ERROR: Coord = 2 * FILE_UNIT_REFEDA;
 
+/// How far from the origin a component and its parts may lie to be taken: within it the turns and moves of [`take`]
+/// cannot overflow. A file can state any number and the reader saturates what does not fit (review PR 229 r1-1).
+const REACH: Coord = 1 << 50;
+
+/// The error when component `id` of `board`, or a place of one of its parts, lies further than [`REACH`] from the
+/// origin.
+fn within_reach(board: &Board, id: ComponentId) -> crate::Result<()> {
+    let Some(c) = board.component(id) else {
+        return Ok(());
+    };
+    let p = board.component_parts(id);
+    let ring = |r: &Contour| r.vertices.iter().map(|v| v.p).collect::<Vec<_>>();
+    let mut at = vec![c.position];
+    at.extend(p.pads.iter().map(|x| x.position));
+    at.extend(p.vias.iter().map(|x| x.position));
+    at.extend(p.texts.iter().map(|x| x.position));
+    at.extend(p.arcs.iter().map(|x| x.center));
+    at.extend(p.tracks.iter().flat_map(|x| [x.start, x.end]));
+    at.extend(p.fills.iter().flat_map(|x| [x.corner1, x.corner2]));
+    for r in &p.regions {
+        at.extend(ring(&r.shape.outer));
+        at.extend(r.shape.holes.iter().flat_map(ring));
+    }
+    for b in &p.bodies {
+        at.push(b.position);
+        at.extend(ring(&b.outline));
+    }
+    let far = |q: &Point| q.x.unsigned_abs().max(q.y.unsigned_abs()) > REACH.unsigned_abs();
+    if at.iter().any(far) {
+        return Err(err(format!(
+            "component {}: it lies too far from the origin to be taken to another board",
+            c.designator
+        )));
+    }
+    Ok(())
+}
+
 fn err(m: impl Into<String>) -> crate::Error {
     crate::Error::Format(m.into())
 }
@@ -48,6 +85,9 @@ pub fn take_components(
     // placed from a library and not saved since: the records are there
     let known = |id: &ComponentId| edited.footprint_records(*id);
     let wanted: Vec<ComponentId> = ids.iter().filter(|c| known(c).is_none()).copied().collect();
+    for id in &wanted {
+        within_reach(edited, *id)?;
+    }
     let mut made = made(edited, template, &wanted)?.into_iter();
     for id in ids {
         out.push(match known(id) {
@@ -324,7 +364,7 @@ fn placed(
 fn same_but_for_the_grid(a: &ComponentParts, b: &ComponentParts) -> Result<(), &'static str> {
     // a place or an angle of `b`, where that of `a` is as good as the same
     let at = |a: Point, b: Point| {
-        let near = (a.x - b.x).abs() <= GRID_ERROR && (a.y - b.y).abs() <= GRID_ERROR;
+        let near = a.x.abs_diff(b.x).max(a.y.abs_diff(b.y)) <= GRID_ERROR.unsigned_abs();
         if near {
             b
         } else {

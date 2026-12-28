@@ -214,11 +214,16 @@ fn show(path: &Path) -> Result<Shown, String> {
                 picture: Picture::Sheet(s, area),
             }
         }
-        Snippet::Board(b, _) => Shown {
+        Snippet::Board(b, _, notes) => Shown {
             about: format!(
-                "board, {}, {}",
+                "board, {}, {}{}",
                 counted(b.components().len(), "part"),
-                counted(usize::from(b.copper_count()), "copper layer")
+                counted(usize::from(b.copper_count()), "copper layer"),
+                // a file read in part says so in its row (review PR 229 r1-3)
+                match notes.is_empty() {
+                    true => String::new(),
+                    false => format!(", read in part: {}", notes.join("; ")),
+                }
             ),
             picture: Picture::Board(Box::new(tr_render::board::build_scene(&b)), b.bbox()),
         },
