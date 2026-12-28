@@ -8,9 +8,9 @@
 //! * two edges that do not meet are cut between the point of each whose distance to the line of the other is `w`. That
 //!   cut can be much longer than `w`. They count only while one still stands in front of the other.
 //!
-//! [`crate::pour::remove_necks`] cuts the plain cases. Here are those where the short edge ends before its leg does, taken
-//! away on top: a cut that would leave more copper than the opening gives nothing back, as the copper left would be
-//! narrower than the limit.
+//! [`crate::pour::remove_necks`] cuts the plain cases. Here are those where the short edge ends before its leg does,
+//! taken away on top: a cut that would leave more copper than the opening gives nothing back, as the copper left would
+//! be narrower than the limit.
 
 use crate::boolean::{self, Shapes, GRID, IP};
 use crate::edgegrid::EdgeGrid;
@@ -136,8 +136,9 @@ fn cut_of(v: P, straight: P, chain: impl Iterator<Item = P>, side: f64, w: f64) 
             cut.push(to);
         } else {
             let height = |p: P| cross(sub(p, v), b) * side;
-            let ahead = dot(sub(from, v), b).max(dot(sub(to, v), b));
-            let done = height(from) >= w || cos < LEAST_COS || sin < LEAST_SIN || ahead <= gone;
+            // an edge that still runs along the straight one (cos above LEAST_COS) stands in front of it; how far the
+            // first leg cut it does not matter, the chain of a round gap goes on steeply past that (r1-1 of PR 158)
+            let done = height(from) >= w || cos < LEAST_COS || sin < LEAST_SIN;
             if done {
                 break;
             }
@@ -275,9 +276,17 @@ mod tests {
             (30.2588, 0.0),
             (37.28985, 7.9),
         ];
+        // the first side is longer than the next one runs on along the line: the cut still goes past it
+        let steep_next = vec![
+            (28.53666, 9.5),
+            (29.22776, 7.83155),
+            (30.2588, 0.0),
+            (39.09439, 9.5),
+        ];
         for (neck, y, cut) in [
             (8.0, 5.0, short_leg),
             (8.0, 7.9, past_one),
+            (10.0, 9.5, steep_next),
             // the leg fits, or the line is far: the plain cut
             (8.0, 6.5, vec![]),
             (5.0, 6.5, vec![]),
