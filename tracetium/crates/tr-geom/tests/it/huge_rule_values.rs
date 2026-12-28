@@ -14,7 +14,7 @@ struct Case {
     pullback: Option<Coord>,
     neck_from_rule: bool,
     polygon_clearance: Option<Coord>,
-    /// Keep-Out track, board cut-out, turned pads, an L-shaped region and a text.
+    /// Keep-Out track, board cut-out, turned pads, an L-shaped region, an arc and a text.
     crowded: bool,
 }
 
@@ -68,6 +68,15 @@ fn board(case: &Case, off: Coord, w: Coord) -> (Board, PolygonId) {
         let corner = corner.map(|(x, y)| at(x * MM, y * MM));
         let shape = Shape::new(Contour::from_points(corner));
         b.add_region(top, shape, RegionKind::Copper, Some(sig));
+        b.add_arc(
+            top,
+            at(9 * MM, 5 * MM),
+            2 * MM,
+            20.0,
+            200.0,
+            200 * UM,
+            Some(sig),
+        );
         b.add_text(top, at(12 * MM, 3 * MM), MM, "A");
     }
     let settings = PourSettings {

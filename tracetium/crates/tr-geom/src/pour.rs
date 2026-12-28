@@ -734,12 +734,14 @@ pub fn pour_reach_on(
     rule: &dyn ClearanceRule,
     opts: &PourOpts,
 ) -> Coord {
-    // a square text-box hole (probe T1) of a rotated text reaches up to
-    // cl·√2 beyond the text's bbox
+    // the square hole of a rotated text box (probe T1) or sharp pad reaches up
+    // to cl·√2 beyond the object's bbox
     let tb = if board
         .iter()
-        .any(|o| o.kind == Kind::Text && o.part_on(layer).is_some())
-    {
+        .filter_map(|o| Some((o, o.part_on(layer)?)))
+        .any(|(o, part)| {
+            o.kind == Kind::Text || sharp_pad(o, part).is_some_and(|r| r % 90.0 != 0.0)
+        }) {
         rule.max_rule() / 2
     } else {
         0
@@ -845,7 +847,7 @@ pub(crate) fn pour_core(
             };
             add_clip(
                 &mut ov,
-                kept_shape(o, part, cl, net, layer, opts)
+                measured_hole(o, part, cl, net, layer, opts, qbb)
                     .unwrap_or_else(|| crate::stage!(13, obstacle(part, cl, opts.tol, qbb))),
             );
             n_obs += 1;
@@ -1185,6 +1187,7 @@ fn remove_necks_once(
                 cusp_caps(copper, &src, &opened, &patches, &tips, h, window)
             );
             tips.extend(caps);
+            tips.extend(crate::neck_tip::chain_cuts(copper, h, window));
         }
         // ((opened ∪ patches) \ tips) ∩ copper, one overlay (run 46; was
         // three). The final ∩ copper clips the re-grown boundary, which may
@@ -3069,7 +3072,7 @@ const CUSP_COLLINEAR: f64 = 10.0;
 /// `ring` without the vertices that lie within `tol` grid units of the
 /// segment between their neighbours (repeated until none is left; a ring
 /// that would fall below 3 vertices is returned as it was).
-fn drop_collinear(ring: &[IP], tol: f64) -> Vec<IP> {
+pub(crate) fn drop_collinear(ring: &[IP], tol: f64) -> Vec<IP> {
     let mut r: Vec<IP> = ring.to_vec();
     loop {
         let n = r.len();
@@ -3224,7 +3227,7 @@ const ACUTE_DISK_FIT: f64 = 1.42;
 /// Whether segment `a`–`b` meets the convex CCW polygon `poly` shrunk by
 /// `eps` (each side moved inward by `eps`): Cyrus–Beck clipping of the
 /// segment by the inner half-planes.
-fn segment_meets_convex(a: [f64; 2], b: [f64; 2], poly: &[[f64; 2]], eps: f64) -> bool {
+pub(crate) fn segment_meets_convex(a: [f64; 2], b: [f64; 2], poly: &[[f64; 2]], eps: f64) -> bool {
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     let d = [b[0] - a[0], b[1] - a[1]];
     let n = poly.len();
@@ -3492,34 +3495,87 @@ pub(crate) fn kept_clearance(
     zone_clearance(rule, o, zrep, layer, opts)
 }
 
-/// The hole around `part` of `o` that is not `part` grown by the clearance: the square one of a text box of another net,
-/// and the own closed gap of a "no connect" land, which has the form of a relief (square around a sharp rectangle,
-/// measured).
-pub(crate) fn kept_shape(
+/// The holes the pour cuts at clearance `cl` in a way of their own (measured
+/// in RefEDA, Q-449): with square corners around a text box of another net
+/// ([`text_box_obstacle`]) and a sharp rectangular pad, and with every side
+/// taken as a track without width around a free region, as needed inside `qbb`
+/// (see [`obstacle`], which cuts the hole when this is `None`). A "no connect"
+/// land with its own closed gap has that instead, in the form of a relief
+/// (square around a sharp rectangle, measured).
+pub(crate) fn measured_hole(
     o: &Obj,
     part: &crate::board::Part,
     cl: Coord,
     net: Option<NetId>,
     layer: LayerId,
     opts: &PourOpts,
+    qbb: BBox,
 ) -> Option<Shapes> {
     if part.hole {
         return None;
     }
-    if same_net(o.net, net) {
-        let (Some(PadConnect::None), own) = o.connect_on(layer) else {
-            return None;
+    let own_net = same_net(o.net, net);
+    if let (true, (Some(PadConnect::None), own)) = (own_net, o.connect_on(layer)) {
+        if let Some(gap) = own.closed_gap {
+            let gap = gap.clamp(0, crate::model::MAX_NECK_WIDTH);
+            let rs = opts.relief_shape;
+            return Some(relief_ring(&part.shape, gap, opts.tol, true, rs));
+        }
+    }
+    let cl = crate::range::bounded_gap(cl);
+    if o.kind == Kind::Region {
+        return region_hole(part, cl, opts.tol, qbb);
+    }
+    if sharp_pad(o, part).is_some() {
+        let square = ReliefShape {
+            sharp_ring: true,
+            ..ReliefShape::default()
         };
-        let gap = own.closed_gap?.clamp(0, crate::model::MAX_NECK_WIDTH);
-        return Some(relief_ring(
-            &part.shape,
-            gap,
-            opts.tol,
-            true,
-            opts.relief_shape,
-        ));
+        return (cl > 0).then(|| relief_ring(&part.shape, cl, UM, true, square));
+    }
+    if own_net {
+        return None;
     }
     text_box_obstacle(o, part, cl)
+}
+
+/// Most sides of a region whose hole is put together side by side; a larger
+/// one gets the plain offset.
+const REGION_SIDES: usize = 400;
+
+/// The sides near `qbb` only: the others change nothing within `cl` of the poured part.
+fn region_hole(part: &crate::board::Part, cl: Coord, tol: Coord, qbb: BBox) -> Option<Shapes> {
+    let crate::dist::CoreKind::Area(rings) = &part.core.kind else {
+        return None;
+    };
+    if cl <= 0 || rings.iter().map(Vec::len).sum::<usize>() > REGION_SIDES {
+        return None;
+    }
+    let mut parts = vec![boolean::to_polys(&part.shape, tol, true)];
+    for ring in rings {
+        for (i, a) in ring.iter().enumerate() {
+            let side = [*a, ring[(i + 1) % ring.len()]];
+            if !BBox::of_points(&side).intersects(&qbb) {
+                continue;
+            }
+            let r = (cl + boolean::OBSTACLE_SLACK) as f64;
+            let grown = boolean::convex_round(&side, r, tol, true);
+            parts.push(vec![vec![crate::range::grown_ring(grown)]]);
+        }
+    }
+    Some(boolean::union_all(parts.iter()))
+}
+
+/// Rotation of a pad with a sharp rectangle for a land.
+fn sharp_pad(o: &Obj, part: &crate::board::Part) -> Option<f64> {
+    match part.shape {
+        Shape::Rect {
+            rot_deg,
+            corner: Corner::Sharp,
+            ..
+        } if o.kind == Kind::Pad => Some(rot_deg),
+        _ => None,
+    }
 }
 
 /// Clearance for a same-net "no connect" object: the rule for the pair with

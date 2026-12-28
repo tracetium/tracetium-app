@@ -60,8 +60,8 @@ struct Kept<'a> {
     core: Cow<'a, Core>,
     cl: Coord,
     part: &'a Part,
-    /// The hole when it has a form of its own ([`kept_shape`]).
-    shape: Option<Shapes>,
+    /// The hole when it has a form of its own ([`measured_hole`]).
+    own: Option<Shapes>,
 }
 
 /// Edges of `zone` whose box meets `bb`.
@@ -146,7 +146,7 @@ impl SpokeBlock<'_> {
 
     /// The hole the pour cuts around `k`, exact inside `bb`.
     fn clip(&self, k: &Kept, bb: BBox) -> Shapes {
-        match &k.shape {
+        match &k.own {
             Some(t) => t.clone(),
             None => obstacle(k.part, k.cl, self.opts.tol, bb.inflate(k.cl + 10 * UM)),
         }
@@ -223,7 +223,7 @@ impl SpokeBlock<'_> {
     /// Everything the pour keeps clear of whose clearance reaches `bb`.
     fn kept_near(&self, bb: BBox) -> Vec<Kept<'_>> {
         let most = self.rule.max_rule().max(self.opts.clearance.unwrap_or(0));
-        // the square corners of a text box reach farther
+        // the corners of a square hole reach farther
         let query = bb.inflate(most + most / 2);
         let mut ids: Vec<_> = self.board.index.query_box(self.layer, query).collect();
         ids.sort_unstable();
@@ -235,8 +235,8 @@ impl SpokeBlock<'_> {
                 let cl = kept_clearance(
                     self.rule, obj, part, self.zrep, self.net, self.layer, self.opts,
                 )?;
-                let shape = kept_shape(obj, part, cl, self.net, self.layer, self.opts);
-                let (core, cl) = match &shape {
+                let own = measured_hole(obj, part, cl, self.net, self.layer, self.opts, query);
+                let (core, cl) = match &own {
                     Some(t) => (Cow::Owned(core_of_shapes(t)), 0),
                     None => (Cow::Borrowed(&part.core), cl),
                 };
@@ -245,7 +245,7 @@ impl SpokeBlock<'_> {
                     core,
                     cl,
                     part,
-                    shape,
+                    own,
                 })
             })
             .collect()

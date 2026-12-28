@@ -336,7 +336,9 @@ fn acute_corner_leaves_no_copper_narrower_than_the_neck_width() {
         let f = fill_of(&b, poly);
         // on the bisector y = 15 mm: half opening ≈ 10°, the copper between the tracks at
         // x is about 2·((x − 10 mm)·tan 10° − (w/2 + GAP)/cos 10°) wide
-        let narrow = Point::new(13 * MM, 15 * MM); // ≈ 0.44 mm wide: below the neck
+        // ≈ 0.39 mm wide, below the neck, and left of the round end the opening leaves (12.975 mm: half the neck
+        // before the place where the copper is as wide as it)
+        let narrow = Point::new(12_900 * UM, 15 * MM);
         let wide = Point::new(25 * MM, 15 * MM); // ≈ 4.5 mm wide
         assert!(
             inside(&f, wide),

@@ -260,7 +260,15 @@ fn a_pour_keeps_its_clearance_from_a_named_region() {
     for (layer, keepout) in [(top, false), (top, true), (Layer::KeepOut, false)] {
         let named = gap(RegionKind::Named, layer, keepout);
         let copper = gap(RegionKind::Copper, layer, keepout);
-        assert!((RULE..RULE + 5 * UM).contains(&named), "{layer:?} {named}");
+        // the hole around a region that is no keep-out has the measured outline: the corner of an octagon around the rule
+        // circle points at the pour (tests/it/clearance_outline.rs)
+        let measured = (RULE as f64 / (std::f64::consts::PI / 8.0).cos()) as Coord;
+        let free = !keepout && layer != Layer::KeepOut;
+        let least = if free { measured } else { RULE };
+        assert!(
+            (least..least + 5 * UM).contains(&named),
+            "{layer:?} {named}"
+        );
         assert!((named - copper).abs() <= 2 * UM, "{named} {copper}");
     }
 }
