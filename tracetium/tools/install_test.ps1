@@ -507,7 +507,7 @@ $shardDone = $true
     # Q-333: the shard's report - also when a step threw (complete = false); the merge run reads it
     $shardLeft = $false
     if ($shardDone) { Invoke-Uninstall; $shardLeft = Test-Path $exe.FullName }
-    $shardRep = [ordered]@{ shard = $Shard; shards = $Shards; out = $Out; empty_dirs = @(Get-EmptyDirs $Out); machine = $env:COMPUTERNAME; complete = $shardDone; seconds = [int]$shardSw.Elapsed.TotalSeconds;
+    $shardRep = [ordered]@{ shard = $Shard; shards = $Shards; out = $Out; empty_dirs = @(Get-EmptyDirs $Out); file_times = @(Get-FileTimes $Out); machine = $env:COMPUTERNAME; complete = $shardDone; seconds = [int]$shardSw.Elapsed.TotalSeconds;
       steps = @($shardRan); missing = @($shardMissing); focus_steals = @($script:focusSteals); uninstalled = ($shardDone -and -not $shardLeft); last_step = $script:lastStep }
     $shardId = Get-ShardIdentity $Installer
     foreach ($id in @($shardId.get_Keys())) { $shardRep[$id] = $shardId[$id] }

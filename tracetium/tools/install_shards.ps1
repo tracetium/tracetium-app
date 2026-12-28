@@ -21,6 +21,14 @@ function Get-EmptyDirs([string]$root) {
   }
 }
 
+function Get-FileTimes([string]$root) {
+  # "<ticks>|<path below $root>" of every file: an artifact does not keep the time a file was written, and a check may
+  # compare two of them (pdn: the board was not written again)
+  foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -File -Force)) {
+    "$($f.LastWriteTimeUtc.Ticks)|" + ($f.FullName.Substring($root.Length).TrimStart('\', '/') -replace '/', '\')
+  }
+}
+
 function Get-InstallStepResources($step) {
   $r = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
   foreach ($d in @($step.fresh)) { if ($d) { [void]$r.Add([string]$d) } }
@@ -83,7 +91,8 @@ function Get-ShardIdentity([string]$installer) {
 function Merge-InstallShards([string]$from, [string]$out, $steps, $identity) {
   # copies every shard folder under $from (a folder holding shard_<k>.json, as install_test.ps1 -Shard writes it) into
   # $out and returns @{ problems = <sentences>; focus = <focus steals of all shards>; shards = <summary>; outs = <the
-  # folders the shards wrote to on their machines> }. Folders a shard left empty are made again.
+  # folders the shards wrote to on their machines> }. Folders a shard left empty are made again, and every file gets the
+  # time it was written on the shard's machine.
   # A problem: a shard missing, twice, unfinished, failed or not of $identity (Get-ShardIdentity: the output of an older
   # run left in a kept workspace); a step not run, run twice or in the wrong shard (a group
   # split across shards); one file written by two shards. Shard-local files are kept apart: steps.log is appended
@@ -140,9 +149,12 @@ function Merge-InstallShards([string]$from, [string]$out, $steps, $identity) {
   $stepsLog = New-Object System.Collections.Generic.List[string]
   foreach ($k in (@($mans.Keys) | Sort-Object)) {
     $d = $mans[$k].dir
+    $times = @{}
+    foreach ($t in @($mans[$k].m.file_times)) { if ($t) { $at, $name = ([string]$t).Split([char[]]'|', 2); $times[$name] = [long]$at } }
     foreach ($f in @(Get-ChildItem -Path $d -Recurse -File -Force)) {
       $rel = $f.FullName.Substring($d.Length).TrimStart('\', '/')
       $relN = $rel -replace '/', '\'
+      $written = $times[$relN]
       if ($relN -eq "steps.log") { $stepsLog.AddRange([string[]]@(Get-Content -LiteralPath $f.FullName)); continue }
       if (@("old_name_uninstall.cmd", "old_name_uninstalled.txt") -contains $relN) { continue }
       if ($relN.StartsWith("logs\")) { $relN = "logs\shard$k\" + $relN.Substring(5) }
@@ -153,6 +165,7 @@ function Merge-InstallShards([string]$from, [string]$out, $steps, $identity) {
       $dd = Split-Path -Parent $dst
       if (-not (Test-Path -LiteralPath $dd)) { New-Item -ItemType Directory -Force -Path $dd | Out-Null }
       [System.IO.File]::Copy($f.FullName, $dst, $true)
+      if ($written) { [System.IO.File]::SetLastWriteTimeUtc($dst, (New-Object DateTime($written, [DateTimeKind]::Utc))) }
     }
     foreach ($e in @($mans[$k].m.empty_dirs)) { if ($e) { New-Item -ItemType Directory -Force -Path (Join-Path $out $e) | Out-Null } }
   }
