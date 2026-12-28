@@ -18,6 +18,8 @@ pub enum PaletteCmd {
     UpdateFromLibraries,
     Align,
     MoveBy,
+    SaveSnippet,
+    InsertSnippet,
     FlipSelection,
     FitDocument,
     Home,
@@ -36,7 +38,7 @@ pub enum PaletteCmd {
 }
 
 impl PaletteCmd {
-    pub const ALL: [PaletteCmd; 27] = [
+    pub const ALL: [PaletteCmd; 29] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
@@ -49,6 +51,8 @@ impl PaletteCmd {
         PaletteCmd::UpdateFromLibraries,
         PaletteCmd::Align,
         PaletteCmd::MoveBy,
+        PaletteCmd::SaveSnippet,
+        PaletteCmd::InsertSnippet,
         PaletteCmd::FlipSelection,
         PaletteCmd::FitDocument,
         PaletteCmd::Home,
@@ -80,6 +84,8 @@ impl PaletteCmd {
             PaletteCmd::UpdateFromLibraries => "Tools › Update From Libraries…",
             PaletteCmd::Align => "Edit › Align › Align…",
             PaletteCmd::MoveBy => "Edit › Move › Move Selection by X, Y…",
+            PaletteCmd::SaveSnippet => "Edit › Snippet › Save Selection as Snippet…",
+            PaletteCmd::InsertSnippet => "Edit › Snippet › Insert Snippet…",
             PaletteCmd::FlipSelection => "Edit › Move › Flip Selection",
             PaletteCmd::FitDocument => "View › Fit Document",
             PaletteCmd::Home => "View › Home",

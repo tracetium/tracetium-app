@@ -30,6 +30,7 @@ mod reposition_scripts;
 mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
+mod snippet_scripts;
 mod stitching_scripts;
 mod symbol_drawing_scripts;
 mod symbol_wizard_scripts;
@@ -67,6 +68,7 @@ pub(super) const MODULES: &[Lookup] = &[
     pour_edge_scripts::script,
     port_sheet_scripts::script,
     save_scripts::script,
+    snippet_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,
     stitching_scripts::script,

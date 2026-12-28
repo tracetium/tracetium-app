@@ -29,6 +29,10 @@ tr-route = { path = "../tr-route" }
 # macOS, the installed OpenSSL 3 on Linux. No C code is compiled for it (never the feature `vendored`).
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 
+# deleted snippets go to the recycle bin (MIT, Rust only): Windows shell, macOS Finder, the freedesktop trash folder.
+# 5.4 or later: a file the bin cannot take stays where it is, it is never deleted for good
+trash = "5.4.2"
+
 [dev-dependencies]
 # tests/mcad_snapshot.rs reads the written JSON
 serde_json = { workspace = true }

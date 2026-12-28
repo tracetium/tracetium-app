@@ -170,6 +170,8 @@ mod sheet_from;
 mod sheet_hierarchy;
 mod sheet_page;
 mod sheet_snap;
+mod snippet_files;
+mod snippets;
 mod spreadsheet_csv;
 mod statusbar;
 mod symbol_drawing;

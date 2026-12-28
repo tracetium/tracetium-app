@@ -2,7 +2,7 @@
 //! (Edit › Copy With Reference waits for a click on the sheet; Paste puts that point on the cursor) and the
 //! preference Reset Designators on Paste (pasted parts get `<prefix>?` inside the same undo step as the paste).
 
-use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
+use tr_model::sch::{SchFont, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::Point;
 
 /// The schematic clipboard: copied objects (owners clipboard-relative, as [`tr_edit::SheetEditor::copy`] gives
@@ -14,6 +14,8 @@ pub struct SchClip {
     pub objs: Vec<SchObject>,
     /// Paste handle picked by Copy With Reference; `None` = the first top-level object's location.
     pub anchor: Option<Point>,
+    /// The font table the font numbers of `objs` belong to; empty = that of the sheet they are pasted into.
+    pub fonts: Vec<SchFont>,
     /// Pasted components get `<prefix>?` designators.
     pub reset_designators: bool,
 }
@@ -27,6 +29,7 @@ impl SchClip {
     pub fn set(&mut self, objs: Vec<SchObject>, anchor: Option<Point>) {
         self.objs = objs;
         self.anchor = anchor;
+        self.fonts.clear();
     }
 }
 
@@ -163,11 +166,45 @@ pub fn paste(
         0
     };
     let offset = sch_paste_offset_at(&ed.sheet, &objs, clip.anchor, raw, snapped);
-    let ids = ed.paste(&objs, offset, "Paste");
+    let ids = ed.paste_with_fonts(&objs, &clip.fonts, offset, "Paste");
     let msg = (n > 0).then(|| {
         format!("Paste: {n} designator(s) reset to <prefix>? – Tools › Annotation numbers them")
     });
     (ids, msg)
+}
+
+/// Said when [`floating_paste`] starts.
+pub(crate) const FLOATING_HINT: &str =
+    "Paste: click to place, Space / X / Y turn or mirror it, Esc or right-click cancels";
+
+/// The clipboard hung on the cursor of the sheet `doc`, when that was asked for (egui temp id `sstamp_paste`): the
+/// placing click makes the same step "Paste" as [`paste`], once.
+pub(crate) fn floating_paste(
+    ui: &egui::Ui,
+    doc: &str,
+    ed: &tr_edit::SheetEditor,
+    clip: &SchClip,
+) -> Option<crate::SheetStamp> {
+    let id = egui::Id::new(("sstamp_paste", doc));
+    if !ui.memory_mut(|m| m.data.remove_temp::<bool>(id).unwrap_or(false)) {
+        return None;
+    }
+    let mut objs = clip.objs.clone();
+    if clip.reset_designators {
+        reset_designators(&mut objs);
+    }
+    let first = objs.iter().find(|o| o.owner.is_none())?;
+    Some(crate::SheetStamp {
+        // a wire has its place in its points
+        anchor: clip
+            .anchor
+            .unwrap_or_else(|| first.points.first().copied().unwrap_or(first.location)),
+        clip: std::sync::Arc::new(objs),
+        fonts: std::sync::Arc::new(clip.fonts.clone()),
+        label: "Paste",
+        depth0: ed.undo_depth(),
+        off: None,
+    })
 }
 
 /// Every top-level component's own designator text becomes `<prefix>?` (`R12` → `R?`, multi-part `U1` → `U?`: the
