@@ -31,7 +31,7 @@ pub struct Design {
 /// Reads the board document `name` (`Main.PcbDoc`) from `bytes`.
 pub fn board_design(name: &str, bytes: &[u8]) -> Result<Design, String> {
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let (board, _) = read_pcbdoc_bytes(name, bytes).map_err(|e| e.to_string())?;
+    let (board, read) = read_pcbdoc_bytes(name, bytes).map_err(|e| e.to_string())?;
     let used: BTreeSet<&str> = board
         .bodies()
         .iter()
@@ -140,16 +140,30 @@ pub fn board_design(name: &str, bytes: &[u8]) -> Result<Design, String> {
             "geometry",
         );
     }
-    let with_body: BTreeSet<_> = board
-        .bodies()
-        .iter()
-        .filter(|b| !matches!(&b.model, BodyModel::Step { model_id } if unread.contains_key(model_id.as_str())))
-        .filter_map(|b| b.component)
-        .collect();
+    for (severity, title, lines) in [
+        (
+            "dropped",
+            "Records of the board file that were left out",
+            &read.skipped,
+        ),
+        (
+            "degraded",
+            "Values of the board file that could not be used",
+            &read.notes,
+        ),
+    ] {
+        for l in lines.iter().take(NAMED) {
+            lost(severity, title, stem, l.clone(), "record");
+        }
+        if let Some(more) = lines.len().checked_sub(NAMED).filter(|n| *n > 0) {
+            lost(severity, title, stem, format!("and {more} more"), "record");
+        }
+    }
+    let with_body: BTreeSet<&str> = placements.iter().map(|p| p.refdes.as_str()).collect();
     let without: BTreeSet<&str> = board
         .components()
         .iter()
-        .filter(|c| !with_body.contains(&c.id))
+        .filter(|c| !with_body.contains(c.designator.as_str()))
         .map(|c| c.designator.as_str())
         .collect();
     let shown = board.components().iter().count() - without.len();

@@ -12,7 +12,7 @@
 use crate::snapshot::{Transform4x4, IDENTITY_4X4};
 use crate::source::{listed_file, matrix};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -232,7 +232,7 @@ pub fn items_of(doc: &Path) -> Result<Contents, String> {
             items.push(item);
         } else {
             left_out.push(format!(
-                "{}: a KiCad board is not placed in SolidCraft yet",
+                "{}: a .kicad_pcb board is not placed in SolidCraft yet",
                 item.name
             ));
         }
@@ -437,7 +437,7 @@ pub enum Do {
 }
 
 /// The items of a document as they were last handed to a design.
-type Baseline = BTreeMap<String, (Option<OurId>, Transform4x4)>;
+type Baseline = HashMap<Option<OurId>, (String, Transform4x4)>;
 
 /// The connection and what it remembers while the program runs.
 #[derive(Default)]
@@ -463,6 +463,8 @@ pub struct LiveLink {
     failed: BTreeMap<(String, u64), (Instant, String)>,
     /// (design, document, item) → when to place or move it again, and why SolidCraft refused.
     refused: BTreeMap<(String, PathBuf, String), (Instant, String)>,
+    /// (design, document, item) that was moved on both sides; it is left to the user.
+    both: BTreeSet<(String, PathBuf, String)>,
 }
 
 impl LiveLink {
@@ -604,6 +606,13 @@ impl LiveLink {
         of_file()
             .find(|l| l.name == item.name)
             .or_else(|| of_file().next().filter(|_| alone))
+    }
+
+    /// The component of a file with exactly this name.
+    fn named(&self, name: &str, file: &Path) -> Option<&Linked> {
+        let file = same_file(file);
+        let is = |l: &&Linked| l.name == name && l.file == file;
+        self.links.iter().find(is)
     }
 
     /// One look at everything: connects, has SolidCraft read again what was saved, moves what was moved in `docs` (the
@@ -805,10 +814,16 @@ impl LiveLink {
         let Ok((items, _)) = self.items(doc) else {
             return Ok(());
         };
-        if is_board(doc) || !items.iter().any(|i| self.component(i, false).is_some()) {
+        let key = (self.document(), doc.to_path_buf());
+        let given = self.given.get(&key);
+        let there = |i: &Item| {
+            let old = given.and_then(|g| g.get(&i.id));
+            self.component(i, false).is_some()
+                || old.is_some_and(|(name, _)| self.named(name, &i.file).is_some())
+        };
+        if is_board(doc) || !items.iter().any(there) {
             return Ok(());
         }
-        let key = (self.document(), doc.to_path_buf());
         // the first look at this design: it may differ on purpose, the user decides
         let Some(mut given) = self.given.remove(&key) else {
             let now = items.iter().map(given_of).collect();
@@ -830,44 +845,70 @@ impl LiveLink {
         said: &mut Vec<String>,
     ) -> Result<(), LinkError> {
         let design = self.document();
+        // the design was handed these; an item is found again by its ID when its designator changed
+        let before = given.clone();
+        let theirs = Handed {
+            links: self.links.clone(),
+            given: &before,
+            items,
+        };
         let mut changed = false;
         for i in items {
-            let mut known = self.component(i, false).cloned();
-            let mut old = None;
-            if known.is_none() && !given.contains_key(&i.name) {
-                old = self.old_name(i, given);
-                known = old.clone();
-            }
-            let was = given.get(old.as_ref().map_or(&i.name, |l| &l.name));
+            let mine = before.get(&i.id);
+            let (known, old) = match mine.and_then(|(name, _)| theirs.get(name, i)) {
+                Some(l) => (Some(l.clone()), (l.name != i.name).then(|| l.clone())),
+                None => {
+                    let l = theirs.get(&i.name, i).filter(|l| !theirs.taken(l, i));
+                    (l.cloned(), None)
+                }
+            };
+            let was = match (mine, &known) {
+                (None, Some(l)) => theirs.gone(&l.name),
+                _ => mine.map(|(_, m)| m),
+            };
+            let moved = was.is_some_and(|was| !same_place(was, &i.place));
             let wanted = match (was, &known) {
-                (Some(was), Some(_)) => old.is_some() || !same_place(&was.1, &i.place),
+                (Some(_), Some(_)) => old.is_some() || moved,
                 (None, None) => true,
                 _ => false,
             };
             let key = (design.clone(), doc.to_path_buf(), i.name.clone());
             if !wanted {
                 self.refused.remove(&key);
-                if was.is_none() || known.is_none() {
-                    given.extend([given_of(i)]);
+                self.both.remove(&key);
+                given.extend([given_of(i)]);
+                continue;
+            }
+            let refused = self.refused.get(&key);
+            if refused.is_some_and(|(t, _)| *t > Instant::now()) {
+                continue;
+            }
+            let elsewhere = |m: &Transform4x4| {
+                let at = known.as_ref().and_then(|l| l.at.as_ref());
+                at.is_some_and(|(_, at)| !same_place(at, m))
+            };
+            if moved && was.is_some_and(elsewhere) && elsewhere(&i.place) {
+                if self.both.insert(key) {
+                    said.push(format!(
+                        "[Warning] SolidCraft: {} was moved here and in {} and stays there; choose its place in Live \
+                         Link to SolidCraft",
+                        i.name, self.design
+                    ));
                 }
                 continue;
             }
-            let before = self.refused.get(&key);
-            if before.is_some_and(|(t, _)| *t > Instant::now()) {
-                continue;
-            }
+            self.both.remove(&key);
             if !self.in_front(&design)? {
                 // the rest is brought when this design is in front again
                 return Ok(());
             }
-            let moved = was.is_some_and(|was| !same_place(&was.1, &i.place));
             let mut r = Ok(false);
             if let Some(l) = &old {
                 r = self.rename(l, i, said).map(|()| true);
                 if r.is_ok() {
                     // the place it has until it is moved
-                    let was = given.remove(&l.name).unwrap_or(given_of(i).1);
-                    given.insert(i.name.clone(), was);
+                    let place = was.copied().unwrap_or(i.place);
+                    given.insert(i.id, (i.name.clone(), place));
                     changed = true;
                 }
             }
@@ -886,8 +927,8 @@ impl LiveLink {
                 }
                 Err(LinkError::Refused(why)) => {
                     let again = Instant::now() + RETRY;
-                    let before = self.refused.insert(key, (again, why.clone()));
-                    if before.is_none_or(|(_, w)| w != why) {
+                    let refused = self.refused.insert(key, (again, why.clone()));
+                    if refused.is_none_or(|(_, w)| w != why) {
                         let not = match &known {
                             Some(l) if l.name != i.name => "renamed or moved",
                             Some(_) => "moved",
@@ -902,13 +943,16 @@ impl LiveLink {
                 Err(e) => return Err(e),
             }
         }
-        let gone: Vec<String> = given
-            .keys()
-            .filter(|n| !items.iter().any(|i| i.name == **n))
-            .cloned()
-            .collect();
+        let mut gone: Vec<String> = Vec::new();
+        given.retain(|id, (name, _)| {
+            let there = items.iter().any(|i| i.id == *id);
+            if !there && !items.iter().any(|i| i.name == *name) {
+                gone.push(name.clone());
+            }
+            there
+        });
+        gone.sort();
         for name in gone {
-            given.remove(&name);
             if self.links.iter().any(|l| l.name == name) {
                 said.push(format!(
                     "[Info] SolidCraft: {name} is no longer in the assembly; it stays in {} until you delete it there",
@@ -923,15 +967,6 @@ impl LiveLink {
             self.look_at_design(true)?;
         }
         Ok(())
-    }
-
-    /// The component of an item that was handed to the design under another designator.
-    fn old_name(&self, item: &Item, given: &Baseline) -> Option<Linked> {
-        let file = same_file(&item.file);
-        let old = |l: &&Linked| {
-            l.file == file && given.get(&l.name).is_some_and(|(id, _)| *id == item.id)
-        };
-        self.links.iter().find(old).cloned()
     }
 
     fn rename(&mut self, l: &Linked, i: &Item, said: &mut Vec<String>) -> Result<(), LinkError> {
@@ -1080,8 +1115,39 @@ impl LiveLink {
     }
 }
 
-fn given_of(i: &Item) -> (String, (Option<OurId>, Transform4x4)) {
-    (i.name.clone(), (i.id, i.place))
+/// The components of a design and what they were handed as, before anything is brought.
+struct Handed<'a> {
+    links: Vec<Linked>,
+    given: &'a Baseline,
+    items: &'a [Item],
+}
+
+impl Handed<'_> {
+    /// The component `name` of the file of `item`.
+    fn get(&self, name: &str, item: &Item) -> Option<&Linked> {
+        let file = same_file(&item.file);
+        let is = |l: &&Linked| l.name == name && l.file == file;
+        self.links.iter().find(is)
+    }
+
+    /// Whether the component belongs to another item, which has got a new designator now.
+    fn taken(&self, l: &Linked, item: &Item) -> bool {
+        self.items.iter().any(|i| {
+            let theirs = self.given.get(&i.id).and_then(|(n, _)| self.get(n, i));
+            i.id != item.id && theirs.is_some_and(|t| t.id == l.id)
+        })
+    }
+
+    /// Where the item `name` was that is not in the document any more.
+    fn gone(&self, name: &str) -> Option<&Transform4x4> {
+        let there = |id: &Option<OurId>| self.items.iter().any(|i| i.id == *id);
+        let mut gone = self.given.iter().filter(|(id, _)| !there(id));
+        gone.find(|(_, (n, _))| n == name).map(|(_, (_, m))| m)
+    }
+}
+
+fn given_of(i: &Item) -> (Option<OurId>, (String, Transform4x4)) {
+    (i.id, (i.name.clone(), i.place))
 }
 
 fn is_board(doc: &Path) -> bool {

@@ -4,16 +4,24 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::solidcraft_live::{open_buttons, Open};
 use crate::toast::{Toast, ToastAction, ToastKind};
 use crate::TracetiumApp;
 
+/// The window.
 pub const TITLE: &str = "Live Link to Fusion";
+/// The item of the Tools and the Assembly menu.
 pub const MENU_LABEL: &str = "Live Link to Fusion…";
+/// What the menu item says under the pointer.
 pub const MENU_HINT: &str =
     "Install the add-in that shows this board or assembly in a Fusion design and follows every save";
+/// Puts the add-in where Fusion finds it.
 pub const INSTALL: &str = "Install Add-In";
+/// The same button when another version is there.
 pub const UPDATE: &str = "Update Add-In";
+/// Takes the add-in away again.
 pub const REMOVE: &str = "Remove Add-In";
+/// The state of an add-in that is there and of this version.
 pub const INSTALLED: &str = "installed; Fusion starts it with its next start";
 
 const NAME: &str = "tracetium_fusion_live";
@@ -36,8 +44,10 @@ const FILES: [(&str, &str); 3] = [
 /// Where the add-in looks for this program.
 const SETTINGS: &str = "settings.json";
 
-/// The folder of Autodesk for this user, which Fusion searches for add-ins (`FusionAddins`); `None`: no Fusion for
-/// this system. `TRACETIUM_AUTODESK_DIR` replaces it in the tests of the installed program.
+/// The folder of Autodesk for this user; `None`: no Fusion for this system. Its `FusionAddins` is the place for add-ins
+/// that are not from the store of Autodesk, and Fusion always searches it when it starts ("Default Folders for Scripts
+/// and Add-Ins" in <https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/WritingDebugging_UM.htm>).
+/// `TRACETIUM_AUTODESK_DIR` replaces it in the tests of the installed program.
 fn autodesk_dir() -> Option<PathBuf> {
     let var = |name: &str| {
         std::env::var_os(name)
@@ -72,9 +82,15 @@ fn state(folder: &Path, program: &str) -> State {
     let is = |name: &str, text: &str| {
         std::fs::read_to_string(folder.join(name)).is_ok_and(|t| t == text)
     };
+    // the add-in writes the settings too, with other spaces
+    let of = || {
+        let text = std::fs::read_to_string(folder.join(SETTINGS)).ok()?;
+        let kept: serde_json::Value = serde_json::from_str(&text).ok()?;
+        Some(kept["program"].as_str()? == program)
+    };
     if !folder.join(FILES[2].0).is_file() {
         State::Missing
-    } else if FILES.iter().all(|(n, t)| is(n, t)) && is(SETTINGS, &settings(program)) {
+    } else if FILES.iter().all(|(n, t)| is(n, t)) && of() == Some(true) {
         State::Installed
     } else {
         State::Other
@@ -109,6 +125,7 @@ fn remove(folder: &Path) -> Result<(), String> {
 /// The window; what is installed is looked up when it opens and after a click.
 #[derive(Default)]
 pub struct FusionAddin {
+    /// Whether the window is shown.
     pub open: bool,
     state: Option<State>,
 }
@@ -132,6 +149,7 @@ impl TracetiumApp {
         let document = self.mcad_front();
         let mut open = true;
         let mut done = None;
+        let mut to_open = None;
         let shown = crate::dialog_window(ctx, TITLE)
             .open(&mut open)
             .collapsible(false)
@@ -155,10 +173,13 @@ impl TracetiumApp {
                 let state = *self.fusion.state.get_or_insert_with(|| state(&folder, &program));
                 done = addin(ui, &autodesk, &folder, &program, state);
                 ui.add_space(6.0);
-                steps(ui, document.as_deref());
+                to_open = steps(ui, document.as_deref());
             });
         crate::esc_closes(ctx, &shown, &mut open);
         self.fusion.open = open;
+        if let Some(what) = to_open {
+            self.open_from_window(what);
+        }
         if let Some(r) = done {
             self.fusion.state = None;
             let (text, kind) = match &r {
@@ -215,7 +236,8 @@ fn addin(
     done
 }
 
-fn steps(ui: &mut egui::Ui, document: Option<&Path>) {
+fn steps(ui: &mut egui::Ui, document: Option<&Path>) -> Option<Open> {
+    let mut to_open = None;
     ui.strong("Then in Fusion");
     ui.label("1. Start Fusion again and open a design.");
     ui.label(
@@ -223,7 +245,8 @@ fn steps(ui: &mut egui::Ui, document: Option<&Path>) {
     );
     ui.horizontal(|ui| {
         let Some(doc) = document else {
-            ui.label("Open it here to copy its path.");
+            ui.label("Open it here to copy its path:");
+            to_open = open_buttons(ui);
             return;
         };
         let text = doc.display().to_string();
@@ -237,6 +260,7 @@ fn steps(ui: &mut egui::Ui, document: Option<&Path>) {
         ui.add(egui::Label::new(text).truncate());
     });
     ui.label("3. Draw around the boards. After a save here they change in the design within a few seconds.");
+    to_open
 }
 
 #[cfg(test)]
@@ -250,6 +274,10 @@ mod tests {
         let folder = dir.join("FusionAddins").join(NAME);
         assert_eq!(state(&folder, "/a/tracetium"), State::Missing);
         install(&folder, "/a/tracetium").unwrap();
+        assert_eq!(state(&folder, "/a/tracetium"), State::Installed);
+        // as the add-in writes it
+        let kept = "{\"program\": \"/a/tracetium\"}";
+        std::fs::write(folder.join(SETTINGS), kept).unwrap();
         assert_eq!(state(&folder, "/a/tracetium"), State::Installed);
         // the program moved, or a file is an older one
         assert_eq!(state(&folder, "/b/tracetium"), State::Other);

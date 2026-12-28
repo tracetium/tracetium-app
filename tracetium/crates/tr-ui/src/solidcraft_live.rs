@@ -1,5 +1,5 @@
-//! Tools › Live Link to SolidCraft… (QUEUE Q-237): the boards and assemblies that are open here, in the design that is
-//! open in a running SolidCraft. The window installs the plugin that comes with this program, places a document and
+//! Tools › Live Link to SolidCraft… (QUEUE Q-237): the boards and assemblies that are open here, in the design that
+//! is open in a running SolidCraft. The window installs the plugin that comes with this program, places a document and
 //! shows how the design stands to it; after a save SolidCraft gets the change without a command and without a file in
 //! between. What talks to SolidCraft is [`tr_mcad::solidcraft_link`], on a thread of its own.
 //!
@@ -55,6 +55,8 @@ struct Shared {
     status: Option<Status>,
     /// What runs now, for the window.
     doing: Option<String>,
+    /// The jobs that are not done yet, the running one included.
+    open: usize,
     said: Vec<String>,
 }
 
@@ -87,7 +89,9 @@ impl Worker {
                 match todo.recv_timeout(wait) {
                     Ok(job) => {
                         let said = run(&mut link, job, &mine, &stopped, &ctx);
-                        lock(&mine).said.extend(said);
+                        let mut s = lock(&mine);
+                        s.said.extend(said);
+                        s.open = s.open.saturating_sub(1);
                     }
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -103,7 +107,11 @@ impl Worker {
                     ctx.request_repaint();
                 }
                 s.said.extend(said);
-                (s.status, s.doing) = (Some(status), None);
+                s.status = Some(status);
+                // a job asked for during the look waits; it is shown until it is done
+                if s.open == 0 {
+                    s.doing = None;
+                }
             }
         });
         Worker { jobs, shared, stop }
@@ -111,7 +119,11 @@ impl Worker {
 
     fn ask(&self, job: Job, doing: &str) {
         self.stop.store(false, Ordering::Relaxed);
-        lock(&self.shared).doing = Some(doing.to_string());
+        {
+            let mut s = lock(&self.shared);
+            s.doing = Some(doing.to_string());
+            s.open += 1;
+        }
         let _ = self.jobs.send(job);
     }
 }
@@ -319,6 +331,7 @@ impl TracetiumApp {
         };
         let mut open = true;
         let mut update = live.update;
+        let mut to_open = None;
         let mut ask = None;
         let shown = crate::dialog_window(ctx, TITLE)
             .open(&mut open)
@@ -338,7 +351,7 @@ impl TracetiumApp {
                     ask = Some((Job::Install, "Installing the plugin…"));
                 }
                 ui.add_space(6.0);
-                let place = document(ui, docs, &mut live.doc, status.as_ref(), doing.is_none());
+                let place = document(ui, docs, &mut live.doc, status.as_ref(), doing.is_none(), &mut to_open);
                 if let (Some(what), Some(doc)) = (place, &live.doc) {
                     ask = Some((Job::Place(doc.clone(), what), "Placing…"));
                 }
@@ -366,6 +379,9 @@ impl TracetiumApp {
         if update != live.update {
             let r = live.set_update(update, self.config_dir.as_deref());
             self.messages.extend(r.err());
+        }
+        if let Some(what) = to_open {
+            self.open_from_window(what);
         }
     }
 }
@@ -429,6 +445,50 @@ fn step_plugin(ui: &mut egui::Ui, plugin: Option<&Plugin>, idle: bool) -> bool {
     button.is_some_and(|b| ui.add_enabled(idle, egui::Button::new(b)).clicked())
 }
 
+/// What a window with no board or assembly to work with can open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Open {
+    Project,
+    Assembly,
+    NewAssembly,
+}
+
+/// The buttons for [`Open`]; the answer is the clicked one.
+pub(crate) fn open_buttons(ui: &mut egui::Ui) -> Option<Open> {
+    let new = "A new .TrMbd file: boards of several projects and the connections between them";
+    let buttons = [
+        (
+            "Open a Project…",
+            "Its boards can be chosen here once they are open",
+            Open::Project,
+        ),
+        (
+            "Open Assembly…",
+            "Open a .TrMbd multi-board assembly",
+            Open::Assembly,
+        ),
+        ("Create Assembly…", new, Open::NewAssembly),
+    ];
+    let row = ui.horizontal_wrapped(|ui| {
+        let clicked = |(label, hint, open)| {
+            let button = ui.button(label).on_hover_text(hint);
+            button.clicked().then_some(open)
+        };
+        buttons.map(clicked).into_iter().flatten().next()
+    });
+    row.inner
+}
+
+impl TracetiumApp {
+    pub(crate) fn open_from_window(&mut self, what: Open) {
+        match what {
+            Open::Project => self.start_browse_open(),
+            Open::Assembly => self.start_open_assembly(),
+            Open::NewAssembly => self.open_new_assembly(),
+        }
+    }
+}
+
 /// The document of the window and how the design stands to it; the answer is what to do with it.
 fn document(
     ui: &mut egui::Ui,
@@ -436,6 +496,7 @@ fn document(
     chosen: &mut Option<PathBuf>,
     status: Option<&Status>,
     idle: bool,
+    to_open: &mut Option<Open>,
 ) -> Option<Do> {
     let name = |p: &Path| {
         p.file_name()
@@ -445,6 +506,7 @@ fn document(
     };
     let Some(doc) = chosen.clone() else {
         ui.label("Open a board or a multi-board assembly to place it in SolidCraft.");
+        *to_open = open_buttons(ui);
         return None;
     };
     ui.horizontal(|ui| {
