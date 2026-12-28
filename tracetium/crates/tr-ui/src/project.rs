@@ -496,6 +496,8 @@ impl OpenProject {
             &path,
         )
         .map_err(|e| format!("Not saved – {}: {e}", path.display()))?;
+        // what the save repaired in the file (QUEUE Q-548), said on the same Messages line
+        let repaired: String = st.notes.iter().map(|n| format!(" {n}")).collect();
         if st.structural() {
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let (board, rs) =
@@ -509,7 +511,7 @@ impl OpenProject {
                 sel.clear();
             }
             return Ok(format!(
-                "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting)",
+                "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting){repaired}",
                 path.display(),
                 st.patched,
                 st.added,
@@ -518,7 +520,7 @@ impl OpenProject {
         }
         lb.ed.mark_saved();
         Ok(format!(
-            "Saved {} ({} objects changed)",
+            "Saved {} ({} objects changed){repaired}",
             path.display(),
             st.patched
         ))

@@ -60,6 +60,8 @@ pub struct PcbWriteStats {
     pub added: usize,
     /// Records dropped (tracks, vias) – since writer v1.
     pub deleted: usize,
+    /// What the save repaired in the file, one plain sentence each (for Messages).
+    pub notes: Vec<String>,
 }
 
 impl PcbWriteStats {
@@ -5532,6 +5534,8 @@ fn write_pcbdoc_on(
         comp.open_stream(&n)?.read_to_end(&mut data)?;
         streams.push((n, data));
     }
+    // QUEUE Q-548: the count of Unicode texts as the file holds it, before this save touches the table
+    let wide_wrong = wide::wrong_count(&streams);
     if edited
         .texts()
         .iter()
@@ -6389,10 +6393,7 @@ fn write_pcbdoc_on(
         *data = out;
         stats.streams.push(key.to_string());
     }
-    // an unchanged table keeps its header as read (bytes the model does not hold are not dropped)
-    if wide_edited {
-        wide::count_entries(&mut streams)?;
-    }
+    wide::finish(&mut streams, wide_edited, wide_wrong, &mut stats.notes)?;
     // an edited text without a Unicode entry is read from its 8-bit string: Latin-1 only
     for (ix, t) in &wide_new {
         if !wide_done.contains(ix) && !t.chars().all(|c| (c as u32) < 256) {
