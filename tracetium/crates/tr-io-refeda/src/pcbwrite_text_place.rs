@@ -7,10 +7,10 @@
 //! A text saved by that tool repeats its position at 244 / 248; alone it does not decide where the text opens.
 //! Older, shorter blocks have no such fields.
 //!
-//! A text aligned in another way than left bottom has 1 in byte 240, and then 244 / 248 is its alignment point. Measured
-//! (2026-12-24): on opening the tool puts the text by that point and works its position out anew, from the size of the
-//! string. So the point has to change with the text ([`alignment_follows`]). Byte 132 names the alignment: 3 left bottom,
-//! 5 centre, 8 right centre, …; with 0 in byte 240 the position counts whatever byte 132 says.
+//! A text aligned in another way than left bottom has 1 in byte 240, and then 244 / 248 is its alignment point.
+//! Measured (2026-12-24): on opening the tool puts the text by that point and works its position out anew, from the
+//! size of the string. So the point has to change with the text ([`alignment_follows`]). Byte 132 names the alignment:
+//! 3 left bottom, 5 centre, 8 right centre, …; with 0 in byte 240 the position counts whatever byte 132 says.
 
 use super::*;
 
@@ -67,7 +67,9 @@ pub(super) fn alignment_follows(before: &[u8], r: &mut [u8], resized: bool) -> c
         Ok(i32::try_from(to).ok())
     };
     let to = (at(0, u * cos - v * sin)?, at(4, u * sin + v * cos)?);
-    let (Some(x), Some(y), true) = (to.0, to.1, !resized && sin.is_finite()) else {
+    // (a damaged angle before the edit leaves no offset to turn: aligned anew as well)
+    let known = sin.is_finite() && u.is_finite() && v.is_finite();
+    let (Some(x), Some(y), true) = (to.0, to.1, !resized && known) else {
         stands_at_position(g);
         return Ok(true);
     };

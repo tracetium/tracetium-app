@@ -251,10 +251,15 @@ fn int(g: &[u8], o: usize) -> i32 {
 /// The sample with the free text TOP as the reference tool saved it aligned right centre: measured bytes, position
 /// (500, 500) mil, alignment point (665.9483, 529.9903) mil.
 fn aligned() -> Vec<u8> {
-    let file = sample();
+    aligned_as("TOP")
+}
+
+/// [`aligned`] with the string `text` in place of TOP.
+fn aligned_as(text: &str) -> Vec<u8> {
+    let file = with_wide_table(&sample());
     let mut b = BoardBuilder::from_board(read(&file));
     let at = Point::new(mil(500.0), mil(500.0));
-    let id = b.add_text(Layer::Overlay(Side::Top), at, mil(60.0), "TOP");
+    let id = b.add_text(Layer::Overlay(Side::Top), at, mil(60.0), text);
     b.text_mut(id).unwrap().stroke_width = mil(6.0);
     let out = save(&b.build(), &file);
     let mut d = texts(&out);
@@ -275,8 +280,13 @@ fn aligned() -> Vec<u8> {
 /// Save `file` with TOP changed by `f`: (position, alignment point, bytes 132 and 240) of its record and the notes.
 type Placed = ([i32; 2], [i32; 2], [u8; 2], Vec<String>);
 fn top_after(file: &[u8], f: impl FnOnce(&mut tr_model::Text)) -> Placed {
+    text_after(file, "TOP", f)
+}
+
+/// [`top_after`] for the text with the string `text`.
+fn text_after(file: &[u8], text: &str, f: impl FnOnce(&mut tr_model::Text)) -> Placed {
     let board = read(file);
-    let id = board.texts().iter().find(|t| t.text == "TOP").unwrap().id;
+    let id = board.texts().iter().find(|t| t.text == text).unwrap().id;
     let mut b = BoardBuilder::from_board(board);
     f(b.text_mut(id).unwrap());
     let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
@@ -376,5 +386,65 @@ fn a_damaged_alignment_does_not_panic() {
         // refused or written, both are fine
         let _ = write_pcbdoc(&b.build(), &file, &p);
         let _ = std::fs::remove_file(&p);
+    }
+}
+
+/// A new string beyond Latin-1 with as many characters leaves the narrow record as it was ('?' for '?', the real text
+/// is in `WideStrings6`); the text is aligned anew all the same (review tracetium-app#240-r1-1).
+#[test]
+fn a_new_wide_string_of_the_same_length_is_aligned_left_bottom() {
+    let file = aligned_as("A\u{03A9}");
+    let (at, point, bytes, notes) = text_after(&file, "A\u{03A9}", |t| t.text = "A\u{0174}".into());
+    assert_eq!((at, point, bytes), ([5_000_000; 2], [5_000_000; 2], [3, 0]));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    let saved = read(&save_text(&file, "A\u{03A9}", "A\u{0174}"));
+    assert!(
+        saved.texts().iter().any(|t| t.text == "A\u{0174}"),
+        "the wide string is saved"
+    );
+}
+
+/// `file` with a Unicode string table as the reference tool writes it (one entry, index 0 = "X"); the synthetic
+/// sample has none and keeps Latin-1 strings only.
+fn with_wide_table(file: &[u8]) -> Vec<u8> {
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file.to_vec())).unwrap();
+    if !c.exists("/WideStrings6") {
+        c.create_storage("/WideStrings6").unwrap();
+    }
+    let entry = [0, 0, 0, 0, 4, 0, 0, 0, b'X', 0, 0, 0];
+    c.create_stream("/WideStrings6/Data")
+        .unwrap()
+        .write_all(&entry)
+        .unwrap();
+    c.flush().unwrap();
+    c.into_inner().into_inner()
+}
+
+/// `file` with the text `from` given the string `to`.
+fn save_text(file: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let board = read(file);
+    let id = board.texts().iter().find(|t| t.text == from).unwrap().id;
+    let mut b = BoardBuilder::from_board(board);
+    b.text_mut(id).unwrap().text = to.into();
+    save(&b.build(), file)
+}
+
+/// A damaged angle before the edit leaves no offset to turn: the text is aligned left bottom at its position and the
+/// save says so, never left aligned with its point on the position (review tracetium-app#240-r1-2).
+#[test]
+fn a_damaged_angle_before_the_edit_aligns_the_text_anew() {
+    let whole = aligned();
+    for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut d = texts(&whole);
+        let (s, _) = *blocks(&d).last().unwrap();
+        d[s + 27..s + 35].copy_from_slice(&v.to_le_bytes());
+        let file = with_texts(&whole, &d);
+        let (at, point, bytes, notes) = top_after(&file, |t| t.rotation = 45.0);
+        assert_eq!(
+            (at, point, bytes),
+            ([5_000_000; 2], [5_000_000; 2], [3, 0]),
+            "{v}"
+        );
+        assert_eq!(notes.len(), 1, "{v}: {notes:?}");
     }
 }

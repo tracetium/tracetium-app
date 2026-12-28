@@ -6172,9 +6172,11 @@ fn write_pcbdoc_on(
                     stats.patched += 1;
                 }
             }
-            if let Some(o) = unedited.filter(|o| *o != r) {
+            // (a new string beyond Latin-1 can leave the record as it was: '?' for '?', the real text is wide)
+            let restrung = structure.text_strings.contains_key(&ix);
+            if let Some(o) = unedited.filter(|o| *o != r || restrung) {
                 let sized = o.get(26..30) != r.get(26..30) || o.get(41..45) != r.get(41..45);
-                let resized = sized || structure.text_strings.contains_key(&ix);
+                let resized = sized || restrung;
                 aligned_anew += usize::from(text_place::alignment_follows(&o, &mut r, resized)?);
             }
             if rec == Rec::Pads {
