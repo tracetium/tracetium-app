@@ -1910,7 +1910,7 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
 /// The transform that turns file component `t` (parts `tp`) into the added copy `c` (parts `cp`), if the copy's
 /// primitives are exactly the template's moved / rotated like the component (rebuilt with the model's own
 /// operations on a scratch board and the file-grid rounding of a rotation, as for a moved component). A string placed
-/// by hand has to stand exactly there: the rounding of many turns could hide a small move.
+/// by hand may stand anywhere: [`string_moves::place_copied`] puts its record there.
 fn clone_xf(
     t: &tr_model::Component,
     tp: &tr_model::ComponentParts,
@@ -1937,10 +1937,11 @@ fn clone_xf(
     }
     let d = c.position - t.position;
     m.translate(id, d);
-    let mp = m.board().component_parts(id);
-    let by_hand = |x: &tr_model::Text| cp.hand_placed.contains(&x.id);
-    if (mp.texts.iter().zip(&cp.texts)).any(|(m, x)| by_hand(x) && m.position != x.position) {
-        return None;
+    let mut mp = m.board().component_parts(id);
+    for (m, x) in mp.texts.iter_mut().zip(&cp.texts) {
+        if cp.hand_placed.contains(&x.id) {
+            (m.position, m.rotation) = (x.position, x.rotation);
+        }
     }
     let cp = parts_key(cp);
     (angles::parts_like(parts_key(&mp), &cp) == cp).then_some(Xf {
@@ -2714,11 +2715,9 @@ fn plan(
         // WITH a link that an update places next to one of the same footprint goes through (2), Q-096)
         let linked = c.source.as_ref().is_some_and(|s| !s.unique_id.is_empty());
         let (ep_fp, own) = split_own_texts(&ep);
-        // nor does one with a string placed by hand: the template's record would place it
-        let by_hand = own.iter().any(|x| ep.hand_placed.contains(x));
         let mut found: Option<(Tpl, Xf, Option<Vec<tr_model::TextId>>)> = None;
         for (ti, t) in orig.components().iter().enumerate() {
-            if linked || by_hand || !same_fields(t) {
+            if linked || !same_fields(t) {
                 continue;
             }
             let tp = orig.component_parts(t.id);
@@ -5560,6 +5559,9 @@ fn write_pcbdoc_on(
                             .to_vec(),
                     };
                     patch_record(rec, shape_based, &mut r, &c.xf, &flip_layer)?;
+                    if rec == Rec::Texts {
+                        string_moves::place_copied(&mut r, edited, tr_model::TextId(pid.0))?;
+                    }
                     if rec == Rec::Bodies && c.xf.turns() {
                         let body = edited.bodies().get(tr_model::BodyId(pid.0));
                         angles::body_angle(&mut r, body.map(|x| x.rotation[2]))?;

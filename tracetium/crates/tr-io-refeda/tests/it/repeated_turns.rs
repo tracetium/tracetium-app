@@ -408,6 +408,84 @@ fn a_designator_moved_by_hand_is_manual_on_a_copy_too() {
     assert_eq!(marked(&save("plain", &turned(board, copy), &bytes)), before);
 }
 
+/// The first component's designator in a TrueType font, inverted (white in a filled box) or not.
+fn with_font(bytes: &[u8], text: usize, inverted: bool) -> Vec<u8> {
+    let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes.to_vec())).unwrap();
+    let mut data = Vec::new();
+    let mut from = file.open_stream("/Texts6/Data").unwrap();
+    from.read_to_end(&mut data).unwrap();
+    drop(from);
+    let length = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 0;
+    for _ in 0..text {
+        at += 5 + length(at + 1);
+        at += 4 + length(at);
+    }
+    let geometry = &mut data[at + 5..];
+    geometry[43] = 1;
+    for (k, c) in "Consolas\0".encode_utf16().enumerate() {
+        geometry[46 + 2 * k..48 + 2 * k].copy_from_slice(&c.to_le_bytes());
+    }
+    if inverted {
+        geometry[110] = 1;
+        geometry[111..115].copy_from_slice(&50_000u32.to_le_bytes());
+    }
+    let mut to = file.create_stream("/Texts6/Data").unwrap();
+    to.write_all(&data).unwrap();
+    drop(to);
+    file.flush().unwrap();
+    file.into_inner().into_inner()
+}
+
+/// Move, save, copy, paste and save again with the same board in the window; and the copy moved once more on its own.
+#[test]
+fn a_copy_keeps_the_font_of_a_designator_placed_by_hand() {
+    let (bytes, id) = sample();
+    let plain = read(&bytes);
+    let own = plain.component_parts(id).texts[0].id;
+    let at = plain.texts().iter().position(|t| t.id == own).unwrap();
+    for inverted in [false, true] {
+        let bytes = with_font(&bytes, at, inverted);
+        let board = read(&bytes);
+        let styled = board.texts().get(own).unwrap().clone();
+        assert!(
+            matches!(&styled.font, tr_model::Font::TrueType { name, .. } if name == "Consolas")
+        );
+        assert_eq!(styled.inverted.is_some(), inverted);
+        for first_saved in [true, false] {
+            let mut b = BoardBuilder::from_board(board.clone());
+            b.translate(own, Point::new(mil(40.0), 0));
+            b.turn_string(own, 90.0);
+            let moved = b.build();
+            let file = if first_saved {
+                save("font", &moved, &bytes)
+            } else {
+                bytes.clone()
+            };
+            let source = moved.component(id).unwrap().clone();
+            let parts = moved.component_parts(id);
+            let mut b = BoardBuilder::from_board(moved);
+            let copy = b.add_component_copy(&source, &parts);
+            b.translate(copy, Point::new(mil(800.0), 0));
+            let pasted = b.build();
+            let string = pasted.component_parts(copy).texts[0].id;
+            let mut b = BoardBuilder::from_board(turn(pasted.clone(), copy, 33.3));
+            b.translate(string, Point::new(-10 * UNIT, 7 * UNIT));
+            for edited in [pasted, b.build()] {
+                let saved = save("font", &edited, &file);
+                let back = read(&saved);
+                let last = back.components().iter().last().unwrap().id;
+                let new = back.component_parts(last).texts[0].clone();
+                let want = edited.texts().get(string).unwrap();
+                assert_eq!((&new.font, new.inverted), (&styled.font, styled.inverted));
+                assert_eq!((new.position, new.mirrored), (want.position, want.mirrored));
+                assert!((new.rotation - want.rotation).abs() < 1e-9);
+                assert_eq!(marked(&saved), marked(&bytes) + 2);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_free_object_moved_by_one_unit_is_saved_there() {
     let bytes = with_circle();
