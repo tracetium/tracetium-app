@@ -868,6 +868,7 @@ fn encode_component(
         if props.get("RECORD").is_none() {
             props.set("RECORD", o.props.get("RECORD").unwrap_or("0"));
         }
+        records::check_text_record(&props, &format!("symbol object {i}"))?;
         data.extend(records::write_text_record(&props));
         owners.push(owner);
     }
@@ -1126,6 +1127,8 @@ pub fn add_schlib_component(
     ] {
         rec.remove(k);
     }
+    // a "|" or NUL in the name would cut the record (and the header's list entry) where it stands
+    records::check_text_record(&rec, &format!("new component {}", name.escape_debug()))?;
     streams.push((format!("{storage}/Data"), records::write_text_record(&rec)));
     let mut h = header_props(&streams)?;
     let n = next_listed(&h, lib.len());
@@ -1136,6 +1139,7 @@ pub fn add_schlib_component(
     if let Some(w) = h.get_i64("Weight") {
         h.set("Weight", w.saturating_add(1).to_string());
     }
+    records::check_text_record(&h, "library header")?;
     for (s, d) in streams.iter_mut() {
         if s == "/FileHeader" {
             *d = records::write_text_record(&h);
