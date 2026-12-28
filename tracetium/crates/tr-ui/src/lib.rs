@@ -110,6 +110,7 @@ pub mod palette;
 pub mod param_manager;
 mod params_grid;
 mod part_properties;
+pub mod paste_array;
 pub mod pdn;
 mod pick_prompt;
 pub mod pin_place;
@@ -2048,6 +2049,8 @@ pub struct TracetiumApp {
     /// (RefEDA keeps the last choice).
     pub paste_special: Option<String>,
     pub paste_special_opts: BoardPasteReq,
+    /// Edit › Paste Special… › Paste Array… (Q-506).
+    pub paste_array: paste_array::Setup,
     /// Place › Part… dialog: library path, loaded components, filter, selection.
     pub show_place_part: bool,
     /// Place › Part… on a KiCad sheet: the two-column window (the sheet's own symbols and the project's libraries).
@@ -2342,6 +2345,7 @@ impl TracetiumApp {
             guide_clipboard: Vec::new(),
             paste_special: None,
             paste_special_opts: BoardPasteReq::default(),
+            paste_array: Default::default(),
             show_place_part: false,
             kicad_part: None,
             library_path: String::new(),
@@ -2848,6 +2852,7 @@ impl TracetiumApp {
         let o = &mut self.paste_special_opts;
         let mut open = true;
         let mut paste = false;
+        let mut array = false;
         let mut cancel = false;
         let dlg = dialog_window(ui.ctx(), "Paste Special")
             .open(&mut open)
@@ -2881,8 +2886,10 @@ impl TracetiumApp {
                     if ui.button("Paste").clicked() {
                         paste = true;
                     }
-                    ui.add_enabled(false, egui::Button::new("Paste Array…"))
-                        .on_disabled_hover_text("Paste Array is not in this version");
+                    array = ui
+                        .button("Paste Array…")
+                        .on_hover_text("Several copies at once, in a line or in a circle")
+                        .clicked();
                     if ui.button("Cancel").clicked() {
                         cancel = true;
                     }
@@ -2907,7 +2914,10 @@ impl TracetiumApp {
                     .insert_temp(egui::Id::new(("bpaste_req", doc.as_str())), req)
             });
         }
-        if !open || cancel || paste {
+        if array {
+            self.open_paste_array(doc);
+        }
+        if !open || cancel || paste || array {
             self.paste_special = None;
         }
     }
@@ -6352,6 +6362,7 @@ impl TracetiumApp {
         self.add_existing_window(ui);
         self.save_as_window(ui);
         self.paste_special_window(ui);
+        self.paste_array_window(ui);
         if let Some(m) = measure::result_window(ui) {
             self.messages.push(m);
         }
@@ -16190,6 +16201,7 @@ impl Viewer<'_> {
             }
             // Q-144: a Cut / Copy waiting for its reference point takes the click as well
             let stamp_on = swallow
+                || paste_array::placing(ui.ctx(), doc)
                 || ui.memory(|m| {
                     m.data.get_temp::<BoardStamp>(stamp_id).is_some()
                         || m.data
@@ -19162,6 +19174,21 @@ impl Viewer<'_> {
                     }
                 });
             }
+            let array = paste_array::Input {
+                doc,
+                pointer: (ui
+                    .input(|i| i.pointer.interact_pos())
+                    .filter(|_| resp.hovered()))
+                .map(|p| snap_pt(view.to_world(p))),
+                layer: st.current,
+                repour: !self.board_defaults.no_auto_repour,
+                busy: self.tool.is_some() || lb.ed.dragging(),
+            };
+            if let Some((new, dims)) = paste_array::interact(ui, &resp, &array, lb, self.actions) {
+                *sel = new;
+                dims_map.insert(doc.to_string(), (lb.ed.board.dimensions().len(), dims));
+                ui.memory_mut(|m| m.data.insert_temp(swallow_id, true));
+            }
             // Q-042 spec §3: a router drag in progress – the copper follows the pointer (snap grid), Shift+R next
             // conflict mode, Shift+Space arcs kept / straight, Shift+H heads-up display, Shift+F1 the list; release
             // places it (one undo step), Esc / right-click cancels
@@ -20004,6 +20031,7 @@ impl Viewer<'_> {
         route_cmds::fanout::paint(ui, &painter, view, doc);
         // Q-395: the marker of the relative origin
         board_origin::paint(ui, &painter, view, doc, lb.board());
+        paste_array::paint(ui, &painter, view, doc);
         via_stitching::paint(ui, &painter, view, doc);
         // violation markers of the board's last design rule check (violations.rs)
         violations::paint(

@@ -18,12 +18,14 @@ pub mod board;
 mod contacts;
 pub mod junctions;
 pub mod libupdate;
+pub mod paste_array;
 pub mod turning;
 pub mod was;
 pub mod wiring;
 pub use assembly::{AssemblyCommand, AssemblyEditor, AssemblyTxn};
 pub use board::{next_free_designator, BoardClip, BoardEditor, ClipComponent, PasteOptions};
 pub use contacts::{connection_points, ContactChange};
+pub use paste_array::{PasteArray, Pasted, Spread};
 pub use turning::Turn;
 
 use std::collections::{BTreeMap, BTreeSet};

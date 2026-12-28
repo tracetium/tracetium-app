@@ -26,6 +26,7 @@ mod manage_variant_scripts;
 mod net_colour_scripts;
 mod net_highlight_scripts;
 mod pad_scripts;
+mod paste_array_scripts;
 mod pdn_scripts;
 mod port_sheet_scripts;
 mod pour_edge_scripts;
@@ -62,6 +63,7 @@ pub(super) const MODULES: &[Lookup] = &[
     hierarchy_scripts::script,
     image_scripts::script,
     kicad_scripts::script,
+    paste_array_scripts::script,
     kicad3d_scripts::script,
     pdn_scripts::script,
     net_colour_scripts::script,
