@@ -623,6 +623,13 @@ pub fn sync_props(o: &mut SchObject) {
             p.set("LineWidth", o.line_width.to_string());
         }
     }
+    if matches!(o.kind, SchKind::Ellipse | SchKind::EllipticalArc)
+        && (now.radius, now.radius2) != (o.radius, o.radius2)
+    {
+        // turned by 90 degrees: the two radii change places
+        coord_props(p, "Radius", o.radius);
+        coord_props(p, "SecondaryRadius", o.radius2);
+    }
     if now.start_angle != o.start_angle {
         p.set("StartAngle", format!("{:.3}", o.start_angle));
     }
