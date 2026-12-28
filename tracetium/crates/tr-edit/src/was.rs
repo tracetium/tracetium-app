@@ -1,6 +1,6 @@
-//! WAS-IS files (QUEUE Q-106): the designator change list PCB Re-Annotate writes and Tools › Annotation › Back
-//! Annotate Schematics reads. Everything here is the behaviour RefEDA showed (reports/refeda-session/README.md
-//! Item 6d, D-106); the ECO file syntax is NOT known and is not read.
+//! WAS-IS files: the designator change list PCB Re-Annotate writes and Tools › Annotation › Back
+//! Annotate Schematics reads. Everything here is the behaviour RefEDA showed; the ECO file syntax is NOT
+//! known and is not read.
 //!
 //! Writer: one line per renamed part `<old> <new>`, a single space, CRLF, ASCII, no header, no trailing blank line.
 //! Reader: a line is `<old> <new>` with exactly one space; a CR before the LF is optional. Anything else (a tab,

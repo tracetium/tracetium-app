@@ -7,6 +7,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     match name {
         "savedel" => save_delete(arg),
         "saveasname" => save_as_name(arg),
+        "saverepair" => save_repairs(arg),
         _ => None,
     }
 }
@@ -155,5 +156,53 @@ pub(super) fn save_as_name(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitPrefix(c("ODB++ Files Board2: 1 files")),
         ),
         k("settle", Step::Frames(5)),
+    ])
+}
+
+/// QUEUE Q-548: a board of an earlier version (its texts hold zeros as their second place, the patch of the step) is
+/// opened and not edited. File › Save can be chosen, writes the file and has nothing left to do afterwards; the install
+/// tests check that every text got its bytes back.
+pub(super) fn save_repairs(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let pcb = c("Demo.PcbDoc");
+    let save = c("Save  Ctrl+S");
+    Some(vec![
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        k("Open Project › path field", Step::ClickTextInput),
+        k("Open Project › type the path", Step::Type(arg.to_string())),
+        k("Open Project › Open", Step::Click(c("Open"))),
+        k(
+            "Projects panel shows Demo.PrjPcb",
+            Step::WaitLabel(c("Demo.PrjPcb"), 1),
+        ),
+        k(
+            "Projects › double-click Demo.PcbDoc",
+            Step::DoubleClick(pcb.clone(), false),
+        ),
+        k("Demo.PcbDoc tab open, not modified", Step::WaitTab(pcb)),
+        k("settle (view fitted)", Step::Frames(10)),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save can be chosen without an edit",
+            Step::WaitEnabled(save.clone(), true),
+        ),
+        k("File › Save", Step::Click(save.clone())),
+        k(
+            "Messages: the board was saved",
+            Step::WaitPrefix(c("Saved ")),
+        ),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save is disabled after saving",
+            Step::WaitEnabled(save, false),
+        ),
+        k(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
     ])
 }

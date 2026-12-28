@@ -1,4 +1,4 @@
-//! Phase 15 (spec R3 §11, after Q-054 phases 1–3): `get_board` reads the classes and the differential pairs of a
+//! `get_board` reads the classes and the differential pairs of a
 //! board – what Update PCB Document brings from the schematic and what the board file already holds. Read only:
 //! every answer is compared with the editor's model, a call changes nothing.
 

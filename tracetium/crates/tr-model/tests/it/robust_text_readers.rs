@@ -1,7 +1,8 @@
-//! Robustness of the model's own text readers: the assembly file, the harness library file, JSON with limits,
+//! Robustness of the model's own text readers: the assembly file, the harness library and harness files, JSON with limits,
 //! our IDs, query expressions, rule records and scopes never panic on truncated or random input.
 
 use tr_model::assembly::Assembly;
+use tr_model::harness::Harness;
 use tr_model::harness_lib::HarnessLibrary;
 use tr_model::rule_record::{extras_of, kind_of, parse_length, parse_scope, view};
 use tr_model::{mm, our_id, our_json, query, Stackup};
@@ -22,6 +23,7 @@ impl Rng {
 
 const ASSEMBLY: &str = include_str!("../data/assembly_v1.TrMbd");
 const HARNESS: &str = include_str!("../data/harness_lib_v1.TrHlib");
+const CABLE: &str = include_str!("../data/harness_v1.TrHar");
 const RULE: &str = "RULEKIND=Clearance|NETSCOPE=DifferentNets|LAYERKIND=SameLayer|SCOPE1EXPRESSION=InNet('GND')|SCOPE2EXPRESSION=All|NAME=C|ENABLED=TRUE|PRIORITY=1|GAP=10mil|GENERICCLEARANCE=10mil";
 const QUERIES: [&str; 3] = [
     "InNet('GND') and (IsPad or OnLayer('Top Layer')) and not InComponent('U1')",
@@ -41,6 +43,7 @@ fn records(text: &str) -> Vec<(String, String)> {
 fn check(bytes: &[u8]) {
     let _ = Assembly::from_bytes(bytes);
     let _ = HarnessLibrary::from_bytes(bytes);
+    let _ = Harness::from_bytes(bytes);
     let text = String::from_utf8_lossy(bytes);
     let _ = our_json::parse(&text, our_json::Limits::default());
     let _ = our_id::parse(&text);
@@ -59,6 +62,7 @@ fn check(bytes: &[u8]) {
 fn complete_inputs_are_read() {
     assert!(Assembly::from_text(ASSEMBLY).is_ok());
     assert!(HarnessLibrary::from_text(HARNESS).is_ok());
+    assert!(Harness::from_text(CABLE).is_ok());
     for q in QUERIES {
         assert!(query::parse(q).is_ok(), "{q}");
     }
@@ -66,7 +70,7 @@ fn complete_inputs_are_read() {
 
 #[test]
 fn text_readers_handle_truncated_input() {
-    for text in [ASSEMBLY, HARNESS, RULE].into_iter().chain(QUERIES) {
+    for text in [ASSEMBLY, HARNESS, CABLE, RULE].into_iter().chain(QUERIES) {
         for n in 0..text.len() {
             if let Err(panic) = std::panic::catch_unwind(|| check(&text.as_bytes()[..n])) {
                 eprintln!(

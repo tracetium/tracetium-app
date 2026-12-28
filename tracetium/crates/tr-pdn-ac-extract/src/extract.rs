@@ -177,7 +177,7 @@ pub fn extract(board: &Board, request: &AcRequest) -> Result<AcInput, AcExtractE
     check(board, request)?;
     let extractor = Extractor::new(board)?;
     let layers = extractor.layers();
-    let geom = tr_geom::unused::from_model_resolved(board);
+    let geom = tr_geom::unused::made_copper(board);
     let mut findings = Vec::new();
     let mut copper = |net, role| -> Result<_, AcExtractError> {
         // The plating only shapes the barrels, which are not used here: any value gives the same areas.

@@ -5,9 +5,10 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
-use crate::junctions::{incidence, strictly_inside};
+use crate::junctions::incidence;
 use crate::{SheetEditor, Txn};
 use std::collections::BTreeMap;
+use tr_model::line_dots::strictly_inside;
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::Point;
 

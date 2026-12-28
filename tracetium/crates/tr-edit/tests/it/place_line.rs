@@ -112,7 +112,12 @@ fn a_wire_joined_in_its_middle_gets_a_vertex_there() {
         let mut ed = editor("t.SchDoc", vec![make(&[a, b])]);
         place(&mut ed, make(&[top, t]));
         assert_eq!(lines(&ed, kind), vec![vec![a, t, b], vec![top, t]]);
-        assert_eq!(ed.sheet.of_kind(SchKind::Junction).count(), 1);
+        // the dot at the joint: a record for wires, only drawn for buses
+        let stored = ed.sheet.of_kind(SchKind::Junction).map(|o| o.location);
+        let drawn = tr_model::line_dots::line_dots(&ed.sheet);
+        let dots: Vec<Point> = stored.chain(drawn.iter().map(|d| d.0)).collect();
+        assert_eq!(dots, vec![t]);
+        assert_eq!(drawn.len(), usize::from(kind == SchKind::Bus));
     }
     // its own earlier segment
     let mut ed = editor("t.SchDoc", Vec::new());

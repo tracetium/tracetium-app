@@ -256,11 +256,10 @@ fn trims_of_refitted_conics_keep_their_points() {
     }
 }
 
-/// Q-226: the records the angle normalisation adds get their ids in a fixed order, so the same degree file gives
+/// The records the angle normalisation adds get their ids in a fixed order, so the same degree file gives
 /// the same normalised file every time (a hash order of the converted records made the ids – and so the order of
 /// a model's mesh – differ from run to run on the corpus). Each hash map in the process gets its own keys, so
-/// repeated calls see different orders. (These synthetic files add at most one record each; the corpus probe
-/// shows the multi-record case, tests-local/q226/README.md phase 9 step 6.)
+/// repeated calls see different orders. (These synthetic files add at most one record each.)
 #[test]
 fn angle_normalisation_is_repeatable() {
     let mut files = vec![

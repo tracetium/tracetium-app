@@ -1,5 +1,5 @@
 //! The `fill_title_block` tool: ordinary free texts `=Title`, `=DocumentNumber`, … in the empty fields of the sheet's
-//! Standard title block, as a sheet template holds them (QUEUE Q-403) – in its own module (code_guidelines G23).
+//! Standard title block, as a sheet template holds them – in its own module (code_guidelines G23).
 //!
 //! The block itself reads no parameters (measured, see `tr_render::sheet`), so its drawing stays as it is and the
 //! sheet file gets nothing but texts.
