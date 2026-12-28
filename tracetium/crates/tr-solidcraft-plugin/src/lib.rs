@@ -4,14 +4,19 @@
 //!
 //! Build: `tools/mcad/solidcraft_plugin.sh`.
 #![cfg(target_arch = "wasm32")]
-// the generated bindings and the two exported symbols need it
-#![allow(unsafe_code)]
 
-wit_bindgen::generate!({ path: "wit", world: "importer-plugin" });
+/// The interface of SolidCraft, generated from `wit/`.
+mod bindings {
+    // the generated calls into SolidCraft and the exported symbols are unsafe
+    #![allow(unsafe_code)]
+    wit_bindgen::generate!({ path: "wit", world: "importer-plugin" });
+    export!(Importer with_types_in self);
+    use super::Importer;
+}
 
-use craft::plugin::types::{FieldFailure, PluginError};
-use craft::plugin::{design, source};
-use exports::craft::plugin::importer::Guest;
+use bindings::craft::plugin::types::{FieldFailure, PluginError};
+use bindings::craft::plugin::{design, source};
+use bindings::exports::craft::plugin::importer::Guest;
 
 /// The most bytes SolidCraft moves in one call.
 const CHUNK: usize = 1 << 20;
@@ -46,9 +51,9 @@ impl Guest for Importer {
     }
 }
 
-export!(Importer);
-
 /// Reading a board makes no random numbers, and the sandbox has none.
+// the symbol `getrandom` asks for has this signature
+#[allow(unsafe_code)]
 #[no_mangle]
 unsafe extern "Rust" fn __getrandom_v03_custom(
     _dest: *mut u8,

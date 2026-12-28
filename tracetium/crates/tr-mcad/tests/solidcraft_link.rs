@@ -41,6 +41,8 @@ struct Design {
     busy: bool,
     /// Another design is in front.
     other: bool,
+    /// Nothing can be renamed.
+    no_names: bool,
     open: Vec<TcpStream>,
 }
 
@@ -171,6 +173,10 @@ impl Design {
                     plugin: command == "component.insert_design",
                 });
                 json!({})
+            }
+            "component.rename" if self.no_names => {
+                self.asked.push("rename refused".into());
+                return Err("a linked design keeps it".into());
             }
             "component.rename" => {
                 let c = &mut self.components[p["component"].as_u64().unwrap() as usize - 1];
@@ -544,6 +550,44 @@ fn a_board_becomes_a_design_with_named_bodies() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What the reader of the board could not use is in the report SolidCraft shows, and parts are counted only when their
+/// body is there.
+#[test]
+fn damaged_records_are_in_the_report() {
+    let (dir, _) = assembly("damaged");
+    let file = dir.join("Bodies.PcbDoc");
+    board_with_bodies(&file);
+    let put = |name: &str, bytes: &[u8]| {
+        let mut f = cfb::open_rw(&file).unwrap();
+        f.create_stream(name).unwrap().write_all(bytes).unwrap();
+        f.flush().unwrap();
+        drop(f);
+        let bytes = std::fs::read(&file).unwrap();
+        let d = board_design("Demo.PcbDoc", &bytes).unwrap();
+        let (_, read) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Demo.PcbDoc", &bytes).unwrap();
+        (serde_json::from_str::<Value>(&d.report).unwrap(), read)
+    };
+    let lines = |r: &Value| -> Vec<String> {
+        let items = r["items"].as_array().unwrap().iter();
+        let records = items.filter(|i| i["code"] == "record");
+        records
+            .map(|i| i["message"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (report, read) = put("/Pads6/Data", &[2, 1, 0, 0, 0, 0]);
+    assert!(!read.skipped.is_empty());
+    let said = lines(&report);
+    assert!(read.skipped.iter().all(|l| said.contains(l)), "{said:?}");
+
+    // without the data of the model only the extruded body is left
+    let summary = |r: &Value| r["summary"].as_str().unwrap().to_string();
+    let all = summary(&report);
+    let (report, _) = put("/ComponentBodies6/Data", &[]);
+    assert_ne!(summary(&report), all);
+    assert!(summary(&report).contains(", 0 parts"), "{report}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The assembly placed in a design, and what is needed to go on from there.
 fn placed(tag: &str) -> (PathBuf, PathBuf, Program, LiveLink) {
     let (dir, doc) = assembly(tag);
@@ -684,5 +728,200 @@ fn a_silent_port_does_not_hold_the_link() {
     let start = std::time::Instant::now();
     let (s, _) = LiveLink::new("2").in_dir(&control).look(&[doc], true);
     assert!(!s.connected && start.elapsed().as_secs() < 30);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Moves the first component in the design, as a user does it there.
+fn drag(p: &Program, x: f64) {
+    let mut d = p.design.lock().unwrap();
+    d.components[0].matrix[3] = x;
+    d.revision += 1;
+}
+
+#[test]
+fn moved_on_both_sides_it_is_left_to_the_user() {
+    let (dir, doc, p, mut link) = placed("both");
+    drag(&p, 30.0);
+    edit(&doc, |a| shift_board(a, 40));
+    let (s, said) = looks(&mut link, &doc);
+    assert!(p.asked().is_empty());
+    assert!(
+        said.len() == 1 && said[0].contains("MB1 was moved here and"),
+        "{said:?}"
+    );
+    is(&s, &doc, Place::Elsewhere, Place::Same);
+    // said once; also a further move here leaves it there
+    edit(&doc, |a| shift_board(a, 41));
+    assert!(looks(&mut link, &doc).1.is_empty() && p.asked().is_empty());
+    // put back by hand it follows again
+    link.place(&doc, Do::Move, &mut |_, _, _| true).unwrap();
+    assert_eq!(p.asked(), ["move MB1"]);
+    edit(&doc, |a| shift_board(a, 42));
+    let (s, _) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["move MB1"]);
+    is(&s, &doc, Place::Same, Place::Same);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_refused_name_is_tried_again() {
+    let (dir, doc, p, mut link) = placed("noname");
+    p.design.lock().unwrap().no_names = true;
+    let name = |to: &str| {
+        edit(&doc, |a| {
+            let id = a.boards().next().unwrap().id();
+            let mut b = a.remove_board(id).unwrap();
+            b.designator = to.into();
+            a.restore_board(b).unwrap();
+        });
+    };
+    name("MB7");
+    let (_, said) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["rename refused"]);
+    assert!(
+        said.len() == 1 && said[0].contains("MB7 was not renamed"),
+        "{said:?}"
+    );
+    p.design.lock().unwrap().no_names = false;
+    std::thread::sleep(std::time::Duration::from_secs(11));
+    looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["rename MB1"]);
+    assert_eq!(p.design.lock().unwrap().components.len(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn two_items_change_their_designators() {
+    let (dir, doc, p, mut link) = placed("swap");
+    std::fs::write(dir.join("lid.step"), "two").unwrap();
+    edit(&doc, |a| {
+        a.restore_part(PartUse::new(&mut OsIds, "lid", "lid.step"))
+            .unwrap();
+    });
+    looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["insert lid"]);
+    edit(&doc, |a| {
+        let ids: Vec<_> = a.parts().map(|p| p.id()).collect();
+        let mut parts: Vec<_> = ids.iter().map(|i| a.remove_part(*i).unwrap()).collect();
+        for p in &mut parts {
+            p.designator = if p.designator == "lid" { "case" } else { "lid" }.into();
+        }
+        for p in parts {
+            a.restore_part(p).unwrap();
+        }
+    });
+    let (s, said) = looks(&mut link, &doc);
+    let mut asked = p.asked();
+    asked.sort();
+    assert_eq!(asked, ["rename case", "rename lid"], "{said:?}");
+    assert!(places(&s, &doc).iter().all(|(_, p)| *p == Place::Same));
+    let d = p.design.lock().unwrap();
+    let names: Vec<_> = d
+        .components
+        .iter()
+        .map(|c| {
+            (
+                c.name.as_str(),
+                c.file.file_name().unwrap().to_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(names[1..], [("lid", "case.step"), ("case", "lid.step")]);
+    drop(d);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_only_item_gets_another_designator() {
+    let (dir, doc, p, mut link) = placed("only");
+    // the assembly has nothing else in the design
+    edit(&doc, |a| {
+        let id = a.parts().next().unwrap().id();
+        a.remove_part(id).unwrap();
+    });
+    looks(&mut link, &doc);
+    let name = |to: &str, x: i64| {
+        edit(&doc, |a| {
+            let id = a.boards().next().unwrap().id();
+            let mut b = a.remove_board(id).unwrap();
+            b.designator = to.into();
+            a.restore_board(b).unwrap();
+            shift_board(a, x);
+        });
+    };
+    name("MB7", 0);
+    let (s, said) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["rename MB1"], "{said:?}");
+    assert_eq!(places(&s, &doc), [("MB7".into(), Place::Same)]);
+    // refused once, together with a move: both are done later, and it is still followed after that
+    p.design.lock().unwrap().no_names = true;
+    name("MB8", 15);
+    looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["rename refused"]);
+    p.design.lock().unwrap().no_names = false;
+    std::thread::sleep(std::time::Duration::from_secs(11));
+    looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["rename MB7", "move MB8"]);
+    edit(&doc, |a| shift_board(a, 16));
+    let (s, _) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["move MB8"]);
+    assert_eq!(places(&s, &doc), [("MB8".into(), Place::Same)]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_new_item_takes_the_designator_of_a_renamed_one() {
+    let (dir, doc, p, mut link) = placed("reuse");
+    edit(&doc, |a| {
+        let id = a.parts().next().unwrap().id();
+        let mut old = a.remove_part(id).unwrap();
+        old.designator = "zcase".into();
+        a.restore_part(old).unwrap();
+        a.restore_part(PartUse::new(&mut OsIds, "case", "case.step"))
+            .unwrap();
+    });
+    let (s, said) = looks(&mut link, &doc);
+    let mut asked = p.asked();
+    asked.sort();
+    assert_eq!(asked, ["insert case", "rename case"], "{said:?}");
+    assert_eq!(places(&s, &doc).len(), 3);
+    assert!(places(&s, &doc).iter().all(|(_, p)| *p == Place::Same));
+    let names = |p: &Program| -> Vec<String> {
+        let d = p.design.lock().unwrap();
+        d.components.iter().map(|c| c.name.clone()).collect()
+    };
+    assert_eq!(names(&p), ["MB1", "zcase", "case"]);
+
+    // two of one file change their designators: the components keep what is drawn against them
+    edit(&doc, |a| {
+        let ids: Vec<_> = a.parts().map(|p| p.id()).collect();
+        let mut parts: Vec<_> = ids.iter().map(|i| a.remove_part(*i).unwrap()).collect();
+        for p in &mut parts {
+            p.designator = if p.designator == "case" {
+                "zcase"
+            } else {
+                "case"
+            }
+            .into();
+        }
+        for p in parts {
+            a.restore_part(p).unwrap();
+        }
+    });
+    looks(&mut link, &doc);
+    p.asked();
+    assert_eq!(names(&p), ["MB1", "case", "zcase"]);
+
+    // one is taken out and another added under its name, somewhere else
+    edit(&doc, |a| {
+        let id = a.parts().find(|p| p.designator == "case").unwrap().id();
+        a.remove_part(id).unwrap();
+        let mut new = PartUse::new(&mut OsIds, "case", "case.step");
+        new.transform.origin[0] = 9 * MM;
+        a.restore_part(new).unwrap();
+    });
+    let (s, _) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["move case"]);
+    assert!(places(&s, &doc).iter().all(|(_, p)| *p == Place::Same));
     std::fs::remove_dir_all(&dir).unwrap();
 }

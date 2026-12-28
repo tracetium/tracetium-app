@@ -816,10 +816,11 @@ pub(super) fn step_on_save(arg: &str) -> Option<Vec<(String, Step)>> {
     Some(v)
 }
 
-/// `mbsolid` (QUEUE Q-237) on the sample folder given as `arg` (the board files of `mb3d`): Stack with MB1 = main →
-/// Assembly › Live Link to SolidCraft…: the window names the assembly, says that no SolidCraft is there and that the
-/// plugin comes with this program → Update SolidCraft after every save → Escape → Tools lists the window as well. The
-/// install test reads the choice from the config folder. SolidCraft itself is not on the test machines.
+/// `mbsolid` (QUEUE Q-237) on the sample folder given as `arg` (the board files of `mb3d`), with nothing open: Tools ›
+/// Live Link to SolidCraft… › Create Assembly…: Stack is made and the window names it → Escape → MB1 = main →
+/// Assembly › Live Link to SolidCraft…: the window says that no SolidCraft is there and that the plugin comes with
+/// this program → Update SolidCraft after every save → Escape → Tools lists the window as well. The install test reads
+/// the choice from the config folder. SolidCraft itself is not on the test machines.
 pub(super) fn solidcraft_window(arg: &str) -> Option<Vec<(String, Step)>> {
     use tr_ui::solidcraft_live as live;
     let dir = std::path::absolute(arg)
@@ -828,7 +829,33 @@ pub(super) fn solidcraft_window(arg: &str) -> Option<Vec<(String, Step)>> {
         .map(|d| d.to_path_buf())
         .unwrap_or_default();
     let escape = |what: &str| sk(what, Step::Key(egui::Key::Escape, egui::Modifiers::NONE));
-    let mut v = new_assembly(&dir, "Stack");
+    let mut v = vec![
+        sk("settle", Step::Frames(10)),
+        sk("Tools", Step::Click(c("Tools"))),
+        sk(
+            "Tools › Live Link to SolidCraft…",
+            Step::Click(c(live::MENU_LABEL)),
+        ),
+        sk(
+            "nothing is open: the window can make an assembly",
+            Step::WaitLabel(c("Create Assembly…"), 2),
+        ),
+        sk("settle (window laid out)", Step::Frames(10)),
+        sk(
+            "Create Assembly… of the window (the first is on the Start page)",
+            Step::ClickNth(c("Create Assembly…"), 1),
+        ),
+    ];
+    // from the window New Multi-board Assembly on
+    v.extend(new_assembly(&dir, "Stack").split_off(4));
+    v.extend([
+        sk(
+            "the window has the new assembly",
+            Step::WaitContains(c("Stack.TrMbd")),
+        ),
+        escape("close the window (Escape)"),
+        sk("the window is gone", Step::WaitGone(c(live::UPDATE))),
+    ]);
     v.extend(add_board(
         &dir,
         vec![sk(

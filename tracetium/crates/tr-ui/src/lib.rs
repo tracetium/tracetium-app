@@ -3124,6 +3124,14 @@ impl TracetiumApp {
             newproject::default_location(self.config_dir.as_deref(), self.projects_dir.as_deref());
         self.new_project = Some(newproject::NewProject::new(loc));
     }
+    /// Asks for a project with the file dialog of the system, or by path where there is none.
+    pub(crate) fn start_browse_open(&mut self) {
+        if self.file_picker.is_some() {
+            self.pick_pending = true;
+        } else {
+            self.show_open = true;
+        }
+    }
 
     /// Q-294: File › New › Multi-board Assembly… / Start page – the Create Project window locked to a multi-board
     /// assembly (no type row: the open board project stays open; Create opens the new .TrMbd as its own tab).
@@ -6113,13 +6121,7 @@ impl TracetiumApp {
                     self.fp_wizard = Some(fpwizard::FpWizard::new(&d));
                     self.fp_wizard_error = None;
                 }
-                Action::BrowseOpen => {
-                    if self.file_picker.is_some() {
-                        self.pick_pending = true;
-                    } else {
-                        self.show_open = true;
-                    }
-                }
+                Action::BrowseOpen => self.start_browse_open(),
                 Action::OpenByPath => self.show_open = true,
                 Action::McpGuide => self.show_mcp_guide = true,
                 Action::QuickGuides => self.guides.open = true,
