@@ -561,8 +561,8 @@ bprops_saved = [_tb.count(b"|X=700mil|"), _tb.count(_st.pack("<5i", 6300000, 600
                 _tb.count(b"\x02R7"), _tb.count(b"\x034k7"), _tb.count(b"\x02R1"),
                 # typed rotation 30 (not a 90° step)
                 _tb.count(b"|ROTATION= 3.00000000000000E+0001|"),
-                # the designator string moved on its own to X = 30 mm
-                _tb.count(_st.pack("<2i", 11811024, 6346410))]
+                # the designator string moved on its own to X = 30 mm (with its height: the record repeats the place)
+                _tb.count(_st.pack("<3i", 11811024, 6346410, 400000))]
 bprops_ok = bprops_saved == [1, 1, 1, 1, 1, 0, 1, 1]
 sheets_ok = sheets_ok and ubp.get("ok") is True and ubp.get("steps_done") == ubp.get("steps_total") and bprops_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and ubp.get(\"ok\") is True and ubp.get(\"steps_done\") == ubp.get(\"steps_total\") and bprops")
