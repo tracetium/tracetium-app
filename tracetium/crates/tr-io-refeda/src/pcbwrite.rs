@@ -5266,6 +5266,20 @@ fn patch_record(
                         set_f64(r, per + 4 + 267, tr_model::units::norm_deg(-a))?;
                     }
                 }
+                // the copper stands beside its hole: the y of the shift changes its sign (measured), on every layer –
+                // inside the per-layer block only, as the reader takes it
+                let n = if per + 4 <= r.len() {
+                    u32_at(r, per)?
+                } else {
+                    0
+                };
+                if let Some(blk) = r.get_mut(per + 4..per + 4 + n) {
+                    if !crate::pcbdoc::flip_copper_shift(blk) {
+                        return Err(err(
+                            "flip: the copper shift of a pad is too large to be mirrored",
+                        ));
+                    }
+                }
                 // per-layer block (6th): the 32-entry shape / corner-radius tables at 532 / 564 must be uniform –
                 // otherwise their top / bottom entries would have to swap too (not done yet)
                 let per = g + u32_at(r, g - 4)?;

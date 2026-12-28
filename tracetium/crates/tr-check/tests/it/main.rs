@@ -18,6 +18,7 @@ mod fab_view_data;
 mod more;
 mod notch_reference;
 mod online;
+mod pad_copper_shift;
 mod pad_options;
 mod padexit;
 mod report;
