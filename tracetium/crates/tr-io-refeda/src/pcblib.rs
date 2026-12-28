@@ -6,7 +6,7 @@
 //! The reader regroups the records per kind into an in-memory PcbDoc and decodes it with the PcbDoc reader, so the
 //! two readers cannot disagree. An IntLib stores its PcbLib(s) as `PCBLib/<n>.pcblib` streams: one marker byte (2)
 //! followed by a zlib stream.
-use crate::library_name::same_name;
+use crate::library_name::is_taken;
 use crate::records::parse_props;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -987,12 +987,7 @@ pub fn new_pcblib_bytes(name: &str) -> crate::Result<Vec<u8>> {
 fn blank_footprint_streams(template: &[u8], name: &str) -> crate::Result<Vec<(String, Vec<u8>)>> {
     crate::library_name::check_footprint(name)?;
     let mut streams = lib_streams(template)?;
-    if streams.iter().any(|(n, _)| {
-        n.trim_start_matches('/')
-            .split('/')
-            .next()
-            .is_some_and(|s| same_name(s, name))
-    }) {
+    if is_taken(&streams, name) {
         return Err(err(format!("the library already has {name}")));
     }
     let li = streams
@@ -1739,12 +1734,7 @@ pub fn add_pcblib_footprint_with_bodies(
 ) -> crate::Result<()> {
     crate::library_name::check_footprint(name)?;
     let mut streams = lib_streams(template)?;
-    if streams.iter().any(|(n, _)| {
-        n.trim_start_matches('/')
-            .split('/')
-            .next()
-            .is_some_and(|s| same_name(s, name))
-    }) {
+    if is_taken(&streams, name) {
         return Err(err(format!("the library already has {name}")));
     }
     let li = streams

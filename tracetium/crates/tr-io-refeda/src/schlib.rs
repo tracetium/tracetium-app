@@ -3,7 +3,7 @@
 //! into the SchDoc text keys so a placed part is written like any sheet object. Keys are upper case in libraries; they
 //! are mapped to the casing observed in SchDocs ([`SCHDOC_KEYS`]). Clean room: layout derived from library files.
 
-use crate::library_name::same_name;
+use crate::library_name::{is_taken, same_name};
 use crate::records;
 use std::io::Read;
 use tr_model::sch::{Props, SchId, SchObject};
@@ -1088,10 +1088,7 @@ pub fn add_schlib_component(
     }
     let storage = storage_name(name)?;
     let mut streams = lib_streams(template)?;
-    if streams
-        .iter()
-        .any(|(n, _)| n.starts_with(&format!("{storage}/")))
-    {
+    if is_taken(&streams, name) {
         return Err(crate::Error::Format(format!("storage {storage} exists")));
     }
     let mut rec = match lib.first().and_then(|c| c.records.first()) {
@@ -1229,11 +1226,7 @@ fn component_with_objects_bytes(
                 )));
             }
             let streams = lib_streams(bytes)?;
-            let taken = format!("{storage}/").to_ascii_lowercase();
-            if streams
-                .iter()
-                .any(|(n, _)| n.to_ascii_lowercase().starts_with(&taken))
-            {
+            if is_taken(&streams, name) {
                 return Err(crate::Error::Format(format!("storage {storage} exists")));
             }
             (bytes.to_vec(), streams, lib.len())

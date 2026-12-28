@@ -1,4 +1,5 @@
 //! A name a library file cannot hold is refused before anything is written; every name that is taken reads back.
+use std::io::{Read, Write};
 use tr_io_refeda::library_name::same_name;
 use tr_io_refeda::{pcblib, schlib};
 
@@ -80,6 +81,45 @@ fn a_name_that_differs_only_in_case_is_refused() {
         let template = schlib::new_schlib_bytes(first).unwrap();
         let added = schlib::add_schlib_component(&template, second, &path);
         assert!(added.is_err() && !path.exists(), "{first} {second}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A storage can have another name than its component: its name is taken all the same.
+#[test]
+fn a_component_does_not_replace_a_storage_of_another_name() {
+    let dir = dir("storage");
+    let path = dir.join("L.SchLib");
+    for (storage, name) in [("É1", "é1"), ("É1", "É1"), ("ab", "AB")] {
+        let bytes = schlib::new_schlib_bytes("FIRST").unwrap();
+        let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+        let mut data = Vec::new();
+        let mut stream = file.open_stream("/FIRST/Data").unwrap();
+        stream.read_to_end(&mut data).unwrap();
+        drop(stream);
+        file.create_storage(format!("/{storage}")).unwrap();
+        let mut stream = file.create_stream(format!("/{storage}/Data")).unwrap();
+        stream.write_all(&data).unwrap();
+        drop(stream);
+        file.remove_storage_all("/FIRST").unwrap();
+        file.flush().unwrap();
+        let template = file.into_inner().into_inner();
+        let read = schlib::read_schlib_bytes(&template).unwrap();
+        assert_eq!(read[0].name, "FIRST");
+
+        let added = schlib::add_schlib_component(&template, name, &path);
+        assert!(added.is_err() && !path.exists(), "{storage} {name}");
+        let old = dir.join("Old.SchLib");
+        std::fs::write(&old, &template).unwrap();
+        let part = schlib::LibEdit {
+            props: tr_io_refeda::records::parse_props(schlib::NEW_COMPONENT_RECORD.as_bytes()),
+            record: None,
+            untouched: false,
+        };
+        let imported =
+            schlib::add_schlib_component_with_objects(Some(&old), &path, name, "", &[part]);
+        let why = imported.unwrap_err().to_string();
+        assert!(why.contains("exists") && !path.exists(), "{why}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -6,6 +6,14 @@ pub fn same_name(a: &str, b: &str) -> bool {
     a.to_uppercase() == b.to_uppercase() || a.to_lowercase() == b.to_lowercase()
 }
 
+/// Does one of the `streams` of a library file (path and content) lie in the storage `name`?
+pub(crate) fn is_taken(streams: &[(String, Vec<u8>)], name: &str) -> bool {
+    streams.iter().any(|(path, _)| {
+        let storage = path.trim_start_matches('/').split('/').next();
+        storage.is_some_and(|s| same_name(s, name))
+    })
+}
+
 /// Names of the compound file itself, and those the library keeps for other storages and streams.
 const KEPT: [&str; 7] = [
     ".",
