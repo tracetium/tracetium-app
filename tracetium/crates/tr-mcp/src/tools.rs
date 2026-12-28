@@ -1157,8 +1157,8 @@ pub fn all() -> Vec<ToolDef> {
             title: "Delete objects",
             description: "Delete objects of a document, like selecting them and pressing Delete – ONE undo step, the \
                 user (or the tool undo) brings them back. Sheet: top-level objects (a part goes with its pins and \
-                texts). Board: free tracks, arcs, vias, free pads, fills, strings, copper regions and polygon pours; \
-                other objects stay and are returned in not_deleted. Never deletes a file.",
+                texts). Board: free tracks, arcs, vias, free pads, fills, strings, copper regions, polygon pours and components with their pads \
+                and drawing; other objects stay and are returned in not_deleted. Never deletes a file.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "ids": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "integer", "minimum": 0}}}),
                 &["document", "ids"]),

@@ -2742,6 +2742,14 @@ if (Test-Path $dpFile) { $dpSaved = (@("Pads6", "PrimitiveGuids", "UniqueIDPrimi
 $deletepadOk = ($udp.ok -eq $true) -and ($udp.steps_done -eq $udp.steps_total) -and ($dpSaved -eq "6,7,6")
 Write-Host "Q-518 deletepad $($udp.ok) $($udp.steps_done)/$($udp.steps_total) saved pads, guids, ids $dpSaved"
 $sheetsOk = $sheetsOk -and $deletepadOk; Note-Sheets 'deletepad: the ui-script or the number of saved pads and entries'
+# deletepart: R1 goes with its two pads, 1 of 2 components and 5 of 7 pads are saved
+$udt = Read-Json (Join-Path $Out "ui_script_deletepart.json")
+$dtFile = Join-Path (Join-Path (Join-Path $Out "sample_deletepart") "PadLists") "PadLists.PcbDoc"
+$dtSaved = ""
+if (Test-Path $dtFile) { $dtSaved = (@("Components6", "Pads6", "PrimitiveGuids", "UniqueIDPrimitiveInformation") | ForEach-Object { [BitConverter]::ToUInt32((Get-CfbStream $dtFile "$_/Header"), 0) }) -join "," }
+$deletepartOk = ($udt.ok -eq $true) -and ($udt.steps_done -eq $udt.steps_total) -and ($dtSaved -eq "1,5,6,5")
+Write-Host "deletepart $($udt.ok) $($udt.steps_done)/$($udt.steps_total) saved components, pads, guids, ids $dtSaved"
+$sheetsOk = $sheetsOk -and $deletepartOk; Note-Sheets 'deletepart: the ui-script or the number of saved components, pads and entries'
 # QUEUE Q-431: angleneck - Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
 $uq431 = Read-Json (Join-Path $Out "ui_script_angleneck.json")
 $q431Text = [System.Text.Encoding]::ASCII.GetString((Get-CfbStream (Join-Path (Join-Path $Out "sample_angleneck") "Demo.PcbDoc") "Rules6/Data"))

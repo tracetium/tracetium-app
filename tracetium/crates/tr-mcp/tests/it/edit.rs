@@ -491,12 +491,21 @@ fn board_tools_place_what_the_board_editor_places() {
     let cid = comp["id"].as_u64().unwrap();
     let d = c.ok(
         "delete_objects",
-        json!({"document": PCB, "ids": [vid, cid]}),
+        json!({"document": PCB, "ids": [vid, pad.0]}),
     );
     assert_eq!(d["deleted"], json!([vid]));
-    assert_eq!(d["not_deleted"], json!([cid]));
-    let e = c.err("delete_objects", json!({"document": PCB, "ids": [cid]}));
+    assert_eq!(d["not_deleted"], json!([pad.0]));
+    let e = c.err("delete_objects", json!({"document": PCB, "ids": [pad.0]}));
     assert_eq!(e["code"], "invalid");
+    // a component goes with its parts, also with one that is named beside it
+    let d = c.ok(
+        "delete_objects",
+        json!({"document": PCB, "ids": [owner.0, pad.0]}),
+    );
+    assert_eq!(d["deleted"], json!([owner.0, pad.0]));
+    assert_eq!(d["not_deleted"], json!([]));
+    assert!(c.board(PCB).component(owner).is_none() && c.board(PCB).pad(pad).is_none());
+    c.ok("undo", json!({"document": PCB}));
     let sel = c.ok("select", json!({"document": PCB, "ids": [cid]}));
     assert_eq!(sel["selected"], json!([cid]));
 

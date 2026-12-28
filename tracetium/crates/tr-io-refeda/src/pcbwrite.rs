@@ -4676,7 +4676,7 @@ pub fn write_pcbdoc(
             why.chars().take(2000).collect::<String>()
         )));
     }
-    write_pcbdoc_on(
+    let saved = write_pcbdoc_on(
         edited,
         &bytes,
         path,
@@ -4688,7 +4688,11 @@ pub fn write_pcbdoc(
             pads,
         }),
         removal.count() + dropped.count(),
-    )
+    );
+    saved.or_else(|why| {
+        let again = before::save_copies_of_removed(&orig, edited, template, path);
+        again.and_then(Result::ok).ok_or(why)
+    })
 }
 
 /// Why a component or a net cannot be removed from this board file (the name of the stream in the way), if so –

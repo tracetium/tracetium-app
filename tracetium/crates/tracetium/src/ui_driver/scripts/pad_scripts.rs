@@ -1,17 +1,18 @@
-//! The ui-script of deleting a pad on a board whose file lists its pads by record number.
+//! The ui-scripts of deleting a pad and a component on a board whose file lists its pads by record number.
 use super::*;
 
 /// The scripts of this module by name.
 pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     match name {
-        "deletepad" => Some(delete_pad(arg)),
+        "deletepad" => Some(delete_on_pad_lists(arg, "pad P1", 252.0, 323.0)),
+        "deletepart" => Some(delete_on_pad_lists(arg, "component R1", 570.0, 600.0)),
         _ => None,
     }
 }
 
-/// The free pad P1 of the sample board PadLists is deleted, brought back with Undo, deleted again and saved:
-/// install_test counts the pads and their entries in the file.
-fn delete_pad(arg: &str) -> Vec<(String, Step)> {
+/// The object `what` at `x`, `y` mil of the sample board PadLists is deleted, brought back with Undo, deleted again and
+/// saved: install_test counts the pads and their entries in the file.
+fn delete_on_pad_lists(arg: &str, what: &str, x: f64, y: f64) -> Vec<(String, Step)> {
     let k = |what: &str, s: Step| (c(what), s);
     let project = std::path::Path::new(arg)
         .with_file_name("PadLists")
@@ -38,7 +39,7 @@ fn delete_pad(arg: &str) -> Vec<(String, Step)> {
         ),
         k("PadLists.PcbDoc tab open", Step::WaitTab(pcb.clone())),
         k("settle (view fitted)", Step::Frames(10)),
-        k("pad P1", Step::ClickWorld(pcb, 252.0, 323.0)),
+        k(what, Step::ClickWorld(pcb, x, y)),
         k("settle", Step::Frames(5)),
     ]);
     v.extend(menu("Edit", "Delete  Del"));

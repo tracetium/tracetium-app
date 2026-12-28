@@ -2940,24 +2940,21 @@ fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         if let Some(why) = ed.pads_kept(&bids).filter(|_| del.is_empty()) {
             return Err(ToolError::new(
                 "invalid",
-                format!("Pads stay on this board: {why}"),
+                format!("Pads and components stay on this board: {why}"),
             ));
         }
         if del.is_empty() {
             return Err(ToolError::new(
                 "invalid",
                 "None of these objects can be deleted in the board editor (free tracks, arcs, vias, free pads, \
-                 fills, strings, copper regions and polygon pours can; components and their parts cannot)",
+                 fills, strings, copper regions, polygon pours and components can; a part of a component cannot)",
             ));
         }
         ed.delete(&bids, "Delete");
         undo = ed.undo_label().unwrap_or_default().to_string();
-        deleted = del.iter().map(|i| i.0).collect();
-        kept = ids
-            .iter()
-            .copied()
-            .filter(|i| !deleted.contains(i))
-            .collect();
+        // a part named beside its component is gone with it
+        (kept, deleted) =
+            (ids.iter().copied()).partition(|i| ed.board.kind_of(tr_model::ObjectId(*i)).is_some());
         p.board_selection.remove(&doc);
     }
     ok(
