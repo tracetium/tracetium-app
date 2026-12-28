@@ -1910,7 +1910,8 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
 /// The transform that turns file component `t` (parts `tp`) into the added copy `c` (parts `cp`), if the copy's
 /// primitives are exactly the template's moved / rotated like the component (rebuilt with the model's own
 /// operations on a scratch board and the file-grid rounding of a rotation, as for a moved component). A string placed
-/// by hand may stand anywhere: [`string_moves::place_copied`] puts its record there.
+/// by hand may stand anywhere: [`string_moves::place_copied`] puts its record there. The component's own strings may have
+/// another size and font: [`restyle::style_copied`].
 fn clone_xf(
     t: &tr_model::Component,
     tp: &tr_model::ComponentParts,
@@ -1941,6 +1942,9 @@ fn clone_xf(
     for (m, x) in mp.texts.iter_mut().zip(&cp.texts) {
         if cp.hand_placed.contains(&x.id) {
             (m.position, m.rotation) = (x.position, x.rotation);
+        }
+        if let Some(style) = restyle::own_style(x).filter(|_| m.role == x.role) {
+            style.put_on(m);
         }
     }
     let cp = parts_key(cp);
@@ -2102,6 +2106,8 @@ struct PropPatch {
     locked: Option<bool>,
     /// Changed solder / paste mask of a pad or via (Q-284).
     masks: Option<masks::MaskPatch>,
+    /// New size, stroke width and font of a text.
+    style: Option<restyle::Style>,
 }
 
 impl Structure {
@@ -3759,6 +3765,7 @@ fn plan(
             }
         }
     }
+    restyle::plan_text_styles(orig, e, &mut expect, map, &mut st);
     // free vias (a via of a component moved with it above)
     for x in e.vias().iter().filter(|x| x.component.is_none()) {
         let Some(o) = orig.vias().get(x.id) else {
@@ -4602,6 +4609,8 @@ mod bodies;
 mod flips;
 #[path = "pcbwrite_masks.rs"]
 pub(crate) mod masks;
+#[path = "pcbwrite_text_style.rs"]
+mod restyle;
 #[path = "pcbwrite_string_moves.rs"]
 mod string_moves;
 #[path = "pcbwrite_text_place.rs"]
@@ -5364,6 +5373,9 @@ fn write_pcbdoc_on(
                     *r.get_mut(5 + o)
                         .ok_or_else(|| err("record too short for a byte property"))? = *v;
                 }
+                if let Some(style) = &pp.style {
+                    restyle::restyle(&mut r, style)?;
+                }
                 if let Some(l) = pp.layer {
                     if let Some(o) = v7_offset(rec) {
                         let old = r[5];
@@ -5563,6 +5575,7 @@ fn write_pcbdoc_on(
                     patch_record(rec, shape_based, &mut r, &c.xf, &flip_layer)?;
                     if rec == Rec::Texts {
                         string_moves::place_copied(&mut r, edited, tr_model::TextId(pid.0))?;
+                        restyle::style_copied(&mut r, edited, tr_model::TextId(pid.0))?;
                     }
                     if rec == Rec::Bodies && c.xf.turns() {
                         let body = edited.bodies().get(tr_model::BodyId(pid.0));

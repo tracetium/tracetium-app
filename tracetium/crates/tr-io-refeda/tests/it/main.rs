@@ -73,6 +73,7 @@ mod temp_files;
 mod template_links;
 mod text_flags_write;
 mod text_second_place;
+mod text_style_write;
 mod through_hole_paste;
 mod track_mm_round_trip;
 mod unicode_names;

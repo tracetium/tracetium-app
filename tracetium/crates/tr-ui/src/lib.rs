@@ -41,6 +41,7 @@ mod board_pick_list;
 mod board_props;
 pub mod board_report;
 pub mod board_select;
+mod board_text_style;
 pub mod boardops;
 pub mod closecmd;
 pub mod complinks;
