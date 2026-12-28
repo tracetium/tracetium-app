@@ -334,6 +334,11 @@ fn impedance(arg: &str) -> Vec<(String, Step)> {
             Step::Click(c("Calculate Impedance")),
         ),
         k(
+            // the panel is laid out anew when the result comes: a click before it would miss the button
+            "the verdict in this range",
+            Step::WaitPrefix(c("Above the target of 82.5 mOhm from 100 kHz to ")),
+        ),
+        k(
             "the proposal can start",
             Step::WaitEnabled(c("Propose Capacitors"), true),
         ),
