@@ -275,7 +275,7 @@ fn parse_range<T: Copy + PartialOrd>(
     Ok((a, b))
 }
 
-fn parse_area_um2(s: &str) -> Result<u64, String> {
+pub(crate) fn parse_area_um2(s: &str) -> Result<u64, String> {
     let t = s.trim().replace(',', ".").to_ascii_lowercase();
     let t = t
         .strip_suffix("mm²")

@@ -21,15 +21,15 @@ pub struct ToolDef {
     pub edits: bool,
 }
 
-fn obj(props: Value, required: &[&str]) -> Value {
+pub(crate) fn obj(props: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
 
-fn out(props: Value) -> Value {
+pub(crate) fn out(props: Value) -> Value {
     json!({"type": "object", "properties": props})
 }
 
-fn paging() -> (Value, Value) {
+pub(crate) fn paging() -> (Value, Value) {
     (
         json!({"type": "integer", "minimum": 0, "description": "Index of the first item (default 0)"}),
         json!({"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most items returned (default 200)"}),
@@ -111,7 +111,7 @@ fn power_output(more: Value) -> Value {
     let mut props = json!({"board": {"type": "string"}, "setup_document": {"type": "string"},
         "unsaved": {"type": "boolean"}, "on_disk": {"type": "boolean"}, "rails": objects, "devices": objects,
         "ignored": texts, "limits": {"type": "object"}, "copper": {"type": "object"}, "detail": {"type": "string"},
-        "missing": texts, "notes": texts, "complete": {"type": "boolean"}});
+        "missing": texts, "notes": texts, "complete": {"type": "boolean"}, "impedance": objects});
     if let (Some(all), Value::Object(more)) = (props.as_object_mut(), more) {
         all.extend(more);
     }
@@ -137,7 +137,7 @@ pub fn all() -> Vec<ToolDef> {
             )
         })
         .collect();
-    vec![
+    let mut tools = vec![
         ToolDef {
             name: "get_status",
             title: "Application status",
@@ -271,6 +271,28 @@ pub fn all() -> Vec<ToolDef> {
                 "nets": {"type": "array", "items": {"type": "object"}},
                 "sheets": {"type": "array", "items": {"type": "object"}},
                 "not_exported_yet": {"type": "array", "items": {"type": "string"}}})),
+            read_only: true,
+            edits: false,
+        },
+        ToolDef {
+            name: "get_mcad_snapshot",
+            title: "Boards for a mechanical design program",
+            description: "The boards of a project or a multi-board assembly as a mechanical design program needs them, \
+                in mm: outline, cutouts, holes, thickness, the place of each board in the assembly (transform_4x4) and \
+                every part with its side, position, height and 3D models (name, checksum, transform, box). Read from \
+                the files on disk, so unsaved changes are not in it (unsaved lists them). Long answers are cut to \
+                256 KiB: left_out says what is missing; board and offset ask for the rest. The geometry itself: \
+                `tracetium --mcad-snapshot <project> --models-dir <folder>` writes STEP files.",
+            input: obj(json!({"project": {"type": "string", "description": "A project, board or assembly file in the \
+                    folder of the open project or in the projects folder (default: the open project)"},
+                "board": {"type": "string", "description": "Only the board with this board_id"},
+                "offset": {"type": "integer", "minimum": 0, "description": "Index of the first part of each board \
+                    (default 0)"}}), &[]),
+            output: out(json!({"name": {"type": "string"}, "content_sha256": {"type": "string"},
+                "boards": {"type": "array", "items": {"type": "object"}},
+                "warnings": {"type": "array", "items": {"type": "object"}},
+                "unsaved": {"type": "array", "items": {"type": "string"}},
+                "left_out": {"type": "array", "items": {"type": "string"}}})),
             read_only: true,
             edits: false,
         },
@@ -418,16 +440,18 @@ pub fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "power_get_setup",
             title: "Setup of the power analysis",
-            description: "The setup of the power analysis of a board (the one the Power Analysis panel edits; in this \
-                version no menu opens the panel yet): rails (net, role supply / ground / \
-                not_power; a supply also has its nominal voltage_v and the current its loads draw – total_a, or \
-                at_least_a with the devices whose current is unknown), devices (source, regulator, load, series part; \
-                id, pins per net, values – null = not given, never 0), ignored components, limits (state estimate = \
-                filled in by the program with a reason and not confirmed by the user, set, off), copper \
-                (temperature_assumed = nobody gave it) and detail. missing = what is still needed or does not fit the \
-                design before anything can be computed, complete = there is no such point, notes = worth a look. proposals = nets that look like power nets and are not in the setup, with the \
-                reasons; name_only = nothing but the name speaks for it: ask the user before you take it in. A board \
-                without a setup answers with empty rails and the proposals. Nothing is computed or changed.",
+            description: "The setup of the power analysis of a board (the one the Power Analysis panel of Tools › Power \
+                Analysis… edits): rails (net, role supply / ground / not_power; a supply also has its nominal \
+                voltage_v and the current its loads draw – total_a, or at_least_a with the devices whose current is \
+                unknown), devices (source, regulator, load, series part; id, pins per net, values – null = not \
+                given, never 0), ignored components, limits (state estimate = filled in by the program with a reason \
+                and not confirmed by the user, set, off), copper (temperature_assumed = nobody gave it) and detail. \
+                missing = what is still needed or does not fit the design before anything can be computed, complete \
+                = there is no such point, notes = worth a look. impedance = the supplies with an impedance input \
+                (power_get_impedance shows it). proposals = nets that look like power nets and are not in the setup, \
+                with the reasons; name_only = nothing but the name speaks for it: ask the user before you take it \
+                in. A board without a setup answers with empty rails and the proposals. Nothing is computed or \
+                changed.",
             input: obj(json!({"document": {"type": "string", "description": "Board document when the project has several"},
                 "offset": offset, "limit": limit}), &[]),
             output: power_output(json!({"proposals": {"type": "array", "items": {"type": "object"}},
@@ -438,17 +462,18 @@ pub fn all() -> Vec<ToolDef> {
         ToolDef {
             name: "power_set_setup",
             title: "Change the setup of the power analysis",
-            description: "Changes the setup of the power analysis of a board; only what is named changes, everything \
-                in one undo step (Power Analysis Setup). An unknown net, component or pin is refused by its name and \
+            description: "Changes the setup of the power analysis of a board; only what is named changes, everything in one \
+                undo step (Power Analysis Setup). An unknown net, component or pin is refused by its name and \
                 nothing changes. rails: role undecided takes a net out of the setup (its devices must go in the same \
                 call). devices: without id a new device (designator and kind needed), with id a change of that one, \
                 with id and remove it goes. Terminals: source and load pos + neg, regulator in_pos, in_neg, out_pos, \
                 out_neg, series a + b; a terminal without pins takes every pin of the component on that net, and its \
                 net must be a rail of the setup or of this call. A part that feeds or loads several rails is one \
-                device per rail. Values are plain numbers in the unit of their name; null = not given. Never invent a \
-                current, voltage or resistance: leave it out and tell the user what is missing. A series part \
+                device per rail. Values are plain numbers in the unit of their name; null = not given. Never invent \
+                a current, voltage or resistance: leave it out and tell the user what is missing. A series part \
                 needs drop_v 0 unless it has a fixed drop (a diode). limits: a number, \"confirm\" (the user agrees \
-                with the estimate), \"estimate\" or \"off\". The setup is a file of its own beside the project; no \
+                with the estimate), \"estimate\" or \"off\". A supply that leaves or changes its role loses its \
+                impedance input: impedance_dropped names it. The setup is a file of its own beside the project; no \
                 design file changes. save, undo and redo take setup_document as their document. Returns the setup as \
                 power_get_setup, without proposals.",
             input: obj(json!({"document": {"type": "string", "description": "Board document when the project has several"},
@@ -468,7 +493,8 @@ pub fn all() -> Vec<ToolDef> {
                     "plating_um": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1000,
                         "description": "Copper on the hole walls, µm"}}), &[]),
                 "detail": {"type": "string", "enum": ["coarse", "normal", "fine"]}}), &[]),
-            output: power_output(json!({"changed": {"type": "boolean"}, "undo": {"type": ["string", "null"]}})),
+            output: power_output(json!({"changed": {"type": "boolean"}, "undo": {"type": ["string", "null"]},
+                "impedance_dropped": {"type": "array", "items": {"type": "string"}}})),
             read_only: false,
             edits: true,
         },
@@ -624,6 +650,50 @@ pub fn all() -> Vec<ToolDef> {
                 "skipped": {"type": "array", "items": {"type": "string"}},
                 "warnings": {"type": "array", "items": {"type": "string"}},
                 "losses": {"type": "array", "items": {"type": "string"}}})),
+            read_only: false,
+            edits: true,
+        },
+        ToolDef {
+            name: "set_footprint_model",
+            title: "Attach a STEP model to a library footprint",
+            description: "PCB Library › 3D Model… › Save to Library: the STEP file path becomes the 3D model of the \
+                footprint in a footprint library of the project; the 3D bodies the footprint had are replaced. path = \
+                a .step or .stp file (anywhere, read only; a relative path is taken from the project folder; at most \
+                64 MB). rotation = turns about X, then Y, then Z in degrees, offset = the move after them in mm; Z 0 \
+                is the top face of the board. remove = true takes the 3D bodies of the footprint away instead. \
+                library = a .PcbLib document of the project (path or file name), default the first. Written at once \
+                and read back before the file is replaced, no undo step. Parts already on a board keep the footprint \
+                they were placed with until update_footprints.",
+            input: obj(json!({"footprint": {"type": "string", "maxLength": 255},
+                "library": {"type": "string", "maxLength": 1024, "description": "A .PcbLib document of the project"},
+                "path": {"type": "string", "maxLength": 4096, "description": "The STEP file"},
+                "offset": obj(json!({"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}), &[]),
+                "rotation": obj(json!({"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}), &[]),
+                "remove": {"type": "boolean"}}), &["footprint"]),
+            output: out(json!({"library": {"type": "string"}, "footprint": {"type": "string"},
+                "size_mm": {"type": ["array", "null"], "items": {"type": "number"},
+                    "description": "Size of the model as it stands: X, Y, Z"}})),
+            read_only: false,
+            edits: true,
+        },
+        ToolDef {
+            name: "update_footprints",
+            title: "Take changed library footprints onto the board",
+            description: "Tools › Update Footprints From Libraries…: lists the parts of a board whose footprint is not \
+                the one of the project's footprint library any more (differences: pads, pad masks, vias, drawing, 3D model) and \
+                gives them the library footprint as ONE undo step. A part keeps its place, side, turn, designator and \
+                nets; masks and clearances set on single pads of the board are lost. dry_run true = only the list. \
+                footprints = only these footprint names (default every listed one). A footprint without a pad that \
+                has a net on the board is blocked and stays. missing = footprints no library of the project has. \
+                Not for KiCad boards.",
+            input: obj(json!({"document": {"type": "string", "description": DOC},
+                "dry_run": {"type": "boolean", "description": "Only list the parts (default false)"},
+                "footprints": {"type": "array", "maxItems": 1000, "items": {"type": "string", "maxLength": 255}}}), &[]),
+            output: out(json!({"document": {"type": "string"}, "updated": {"type": "integer"},
+                "same": {"type": "integer", "description": "Parts as in the library"},
+                "changed": {"type": "array", "items": {"type": "object"}},
+                "missing": {"type": "array", "items": {"type": "object"}},
+                "undo": {"type": ["string", "null"]}})),
             read_only: false,
             edits: true,
         },
@@ -815,11 +885,16 @@ pub fn all() -> Vec<ToolDef> {
             description: "Place › Drawing Tools › Line: a drawn line through the given vertices (mil), at least two, \
                 any angle – a picture for the reader (a border, an arrow, a divider). It is NOT a wire: it connects \
                 nothing and the compiler ignores it (a connection is place_wire). line_width: smallest, small, \
-                medium or large (default: the Line tool's own, small unless the user changed it). get_sheet lists \
+                medium or large (default: the Line tool's own, small unless the user changed it). start_shape and \
+                end_shape put an arrow, a tail, a circle or a square on the first and the last vertex, shape_size \
+                (default smallest) is the size of both; they also grow with line_width. get_sheet lists \
                 it as kind Polyline. One undo step (Place Line).",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "points": {"type": "array", "minItems": 2, "maxItems": 500, "items": point("Vertex, mil")},
-                "line_width": {"type": "string", "enum": ["smallest", "small", "medium", "large"]}}), &["document", "points"]),
+                "line_width": {"type": "string", "enum": ["smallest", "small", "medium", "large"]},
+                "start_shape": {"type": "string", "enum": ["none", "arrow", "solid_arrow", "tail", "solid_tail", "circle", "square"]},
+                "end_shape": {"type": "string", "enum": ["none", "arrow", "solid_arrow", "tail", "solid_tail", "circle", "square"]},
+                "shape_size": {"type": "string", "enum": ["smallest", "small", "medium", "large"]}}), &["document", "points"]),
             output: out(json!({"document": {"type": "string"}, "id": {"type": "integer"}, "object": {"type": "object"},
                 "undo": {"type": "string"}})),
             read_only: false,
@@ -1060,13 +1135,19 @@ pub fn all() -> Vec<ToolDef> {
             title: "Move objects",
             description: "Move objects of a sheet (dx, dy in mil) or of a board (dx, dy in mm) by an offset, like \
                 dragging the selection: x right, y up. A part moves with its pins and texts; wires do not follow – \
-                move or redraw them too. Locked board objects are refused. One undo step (\"Move\").",
+                move or redraw them too. Locked board objects are refused. A pad of a component moves only with the \
+                component; without it the pad is listed in not_moved. A moved polygon pour is poured again, and \
+                so are the pours around its old and new place (`repoured`; with automatic repour switched off the \
+                moved pours wait in `modified_pours` for repour). One undo step (\"Move\").",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "ids": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "integer", "minimum": 0}},
                 "dx": {"type": "number", "minimum": -1000000, "maximum": 1000000},
                 "dy": {"type": "number", "minimum": -1000000, "maximum": 1000000}}), &["document", "ids", "dx", "dy"]),
             output: out(json!({"document": {"type": "string"}, "moved": {"type": "array", "items": {"type": "integer"}},
-                "units": {"type": "string"}, "undo": {"type": "string"}})),
+                "not_moved": {"type": "array", "items": {"type": "integer"}},
+                "units": {"type": "string"}, "undo": {"type": "string"},
+                "repoured": {"type": "array", "items": {"type": "object"}},
+                "modified_pours": {"type": "array", "items": {"type": "integer"}}})),
             read_only: false,
             edits: true,
         },
@@ -1368,7 +1449,7 @@ pub fn all() -> Vec<ToolDef> {
                 "designator": {"type": "string", "maxLength": 255},
                 "to": point("New position of the reference point, mm"),
                 "rotate_by": {"type": "number", "minimum": -360, "maximum": 360},
-                "flip": {"type": "boolean"}}), &["designator"]),
+                "flip": {"type": "boolean", "description": "To the other board side: mirrored about the middle of its outline, with `to` about its reference point"}}), &["designator"]),
             output: out(json!({"document": {"type": "string"}, "designator": {"type": "string"}, "id": {"type": "integer"},
                 "rotation": {"type": "number"}, "side": {"type": "string"},
                 "undo": {"type": "array", "items": {"type": "string"}}})),
@@ -1931,7 +2012,7 @@ pub fn all() -> Vec<ToolDef> {
                 (sheet entry to port), global (net labels and ports) or strict_hierarchical (power ports stay on their \
                 sheet, too), null when stored_hierarchy_mode names no scope (compiled as hierarchical); \
                 ports_name_nets, sheet_entries_name_nets, power_port_names_take_priority, \
-                higher_level_names_take_priority – what names a net. \
+                higher_level_names_take_priority, append_sheet_numbers_to_local_nets – what names a net. \
                 Not for KiCad projects.",
             input: obj(json!({}), &[]),
             output: out(json!({"project": {"type": "string"}, "class_generation": {"type": "object"},
@@ -1943,6 +2024,7 @@ pub fn all() -> Vec<ToolDef> {
                 "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
                 "power_port_names_take_priority": {"type": "boolean"},
                 "higher_level_names_take_priority": {"type": "boolean"},
+                "append_sheet_numbers_to_local_nets": {"type": "boolean"},
                 "multi_channel": {"type": "object"}})),
             read_only: true,
             edits: false,
@@ -1968,7 +2050,8 @@ pub fn all() -> Vec<ToolDef> {
                 global scope), power_port_names_take_priority (a net with a power port and a net label is named after the \
                 power port; off: after the net label), \
                 higher_level_names_take_priority (of several names of one kind the one of the highest sheet; off: the \
-                first in the alphabet) – these four change names, not connections – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
+                first in the alphabet), append_sheet_numbers_to_local_nets (a net named by a net label gets \
+                its sheet number, LOC_2) – these five change names, not connections – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
                 first (the values a new project starts with); the boxes named in the same call then win. Only what you name changes. \
                 OK writes the changed options into the PROJECT FILE at once – this is not an undo step and \
                 needs no save; the answer's before holds the old values to set them back. The schematics then \
@@ -1985,6 +2068,7 @@ pub fn all() -> Vec<ToolDef> {
                 "sheet_entries_name_nets": {"type": "boolean"},
                 "power_port_names_take_priority": {"type": "boolean"},
                 "higher_level_names_take_priority": {"type": "boolean"},
+                "append_sheet_numbers_to_local_nets": {"type": "boolean"},
                 "remove_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "string"}},
                 "set_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "object",
                     "required": ["name", "value"], "additionalProperties": false,
@@ -2019,6 +2103,7 @@ pub fn all() -> Vec<ToolDef> {
                 "ports_name_nets": {"type": "boolean"}, "sheet_entries_name_nets": {"type": "boolean"},
                 "power_port_names_take_priority": {"type": "boolean"},
                 "higher_level_names_take_priority": {"type": "boolean"},
+                "append_sheet_numbers_to_local_nets": {"type": "boolean"},
                 "multi_channel": {"type": "object"},
                 "changed": {"type": "array", "items": {"type": "string"}},
                 "before": {"type": "object"}})),
@@ -2281,7 +2366,9 @@ pub fn all() -> Vec<ToolDef> {
             read_only: false,
             edits: true,
         },
-    ]
+    ];
+    tools.extend(crate::power::impedance_tools());
+    tools
 }
 
 /// The `tools/list` entry of a tool.

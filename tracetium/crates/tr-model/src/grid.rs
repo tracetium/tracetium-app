@@ -1,4 +1,4 @@
-//! Board snap grids (QUEUE Q-071, P-pcb-0034): the Global Board Snap Grid plus local Cartesian grids.
+//! Board snap grids (P-pcb-0034): the Global Board Snap Grid plus local Cartesian grids.
 //!
 //! File facts (local corpus, 5 boards, every one has exactly one grid): the board record (`Board6`) holds the grids as
 //! `GR<n>_<KEY>` pairs – `GR0_TYPE=CartesianGrid`, `GR0_NAME=Global Board Snap Grid`, `GR0_PRIO=50`, `GR0_OX` /
@@ -9,7 +9,7 @@
 //! `GR<n>` in priority order (the global grid last), `ENABLED` = the Non Comp column, `COMP` = Comp, `DISPLAYUNIT`
 //! 0 = metric / 1 = imperial on a local grid (its meaning on the global grid is UNVERIFIED), `FLAGS` the quadrant bits.
 //!
-//! Polar grids (QUEUE Q-075, P-pcb-0325): [`PolarGrid`] in [`BoardGrid::polar`] – angular step, radial step, angular
+//! Polar grids (P-pcb-0325): [`PolarGrid`] in [`BoardGrid::polar`] – angular step, radial step, angular
 //! range (start = end → the full circle), radial range. Snap guides (P-pcb-0330): [`SnapGuide`] – linear (horizontal,
 //! vertical, +45°, −45°) and point guides; [`snap_point_guided`] puts the cursor on a linear guide where it crosses the
 //! grid and on a point guide in range. Their file keys were measured in RefEDA (N-055, see `tr_io_refeda::pcbgrid`).
@@ -85,7 +85,7 @@ pub struct BoardGrid {
     pub mult_large: i64,
     pub color: i64,
     pub color_large: i64,
-    /// A polar grid (Q-075): the steps / range below replace `step_x` / `step_y`, extents and quadrants (since 0.31.0).
+    /// A polar grid: the steps / range below replace `step_x` / `step_y`, extents and quadrants (since 0.31.0).
     #[serde(default)]
     pub polar: Option<PolarGrid>,
 }
@@ -169,7 +169,7 @@ impl GuideKind {
     pub fn is_linear(self) -> bool {
         self != GuideKind::Point
     }
-    /// The kind turned by 90° (Space while a guide is placed, Q-136 – OUR rule, the reference does not document
+    /// The kind turned by 90° (Space while a guide is placed - OUR rule, the reference does not document
     /// it): horizontal ↔ vertical, +45° ↔ −45°; a point guide stays.
     pub fn turned(self) -> GuideKind {
         match self {
@@ -180,7 +180,7 @@ impl GuideKind {
             GuideKind::Point => GuideKind::Point,
         }
     }
-    /// The kind mirrored about a vertical or horizontal axis (X / Y while a guide is placed, Q-136 – OUR rule):
+    /// The kind mirrored about a vertical or horizontal axis (X / Y while a guide is placed - OUR rule):
     /// +45° ↔ −45°; horizontal, vertical and point guides stay.
     pub fn mirrored(self) -> GuideKind {
         match self {

@@ -6,14 +6,21 @@
 
 mod assembly;
 mod assembly_check;
+mod assembly_harness;
 mod assembly_link;
+mod assembly_mate;
+mod assembly_part;
+mod assembly_part_connector;
 mod assembly_view;
+mod bounds;
+mod harness;
 mod harness_lib;
 mod harness_lookup;
 mod harness_starter;
 mod model;
 mod query;
 mod robust_text_readers;
+mod rule_lengths;
 mod rule_record;
 mod rule_tenting;
 mod tuning;
