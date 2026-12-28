@@ -35,6 +35,12 @@ struct Design {
     /// Held by a joint: a move is put back.
     held: Option<String>,
     not_allowed: bool,
+    /// Items that are not taken, with `cannot read this file`.
+    refused: Vec<String>,
+    /// Nothing is read again.
+    busy: bool,
+    /// Another design is in front.
+    other: bool,
     open: Vec<TcpStream>,
 }
 
@@ -116,7 +122,10 @@ impl Design {
                 .collect()
         };
         Ok(match command {
-            "document.revision" => json!({"document_id": "d-1", "revision": self.revision}),
+            "document.revision" => {
+                let id = if self.other { "d-2" } else { "d-1" };
+                json!({"document_id": id, "revision": self.revision})
+            }
             "document.list" => json!({"documents": [
                 {"active": false, "name": "Other", "path": null}, {"active": true, "name": "Car", "path": null}
             ]}),
@@ -149,6 +158,10 @@ impl Design {
             "component.insert_design" | "file.insert_step" => {
                 self.revision += 1;
                 self.asked.push(format!("insert {}", text("name")));
+                assert!(!self.other, "placed in the wrong design");
+                if self.refused.contains(&text("name")) {
+                    return Err("cannot read this file".into());
+                }
                 let file = PathBuf::from(text("path"));
                 self.components.push(Component {
                     name: text("name"),
@@ -159,7 +172,17 @@ impl Design {
                 });
                 json!({})
             }
+            "component.rename" => {
+                let c = &mut self.components[p["component"].as_u64().unwrap() as usize - 1];
+                self.revision += 1;
+                self.asked.push(format!("rename {}", c.name));
+                c.name = text("name");
+                json!({})
+            }
             "component.update_links" => {
+                if self.busy {
+                    return Err("a sketch is open".into());
+                }
                 self.revision += 1;
                 for id in p["components"].as_array().unwrap() {
                     let c = &mut self.components[id.as_u64().unwrap() as usize - 1];
@@ -171,6 +194,10 @@ impl Design {
             "occurrence.move" => {
                 let c = &mut self.components[p["occurrence"].as_u64().unwrap() as usize - 100];
                 self.asked.push(format!("move {}", c.name));
+                assert!(!self.other, "moved in the wrong design");
+                if self.refused.contains(&c.name) {
+                    return Err("cannot read this file".into());
+                }
                 if self.held.as_ref() != Some(&c.name) {
                     self.revision += 1;
                     c.matrix = numbers("to_matrix");
@@ -514,5 +541,148 @@ fn a_board_becomes_a_design_with_named_bodies() {
         let _ = board_design("Demo.PcbDoc", &bytes[..cut]);
     }
     assert!(board_design("Demo.PcbDoc", b"no board").is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The assembly placed in a design, and what is needed to go on from there.
+fn placed(tag: &str) -> (PathBuf, PathBuf, Program, LiveLink) {
+    let (dir, doc) = assembly(tag);
+    let p = Program::start(&dir.join("control"));
+    p.design.lock().unwrap().plugin = Some("2".into());
+    let mut link = LiveLink::new("2").in_dir(&p.dir);
+    link.place(&doc, Do::Add, &mut |_, _, _| true).unwrap();
+    looks(&mut link, &doc);
+    p.asked();
+    (dir, doc, p, link)
+}
+
+fn add_parts(doc: &Path, names: &[&str]) {
+    edit(doc, |a| {
+        for n in names {
+            a.restore_part(PartUse::new(&mut OsIds, n, "case.step"))
+                .unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_refused_item_does_not_stop_the_others() {
+    let (dir, doc, p, mut link) = placed("refused");
+    p.design.lock().unwrap().refused = vec!["MB1".into(), "bad".into()];
+    edit(&doc, |a| shift_board(a, 20));
+    add_parts(&doc, &["bad", "good"]);
+    let (s, said) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["move MB1", "insert bad", "insert good"]);
+    let of = |name: &str| said.iter().filter(|l| l.contains(name)).count();
+    assert_eq!((said.len(), of("MB1"), of("bad")), (3, 1, 1), "{said:?}");
+    assert!(said.iter().all(|l| l.contains("Car")), "{said:?}");
+    let state: Vec<Place> = places(&s, &doc).into_iter().map(|(_, p)| p).collect();
+    assert_eq!(
+        state,
+        [Place::Elsewhere, Place::NotThere, Place::Same, Place::Same]
+    );
+    // not again every second, but it does come in once SolidCraft takes it
+    assert!(looks(&mut link, &doc).1.is_empty() && p.asked().is_empty());
+    p.design.lock().unwrap().refused.clear();
+    std::thread::sleep(std::time::Duration::from_secs(11));
+    let (s, said) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["move MB1", "insert bad"], "{said:?}");
+    assert!(places(&s, &doc).iter().all(|(_, p)| *p == Place::Same));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_joint_is_said_once_next_to_a_refused_item() {
+    let (dir, doc, p, mut link) = placed("joint");
+    {
+        let mut d = p.design.lock().unwrap();
+        (d.held, d.refused) = (Some("MB1".into()), vec!["bad".into()]);
+    }
+    edit(&doc, |a| shift_board(a, 20));
+    add_parts(&doc, &["bad"]);
+    let (_, mut said) = looks(&mut link, &doc);
+    said.extend(looks(&mut link, &doc).1);
+    assert_eq!(p.asked(), ["move MB1", "insert bad"]);
+    assert_eq!(said.len(), 2, "{said:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn nothing_goes_to_another_design() {
+    let (dir, doc) = assembly("other");
+    let p = Program::start(&dir.join("control"));
+    p.design.lock().unwrap().plugin = Some("2".into());
+    let mut link = LiveLink::new("2").in_dir(&p.dir);
+    let design = p.design.clone();
+    let mut switch = |_: &str, n: usize, _: usize| {
+        design.lock().unwrap().other = n == 1;
+        true
+    };
+    let said = link.place(&doc, Do::Add, &mut switch).unwrap();
+    assert_eq!(p.asked(), ["insert MB1"]);
+    assert!(
+        said.len() == 2 && said[1].starts_with("[Error]") && said[1].contains("case"),
+        "{said:?}"
+    );
+    // back in the first design the rest can be placed
+    p.design.lock().unwrap().other = false;
+    link.place(&doc, Do::Add, &mut |_, _, _| true).unwrap();
+    assert_eq!(p.asked(), ["insert case"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_new_designator_renames_the_component() {
+    let (dir, doc, p, mut link) = placed("rename");
+    edit(&doc, |a| {
+        let id = a.boards().next().unwrap().id();
+        let mut b = a.remove_board(id).unwrap();
+        b.designator = "MB7".into();
+        b.transform.origin[0] = 5 * MM;
+        a.restore_board(b).unwrap();
+    });
+    let (s, said) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["rename MB1", "move MB7"], "{said:?}");
+    assert_eq!(places(&s, &doc)[0], ("MB7".to_string(), Place::Same));
+    assert_eq!(p.design.lock().unwrap().components.len(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_reason_goes_when_the_board_is_read_by_hand() {
+    let (dir, doc, p, mut link) = placed("hand");
+    p.design.lock().unwrap().busy = true;
+    let board = dir.join("Demo.PcbDoc");
+    let mut bytes = std::fs::read(&board).unwrap();
+    bytes.push(0);
+    std::fs::write(&board, &bytes).unwrap();
+    let (s, _) = looks(&mut link, &doc);
+    assert_eq!(
+        places(&s, &doc)[0].1,
+        Place::Older("a sketch is open".into())
+    );
+    {
+        let mut d = p.design.lock().unwrap();
+        d.components[0].read = bytes;
+        d.revision += 1;
+    }
+    let (s, _) = looks(&mut link, &doc);
+    assert_eq!(places(&s, &doc)[0].1, Place::Same);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Another program took the port of a SolidCraft that was killed.
+#[test]
+fn a_silent_port_does_not_hold_the_link() {
+    let (dir, doc) = assembly("silent");
+    let control = dir.join("control");
+    std::fs::create_dir_all(&control).unwrap();
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    std::fs::write(control.join(format!("{port}.token")), "x").unwrap();
+    std::fs::write(control.join(format!("{port}.pid")), "1 control").unwrap();
+    let start = std::time::Instant::now();
+    let (s, _) = LiveLink::new("2").in_dir(&control).look(&[doc], true);
+    assert!(!s.connected && start.elapsed().as_secs() < 30);
     std::fs::remove_dir_all(&dir).unwrap();
 }

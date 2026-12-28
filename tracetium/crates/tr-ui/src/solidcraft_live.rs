@@ -68,6 +68,13 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+impl Drop for Worker {
+    /// What is placed when the window closes is finished, the rest is not started.
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 impl Worker {
     fn start(ctx: &egui::Context, mut link: LiveLink) -> Worker {
         let (jobs, todo) = channel();
@@ -133,12 +140,23 @@ fn run(
     }
 }
 
-/// SolidCraft takes a package from a file.
+/// SolidCraft takes a package from a file. It lies in a folder made for it: one that is there already may be of
+/// somebody else.
 fn install(link: &mut LiveLink) -> Result<(), String> {
-    let zip = std::env::temp_dir().join(format!("tracetium-solidcraft-{}.zip", std::process::id()));
-    std::fs::write(&zip, PACKAGE).map_err(|e| format!("{}: {e}", zip.display()))?;
-    let r = link.install_plugin(&zip);
-    let _ = std::fs::remove_file(&zip);
+    let since = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    let name = format!(
+        "tracetium-solidcraft-{}-{}",
+        std::process::id(),
+        since.as_nanos()
+    );
+    let dir = std::env::temp_dir().join(name);
+    let zip = dir.join("tracetium.zip");
+    let failed = |e: std::io::Error| format!("{}: {e}", zip.display());
+    std::fs::create_dir(&dir).map_err(failed)?;
+    let r = std::fs::write(&zip, PACKAGE)
+        .map_err(failed)
+        .and_then(|()| link.install_plugin(&zip));
+    let _ = std::fs::remove_dir_all(&dir);
     r
 }
 
@@ -264,7 +282,7 @@ impl TracetiumApp {
     /// Every frame: hands the open documents to the thread, takes what it said and draws the window.
     pub(crate) fn solidcraft_live_poll(&mut self, ctx: &egui::Context) {
         if !self.solidcraft.open && !self.solidcraft.update {
-            // a running command ends, then the thread
+            // the running command ends, then the thread
             self.solidcraft.worker = None;
             return;
         }
