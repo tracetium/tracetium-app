@@ -1776,7 +1776,8 @@ fn timing_budget_model_repour_corpus_settings() {
     }
 }
 
-/// Rule areas in a big pour: only the copper near an area is compared, not the whole outline of the fill again for each.
+/// Rule areas in a big pour: only the copper near an area is compared, not the whole outline of the fill again for
+/// each.
 #[test]
 fn timing_budget_keepout_areas_in_a_big_pour() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());

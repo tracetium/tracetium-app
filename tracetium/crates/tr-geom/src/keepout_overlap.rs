@@ -4,7 +4,7 @@
 
 use crate::board::{translate, Obj};
 use crate::boolean::{self, place_of, Place};
-use crate::dist::{core_of, segs_intersect, Core};
+use crate::dist::{core_dist, core_of, segs_intersect, Core};
 use crate::model::{pour_tol, CONTOUR_TOL};
 use crate::shape::{BBox, Coord, Poly, Pt, Shape, NM, UM};
 use std::collections::HashMap;
@@ -36,7 +36,8 @@ pub(crate) struct Overlap {
 }
 
 impl Overlap {
-    /// Does `copper` lie inside the keep-out (index, core, shape) by more than `tol`? `raw` = distance of the two cores.
+    /// Does `copper` lie inside the keep-out (index, core, shape) by more than `tol`? `raw` = distance of the two
+    /// cores.
     pub(crate) fn exceeds(
         &mut self,
         copper: &Core,
@@ -45,7 +46,9 @@ impl Overlap {
         raw: f64,
     ) -> bool {
         let r = copper.r + core.r;
-        if r > 0.0 {
+        // Cores apart: the rounding around them is all that can overlap. Cores that meet say how deep only when the
+        // rounding alone is over the tolerance; a thin track or a pad with a tiny corner radius may lie whole inside.
+        if r > 0.0 && (raw > 0.0 || r > tol as f64) {
             return r - raw > tol as f64;
         }
         let shrunk = || {
@@ -61,7 +64,8 @@ impl Overlap {
             inner.iter().filter_map(|s| area_core(s, d)).collect()
         };
         let inner = self.inner.entry((k, tol)).or_insert_with(shrunk);
-        inner.iter().any(|i| areas_meet(copper, i))
+        let reaches = |i: &Core| copper.r > 0.0 && core_dist(copper, i) < copper.r;
+        inner.iter().any(|i| areas_meet(copper, i) || reaches(i))
     }
 }
 
@@ -74,8 +78,9 @@ fn area_core(rings: &[Vec<boolean::IP>], d: Pt) -> Option<Core> {
     Some(core_of(&Shape::Polygon(Poly { outer, holes }), CONTOUR_TOL))
 }
 
-/// Do two areas share a point? The distance of two cores looks at one point of each, which misses a piece of a pour that
-/// lies whole inside the keep-out while the others are elsewhere. Only the edges of `copper` near `area` are looked at.
+/// Do two areas share a point? The distance of two cores looks at one point of each, which misses a piece of a pour
+/// that lies whole inside the keep-out while the others are elsewhere. Only the edges of `copper` near `area` are
+/// looked at.
 fn areas_meet(copper: &Core, area: &Core) -> bool {
     if copper.contains_point_of(area) {
         return true;

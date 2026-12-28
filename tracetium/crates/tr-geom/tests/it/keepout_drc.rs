@@ -511,10 +511,10 @@ fn model_keepouts_report_overlapping_restricted_copper() {
 
 mod rule_areas {
     use tr_geom::model::{check_keepouts, from_model, pour_all, ModelClearance};
-    use tr_geom::shape::{MM, UM};
+    use tr_geom::shape::{MM, NM, UM};
     use tr_model::{
         Board, BoardBuilder, Contour, KeepoutGeom, KeepoutId, KeepoutRestrict, Layer, LayerSet,
-        Point, PourSettings, Rect, Shape,
+        PadShape, PadShapeKind, Point, PourSettings, Rect, Shape,
     };
 
     fn square(mm: i64) -> Contour {
@@ -624,6 +624,59 @@ mod rule_areas {
                 );
                 assert_eq!(found(&b), n, "hole at {far}, copper at {at}");
             }
+        }
+    }
+
+    /// A track under 1 µm wide and a pad whose corner radius is within the allowed overlap are copper like any other:
+    /// whole inside an area they are found, and at its edge they follow the same 500 nm as wide copper.
+    #[test]
+    fn thin_copper_and_a_pad_with_a_tiny_corner_radius_inside_an_area_are_found() {
+        let top = Layer::Copper(0);
+        let rounded = |x: i64, y: i64| PadShape::Simple {
+            kind: PadShapeKind::RoundedRect { radius_pct: 1 },
+            size_x: x,
+            size_y: y,
+            offset: Point::new(0, 0),
+        };
+        let with = |copper: &dyn Fn(&mut BoardBuilder)| {
+            let mut b = Board::builder(2, 1_600 * UM);
+            b.outline(Contour::rect(Rect::new(
+                Point::new(-10 * MM, -10 * MM),
+                Point::new(30 * MM, 30 * MM),
+            )));
+            area(&mut b, square(16));
+            copper(&mut b);
+            found(&b)
+        };
+        let pad = |at: Point, x: i64, y: i64| {
+            with(&|b| {
+                b.add_smd_pad(None, "1", at, top, rounded(x, y), None);
+            })
+        };
+        let track = |a: Point, z: Point| {
+            with(&|b| {
+                b.add_track(top, a, z, 800 * NM, None);
+            })
+        };
+        // corner radius 400 nm and 500 nm, and a track 800 nm wide, all far from every edge of the area
+        for (x, y) in [(2 * MM, 80 * UM), (100 * UM, 100 * UM)] {
+            assert_eq!(pad(Point::new(8 * MM, 8 * MM), x, y), 1, "pad {x} x {y}");
+            // the same pad next to the area
+            assert_eq!(pad(Point::new(-5 * MM, 8 * MM), x, y), 0, "pad {x} x {y}");
+        }
+        let (a, z) = (Point::new(4 * MM, 8 * MM), Point::new(12 * MM, 8 * MM));
+        assert_eq!(track(a, z), 1);
+        // at the left and the lower edge (x = 0, y = 0): 490 nm inside passes, 510 nm is reported
+        for (depth, n) in [(0, 0), (490 * NM, 0), (510 * NM, 1), (10 * UM, 1)] {
+            let side = 100 * UM;
+            let got = pad(Point::new(depth - side / 2, 8 * MM), side, side);
+            assert_eq!(got, n, "pad {depth} inside");
+            // the round end of a track, then its long side
+            let end = depth - 400 * NM;
+            let got = track(Point::new(-MM, 8 * MM), Point::new(end, 8 * MM));
+            assert_eq!(got, n, "track end {depth} inside");
+            let got = track(Point::new(-MM, end), Point::new(20 * MM, end));
+            assert_eq!(got, n, "track side {depth} inside");
         }
     }
 
