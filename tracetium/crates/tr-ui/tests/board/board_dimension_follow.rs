@@ -271,11 +271,12 @@ fn rotation_and_placement_keys() {
 #[test]
 fn a_dimension_follows_what_flip_selection_moves() {
     let (mut h, dir) = harness("flip");
-    let before = board(&h);
-    let pads: Vec<tr_model::ObjectId> = before.pads().iter().map(|x| x.id.into()).collect();
-    let track = before.tracks().iter().next().unwrap().id;
+    let start = board(&h);
+    let pads: Vec<tr_model::ObjectId> = start.pads().iter().map(|x| x.id.into()).collect();
+    let track = start.tracks().iter().next().unwrap().id;
     // both pads swap their places, then one of them and the track go to the other side of a line between them
     for ids in [pads.clone(), vec![pads[0], track.into()]] {
+        let before = board(&h);
         let d0 = depth(&mut h);
         let p = h.state_mut().project.as_mut().unwrap();
         p.board_selection.insert(DOC.into(), ids);
@@ -290,12 +291,21 @@ fn a_dimension_follows_what_flip_selection_moves() {
         }
         assert_eq!(depth(&mut h), d0 + 1, "one undo step");
         let b = board(&h);
-        let follow = tr_io_refeda::pcbdoc::follow_associative(&before, &b);
+        // the same edit with the dimensions left where they were: how each of them has to follow
+        let mut left = tr_model::BoardBuilder::from_board(b.clone());
+        for k in 0..before.dimensions().len() {
+            let record = before.dimension_record(k);
+            let record = record.or_else(|| before.dimension_file_record(k)).unwrap();
+            left.replace_dimension(k, before.dimensions()[k].clone(), record.to_vec());
+            left.set_dimension_associative(k, before.dimension_is_associative(k));
+        }
+        let follow = tr_io_refeda::pcbdoc::follow_associative(&before, left.board());
         assert!(!follow.is_empty(), "the objects moved");
-        for (k, want, _) in follow {
+        for f in follow {
+            let k = f.index;
             assert_eq!(
                 b.dimensions()[k],
-                want,
+                f.dimension,
                 "dimension {k} is where its objects are"
             );
         }
