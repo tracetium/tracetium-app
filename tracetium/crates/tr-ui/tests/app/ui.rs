@@ -564,6 +564,8 @@ fn place_wire_and_net_label_then_save() {
     h.run();
     assert!(matches!(h.state().tool, Some(tr_ui::Tool::Wire(_))));
     click(&mut h, at(6000.0, 6000.0), egui::PointerButton::Primary);
+    // a click fixes one of the two shown segments (Q-477)
+    click(&mut h, at(8000.0, 6000.0), egui::PointerButton::Primary);
     click(&mut h, at(8000.0, 7000.0), egui::PointerButton::Primary);
     click(&mut h, at(8000.0, 7000.0), egui::PointerButton::Secondary);
     assert_eq!(
@@ -665,6 +667,8 @@ fn place_bus_and_bus_entry_then_save() {
     h.run();
     assert!(matches!(h.state().tool, Some(tr_ui::Tool::Bus(_))));
     click(&mut h, at(5000.0, 4000.0), egui::PointerButton::Primary);
+    // a click fixes one of the two shown segments (Q-477)
+    click(&mut h, at(7000.0, 4000.0), egui::PointerButton::Primary);
     click(&mut h, at(7000.0, 5000.0), egui::PointerButton::Primary);
     click(&mut h, at(7000.0, 5000.0), egui::PointerButton::Secondary);
     assert_eq!(

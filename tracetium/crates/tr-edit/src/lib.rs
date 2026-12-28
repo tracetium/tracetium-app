@@ -19,6 +19,7 @@ mod contacts;
 pub mod junctions;
 pub mod libupdate;
 pub mod paste_array;
+mod place_line;
 pub mod turning;
 pub mod was;
 pub mod wiring;
