@@ -9,6 +9,7 @@
 
 pub mod blank;
 mod dimension_words;
+pub mod library_name;
 mod model_checksum;
 pub mod outjob;
 mod own_connect;

@@ -757,7 +757,7 @@ pub fn placement_pad_ui(
     d: &mut BoardPlaceDefaults,
     next: u32,
     paused: &mut bool,
-    board: bool,
+    sized: bool,
 ) {
     ui.strong("Pad");
     inspector_section(ui, "PLACEMENT · PAUSED (Tab resumes)");
@@ -772,8 +772,8 @@ pub fn placement_pad_ui(
                 d.pad_designator = Some(t);
             }
             ui.end_row();
-            if board {
-                // board pads (Q-071): round through-hole, size and hole in any unit (mm default)
+            if sized {
+                // board pads (Q-071) and the first pad of an empty footprint: round through-hole, size and hole in any unit (mm default)
                 let mm_t = |c: tr_model::Coord| {
                     let s = format!("{:.4}", tr_model::units::to_mm(c));
                     format!("{}mm", s.trim_end_matches('0').trim_end_matches('.'))
