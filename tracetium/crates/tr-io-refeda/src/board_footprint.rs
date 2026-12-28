@@ -17,7 +17,7 @@ use tr_model::shape::Contour;
 use tr_model::units::{norm_deg, FILE_UNIT_REFEDA};
 use tr_model::{
     Board, BoardBuilder, BodyModel, Component, ComponentId, ComponentParts, Coord,
-    FootprintRecords, Point, Side, TextRole,
+    FootprintRecords, Point, Side, TextId, TextRole,
 };
 
 /// The largest shift of a primitive that went through the footprint, on each axis: two steps of the file's grid
@@ -345,7 +345,7 @@ fn placed(
     }
     let own = |t: &tr_model::Text| t.role != TextRole::Free && !t.text.starts_with('.');
     let mut was = was.clone();
-    let (strings, rest) = was.texts.into_iter().partition(own);
+    let (mut strings, rest): (Vec<_>, _) = was.texts.into_iter().partition(own);
     was.texts = rest;
     same_but_for_the_grid(&out, &was)?;
     macro_rules! nets {
@@ -356,7 +356,16 @@ fn placed(
         )*};
     }
     nets!(pads, tracks, arcs, fills, regions, vias);
-    out.texts.extend::<Vec<_>>(strings);
+    // their ids are those of the source board: numbered behind the others, each string has an id of its own and the
+    // note that it was placed by hand stays with the right one
+    let next = out.texts.iter().map(|t| t.id.0 + 1).max().unwrap_or(0);
+    for (t, n) in strings.iter_mut().zip(next..) {
+        if was.hand_placed.contains(&t.id) {
+            out.hand_placed.insert(TextId(n));
+        }
+        t.id = TextId(n);
+    }
+    out.texts.extend(strings);
     Ok(out)
 }
 
@@ -630,6 +639,71 @@ mod tests {
         // the parts of one side share their records, whatever their angle
         assert!(Arc::ptr_eq(&taken[0].records, &taken[2].records));
         assert!(Arc::ptr_eq(&taken[1].records, &taken[3].records));
+    }
+
+    /// The first component's designator is moved by hand and the board not saved; both components then go to a board
+    /// whose components place their designators themselves.
+    #[test]
+    fn a_designator_moved_by_hand_and_not_saved_stays_placed_by_hand() {
+        let (b, file) = board("string", 2);
+        let ids: Vec<ComponentId> = b.components().iter().map(|c| c.id).collect();
+        let name = |b: &Board, c: ComponentId| {
+            let own = b.texts().iter().find(|t| t.component == Some(c));
+            own.unwrap().clone()
+        };
+        let mut o = BoardBuilder::from_board(b.clone());
+        // as little as the rounding of turns: the place alone does not tell
+        o.translate(name(&b, ids[0]).id, Point::new(mil(0.001), 0));
+        let edited = o.build();
+        let taken = take_components(&edited, &file, &ids).unwrap();
+        for (k, t) in taken.iter().enumerate() {
+            let own = name(&edited, ids[k]);
+            let parts = &t.parts;
+            let strings: Vec<_> = (parts.texts.iter())
+                .filter(|x| x.text == own.text)
+                .collect();
+            assert_eq!(strings.len(), 1);
+            assert_eq!(strings[0].position, own.position);
+            let noted: Vec<TextId> = parts.hand_placed.iter().copied().collect();
+            assert_eq!(noted, [strings[0].id][k..], "component {k}");
+            let numbers: BTreeSet<TextId> = parts.texts.iter().map(|x| x.id).collect();
+            assert_eq!(numbers.len(), parts.texts.len());
+        }
+
+        let mut streams = crate::pcbwrite_remove::read_streams(&file).unwrap();
+        let key = b"|NAMEAUTOPOSITION=";
+        let automatic = |d: &[u8]| -> Vec<u8> {
+            let at = d.windows(key.len() + 1).filter(|w| w.starts_with(key));
+            at.map(|w| w[key.len()]).collect()
+        };
+        for (_, d) in (streams.iter_mut()).filter(|(n, _)| n.ends_with("Components6/Data")) {
+            for at in 0..d.len() - key.len() {
+                if d[at..].starts_with(key) {
+                    d[at + key.len()] = b'3';
+                }
+            }
+        }
+        let file = crate::records::compound_like_bytes(Some(&file), &streams).unwrap();
+        let mut o = BoardBuilder::from_board(read_pcbdoc_mapped("x", &file).unwrap().0);
+        for (t, id) in taken.iter().zip(&ids) {
+            let mut c = b.component(*id).unwrap().clone();
+            c.designator = format!("N{}", c.designator);
+            let mut parts = t.parts.clone();
+            for x in parts.texts.iter_mut() {
+                if x.role == TextRole::Designator {
+                    x.text = c.designator.clone();
+                }
+            }
+            let new = o.add_component_copy(&c, &parts);
+            o.set_footprint_records(new, t.records.clone());
+            o.translate(new, Point::new(mil(500.0), 0));
+        }
+        let saved = written(&o.build(), &file).unwrap();
+        let streams = crate::pcbwrite_remove::read_streams(&saved).unwrap();
+        let (_, d) = (streams.iter())
+            .find(|(n, _)| n.ends_with("Components6/Data"))
+            .unwrap();
+        assert_eq!(automatic(d), b"3303");
     }
 
     /// The writer removes nothing from such a file, but a component can be taken from it.
