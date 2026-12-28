@@ -829,6 +829,47 @@ fn flags(h: &Head) -> PrimFlags {
         keepout: h.flags & 0x0200 != 0,
         polygon_fill: h.polygon != 0xffff,
         pour_outline: false,
+        keepout_allows: 0,
+    }
+}
+
+/// Byte of a track / arc / fill record with the kinds a keep-out forbids (measured; `KEEPOUTRESTRICTIONS` of a region).
+pub(crate) const TRACK_KEEPOUT_MASK: usize = 45;
+pub(crate) const ARC_KEEPOUT_MASK: usize = 56;
+pub(crate) const FILL_KEEPOUT_MASK: usize = 46;
+
+/// [`flags`] of a track, arc or fill with the restrictions of a keep-out from byte `at`. A record without the
+/// keep-out flag or too short for the byte has none: it forbids everything where its layer makes it a keep-out.
+fn flags_with_mask(
+    h: &Head,
+    r: &[u8],
+    at: usize,
+    kind: &str,
+    skipped: &mut Vec<String>,
+) -> PrimFlags {
+    let mut f = flags(h);
+    if let (true, Some(mask)) = (f.keepout, r.get(at)) {
+        set_keepout_mask(&mut f, Some(i64::from(*mask)), kind, skipped);
+    }
+    f
+}
+
+/// Sets the restrictions of a keep-out from the mask its record stores (`None` = a value that is no number). The
+/// five boxes of the reference tool are the bits `0..=31`; any other value (unknown bits, UNVERIFIED) would switch
+/// the keep-out off for some kinds, so the keep-out forbids every kind and the read reports the record.
+fn set_keepout_mask(f: &mut PrimFlags, mask: Option<i64>, kind: &str, skipped: &mut Vec<String>) {
+    match mask
+        .and_then(|m| u8::try_from(m).ok())
+        .filter(|m| *m <= PrimFlags::KEEPOUT_ALL)
+    {
+        Some(m) => f.set_keepout_restrictions(m),
+        None => {
+            f.set_keepout_restrictions(PrimFlags::KEEPOUT_ALL);
+            let value = mask.map_or_else(|| "not a number".to_string(), |m| m.to_string());
+            skipped.push(format!(
+                "{kind} keep-out with restrictions {value} outside 0..31 (forbids every kind)"
+            ));
+        }
     }
 }
 
@@ -1191,7 +1232,7 @@ pub fn read_pcbdoc_mapped(
         );
         if let Some(x) = b.track_mut(id) {
             x.component = compo(h.component);
-            x.flags = flags(&h);
+            x.flags = flags_with_mask(&h, r, TRACK_KEEPOUT_MASK, "track", &mut st.skipped);
             // Q-121 (N-051, measured): head flag 0x0002 of a pour's track = it runs along the pour's border
             x.flags.pour_outline = h.polygon != 0xffff && h.flags & POUR_OUTLINE_FLAG != 0;
             x.union_index =
@@ -1225,7 +1266,7 @@ pub fn read_pcbdoc_mapped(
         );
         if let Some(x) = b.arc_mut(id) {
             x.component = compo(h.component);
-            x.flags = flags(&h);
+            x.flags = flags_with_mask(&h, r, ARC_KEEPOUT_MASK, "arc", &mut st.skipped);
             x.union_index =
                 crate::smartunion::union_index_at(r, crate::smartunion::ARC_UNION_OFFSET);
         }
@@ -1302,7 +1343,7 @@ pub fn read_pcbdoc_mapped(
         );
         if let Some(x) = b.fill_mut(id) {
             x.component = compo(h.component);
-            x.flags = flags(&h);
+            x.flags = flags_with_mask(&h, r, FILL_KEEPOUT_MASK, "fill", &mut st.skipped);
         }
         map.put(id, Rec::Fills, rec_ix);
         st.fills += 1;
@@ -1679,6 +1720,10 @@ pub fn read_pcbdoc_mapped(
             }
             x.component = compo(h.component);
             x.flags = flags(&h);
+            if x.flags.keepout && props.get("KEEPOUTRESTRICTIONS").is_some() {
+                let mask = props.get_i64("KEEPOUTRESTRICTIONS");
+                set_keepout_mask(&mut x.flags, mask, "region", &mut st.skipped);
+            }
             // custom pad shape (R20261104T1510): PADINDEX = the pad record (1-based; corpus: 0-based hits a neighbour pad
             // and leaves the anchor flash) this region is the shape of
             x.pad = props
