@@ -20,6 +20,7 @@ mod image_scripts;
 mod kicad3d_scripts;
 mod lib_update_scripts;
 mod net_colour_scripts;
+mod pdn_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
@@ -53,6 +54,7 @@ pub(super) const MODULES: &[Lookup] = &[
     image_scripts::script,
     kicad_scripts::script,
     kicad3d_scripts::script,
+    pdn_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,
     footprint_update_scripts::script,

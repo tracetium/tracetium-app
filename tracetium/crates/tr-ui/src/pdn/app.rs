@@ -272,11 +272,9 @@ impl TracetiumApp {
 
     // ---- files -------------------------------------------------------------------------------------------------
 
-    /// The path of a setup file in what the user gave to open; `None` for anything else, and while the program does
-    /// not offer the power analysis.
+    /// The path of a setup file in what the user gave to open; `None` for anything else.
     pub(crate) fn setup_input(&self, input: &str) -> Option<String> {
-        crate::open_input::clean_input(input)
-            .filter(|p| self.pdn.in_menus && setup::is_setup_path(p))
+        crate::open_input::clean_input(input).filter(|p| setup::is_setup_path(p))
     }
 
     /// The project file that has to be opened for a setup, when it is not the open one: a setup lies beside it.
@@ -582,9 +580,6 @@ impl TracetiumApp {
 
     /// Tools menu, below DFM Check.
     pub(crate) fn power_tools_menu(&mut self, ui: &mut Ui) {
-        if !self.pdn.in_menus {
-            return;
-        }
         if ui
             .add_enabled(
                 self.power_board().is_some(),
@@ -614,9 +609,6 @@ impl TracetiumApp {
 
     /// File › New.
     pub(crate) fn power_new_menu(&mut self, ui: &mut Ui) {
-        if !self.pdn.in_menus {
-            return;
-        }
         let any = self.project.as_ref().map(setup::boards);
         if ui
             .add_enabled(
@@ -634,11 +626,10 @@ impl TracetiumApp {
 
     /// The File menu, beside the other formats of our own.
     pub(crate) fn power_open_menu(&mut self, ui: &mut Ui) {
-        if self.pdn.in_menus
-            && ui
-                .button("Open Power Analysis Setup…")
-                .on_hover_text("Open a .TrPdn setup with its board")
-                .clicked()
+        if ui
+            .button("Open Power Analysis Setup…")
+            .on_hover_text("Open a .TrPdn setup with its board")
+            .clicked()
         {
             self.pdn.open_window = Some(OpenWindow::default());
             ui.close();

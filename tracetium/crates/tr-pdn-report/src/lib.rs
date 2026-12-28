@@ -91,6 +91,10 @@ pub struct RailImpedance<'a> {
     pub assumptions: &'a [String],
 }
 
+/// Said with every result, in the program and on the page, until the calculation was compared with a measured board.
+pub const NOT_MEASURED: &str =
+    "Beta: checked against hand calculations, not yet against a measured board.";
+
 /// File name of the report of a board: `Power Analysis - <board without extension>.html`.
 pub fn file_name(board_doc: &str) -> String {
     let base = board_doc.rsplit(['/', '\\']).next().unwrap_or(board_doc);

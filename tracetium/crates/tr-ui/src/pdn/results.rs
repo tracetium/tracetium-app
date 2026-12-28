@@ -93,9 +93,11 @@ pub fn show(ui: &mut Ui, panel: &mut Panel, board: &str, run: RunView<'_>, out: 
         ui.label("There is no result yet.");
         return;
     };
+    let pal = palette(ui.ctx());
+    let beta = RichText::new(tr_pdn_report::NOT_MEASURED).color(pal.wrn);
+    ui.add(egui::Label::new(beta).wrap());
     map_switch(ui, &mut panel.map, board, done);
     if done.outdated {
-        let pal = palette(ui.ctx());
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(pal.wrn, "Outdated");
             ui.label("The board or the setup has changed since this result.");
@@ -308,7 +310,10 @@ fn rows(ui: &mut Ui, choice: &mut TableChoice, table: &Table, out: &mut Vec<Cmd>
                     for &i in &order[range] {
                         let row = &table.rows[i];
                         let size = egui::vec2(whole.max(ui.available_width()), ROW);
-                        let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+                        // the row reaches as far as it is seen, so that its middle can be clicked
+                        let (id, rect) = ui.allocate_space(size);
+                        let seen = rect.intersect(ui.clip_rect());
+                        let r = ui.interact(seen, id, Sense::click());
                         let on = choice.row == Some(i);
                         if on {
                             ui.painter().rect_filled(rect, 0.0, pal.bg3);

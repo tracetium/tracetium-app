@@ -279,6 +279,7 @@ impl<'a> Page<'a> {
             self,
             "<p>DC only - no ripple, no noise, no heating by the current itself.</p>"
         );
+        line!(self, "<p><strong>{}</strong></p>", crate::NOT_MEASURED);
         if self.result.rails.is_empty() {
             line!(self, "<p>The result holds no rail.</p>");
         } else {
