@@ -5,7 +5,8 @@
 //! * "Nets with no driving source" – input pins but no output / IO / open collector / open emitter / power / Hi-Z pin
 //!   and no power port on the net;
 //!
-//! * "Sheet symbols" (Q-390) – several top sheets ([`Netlist::placing_notes`]).
+//! * "Sheet symbols" (Q-390, Q-418) – several top sheets, symbols and entries `Repeat(…)` that do not give what is
+//!   drawn ([`Netlist::placing_notes`]).
 //! * "Duplicate nets" (Q-400, Q-390) – separate nets of one name ([`crate::same_name`]).
 //!   The number of this type in the project file is not known, so it is always an error (level UNVERIFIED).
 //! * "Off-grid object" (R20261103T0108) – a part, net label or directive (parameter set) whose location is off its

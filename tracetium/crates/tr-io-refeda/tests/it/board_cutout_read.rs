@@ -293,3 +293,51 @@ fn a_new_copper_region_does_not_become_a_cutout() {
         }
     }
 }
+
+/// Q-520: RefEDA stores a cut-out it read as `KIND=3` again as `KIND=0` with the flags (measured). A new cut-out
+/// gets exactly the keys of the measured record, also beside one with `KIND=3`; that one is moved and stays a cut-out.
+#[test]
+fn a_written_cutout_has_the_keys_of_the_measured_record() {
+    let keys = |p: &str| -> Vec<String> {
+        let mut k: Vec<String> = p.split('|').map(str::to_string).collect();
+        k.sort();
+        k
+    };
+    let measured = &records(&square(REFEDA, 1300, false)[0])[0].1;
+    let old = file(&[square("ISBOARDCUTOUT=TRUE|KIND=3", 1300, false)]);
+    let bare = file(&[square("KIND=3", 1300, false)]);
+    for bytes in [old, bare, file(&[]), sample()] {
+        let b = read(&bytes);
+        let first = b.board_cutouts().count();
+        let mut e = BoardBuilder::from_board(b.clone());
+        for r in b.regions().iter() {
+            e.translate(r.id, pt(0.0, 50.0));
+        }
+        e.add_region(
+            Layer::MultiLayer,
+            Shape::new(straight(700.0)),
+            RegionKind::BoardCutout,
+            None,
+        );
+        let edited = e.build();
+        let saved = save(&edited, &bytes);
+        assert_eq!(read(&saved).board_cutouts().count(), first + 1);
+        for s in STREAMS {
+            let recs = records(&stream(&saved, s));
+            assert_eq!(recs.len(), records(&stream(&bytes, s)).len() + 1, "{s}");
+            let (layer, p) = recs.last().unwrap();
+            assert_eq!(*layer, 56, "{s}");
+            assert_eq!(keys(p), keys(measured), "{s}");
+        }
+    }
+}
+
+/// Q-456: only a board of the reference tool pours past its outline without a rule for it, also after a save.
+#[test]
+fn a_read_board_pours_past_its_edge() {
+    assert!(!Board::builder(2, mil(62.0)).board().pours_pass_edge());
+    let bytes = sample();
+    let board = read(&bytes);
+    assert!(board.pours_pass_edge());
+    assert!(read(&save(&board, &bytes)).pours_pass_edge());
+}

@@ -14,9 +14,15 @@
 
 #![forbid(unsafe_code)]
 
+mod cancel;
 mod contract;
 mod error;
+mod mesh;
+mod solve;
+mod sparse;
 mod validate;
 
+pub use cancel::CancelToken;
 pub use contract::*;
 pub use error::PdnError;
+pub use solve::{solve_dc, solve_dc_cancellable};

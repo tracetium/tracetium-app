@@ -5,6 +5,12 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+mod power;
+pub use power::{
+    write_planes_pcbdoc, write_power_pcbdoc, write_power_planes_project, write_power_project,
+    write_power_sheets_project,
+};
+
 fn rec(s: &str) -> Vec<u8> {
     let mut b = s.as_bytes().to_vec();
     b.push(0);
@@ -131,8 +137,16 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     write_courtyard_project(dir)?;
     // a fourth one (Q-076): associative dimensions that measure two pads and a track
     write_dimensions_project(dir)?;
+    // and one dimension of each other kind that a file holds as a record only (Q-137)
+    crate::sample_dims::write_dimension_kinds_project(dir)?;
     // a fifth one (Q-230): a sheet whose harness objects live in the second record list (stream `Additional`)
     write_harness_project(dir)?;
+    // a sixth one: a supplied load whose voltage drop is known (power analysis)
+    write_power_project(dir)?;
+    // the same board with its schematic
+    write_power_sheets_project(dir)?;
+    // a supply area over a ground area with capacitors (impedance)
+    write_power_planes_project(dir)?;
     let prj = dir.join("Demo.PrjPcb");
     std::fs::write(
         &prj,
@@ -183,11 +197,11 @@ pub fn write_harness_project(dir: &Path) -> std::io::Result<PathBuf> {
     Ok(prj)
 }
 
-fn text_rec(s: &str) -> Vec<u8> {
+pub(crate) fn text_rec(s: &str) -> Vec<u8> {
     rec(s)
 }
 
-fn prim_head(layer: u8, net: u16, component: u16) -> Vec<u8> {
+pub(crate) fn prim_head(layer: u8, net: u16, component: u16) -> Vec<u8> {
     prim_head_flags(layer, 0x000c, net, component)
 }
 
@@ -202,15 +216,52 @@ fn prim_head_flags(layer: u8, flags: u16, net: u16, component: u16) -> Vec<u8> {
     b
 }
 
-fn bin_rec(kind: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn bin_rec(kind: u8, body: &[u8]) -> Vec<u8> {
     let mut out = vec![kind];
     out.extend((body.len() as u32).to_le_bytes());
     out.extend(body);
     out
 }
 
-fn mil4(v: f64) -> [u8; 4] {
+pub(crate) fn mil4(v: f64) -> [u8; 4] {
     ((v * 10000.0).round() as i32).to_le_bytes()
+}
+
+/// One stored fill of polygon `poly` as a `Regions6` record, or with `shape_based` as a `ShapeBasedRegions6` one.
+/// `layer`: number and name; `ring` in mil, the first corner not repeated.
+fn pour_fill(
+    layer: (u8, &str),
+    net: u16,
+    poly: u16,
+    ring: &[(f64, f64)],
+    shape_based: bool,
+) -> Vec<u8> {
+    let mut b = vec![layer.0];
+    b.extend(0x000cu16.to_le_bytes());
+    b.extend(net.to_le_bytes());
+    b.extend(poly.to_le_bytes());
+    b.extend([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0]);
+    let props = format!(
+        "V7_LAYER={}|NAME= |KIND=0|SUBPOLYINDEX=0|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil\0",
+        layer.1
+    );
+    b.extend((props.len() as u32).to_le_bytes());
+    b.extend(props.as_bytes());
+    b.extend((ring.len() as u32).to_le_bytes());
+    if shape_based {
+        for (x, y) in ring.iter().chain(ring.first()) {
+            let mut v = [0u8; 37];
+            v[1..5].copy_from_slice(&mil4(*x));
+            v[5..9].copy_from_slice(&mil4(*y));
+            b.extend(v);
+        }
+    } else {
+        for (x, y) in ring {
+            b.extend((x * 10000.0f64).to_le_bytes());
+            b.extend((y * 10000.0f64).to_le_bytes());
+        }
+    }
+    bin_rec(11, &b)
 }
 
 /// Synthetic 2-layer board (40 × 30 mm): outline, 4 nets (DP_P / DP_N = differential pair "DP" with free SMD pads at
@@ -218,7 +269,7 @@ fn mil4(v: f64) -> [u8; 4] {
 /// stored fill (R3 repour).
 /// Self-consistent with this crate's reader (UI tests / installed smoke) – not a proof of RefEDA compatibility.
 #[allow(clippy::too_many_arguments)]
-fn sample_pad(
+pub(crate) fn sample_pad(
     name: &str,
     layer: u8,
     x: f64,
@@ -312,6 +363,72 @@ fn legacy_layer_name(n: u32) -> String {
     }
 }
 
+/// The id of the layer stack of the sample board and of a new board; the board region of the sample names it.
+const STACK_ID: &str = "{5A3D0A11-0000-4000-8000-535441434B31}";
+
+/// The layer stack of a 2-layer board in the newer form of the board record (`…_V8` keys: the master stack, its one
+/// stack and the nine layers from paste to paste, as a new board of the reference has them). RefEDA draws neither the
+/// board nor its 3D models when a board region has no stack to belong to (measured, Q-493).
+pub(crate) fn v8_stack_2layer() -> String {
+    let id = |n: usize| format!("{{5A3D0A11-0000-4000-8000-5354414C{n:04X}}}");
+    let solder = "DIELTYPE=3|DIELCONST=3.500|DIELHEIGHT=0.4mil|DIELMATERIAL=Solder Resist|COVERLAY_EXPANSION=0mil";
+    let layers = [
+        ("Top Paste", 0x0103_0008, ""),
+        ("Top Overlay", 0x0103_0006, ""),
+        ("Top Solder", 0x0103_000A, solder),
+        (
+            "Top Layer",
+            0x0100_0001,
+            "COPTHICK=1.4mil|COMPONENTPLACEMENT=1",
+        ),
+        (
+            "Dielectric 1",
+            0x0104_0001,
+            "DIELTYPE=1|DIELCONST=4.800|DIELHEIGHT=59mil|DIELMATERIAL=FR-4",
+        ),
+        (
+            "Bottom Layer",
+            0x0100_FFFF,
+            "COPTHICK=1.4mil|COMPONENTPLACEMENT=2",
+        ),
+        ("Bottom Solder", 0x0103_000B, solder),
+        ("Bottom Overlay", 0x0103_0007, ""),
+        ("Bottom Paste", 0x0103_0009, ""),
+    ];
+    let shows = "SHOWTOPDIELECTRIC=FALSE|SHOWBOTTOMDIELECTRIC=FALSE|ISFLEX=FALSE";
+    let keys = |prefix: &str, list: &str| -> String {
+        let one = |kv: &str| format!("|{prefix}{kv}");
+        list.split('|')
+            .filter(|kv| !kv.is_empty())
+            .map(one)
+            .collect()
+    };
+    let mut t = keys(
+        "LAYERMASTERSTACK_V8",
+        &format!("STYLE=0|ID={}|NAME=Master layer stack|{shows}", id(0xff)),
+    );
+    t += &keys(
+        "LAYERSUBSTACK_V8_0",
+        &format!(
+            "ID={STACK_ID}|NAME=Board Layer Stack|{shows}|SERVICE=FALSE|USEDBYPRIMS=FALSE|TYPE=1"
+        ),
+    );
+    for (k, (name, layer, more)) in layers.into_iter().enumerate() {
+        t += &keys(
+            &format!("LAYER_V8_{k}_{STACK_ID}"),
+            "CONTEXT=0|USEDBYPRIMS=FALSE",
+        );
+        t += &keys(
+            &format!("LAYER_V8_{k}"),
+            &format!(
+                "ID={}|NAME={name}|LAYERID={layer}|USEDBYPRIMS=FALSE|{more}",
+                id(k)
+            ),
+        );
+    }
+    t
+}
+
 /// The legacy layer table of a 2-layer board (Top Layer → Bottom Layer, 59 mil core): every layer 1 ..= 82 with
 /// NAME / PREV / NEXT / MECHENABLED / COPTHICK / DIELTYPE / DIELCONST / DIELHEIGHT / DIELMATERIAL.
 /// RefEDA refuses a Board6 record with only the used layers ("exception whilst loading section … Catastrophic
@@ -350,7 +467,7 @@ pub fn pcbdoc_file_headers() -> [(&'static str, Vec<u8>); 2] {
 }
 
 pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
-    let board = format!("|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{}|ORIGINX=0mil|ORIGINY=0mil|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1574.8031mil|VY1=0mil|KIND2=0|VX2=1574.8031mil|VY2=1181.1024mil|KIND3=0|VX3=0mil|VY3=1181.1024mil|KIND4=0|VX4=0mil|VY4=0mil", legacy_layer_table_2layer());
+    let board = format!("|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{}|ORIGINX=0mil|ORIGINY=0mil|KIND0=0|VX0=0mil|VY0=0mil|KIND1=0|VX1=1574.8031mil|VY1=0mil|KIND2=0|VX2=1574.8031mil|VY2=1181.1024mil|KIND3=0|VX3=0mil|VY3=1181.1024mil|KIND4=0|VX4=0mil|VY4=0mil", legacy_layer_table_2layer() + &v8_stack_2layer());
     // nets 2 / 3 = a differential pair (R3 Interactive Differential Pair Routing): free SMD pads left and right
     let nets = [
         text_rec("|NAME=GND"),
@@ -397,9 +514,9 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
     via[5..5 + 13].copy_from_slice(&prim_head(74, 1, 0xffff));
     let pad = sample_pad;
     // R1's designator (shown, byte 41) and comment (hidden by COMMENTON=FALSE, byte 40) on the top overlay
-    let text = |s: &str, y: f64, comment: bool| -> Vec<u8> {
-        let mut g = prim_head(33, 0xffff, 0);
-        for v in [600.0, y, 40.0] {
+    let text = |s: &str, comp: u16, (x, y): (f64, f64), comment: bool| -> Vec<u8> {
+        let mut g = prim_head(33, 0xffff, comp);
+        for v in [x, y, 40.0] {
             g.extend(mil4(v));
         }
         g.extend([0u8, 0]); // 25..27
@@ -409,6 +526,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         g.push(comment as u8); // 40: comment text
         g.push(!comment as u8); // 41: designator text
         g.resize(252, 0);
+        crate::pcbwrite::text_place::stands_at_position(&mut g);
         let mut out = vec![5u8];
         out.extend((g.len() as u32).to_le_bytes());
         out.extend(g);
@@ -418,7 +536,14 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         out.extend(sb);
         out
     };
-    let texts = [text("R1", 640.0, false), text("10k", 560.0, true)].concat();
+    // MH1's are both hidden: without them RefEDA names the part "Designator1" and its name is lost
+    let texts = [
+        text("R1", 0, (600.0, 640.0), false),
+        text("10k", 0, (600.0, 560.0), true),
+        text("MH1", 1, (1100.0, 850.0), false),
+        text(" ", 1, (1100.0, 850.0), true),
+    ]
+    .concat();
     let pads = [
         pad("1", 1, 570.0, 600.0, 35.0, 35.0, 0.0, 0, 0),
         pad("2", 1, 630.0, 600.0, 35.0, 35.0, 0.0, 1, 0),
@@ -474,9 +599,10 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         b.extend([
             0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0,
         ]);
-        let props = b"V7_LAYER=MULTILAYER|NAME=Board Region|KIND=0|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE|OBJECTKIND=BoardRegion|BENDINGLINECOUNT=0\0";
+        let props = "V7_LAYER=MULTILAYER|NAME=Board Region|KIND=0|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE|OBJECTKIND=BoardRegion|BENDINGLINECOUNT=0";
+        let props = format!("{props}|LAYERSTACKID={STACK_ID}\0");
         b.extend((props.len() as u32).to_le_bytes());
-        b.extend(props);
+        b.extend(props.as_bytes());
         let ring = [
             (0.0, 0.0),
             (1574.8031, 0.0),
@@ -530,7 +656,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
             "/Classes6" => 3,
             "/Components6" => 2,
             "/Pads6" => 7,
-            "/Texts6" => 2,
+            "/Texts6" => 4,
             "/Rules6" => SAMPLE_RULES as u32,
             _ => 1,
         };
@@ -661,9 +787,8 @@ pub fn write_sample_0805_pcblib(path: &Path) -> std::io::Result<()> {
     )
 }
 
-/// Model id / checksum / file name of the embedded STEP model of `SampleBody.PcbLib` (footprint `C0603M`).
+/// Model id / file name of the embedded STEP model of `SampleBody.PcbLib` (footprint `C0603M`).
 pub const SAMPLE_MODEL_ID: &str = "{5A3D0A11-0000-4000-8000-53414D504C45}";
-const SAMPLE_MODEL_CHECKSUM: u32 = 96_096_005;
 const SAMPLE_MODEL_NAME: &str = "sample_box.step";
 /// The model itself: a 1.6 × 0.8 × 0.45 mm box written by this project's own STEP writer (tr-3d `synth::box_part`).
 pub const SAMPLE_MODEL_STEP: &str = include_str!("sample_box.step");
@@ -722,11 +847,14 @@ pub fn write_sample_body_pcblib(path: &Path) -> std::io::Result<()> {
         cylinder: true,
     }));
     // C0603M
+    let checksum = crate::model_checksum::model_checksum(SAMPLE_MODEL_STEP.as_bytes());
     let mut b = pads_and_silk();
     b.extend(new_step_body(
         (mil(-32.0), mil(-16.0), mil(32.0), mil(16.0)),
+        None,
+        0,
         SAMPLE_MODEL_ID,
-        SAMPLE_MODEL_CHECKSUM,
+        checksum,
         SAMPLE_MODEL_NAME,
     ));
     // R0603V
@@ -745,7 +873,7 @@ pub fn write_sample_body_pcblib(path: &Path) -> std::io::Result<()> {
         mil(18.0),
     ));
     let model = format!(
-        "|MODELSOURCE=Undefined|ID={SAMPLE_MODEL_ID}|ROTX=0.000|ROTY=0.000|ROTZ=0.000|DZ=0|CHECKSUM={SAMPLE_MODEL_CHECKSUM}|NAME={SAMPLE_MODEL_NAME}"
+        "|MODELSOURCE=Undefined|ID={SAMPLE_MODEL_ID}|ROTX=0.000|ROTY=0.000|ROTZ=0.000|DZ=0|CHECKSUM={checksum}|NAME={SAMPLE_MODEL_NAME}"
     );
     let packed = miniz_oxide::deflate::compress_to_vec_zlib(SAMPLE_MODEL_STEP.as_bytes(), 6);
     std::fs::write(
@@ -914,7 +1042,7 @@ pub fn write_sample_outjob(path: &Path) -> std::io::Result<()> {
     let t = "[OutputJobFile]\r\nVersion=1.0\r\n\r\n[OutputGroup1]\r\nName=Demo.OutJob\r\n\
 OutputType1=Gerber X2\r\nOutputName1=Gerber X2 Files\r\nOutputDocumentPath1=\r\nOutputVariantName1=\r\nOutputEnabled1=1\r\nOutputDefault1=0\r\n\
 OutputType2=Pick Place\r\nOutputName2=Generates pick and place files\r\nOutputDocumentPath2=\r\nOutputVariantName2=\r\nOutputEnabled2=1\r\nOutputDefault2=0\r\n\
-Configuration2_Name1=OutputConfigurationParameter1\r\nConfiguration2_Item1=Record=PickPlaceView|Units=Metric|GenerateCSVFormat=True|GenerateTextFormat=False|ShowUnits=True|Separator=.|ExcludeFilterParam=True|IncludeVariations=False|IncludeStandardNoBOM=False|Filter= |FilterActive=False|YFlip=False|DifferentFootprints=False|\
+Configuration2_Name1=OutputConfigurationParameter1\r\nConfiguration2_Item1=Record=PickPlaceView|Units=Metric|GenerateCSVFormat=True|GenerateTextFormat=True|ShowUnits=True|Separator=.|ExcludeFilterParam=True|IncludeVariations=False|IncludeStandardNoBOM=False|Filter= |FilterActive=False|YFlip=False|DifferentFootprints=False|\
 Column#1=Name:Designator,Fixed:True,Metric:False,Visible:True,Sort:None,Position:0|Column#2=Name:Comment,Fixed:True,Metric:False,Visible:True,Sort:None,Position:1|\
 Column#3=Name:Layer,Fixed:True,Metric:False,Visible:True,Sort:None,Position:6|Column#4=Name:Footprint,Fixed:True,Metric:False,Visible:True,Sort:None,Position:2|\
 Column#5=Name:Center-X,Fixed:True,Metric:True,Visible:True,Sort:None,Position:4|Column#6=Name:Center-Y,Fixed:True,Metric:True,Visible:True,Sort:None,Position:5|\
@@ -1395,41 +1523,10 @@ pub fn write_violations_pcbdoc(path: &Path) -> std::io::Result<()> {
         (1290.0, 730.0),
         (1010.0, 730.0),
     ];
-    let fill_rec = |layer: u8,
-                    layer_name: &str,
-                    poly: u16,
-                    ring: &[(f64, f64)],
-                    shape_based: bool| {
-        let mut b = vec![layer];
-        b.extend(0x000cu16.to_le_bytes());
-        b.extend(net("GND").to_le_bytes());
-        b.extend(poly.to_le_bytes());
-        b.extend([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0]);
-        let props = format!(
-            "V7_LAYER={layer_name}|NAME= |KIND=0|SUBPOLYINDEX=0|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil\0"
-        );
-        b.extend((props.len() as u32).to_le_bytes());
-        b.extend(props.as_bytes());
-        b.extend((ring.len() as u32).to_le_bytes());
-        if shape_based {
-            for (x, y) in ring.iter().chain(ring.first()) {
-                let mut v = [0u8; 37];
-                v[1..5].copy_from_slice(&mil4(*x));
-                v[5..9].copy_from_slice(&mil4(*y));
-                b.extend(v);
-            }
-        } else {
-            for (x, y) in ring {
-                b.extend((x * 10000.0f64).to_le_bytes());
-                b.extend((y * 10000.0f64).to_le_bytes());
-            }
-        }
-        bin_rec(11, &b)
-    };
     let fills = |shape_based: bool| {
         [
-            fill_rec(bottom, "BOTTOM", 0, dumbbell, shape_based),
-            fill_rec(top, "TOP", 1, strip, shape_based),
+            pour_fill((bottom, "BOTTOM"), net("GND"), 0, dumbbell, shape_based),
+            pour_fill((top, "TOP"), net("GND"), 1, strip, shape_based),
         ]
         .concat()
     };
@@ -1775,6 +1872,7 @@ fn more_violations_pcbdoc(path: &Path, fixed: bool, courtyard: bool) -> std::io:
     g.push(0);
     g.extend(mil4(5.0));
     g.resize(252, 0);
+    crate::pcbwrite::text_place::stands_at_position(&mut g);
     let mut text = vec![5u8];
     text.extend((g.len() as u32).to_le_bytes());
     text.extend(g);
@@ -1974,7 +2072,7 @@ pub fn write_dimensions_pcbdoc(path: &Path) -> std::io::Result<()> {
             }
         }
         dims.extend(
-            crate::pcbwrite::new_dimension_record(&rec, i)
+            crate::pcbwrite_dims::new_dimension_record(&rec, i)
                 .map_err(|e| std::io::Error::other(e.to_string()))?,
         );
     }

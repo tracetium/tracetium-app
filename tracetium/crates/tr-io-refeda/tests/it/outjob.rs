@@ -17,7 +17,7 @@ fn sample_outjob_parses() {
     assert!(parse_outjob("").outputs.is_empty());
     // R20261103T0608: output settings + media
     let pnp = j.outputs[1].pnp_settings().expect("PickPlaceView record");
-    assert!(pnp.metric && pnp.csv && !pnp.text && pnp.show_units && !pnp.include_standard_no_bom);
+    assert!(pnp.metric && pnp.csv && pnp.text && pnp.show_units && !pnp.include_standard_no_bom);
     let cols: Vec<&str> = pnp
         .visible_columns()
         .iter()

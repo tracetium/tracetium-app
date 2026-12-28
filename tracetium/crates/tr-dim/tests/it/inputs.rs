@@ -67,8 +67,10 @@ fn extreme_values_in_every_kind_never_panic() {
                         points: vec![zero, far],
                         attached: true,
                         words: String::new(),
-                        shape: true,
-                        dot: true,
+                        stored_text: None,
+                        shape: Some(tr_dim::LeaderShape::Square),
+                        shape_size: size,
+                        dot: Some(size),
                         style: style.clone(),
                     }
                     .draw(&huge),

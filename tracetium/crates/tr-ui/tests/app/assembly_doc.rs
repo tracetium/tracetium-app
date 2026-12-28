@@ -572,9 +572,10 @@ fn add_through_window(h: &mut Harness<'static, TracetiumApp>, path: &Path) {
     h.run_steps(10);
 }
 
-const ASSEMBLY_ITEMS: [&str; 8] = [
+const ASSEMBLY_ITEMS: [&str; 9] = [
     "Add Board Project…",
     "Remove Board  Del",
+    "Open Board Project",
     "Reload Boards",
     "Import Connectors…",
     "Connect Direct",

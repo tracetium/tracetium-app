@@ -17,7 +17,7 @@ mod text;
 
 use std::collections::BTreeMap;
 
-use tr_pdn::{DcProblem, DcResult, NetKey, Point};
+use tr_pdn::{Assumption, DcProblem, DcResult, NetKey, Point};
 use tr_pdn_ac::{Design, DesignInput, Pdn, Sweep, TargetImpedance};
 
 /// Where the value of a limit comes from.
@@ -72,7 +72,28 @@ pub struct ReportInfo {
     pub temperature_assumed: bool,
 }
 
-/// The impedance of one rail seen from one load, for [`html_with_impedance`].
+/// What stands at the head and the foot of every page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageAbout<'a> {
+    pub board: &'a str,
+    /// Empty = not shown.
+    pub project: &'a str,
+    pub date: &'a str,
+    pub version: &'a str,
+}
+
+impl ReportInfo {
+    fn about(&self) -> PageAbout<'_> {
+        PageAbout {
+            board: &self.board,
+            project: &self.project,
+            date: &self.date,
+            version: &self.version,
+        }
+    }
+}
+
+/// The impedance of one rail seen from one load, for [`html_with_impedance`] and [`impedance_html`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RailImpedance<'a> {
     pub net: &'a NetKey,
@@ -91,28 +112,77 @@ pub struct RailImpedance<'a> {
     pub assumptions: &'a [String],
 }
 
+/// Said with every result, in the program and on the page, until the calculation was compared with a measured board.
+pub const NOT_MEASURED: &str =
+    "Beta: checked against hand calculations, not yet against a measured board.";
+
 /// File name of the report of a board: `Power Analysis - <board without extension>.html`.
 pub fn file_name(board_doc: &str) -> String {
+    format!("Power Analysis - {}.html", stem(board_doc))
+}
+
+/// File name of the page with the impedance alone: `Impedance - <board without extension>.html`.
+pub fn impedance_file_name(board_doc: &str) -> String {
+    format!("Impedance - {}.html", stem(board_doc))
+}
+
+/// Name of a board document without folder and extension.
+fn stem(board_doc: &str) -> &str {
     let base = board_doc.rsplit(['/', '\\']).next().unwrap_or(board_doc);
-    let stem = match base.rfind('.') {
+    match base.rfind('.') {
         Some(i) if i > 0 => &base[..i],
         _ => base,
-    };
-    format!("Power Analysis - {stem}.html")
+    }
+}
+
+/// Code of an assumption that tells something about the copper of a net the user should look at.
+pub const COPPER_NOTE: &str = "copper-note";
+
+/// Code of an assumption that names pins of a part which the schematic has on another net than the board.
+pub const SCHEMATIC_DIFFERS: &str = "schematic-differs";
+
+/// The name of an assumption for the user, from its code; an unknown code is its own name.
+pub fn assumption_name(code: &str) -> &str {
+    match code {
+        Assumption::SLOT_AS_ROUND_BARREL => "Slot calculated as a round hole",
+        Assumption::PLATING_DEFAULT => "Hole plating assumed",
+        Assumption::ISLAND_WITHOUT_TERMINAL => "Copper without a connected pin",
+        Assumption::PIN_CURRENT_SHARED => "Current split over several pins",
+        Assumption::BARREL_NOT_CONNECTED => "Via that joins no layers",
+        Assumption::NET_NOT_A_RAIL => "Drop not checked",
+        Assumption::SHARED_VIA_RING => "Pads on the ring of one via",
+        Assumption::NET_SPLIT => "Net in separate pieces",
+        "hole-size-as-drilled" => "Hole size taken as drilled",
+        "plating-closes-hole" => "Plating fills the hole",
+        page::LIMIT_ESTIMATE => "Limit is an estimate",
+        COPPER_NOTE => "Copper to look at",
+        SCHEMATIC_DIFFERS => "Schematic and board differ",
+        other => other,
+    }
+}
+
+/// The page with the impedance of `rails` alone, for a board without a result of the voltage drop.
+pub fn impedance_html(
+    about: &PageAbout<'_>,
+    rails: &[RailImpedance<'_>],
+    left_out: &[String],
+) -> String {
+    page::impedance_page(about, rails, left_out)
 }
 
 /// The report page.
 pub fn html(problem: &DcProblem, result: &DcResult, info: &ReportInfo) -> String {
-    html_with_impedance(problem, result, info, &[])
+    html_with_impedance(problem, result, info, &[], &[])
 }
 
-/// The report page with a section on the impedance of `rails`, in the given order. Without a rail it is the page of
-/// [`html`].
+/// The report page with a section on the impedance of `rails`, in the given order. `left_out` names the
+/// nets whose impedance is outdated and not shown. Without any of them it is the page of [`html`].
 pub fn html_with_impedance(
     problem: &DcProblem,
     result: &DcResult,
     info: &ReportInfo,
     rails: &[RailImpedance<'_>],
+    left_out: &[String],
 ) -> String {
-    page::Page::new(problem, result, info, rails).build()
+    page::Page::new(problem, result, info, rails, left_out).build()
 }

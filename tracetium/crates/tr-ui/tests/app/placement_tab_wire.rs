@@ -145,7 +145,7 @@ fn tab_pauses_wire_and_bus_with_width() {
     assert_eq!(w.last().unwrap().line_width, 3);
     key(&mut h, egui::Key::Escape);
     assert!(h.state().tool.is_none());
-    // bus: P, B, Tab shows Medium, pick Smallest, Tab resumes, two clicks, Esc
+    // bus: P, B, Tab shows Small (measured), pick Smallest, Tab resumes, two clicks, Esc
     let b0 = objs(&h, SchKind::Bus).len();
     h.hover_at(at(1500.0, 2500.0));
     h.run();
@@ -153,7 +153,7 @@ fn tab_pauses_wire_and_bus_with_width() {
     key(&mut h, egui::Key::B);
     key(&mut h, egui::Key::Tab);
     assert!(h.query_by_label("Bus").is_some());
-    pick(&mut h, "Medium", "Smallest");
+    pick(&mut h, "Small", "Smallest");
     key(&mut h, egui::Key::Tab);
     assert!(!h.state().placement_paused);
     click(&mut h, at(1500.0, 2500.0));

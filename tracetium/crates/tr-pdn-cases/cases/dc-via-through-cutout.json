@@ -244,5 +244,5 @@
     "Steady conduction in two dimensions (Laplace equation), any electromagnetics textbook",
     "Ohm's law for a uniform conductor, R = L / (sigma t W)"
   ],
-  "limits": "The hole in the top copper is 20 times wider than the drill; how much wider a hole may be and still count as the hole of the via is for the contract to say."
+  "limits": "The hole in the top copper is 20 times wider than the drill; how much wider a hole may be and still count as the hole of the via is for the contract to say. A finite element mesh needs edges well below 0.5 mm here: linear elements were 1.0 % low with edges of 0.5 mm and 0.6 % low with 0.25 mm."
 }

@@ -1,4 +1,4 @@
-//! QUEUE Q-025: drawing order – `SheetEditor::move_to_front` (Edit › Move › Bring To Front / Send To Back).
+//! Drawing order - `SheetEditor::move_to_front` (Edit › Move › Bring To Front / Send To Back).
 use tr_edit::SheetEditor;
 use tr_model::sch::{Props, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Point};
@@ -93,7 +93,7 @@ fn several_objects_keep_their_relative_order_children_and_header_are_ignored() {
 #[test]
 fn saved_file_keeps_the_new_order_and_owner_indices() {
     // the sample project's Child.SchDoc: 1 = part R1 with 6 children (rectangle, 2 pins, designator, comment, the
-    // implementation list) and the footprint model owned by that list (Q-044) – 8 records move together
+    // implementation list) and the footprint model owned by that list - 8 records move together
     let dir = std::env::temp_dir().join(format!("tr-edit-draw-order-{}", std::process::id()));
     tr_io_refeda::sample::write_sample_project(&dir).unwrap();
     let sheet = tr_io_refeda::schdoc::read_schdoc(&dir.join("Child.SchDoc")).unwrap();
@@ -129,7 +129,7 @@ fn saved_file_keeps_the_new_order_and_owner_indices() {
 
 #[test]
 fn move_to_end_in_order_keeps_the_given_order() {
-    // QUEUE Q-097: Bring To Front Of / Send To Back Of append in the caller's order (not record order)
+    // Bring To Front Of / Send To Back Of append in the caller's order (not record order)
     let mut e = SheetEditor::new(sheet());
     e.auto_junctions = false;
     let moved = e.move_to_end_in_order(

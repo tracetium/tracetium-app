@@ -1,8 +1,8 @@
-//! QUEUE Q-215 ph4 step (c) (spec docs/features Q-215 §5.9, §6 ph4, §7d.6): the read-only tools `assembly_summary`
+//! The read-only tools `assembly_summary`
 //! and `assembly_check`. The assembly is the prepared one of the installed-app step `mbcheck` – its files are
 //! written from `tools/install_steps.json`, so this test and the installed test read the same synthetic texts: three
 //! board entries (one board project is not there), six connector references, two direct connections, and exactly
-//! one finding of each of the nine kinds.
+//! one finding of each of the nine kinds that do not need a harness.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -165,9 +165,12 @@ fn nine() -> Vec<(String, String, String)> {
 
 #[test]
 fn the_prepared_assembly_has_exactly_one_finding_of_each_kind_read_from_its_file() {
-    // the nine kind words are the model's own, in its order
+    // the nine kind words are the model's own, in its order; the three about harnesses come after them (this
+    // assembly has no harness, tr-model tests them)
     let keys: Vec<&str> = FindingKind::ALL.iter().map(|k| k.key()).collect();
-    assert_eq!(keys, NINE.iter().map(|n| n.0).collect::<Vec<_>>());
+    let harness = ["missing_harness", "harness_end_gone", "harness_end_open"];
+    let own = NINE.iter().map(|n| n.0);
+    assert_eq!(keys, own.chain(harness).collect::<Vec<_>>());
 
     let (dir, files) = fixture("file");
     let path = dir.join("Nine.TrMbd").display().to_string();
@@ -283,8 +286,8 @@ fn the_prepared_assembly_has_exactly_one_finding_of_each_kind_read_from_its_file
         texts(&s["connectors"], "status"),
         [
             "ok",
-            // the second reference to J2 was made by designator: the board knows the component's key
-            "changed on the board (its source key is known now) – Reload Boards updates it",
+            // the second reference to J2 was made by designator: nothing changed on the board
+            "ok",
             "ok",
             "ok",
             "ok",
@@ -383,7 +386,7 @@ fn an_open_assembly_is_checked_as_its_tab_holds_it_and_the_tab_is_not_touched() 
     assert_eq!(s["open"], true);
     assert_eq!(s["modified"], true);
     assert_eq!(texts(&s["connections"], "name"), ["MB1:J1 – MB2:J1"]);
-    // Q-215 ph5 (b): the placement of every board – a board that was never placed, then MB2 20 mm up, turned over
+    // the placement of every board – a board that was never placed, then MB2 20 mm up, turned over
     for b in s["boards"].as_array().unwrap() {
         assert_eq!(b["origin_mm"], json!([0.0, 0.0, 0.0]), "{b}");
         assert_eq!(

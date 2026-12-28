@@ -31,6 +31,7 @@ pub mod facts;
 pub mod more;
 pub mod online;
 pub mod padexit;
+pub mod past_outline;
 pub mod report;
 pub mod ruleset;
 pub mod surface;
