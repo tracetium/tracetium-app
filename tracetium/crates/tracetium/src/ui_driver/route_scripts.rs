@@ -198,7 +198,8 @@ pub(super) fn layout(arg: &str) -> Option<Vec<(String, Step)>> {
 }
 
 // brand item 4: Inspector routing panel while Place › Interactive Routing runs – MODE / CORNERS buttons and
-// keys, the width typed there becomes the routed track's width, LENGTH counts the routed copper
+// keys, the width typed there becomes the routed track's width, LENGTH counts the routed copper;
+// the width is kept for the next start of the command, LENGTH starts again with every route
 pub(super) fn routepanel(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let pcb = c("Demo.PcbDoc");
@@ -296,6 +297,35 @@ pub(super) fn routepanel(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         // 250 mil from the pad centre (the route starts at the pad centre, so ≈ 6.35–6.4 mm)
         k("Inspector: LENGTH 6.3… mm", Step::WaitPrefix(c("6.3"))),
+        key("Escape ends the route", egui::Key::Escape),
+        key("Escape leaves the tool", egui::Key::Escape),
+        k("routing panel gone", Step::WaitGone(c("ROUTING"))),
+        k("Place (again)", Step::Click(c("Place"))),
+        k(
+            "Place › Interactive Routing (again)",
+            Step::Click(c("Interactive Routing  Ctrl+W")),
+        ),
+        k("Width still 0.500 mm", Step::WaitLabel(c("0.500 mm"), 1)),
+        k(
+            "board: click the free pad 1 (another route starts)",
+            Step::ClickWorld(pcb.clone(), 300.0, 900.0),
+        ),
+        k(
+            "board: pointer 100 mil up",
+            Step::HoverWorld(pcb.clone(), 300.0, 1000.0),
+        ),
+        k("settle (preview)", Step::Frames(5)),
+        k(
+            "board: click fixes the segment",
+            Step::ClickWorld(pcb.clone(), 300.0, 1000.0),
+        ),
+        k(
+            "Inspector: LENGTH of this route only, 2.5… mm",
+            Step::WaitPrefix(c("2.5")),
+        ),
+        key("Backspace takes the segment back", egui::Key::Backspace),
+        k("Use rule values", Step::Click(c("Use rule values"))),
+        k("Width of the rule again", Step::WaitLabel(c("0.254 mm"), 1)),
         key("Escape ends the route", egui::Key::Escape),
         key("Escape leaves the tool", egui::Key::Escape),
         k("routing panel gone", Step::WaitGone(c("ROUTING"))),

@@ -185,6 +185,7 @@ impl OpenProject {
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),
+                        route_sizes: Default::default(),
                         stats,
                     }),
                 );
