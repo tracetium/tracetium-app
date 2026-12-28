@@ -274,6 +274,9 @@ pub struct ComponentParts {
     /// the board the parts are given to. A library footprint is described on the library's own stack:
     /// [`BoardBuilder::add_component_copy`] refits its vias to the board's ([`Via::refit`]).
     pub copper: u8,
+    /// Those of `texts` that were placed by hand ([`Board::hand_placed_strings`]); a copy keeps that.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub hand_placed: std::collections::BTreeSet<TextId>,
 }
 
 impl ComponentParts {
@@ -483,13 +486,16 @@ impl Board {
                     .collect()
             };
         }
+        let texts: Vec<Text> = own!(texts);
+        let noted = |t: &&Text| self.hand_placed_strings.contains(&t.id);
         ComponentParts {
+            hand_placed: texts.iter().filter(noted).map(|t| t.id).collect(),
             pads: own!(pads),
             tracks: own!(tracks),
             arcs: own!(arcs),
             fills: own!(fills),
             regions: own!(regions),
-            texts: own!(texts),
+            texts,
             bodies: own!(bodies),
             vias: own!(vias),
             copper: self.copper_count(),
@@ -2455,7 +2461,15 @@ impl BoardBuilder {
             x.pad = x.pad.and_then(|p| pad_map.get(&p).copied());
             self.b.regions.insert(x);
         }
-        copy!(texts, texts, TextId, Text);
+        for o in &parts.texts {
+            let n = TextId(self.alloc(ObjKind::Text));
+            let mut x = o.clone();
+            (x.id, x.component) = (n, Some(id));
+            self.b.texts.insert(x);
+            if parts.hand_placed.contains(&o.id) {
+                self.b.hand_placed_strings.insert(n);
+            }
+        }
         copy!(bodies, bodies, BodyId, Body);
         // vias of the footprint: the span counted on this board's stack, the mask opening of a "from rule" via as
         // this board's rules give it (what a file reader gives every via of the board)

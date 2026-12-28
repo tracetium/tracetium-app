@@ -1678,6 +1678,7 @@ impl Donors {
                     .collect(),
                 vias: all!(vias),
                 copper: board.copper_count(),
+                hand_placed: Default::default(),
             };
             // the embedded models of the footprint (its in-memory PcbDoc keeps them as a board does)
             let mut mdata = Vec::new();
@@ -1902,12 +1903,14 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
         }
     }
     p.copper = 0;
+    p.hand_placed.clear();
     p
 }
 
 /// The transform that turns file component `t` (parts `tp`) into the added copy `c` (parts `cp`), if the copy's
 /// primitives are exactly the template's moved / rotated like the component (rebuilt with the model's own
-/// operations on a scratch board and the file-grid rounding of a rotation, as for a moved component).
+/// operations on a scratch board and the file-grid rounding of a rotation, as for a moved component). A string placed
+/// by hand has to stand exactly there: the rounding of many turns could hide a small move.
 fn clone_xf(
     t: &tr_model::Component,
     tp: &tr_model::ComponentParts,
@@ -1935,6 +1938,10 @@ fn clone_xf(
     let d = c.position - t.position;
     m.translate(id, d);
     let mp = m.board().component_parts(id);
+    let by_hand = |x: &tr_model::Text| cp.hand_placed.contains(&x.id);
+    if (mp.texts.iter().zip(&cp.texts)).any(|(m, x)| by_hand(x) && m.position != x.position) {
+        return None;
+    }
     let cp = parts_key(cp);
     (angles::parts_like(parts_key(&mp), &cp) == cp).then_some(Xf {
         pivot: t.position,
@@ -2706,9 +2713,12 @@ fn plan(
         // (a copy has no schematic link of its own – the record of a plain copy is written with the link cut; a part
         // WITH a link that an update places next to one of the same footprint goes through (2), Q-096)
         let linked = c.source.as_ref().is_some_and(|s| !s.unique_id.is_empty());
+        let (ep_fp, own) = split_own_texts(&ep);
+        // nor does one with a string placed by hand: the template's record would place it
+        let by_hand = own.iter().any(|x| ep.hand_placed.contains(x));
         let mut found: Option<(Tpl, Xf, Option<Vec<tr_model::TextId>>)> = None;
         for (ti, t) in orig.components().iter().enumerate() {
-            if linked || !same_fields(t) {
+            if linked || by_hand || !same_fields(t) {
                 continue;
             }
             let tp = orig.component_parts(t.id);
@@ -2720,7 +2730,6 @@ fn plan(
         // (2) placed from a footprint (QUEUE Q-044, Engineering Change Order): the footprint's primitives moved /
         // turned / flipped like the component, and the component's own designator / comment strings wherever they
         // are – from the library footprint kept with the component, else from a file component of that footprint
-        let (ep_fp, own) = split_own_texts(&ep);
         if found.is_none() {
             if let Some(&di) = donors.of.get(&c.id) {
                 let d = &donors.list[di];

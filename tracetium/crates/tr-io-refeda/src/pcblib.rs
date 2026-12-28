@@ -198,6 +198,7 @@ impl LibFootprint {
             };
         }
         let mut parts = tr_model::ComponentParts {
+            hand_placed: Default::default(),
             pads: all!(pads),
             tracks: all!(tracks),
             arcs: all!(arcs),
