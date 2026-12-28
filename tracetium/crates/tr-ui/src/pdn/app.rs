@@ -99,6 +99,7 @@ impl TracetiumApp {
             self.pdn.shown_key = None;
         }
         self.pdn.shown = made;
+        self.impedance_frame();
     }
 
     fn power_view(&mut self, board: &str) -> Result<Arc<View>, String> {
@@ -207,6 +208,7 @@ impl TracetiumApp {
             }
             (Cmd::WayOut(way), Some(b)) => self.power_way_out(&b, way),
             (Cmd::Jump(place), Some(b)) => self.show_power_place(&b, place),
+            (Cmd::Impedance(rail), Some(b)) => self.start_impedance_run(&b, rail),
             (Cmd::Report, Some(b)) => self.power_report_command(&b),
             (Cmd::Open(path), _) => {
                 if let Err(e) = self.open_input(&path.to_string_lossy()) {
@@ -784,7 +786,13 @@ pub(crate) fn tab(
     for e in &v.basis.errors {
         ui.colored_label(crate::theme::palette(ui.ctx()).err, e);
     }
-    let run = RunView::of(&pdn.runs, &v.board);
+    let mut run = RunView::of(&pdn.runs, &v.board);
+    let impedance = pdn.impedance.as_ref().map(|(_, z)| z.clone());
+    run.impedance = impedance.as_deref();
+    run.impedance_error = impedance.as_ref().and_then(|z| {
+        let own = pdn.runs.impedance.get(&(v.board.clone(), z.supply))?;
+        own.error.as_ref()
+    });
     let cmds = panel::show(ui, &mut pdn.panel, &v, selected, run);
     (Some(v.board.clone()), cmds)
 }

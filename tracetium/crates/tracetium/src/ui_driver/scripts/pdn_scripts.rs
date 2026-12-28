@@ -8,6 +8,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "pdn" => Some(whole_pass(arg)),
         "pdnerr" => Some(broken_ground(arg)),
         "pdnsch" => Some(from_schematic(arg)),
+        "pdnz" => Some(impedance(arg)),
         _ => None,
     }
 }
@@ -254,6 +255,77 @@ fn from_schematic(arg: &str) -> Vec<(String, Step)> {
             "Messages: report written",
             Step::WaitPrefix(c("Power Analysis: report ")),
         ),
+        k("settle", Step::Frames(5)),
+    ]);
+    v
+}
+
+/// `PowerPlanes/PowerPlanes.PrjPcb`: the impedance of P3V3 at U1. The board gives planes, vias and capacitances; what
+/// it does not give is named and typed, then the chart and its verdict appear. File › Save writes the setup.
+fn impedance(arg: &str) -> Vec<(String, Step)> {
+    let field = |name: &str, text: &str| {
+        let mut v = vec![
+            (format!("scroll to {name}"), Step::ScrollToField(c(name))),
+            k("settle", Step::Frames(5)),
+            (format!("{name} field"), Step::ClickField(c(name))),
+        ];
+        v.extend(typed(name, text));
+        v
+    };
+    let mut v = open_panel(arg, "PowerPlanes");
+    v.extend([
+        k("tick P3V3", Step::Click(c("P3V3"))),
+        k("tick GND (return)", Step::Click(c("GND"))),
+        k("Impedance", Step::Click(c("Impedance"))),
+        k(
+            "nothing is calculated before the load is chosen",
+            Step::WaitEnabled(c("Calculate Impedance"), false),
+        ),
+        k("Load list", Step::ClickNth(c("Load"), 2)),
+        k("the load is U1", Step::Click(c("U1"))),
+        k(
+            "Calculate Impedance (reads the board)",
+            Step::Click(c("Calculate Impedance")),
+        ),
+        k(
+            "Messages: values are missing",
+            Step::WaitContains(c("the board is read, values are missing")),
+        ),
+        k(
+            "no number without them",
+            Step::WaitEnabled(c("Calculate Impedance"), false),
+        ),
+    ]);
+    for (name, text) in [
+        ("Target Voltage", "3.3 V"),
+        ("Allowed Ripple", "5 %"),
+        ("Current Step", "2 A"),
+        ("Loss Tangent", "0.02"),
+        ("C1 ESR", "5 mOhm"),
+        ("C1 ESL", "1 nH"),
+        ("C2 ESR", "20 mOhm"),
+        ("C2 ESL", "0.5 nH"),
+    ] {
+        v.extend(field(name, text));
+    }
+    v.extend([
+        k("the target", Step::WaitLabel(c("Target 82.5 mOhm"), 1)),
+        k("Calculate Impedance", Step::Click(c("Calculate Impedance"))),
+        k(
+            "the verdict",
+            Step::WaitPrefix(c("Above the target of 82.5 mOhm from 10 kHz to 169.8 kHz")),
+        ),
+        k(
+            "Messages: the rail",
+            Step::WaitContains(c("seen from U1 pin")),
+        ),
+        k(
+            "the result says that no measured board has confirmed it",
+            Step::WaitLabel(c(NOT_MEASURED), 1),
+        ),
+        k("File", Step::Click(c("File"))),
+        k("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        k("Messages: setup saved", Step::WaitPrefix(c("Saved "))),
         k("settle", Step::Frames(5)),
     ]);
     v

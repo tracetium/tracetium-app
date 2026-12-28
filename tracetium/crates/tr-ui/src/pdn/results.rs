@@ -5,6 +5,7 @@ use tr_pdn_tree::settings::Limit;
 use tr_render::power_map::MapKind;
 
 use super::field::{self, Spec, ANY};
+use super::impedance_view::ImpedanceView;
 use super::map::{self, MapChoice};
 use super::panel::{Cmd, Panel};
 use super::run::{Analysis, RunError, Stage, WayOut};
@@ -20,6 +21,9 @@ pub struct RunView<'a> {
     pub stage: Option<Stage>,
     pub error: Option<&'a RunError>,
     pub done: Option<&'a Done>,
+    /// The Impedance part and the error of its last run, while it is shown.
+    pub impedance: Option<&'a ImpedanceView>,
+    pub impedance_error: Option<&'a RunError>,
 }
 
 impl<'a> RunView<'a> {
@@ -29,6 +33,7 @@ impl<'a> RunView<'a> {
             stage: runs.stage(board),
             error: outcome.and_then(|o| o.error.as_ref()),
             done: outcome.and_then(|o| o.done.as_ref()),
+            ..RunView::default()
         }
     }
 }

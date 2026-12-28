@@ -1,4 +1,4 @@
-//! The board of the power analysis: `Power/Power.PrjPcb` of the sample folder.
+//! The boards of the power analysis: `Power/Power.PrjPcb` and `PowerPlanes/PowerPlanes.PrjPcb` of the sample folder.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -92,39 +92,12 @@ const LOAD_SHEET: [&str; 12] = [
 /// area GND_BOTTOM, whose copper is stored.
 /// Self-consistent with this crate's reader – not a proof of RefEDA compatibility.
 pub fn write_power_pcbdoc(path: &Path) -> std::io::Result<()> {
-    let outline = |x0: f64, y0: f64, x1: f64, y1: f64| -> String {
-        [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
-            .iter()
-            .enumerate()
-            .map(|(i, (x, y))| format!("|KIND{i}=0|VX{i}={:.4}mil|VY{i}={:.4}mil", m(*x), m(*y)))
-            .collect()
-    };
-    // 35 µm of copper on both sides of 1.465 mm
-    let layers = legacy_layer_table_2layer()
-        .replace("COPTHICK=1.4mil", "COPTHICK=1.37795mil")
-        .replace("DIELHEIGHT=59mil", "DIELHEIGHT=57.6772mil");
-    let board = format!(
-        "|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{layers}|ORIGINX=0mil|ORIGINY=0mil{}",
-        outline(0.0, 0.0, 70.0, 32.0)
-    );
-    let nets = [text_rec("|NAME=P3V3"), text_rec("|NAME=GND")].concat();
-    let part = |name: &str, pattern: &str, x: f64| {
-        text_rec(&format!(
-            "|LAYER=TOP|X={:.4}mil|Y={:.4}mil|PATTERN={pattern}|ROTATION= 0.0|SOURCEDESIGNATOR={name}|NAMEON=TRUE|COMMENTON=FALSE|SOURCELIBREFERENCE={pattern}",
-            m(x),
-            m(16.0)
-        ))
-    };
-    let parts = [part("J1", "POWER_2", 4.0), part("U1", "LOAD_3", 56.0)].concat();
-    // a primitive whose record is its head, some coordinates in mm and a tail of zeros
-    let flat = |kind: u8, layer: u8, coords: &[f64], tail: &[u8]| {
-        let mut r = prim_head(layer, SUPPLY, NONE);
-        for v in coords {
-            r.extend(mil4(m(*v)));
-        }
-        r.extend(tail);
-        bin_rec(kind, &r)
-    };
+    let parts = [
+        part("J1", "POWER_2", (4.0, 16.0), ""),
+        part("U1", "LOAD_3", (56.0, 16.0), ""),
+    ]
+    .concat();
+    let flat = |kind, layer, coords: &[f64], tail: &[u8]| flat(kind, layer, SUPPLY, coords, tail);
     let track = flat(4, TOP, &[5.0, 18.0, 55.0, 18.0, 2.0], &[0; 16]);
     // corners, then the rotation (f64) and what follows it
     let fills = [
@@ -134,17 +107,9 @@ pub fn write_power_pcbdoc(path: &Path) -> std::io::Result<()> {
     .concat();
     let vias: Vec<u8> = [22.0, 24.0, 26.0, 28.0]
         .iter()
-        .flat_map(|y| {
-            let mut tail = vec![TOP, BOTTOM];
-            tail.extend([0u8; 30]);
-            flat(3, MULTI, &[35.0, *y, 0.8, 0.4], &tail)
-        })
+        .flat_map(|y| via(SUPPLY, (35.0, *y), 0.8, 0.4))
         .collect();
     // each pad is as wide as the copper it feeds
-    let pad = |name: &str, layer: u8, at: (f64, f64), size: (f64, f64), hole: f64, net, part| {
-        let (x, y, sx, sy) = (m(at.0), m(at.1), m(size.0), m(size.1));
-        sample_pad(name, layer, x, y, sx, sy, m(hole), net, part)
-    };
     let pads = [
         pad("1", MULTI, (4.0, 23.0), (2.0, 12.0), 1.0, SUPPLY, J1),
         pad("2", MULTI, (4.0, 8.0), (2.0, 10.0), 1.0, GROUND, J1),
@@ -160,22 +125,163 @@ pub fn write_power_pcbdoc(path: &Path) -> std::io::Result<()> {
     let area = [(3.0, 3.0), (57.0, 3.0), (57.0, 13.0), (3.0, 13.0)].map(|(x, y)| (m(x), m(y)));
     let copper = |shape_based| pour_fill((BOTTOM, "BOTTOM"), GROUND, 0, &area, shape_based);
 
+    write_board(
+        path,
+        (70.0, 32.0),
+        vec![
+            ("/Polygons6", polygon, 1),
+            ("/Regions6", copper(false), 1),
+            ("/ShapeBasedRegions6", copper(true), 1),
+            ("/Components6", parts, 2),
+            ("/Tracks6", track, 1),
+            ("/Vias6", vias, 4),
+            ("/Fills6", fills, 2),
+            ("/Pads6", pads, 5),
+        ],
+    )
+}
+
+/// `PowerPlanes/PowerPlanes.PrjPcb` + `PowerPlanes.PcbDoc` under `dir`: a project of its own with the board of
+/// [`write_planes_pcbdoc`]. Returns the project path.
+pub fn write_power_planes_project(dir: &Path) -> std::io::Result<PathBuf> {
+    let dir = &dir.join("PowerPlanes");
+    std::fs::create_dir_all(dir)?;
+    write_planes_pcbdoc(&dir.join("PowerPlanes.PcbDoc"))?;
+    let prj = dir.join("PowerPlanes.PrjPcb");
+    std::fs::write(
+        &prj,
+        "[Design]\r\nVersion=1.0\r\n[Document1]\r\nDocumentPath=PowerPlanes.PcbDoc\r\n[Configuration1]\r\nName=\r\n",
+    )?;
+    Ok(prj)
+}
+
+/// Synthetic 2-layer board (60 × 40 mm, 35 µm copper, 1.465 mm of FR-4) whose supply and ground face each other: P3V3
+/// is an area of 40 × 20 mm on the top layer, GND one of 54 × 34 mm on the bottom layer. The parts stand along the
+/// lower edge of the supply area, one pad on it and one beside it with a track of 0.5 mm to a ground via:
+///
+/// * regulator U2 at one end, load U1 with two ground pins at the other;
+/// * C1 of 10 µF, C2 to C4 of 100 nF, and C5, a place for 100 nF that is not fitted.
+///
+/// The file states the permittivity, but no loss tangent, ESR or ESL.
+/// Self-consistent with this crate's reader – not a proof of RefEDA compatibility.
+pub fn write_planes_pcbdoc(path: &Path) -> std::io::Result<()> {
+    const EDGE: f64 = 10.0;
+    let places = [
+        ("U2", "REG_2", 14.0, ""),
+        ("C1", "CAP_2", 20.0, "10uF"),
+        ("C2", "CAP_2", 26.0, "100nF"),
+        ("C3", "CAP_2", 32.0, "100nF"),
+        ("C4", "CAP_2", 38.0, "100nF"),
+        ("C5", "CAP_2", 42.0, "100nF DNP"),
+        ("U1", "LOAD_3", 46.0, ""),
+    ];
+    let (mut parts, mut pads, mut tracks, mut vias) = (vec![], vec![], vec![], vec![]);
+    let mut grounds = 0;
+    for (i, (name, pattern, x, comment)) in (0u16..).zip(places) {
+        parts.extend(part(name, pattern, (x, EDGE), comment));
+        let size = (0.5, 0.5);
+        pads.extend(pad("1", TOP, (x, EDGE + 0.5), size, 0.0, SUPPLY, i));
+        let more = if name == "U1" { 2.0 } else { 0.0 };
+        for (pin, x) in [("2", x), ("3", x + more)] {
+            if pin == "3" && more == 0.0 {
+                continue;
+            }
+            pads.extend(pad(pin, TOP, (x, EDGE - 0.5), size, 0.0, GROUND, i));
+            let ends = [x, EDGE - 0.5, x, EDGE - 1.0, 0.5];
+            tracks.extend(flat(4, TOP, GROUND, &ends, &[0; 16]));
+            vias.extend(via(GROUND, (x, EDGE - 1.0), 0.6, 0.3));
+            grounds += 1;
+        }
+    }
+    let count = places.len() as u32;
+    let fills = [
+        flat(6, TOP, SUPPLY, &[10.0, EDGE, 50.0, 30.0], &[0; 21]),
+        flat(6, BOTTOM, GROUND, &[3.0, 3.0, 57.0, 37.0], &[0; 21]),
+    ]
+    .concat();
+    write_board(
+        path,
+        (60.0, 40.0),
+        vec![
+            ("/Components6", parts, count),
+            ("/Tracks6", tracks, grounds),
+            ("/Vias6", vias, grounds),
+            ("/Fills6", fills, 2),
+            ("/Pads6", pads, count + grounds),
+        ],
+    )
+}
+
+fn outline(x0: f64, y0: f64, x1: f64, y1: f64) -> String {
+    [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+        .iter()
+        .enumerate()
+        .map(|(i, (x, y))| format!("|KIND{i}=0|VX{i}={:.4}mil|VY{i}={:.4}mil", m(*x), m(*y)))
+        .collect()
+}
+
+fn part(name: &str, pattern: &str, at: (f64, f64), comment: &str) -> Vec<u8> {
+    let comment = match comment {
+        "" => String::new(),
+        text => format!("|SOURCEDESCRIPTION={text}"),
+    };
+    text_rec(&format!(
+        "|LAYER=TOP|X={:.4}mil|Y={:.4}mil|PATTERN={pattern}|ROTATION= 0.0|SOURCEDESIGNATOR={name}|NAMEON=TRUE|COMMENTON=FALSE|SOURCELIBREFERENCE={pattern}{comment}",
+        m(at.0),
+        m(at.1)
+    ))
+}
+
+/// A primitive whose record is its head, some coordinates in mm and a tail of zeros.
+fn flat(kind: u8, layer: u8, net: u16, coords: &[f64], tail: &[u8]) -> Vec<u8> {
+    let mut r = prim_head(layer, net, NONE);
+    for v in coords {
+        r.extend(mil4(m(*v)));
+    }
+    r.extend(tail);
+    bin_rec(kind, &r)
+}
+
+fn via(net: u16, at: (f64, f64), diameter: f64, hole: f64) -> Vec<u8> {
+    let mut tail = vec![TOP, BOTTOM];
+    tail.extend([0u8; 30]);
+    flat(3, MULTI, net, &[at.0, at.1, diameter, hole], &tail)
+}
+
+fn pad(
+    name: &str,
+    layer: u8,
+    at: (f64, f64),
+    size: (f64, f64),
+    hole: f64,
+    net: u16,
+    part: u16,
+) -> Vec<u8> {
+    let (x, y, sx, sy) = (m(at.0), m(at.1), m(size.0), m(size.1));
+    sample_pad(name, layer, x, y, sx, sy, m(hole), net, part)
+}
+
+/// The file of a 2-layer board of this size with the nets P3V3 and GND. `streams`: storage, records and their number.
+fn write_board(
+    path: &Path,
+    size: (f64, f64),
+    streams: Vec<(&str, Vec<u8>, u32)>,
+) -> std::io::Result<()> {
+    // 35 µm of copper on both sides of 1.465 mm
+    let layers = legacy_layer_table_2layer()
+        .replace("COPTHICK=1.4mil", "COPTHICK=1.37795mil")
+        .replace("DIELHEIGHT=59mil", "DIELHEIGHT=57.6772mil");
+    let board = format!(
+        "|SELECTION=FALSE|LAYER=UNKNOWN|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|KIND=Protel_Advanced_PCB|VERSION=5.01{layers}|ORIGINX=0mil|ORIGINY=0mil{}",
+        outline(0.0, 0.0, size.0, size.1)
+    );
+    let nets = [text_rec("|NAME=P3V3"), text_rec("|NAME=GND")].concat();
     let mut c = cfb::create(path)?;
     for (name, data) in pcbdoc_file_headers() {
         c.create_stream(name)?.write_all(&data)?;
     }
-    for (storage, data, count) in [
-        ("/Board6", text_rec(&board), 1u32),
-        ("/Polygons6", polygon, 1),
-        ("/Regions6", copper(false), 1),
-        ("/ShapeBasedRegions6", copper(true), 1),
-        ("/Nets6", nets, 2),
-        ("/Components6", parts, 2),
-        ("/Tracks6", track, 1),
-        ("/Vias6", vias, 4),
-        ("/Fills6", fills, 2),
-        ("/Pads6", pads, 5),
-    ] {
+    let first = [("/Board6", text_rec(&board), 1), ("/Nets6", nets, 2)];
+    for (storage, data, count) in first.into_iter().chain(streams) {
         c.create_storage(storage)?;
         c.create_stream(format!("{storage}/Header"))?
             .write_all(&count.to_le_bytes())?;

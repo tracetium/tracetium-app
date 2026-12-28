@@ -7,6 +7,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use tr_model::our_id::OurId;
 use tr_pdn::{CancelToken, PinRef, Point};
 use tr_pdn_report::{LimitBases, LimitBasis, ReportInfo};
 use tr_pdn_tree::settings::{Detail, Limit, LimitEstimate, PowerNetwork};
@@ -28,11 +29,19 @@ const HEAD: &str = "Power Analysis ";
 /// processor core and its copy of the board for each new try.
 const MOST_LEFT: usize = 3;
 
-type Answer = Option<Result<Analysis, RunError>>;
+/// What a worker gives back.
+pub(super) enum Output {
+    Drop(Box<Analysis>),
+    Impedance(Box<super::impedance::Answer>),
+}
+
+type Answer = Option<Result<Output, RunError>>;
 
 /// A calculation under way.
 pub struct Running {
     pub board: String,
+    /// The supply net whose impedance is calculated; `None`: the voltage drop of the board.
+    pub rail: Option<OurId>,
     rx: mpsc::Receiver<Answer>,
     cancel: CancelToken,
     stage: Arc<Mutex<Stage>>,
@@ -84,6 +93,8 @@ pub struct Outcome {
 pub struct Runs {
     pub running: Option<Running>,
     pub(super) by_board: BTreeMap<String, Outcome>,
+    /// The impedance by board and supply net.
+    pub impedance: BTreeMap<(String, OurId), super::impedance_session::Outcome>,
     /// Workers of runs that were given up, until they end.
     left: Vec<JoinHandle<()>>,
 }
@@ -120,6 +131,7 @@ impl Runs {
     pub(super) fn clear(&mut self) {
         self.stop();
         self.by_board.clear();
+        self.impedance.clear();
     }
 
     /// Calculations given up that are still at work.
@@ -161,14 +173,24 @@ impl TracetiumApp {
         };
         let snapshot = Arc::new(lb.board().clone());
         self.start_power_job(board, move |cancel, tell| {
-            run::analyse(snapshot, inputs, cancel, tell)
+            let done = run::analyse(snapshot, inputs, cancel, tell)?;
+            Some(done.map(|a| Output::Drop(Box::new(a))))
         })
     }
 
-    /// Gives the calculation of a board to a worker thread in place of the one under way.
     fn start_power_job(
         &mut self,
         board: &str,
+        job: impl FnOnce(&CancelToken, &dyn Fn(Stage)) -> Answer + Send + 'static,
+    ) -> Result<(), String> {
+        self.start_job(board, None, job)
+    }
+
+    /// Gives a calculation of a board to a worker thread in place of the one under way.
+    pub(super) fn start_job(
+        &mut self,
+        board: &str,
+        rail: Option<OurId>,
         job: impl FnOnce(&CancelToken, &dyn Fn(Stage)) -> Answer + Send + 'static,
     ) -> Result<(), String> {
         self.pdn.runs.stop();
@@ -201,10 +223,17 @@ impl TracetiumApp {
                 repaint();
             })
             .map_err(|e| format!("the calculation could not be started ({e})"))?;
-        let outcome = self.pdn.runs.by_board.entry(board.to_string());
-        outcome.or_default().error = None;
+        let runs = &mut self.pdn.runs;
+        match rail {
+            None => runs.by_board.entry(board.to_string()).or_default().error = None,
+            Some(id) => {
+                let outcome = runs.impedance.entry((board.to_string(), id));
+                outcome.or_default().error = None;
+            }
+        }
         self.pdn.runs.running = Some(Running {
             board: board.to_string(),
+            rail,
             rx,
             cancel,
             stage,
@@ -276,16 +305,22 @@ impl TracetiumApp {
         if matches!(got, Err(mpsc::TryRecvError::Empty)) {
             return;
         }
-        let board = run.board.clone();
+        let (board, rail) = (run.board.clone(), run.rail);
         self.pdn.runs.running = None;
-        match got {
-            Ok(Some(Ok(a))) => self.power_finished(&board, a),
-            Ok(Some(Err(e))) => self.power_failed(&board, e),
-            Ok(None) => {} // cancelled
-            Err(_) => {
-                let text = "The calculation stopped without a result".to_string();
-                self.power_failed(&board, RunError { text, way: None });
-            }
+        let answer = match got {
+            Ok(Some(a)) => a,
+            Ok(None) => return, // cancelled
+            Err(_) => Err(RunError {
+                text: "The calculation stopped without a result".into(),
+                way: None,
+            }),
+        };
+        match (answer, rail) {
+            (Ok(Output::Drop(a)), _) => self.power_finished(&board, *a),
+            (Ok(Output::Impedance(a)), Some(id)) => self.impedance_finished(&board, id, *a),
+            (Ok(Output::Impedance(_)), None) => {} // starts with its rail only
+            (Err(e), Some(id)) => self.impedance_failed(&board, id, e),
+            (Err(e), None) => self.power_failed(&board, e),
         }
     }
 

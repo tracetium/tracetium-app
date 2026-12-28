@@ -12,11 +12,12 @@ already known, and without a surprise: nothing runs by itself (D-049), nothing i
 
 | First version (DC) | Later | Not planned here |
 |---|---|---|
-| panel with rails, sources, loads, limits | impedance over frequency, target impedance (needs PDN-4) | signal integrity |
-| voltage map and current density map | proposal of capacitor values and counts | full-wave 3D |
+| panel with rails, sources, loads, limits | proposal of capacitor values and counts | signal integrity |
+| voltage map and current density map | impedance of planes with slots, of more than one plane pair | full-wave 3D |
 | current arrows, probe | heat of the copper fed back into its temperature | thermal simulation |
 | tables of pins, vias, rails, violations | comparison of two runs, what-if edits | automatic changes of copper |
 | report file, MCP tools | map in the 3D view | |
+| impedance over frequency against a target (section 3.10) | impedance in the report and in MCP | package and die of the load |
 
 Release (maintainer, 2026-12-23): Nightly first; part of a public release only after a check on a real board.
 
@@ -153,6 +154,25 @@ without a limit.
 | O2 | Content in this order: result per rail, violations, picture of each map, tables, inputs, limits with the words `Estimate - change it to the value of your design` where the user did not confirm them, assumptions, detail and residual, version | K: all headings present; the words appear for each unconfirmed limit and only there; the same result gives the same bytes apart from the date line |
 | O3 | A result that is `Outdated` is named so in the first line | K |
 
+### 3.10 Impedance
+
+`Impedance` stands after the steps of the strip, as it needs only step 1: how large is the impedance the load sees between
+10 kHz and 1 GHz, and where is it above the target? The planes, vias and capacitors come from the board
+(`tr-pdn-ac-extract`), the numbers from `tr-pdn-ac`. The input is kept per supply in the `.TrPdn` file.
+
+| Id | Element | Acceptance |
+|---|---|---|
+| Z1 | Lists `Supply`, `Return`, `Load`, `Seen from` (when the load reaches the planes through several vias) | S: the load is chosen from the parts that are on both nets |
+| Z2 | `Calculate Impedance` reads the board, then calculates; on the worker thread, with `Cancel` and Esc | K: the same numbers as the calculation alone; far below the resonances the numbers of the parts in parallel, worked out in the test; a cancelled run gives nothing |
+| Z3 | A value neither the board nor the user gives (ESR, ESL, loss tangent, output of a regulator) is `missing`, named at the button, and there is no curve | K: both missing values of the test are named; S: the button is off until they are typed |
+| Z4 | Capacitors with equal values and equal evidence share one set of fields; the reason why they are capacitors stands under their names; the tick leaves a part out; a part that only its designator calls a capacitor is asked about; a place without a part is not calculated | K: C2 to C4 together, C5 not fitted; one value for three parts is one Undo step |
+| Z5 | Chart with logarithmic axes: curve, peaks (filled) and dips (open), target line, shaded frequencies above the target; the pointer reads the nearest point. Below it in words: highest value, bands above the target, resonances, cautions of the calculation | S: `Above the target of 82.5 mOhm from 10 kHz to 169.8 kHz` |
+| Z6 | `Target`: voltage (from step 2 when empty), ripple, current step. Without them the curve is drawn and not judged | K: another target does not make the result outdated |
+| Z7 | A change of the board or a value marks the result `Outdated`; the board is read again only when it or what is read from it changed | K |
+
+Limits of the model, said beside the button: the supply and the return are one pair of planes, taken as a rectangle of the
+same area; other layers, slots, and the package and die of the load are not in it.
+
 ## 4. MCP tools
 
 Names and answers follow `docs/mcp.md`: board coordinates in mm, one undo step per change, plain words for errors.
@@ -194,6 +214,9 @@ A second script `pdnerr` deletes the ground pour (deleting the track is not enou
 and expects the sentence of X3 and `Show Gap`; after Undo the first result fits again.
 A third script `pdnsch` runs on `PowerSheets/PowerSheets.PrjPcb`, the same board with a schematic of two sheets: the
 power ports give the nets (`Tick 2 Proposed`), the pins of type Power give the load, the drops are the same.
+A fourth script `pdnz` runs on `PowerPlanes/PowerPlanes.PrjPcb`: 40 mm x 20 mm of `P3V3` over `GND`, regulator U2, load U1,
+C1 of 10 µF, C2 to C4 of 100 nF and C5, which is not fitted. It goes through section 3.10 from the first reading, which
+names the missing values, to the curve and the saved setup.
 
 With a schematic the pins of a part and their nets come from there, the copper from the board. Where the two differ:
 
