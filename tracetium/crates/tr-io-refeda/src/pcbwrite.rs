@@ -5251,6 +5251,7 @@ fn write_pcbdoc_on(
     let model_angles = angles::of_body_records(edited, &map);
     let mut wide_done: std::collections::HashSet<u32> = Default::default();
     let mut wide_edited = false;
+    let mut aligned_anew = 0;
     for (name, data) in streams.iter_mut() {
         let key = name.trim_start_matches('/');
         if key == "WideStrings6/Data"
@@ -5355,6 +5356,7 @@ fn write_pcbdoc_on(
                     angles::body_angle(&mut r, model_angles.get(&ix).copied())?;
                 }
             }
+            let unedited = (rec == Rec::Texts).then(|| r.clone());
             if let Some(pp) = structure.props.get(&(rec, ix)) {
                 if r.len() < 14 {
                     return Err(err("record too short for a property edit"));
@@ -5364,7 +5366,7 @@ fn write_pcbdoc_on(
                 }
                 if rec == Rec::Texts && pp.i32s.iter().any(|(o, _)| matches!(o, 13 | 17)) {
                     // a component's string moved on its own
-                    text_place::stands_at_position(text_place::geometry(&mut r)?);
+                    text_place::moved_alone(text_place::geometry(&mut r)?);
                 }
                 for (o, v) in &pp.f64s {
                     set_f64(&mut r, 5 + o, *v)?;
@@ -5420,6 +5422,13 @@ fn write_pcbdoc_on(
                     r = with_text_string(&r, t)?;
                     stats.patched += 1;
                 }
+            }
+            // (a new string beyond Latin-1 can leave the record as it was: '?' for '?', the real text is wide)
+            let restrung = structure.text_strings.contains_key(&ix);
+            if let Some(o) = unedited.filter(|o| *o != r || restrung) {
+                let sized = o.get(26..30) != r.get(26..30) || o.get(41..45) != r.get(41..45);
+                let resized = sized || restrung;
+                aligned_anew += usize::from(text_place::alignment_follows(&o, &mut r, resized)?);
             }
             if rec == Rec::Pads {
                 if let Some(n) = structure.pad_names.get(&ix) {
@@ -5575,7 +5584,9 @@ fn write_pcbdoc_on(
                     };
                     patch_record(rec, shape_based, &mut r, &c.xf, &flip_layer)?;
                     if rec == Rec::Texts {
-                        string_moves::place_copied(&mut r, edited, tr_model::TextId(pid.0))?;
+                        let id = tr_model::TextId(pid.0);
+                        aligned_anew +=
+                            usize::from(string_moves::place_copied(&mut r, edited, id)?);
                     }
                     if rec == Rec::Bodies && c.xf.turns() {
                         let body = edited.bodies().get(tr_model::BodyId(pid.0));
@@ -5627,7 +5638,10 @@ fn write_pcbdoc_on(
                             .get(&pid.0)
                             .ok_or_else(|| err("template text missing"))?;
                         if &t.text != o {
-                            r = with_text_string(&r, &t.text)?;
+                            let before = r;
+                            r = with_text_string(&before, &t.text)?;
+                            aligned_anew +=
+                                usize::from(text_place::alignment_follows(&before, &mut r, true)?);
                         }
                         if let Some(w) = clone_wide.get(&pid.0) {
                             r[5 + 115..5 + 119].copy_from_slice(&w.to_le_bytes());
@@ -5646,6 +5660,7 @@ fn write_pcbdoc_on(
         stats.streams.push(key.to_string());
     }
     wide::finish(&mut streams, wide_edited, wide_wrong, &mut stats.notes)?;
+    stats.notes.extend(text_place::aligned_anew(aligned_anew));
     // an edited text without a Unicode entry is read from its 8-bit string: Latin-1 only
     for (ix, t) in &wide_new {
         if !wide_done.contains(ix) && !t.chars().all(|c| (c as u32) < 256) {
