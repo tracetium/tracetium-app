@@ -46,13 +46,15 @@ pub enum Target {
         key: String,
         row: tr_model::assembly_check::Target,
     },
+    /// A place in the open fabrication files `key` (Q-357).
+    Fabrication { key: String, at: Point, bbox: Rect },
 }
 
 impl Target {
     pub fn doc(&self) -> &str {
         match self {
             Target::Board { doc, .. } | Target::Sheet { doc, .. } => doc,
-            Target::Assembly { key, .. } => key,
+            Target::Assembly { key, .. } | Target::Fabrication { key, .. } => key,
         }
     }
 }
@@ -115,6 +117,11 @@ impl Targets {
     /// Keep `target` for line `i` whose text is `text` (a line appended to the existing ones).
     pub fn insert(&mut self, i: usize, text: String, target: Target) {
         self.0.insert(i, (text, target));
+    }
+    /// The files of the fabrication tab `key` are read again: a place of the former ones is no place of the new ones.
+    pub(crate) fn forget_fabrication(&mut self, key: &str) {
+        self.0
+            .retain(|_, (_, t)| !matches!(t, Target::Fabrication { key: k, .. } if k == key));
     }
     /// The lines `gone` were removed: the targets behind them move up with their lines.
     fn remove_lines(&mut self, gone: &std::ops::Range<usize>) {
@@ -904,6 +911,17 @@ impl crate::TracetiumApp {
             }
             return true;
         }
+        if let Target::Fabrication { key, at, bbox } = &target {
+            if !self.fab_show_place(key, *at, *bbox) {
+                return false;
+            }
+            if let (Some(ctx), Some(line)) = (&self.egui_ctx, line) {
+                let mut st = state(ctx);
+                st.selected = Some(line);
+                set_state(ctx, st);
+            }
+            return true;
+        }
         let Some(p) = self.project.as_mut() else {
             return false;
         };
@@ -995,7 +1013,7 @@ impl crate::TracetiumApp {
                 p.selection.insert(doc.clone(), ids);
                 (doc, shown, zoom, at)
             }
-            Target::Assembly { .. } => return false, // handled above
+            Target::Assembly { .. } | Target::Fabrication { .. } => return false, // handled above
         };
         if let Some(ctx) = &self.egui_ctx {
             ctx.memory_mut(|mem| {

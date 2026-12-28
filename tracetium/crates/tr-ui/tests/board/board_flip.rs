@@ -4,15 +4,19 @@
 use tr_edit::BoardEditor;
 use tr_model::units::{file_len, set_file_unit, FILE_UNIT_KICAD, FILE_UNIT_REFEDA};
 use tr_model::{mil, Board, BoardBuilder, ComponentId, Layer, PadShape, Point, Side, TextRole};
+use tr_model::{Expansion, RuleKind, Scope};
 use tr_ui::flip::{flip_component, flip_dragged, middle_axis};
+use tr_ui::flip_selection::selection_axis;
 
 /// Pads of 60 by 60 at 0 and 200 and a track of 20 from (300, 0) to (500, 100), turned by `deg`.
-fn part(b: &mut BoardBuilder, name: &str, x: f64, deg: f64) -> ComponentId {
+pub fn part(b: &mut BoardBuilder, name: &str, x: f64, deg: f64) -> ComponentId {
     let at = |dx: f64, dy: f64| Point::mil(x + dx, 1000.0 + dy);
     let c = b.add_component(name, "TEST", at(0.0, 0.0), 0.0, Side::Top);
     for (n, dx) in [("1", 0.0), ("2", 200.0)] {
         let shape = PadShape::rect(mil(60.0), mil(60.0));
-        b.add_smd_pad(Some(c), n, at(dx, 0.0), Layer::Copper(0), shape, None);
+        let pad = b.add_smd_pad(Some(c), n, at(dx, 0.0), Layer::Copper(0), shape, None);
+        // the part was measured on a board whose rule grows no opening
+        b.pad_mut(pad).unwrap().solder_mask = Expansion::Manual(0);
     }
     let t = b.add_track(
         Layer::Overlay(Side::Top),
@@ -26,13 +30,13 @@ fn part(b: &mut BoardBuilder, name: &str, x: f64, deg: f64) -> ComponentId {
     c
 }
 
-fn x_of(b: &Board, c: ComponentId) -> i64 {
+pub fn x_of(b: &Board, c: ComponentId) -> i64 {
     b.component(c).unwrap().position.x
 }
 
 /// Within a thousandth of a mil.
 #[track_caller]
-fn assert_near(x: i64, want: f64) {
+pub fn assert_near(x: i64, want: f64) {
     assert!(
         (x - mil(want)).abs() <= mil(0.001),
         "{} is not {want}",
@@ -73,6 +77,32 @@ fn a_layer_change_mirrors_a_part_about_the_middle_of_its_outline() {
         ed.redo();
         assert_eq!(ed.board.component(c), there.component(c));
     }
+}
+
+/// Measured: the opening of the solder mask counts where it is larger than the land, wherever its size comes from.
+#[test]
+fn the_solder_mask_opening_counts_in_the_middle() {
+    let mut b = BoardBuilder::new(2, 0);
+    let c = part(&mut b, "R1", 1000.0, 0.0);
+    let pads: Vec<_> = b.board().pads().iter().map(|p| p.id).collect();
+    let check = |b: &mut BoardBuilder, mask: Expansion, want: f64| {
+        for i in &pads {
+            b.pad_mut(*i).unwrap().solder_mask = mask;
+        }
+        assert_near(middle_axis(b.board(), c).unwrap(), want);
+        assert_near(selection_axis(b.board(), &[c.into()]).unwrap(), want);
+    };
+    // the left edge is a pad, the right one a line: half of the opening shows
+    check(&mut b, Expansion::Manual(mil(10.0)), 1235.0);
+    check(&mut b, Expansion::Manual(0), 1240.0);
+    check(&mut b, Expansion::Manual(mil(-10.0)), 1240.0);
+    check(&mut b, Expansion::None, 1240.0);
+    // 4 mil on a board without a rule
+    check(&mut b, Expansion::FromRules, 1238.0);
+    let expansion = mil(6.0);
+    let kind = RuleKind::SolderMaskExpansion { expansion };
+    b.add_rule("Mask", 1, Scope::All, Scope::All, kind);
+    check(&mut b, Expansion::FromRules, 1237.0);
 }
 
 #[test]

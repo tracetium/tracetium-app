@@ -10,7 +10,9 @@
 //! project file (Save As, Add New / Existing) asks [`OpenProject::kicad_refusal`] /
 //! [`OpenProject::kicad_save_as_refusal`] first – a KiCad file is never overwritten in another format.
 use crate::project::OpenProject;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tr_model::sch::{DocKind, Project, ProjectDoc};
 
 mod addnew;
@@ -337,12 +339,32 @@ pub fn rule_change_labels(changes: &[tr_io_kicad::rules_write::KeyChange]) -> St
 pub const RULES_WRITABLE: &str =
     "the values can be changed here: File › Save writes them into the project file";
 
-/// Replace a file's content: temporary file in the same folder, then rename over the target.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// The name `path` has until it is complete; another one for every write.
+fn unfinished(path: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tracetium-tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes).map_err(|e| format!("Not saved – {}: {e}", tmp.display()))?;
+    tmp.push(format!(".{}.{n}.tracetium-tmp", std::process::id()));
+    PathBuf::from(tmp)
+}
+
+/// Replace a file's content: temporary file in the same folder, then rename over the target. A file that has the
+/// temporary name already is not touched.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let (tmp, mut file) = loop {
+        let tmp = unfinished(path);
+        match std::fs::File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("Not saved – {}: {e}", tmp.display())),
+        }
+    };
+    let written = file.write_all(bytes);
+    drop(file);
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Not saved – {}: {e}", tmp.display())
+    })?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("Not saved – {}: {e}", path.display())
@@ -2432,6 +2454,51 @@ mod tests {
             None,
             "not in the file"
         );
+    }
+
+    /// Flip Selection over the whole board: parts and free objects are saved on their new side.
+    #[test]
+    fn a_flipped_selection_is_saved_on_the_other_side() {
+        let d = project("flip-selection", false);
+        let mut p = OpenProject::open(&d.join("demo.kicad_pro")).unwrap();
+        assert!(p.load_board("demo.kicad_pcb").is_ok());
+        let lb = p.boards.get_mut("demo.kicad_pcb").unwrap().as_mut().ok();
+        let lb = lb.unwrap();
+        let b = lb.board();
+        let mut ids: Vec<tr_model::ObjectId> = b.components().iter().map(|x| x.id.into()).collect();
+        // the edges of a rectangle are one graphic of the file: they are not saved one by one
+        let copper = |x: &&tr_model::Track| matches!(x.layer, tr_model::Layer::Copper(_));
+        let tracks = b.tracks().iter().filter(copper);
+        ids.extend(tracks.map(|x| tr_model::ObjectId::from(x.id)));
+        ids.extend(b.arcs().iter().map(|x| tr_model::ObjectId::from(x.id)));
+        ids.extend(b.vias().iter().map(|x| tr_model::ObjectId::from(x.id)));
+        ids.extend(b.texts().iter().map(|x| tr_model::ObjectId::from(x.id)));
+        let count = crate::flip_selection::flippable(b, &ids).len();
+        assert!(count > b.components().len());
+        tr_model::units::set_file_unit(tr_model::units::FILE_UNIT_KICAD);
+        let done = crate::flip_selection::flip(lb, true, &ids).unwrap();
+        assert_eq!(done.count, count);
+        let want = lb.board().clone();
+        p.save("demo.kicad_pcb").unwrap();
+        let mut q = OpenProject::open(&d.join("demo.kicad_pro")).unwrap();
+        assert!(q.load_board("demo.kicad_pcb").is_ok());
+        let back = q.boards["demo.kicad_pcb"].as_ref().ok().unwrap().board();
+        for (a, b) in want.components().iter().zip(back.components().iter()) {
+            assert_eq!(
+                (a.position, a.side),
+                (b.position, b.side),
+                "{}",
+                a.designator
+            );
+        }
+        let tracks = |b: &tr_model::Board| -> Vec<_> {
+            let free = b.tracks().iter().filter(|x| x.component.is_none());
+            free.map(|x| (x.layer, x.start, x.end)).collect()
+        };
+        assert_eq!(tracks(&want), tracks(back));
+        let vias =
+            |b: &tr_model::Board| -> Vec<_> { b.vias().iter().map(|x| x.position).collect() };
+        assert_eq!(vias(&want), vias(back));
     }
 
     /// File › Save of a KiCad board: a moved footprint is one changed line (its children are relative to it), a

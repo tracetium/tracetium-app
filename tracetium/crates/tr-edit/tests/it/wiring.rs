@@ -1,4 +1,4 @@
-//! QUEUE Q-017 (P-schematic-0054): wire placement modes 90 / 45 / Any Angle / Auto Wire, the Start / End sub-mode and
+//! P-schematic-0054: wire placement modes 90 / 45 / Any Angle / Auto Wire, the Start / End sub-mode and
 //! Backspace = undo the last segment.
 use std::time::Duration;
 use tr_edit::wiring::{auto_route, click_points, corner, undo_segment, WireMode};

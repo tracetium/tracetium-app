@@ -116,6 +116,8 @@ struct Search<'a> {
     base: Vec<PortMatrix>,
     /// Port index of every site.
     site_port: Vec<usize>,
+    /// The search ends early once this says yes; its result is then thrown away.
+    stop: &'a dyn Fn() -> bool,
 }
 
 type Choice = (usize, usize);
@@ -176,6 +178,9 @@ impl Search<'_> {
         while best > 0.0 && chosen.len() < self.input.max_added && chosen.len() < keep + PLATEAU {
             let mut pick: Option<(f64, Choice)> = None;
             for site in 0..self.input.sites.len() {
+                if (self.stop)() {
+                    return;
+                }
                 if chosen.iter().any(|c| c.1 == site) {
                     continue;
                 }
@@ -215,7 +220,7 @@ impl Search<'_> {
         let mut state = self.state(chosen);
         let limit = self.penalty(&state);
         let mut i = 0;
-        while i < chosen.len() {
+        while i < chosen.len() && !(self.stop)() {
             // cheap estimate first; only a promising removal is worth building the network again
             if self.penalty_without(&state, chosen[i]) <= limit + 1e-9 {
                 let mut fewer = chosen.clone();
@@ -291,6 +296,15 @@ fn with_added(input: &DesignInput, chosen: &[Choice]) -> Pdn {
 /// Proposes decoupling capacitors that bring |Z| below the target. The result is a good solution, not a proven minimum.
 /// The same input gives the same proposal.
 pub fn design(input: &DesignInput) -> Result<Design, PdnAcError> {
+    let done = design_unless(input, &|| false)?;
+    Ok(done.expect("nothing stopped it"))
+}
+
+/// [`design`] that asks `stop` again and again and returns `None` once it says yes.
+pub fn design_unless(
+    input: &DesignInput,
+    stop: &dyn Fn() -> bool,
+) -> Result<Option<Design>, PdnAcError> {
     positive("target impedance", input.target_ohm)?;
     for (what, empty) in [
         ("part", input.parts.is_empty()),
@@ -318,7 +332,9 @@ pub fn design(input: &DesignInput) -> Result<Design, PdnAcError> {
         per_decade: input.range.per_decade.max(MIN_PER_DECADE),
         ..input.range
     };
-    let before = input.pdn.sweep(range)?;
+    let Some(before) = input.pdn.sweep_unless(range, stop)? else {
+        return Ok(None);
+    };
     let site_ports: Vec<Port> = input.sites.iter().map(|s| s.port).collect();
     let net = input.pdn.prepare(&site_ports)?;
     let sites: Vec<usize> = (0..input.sites.len()).map(|i| net.extra_port(i)).collect();
@@ -348,7 +364,13 @@ pub fn design(input: &DesignInput) -> Result<Design, PdnAcError> {
             max: MAX_ENTRIES,
         });
     }
-    let base = freqs.iter().map(|&f| matrix(f)).collect();
+    let mut base = Vec::with_capacity(freqs.len());
+    for &f in &freqs {
+        if stop() {
+            return Ok(None);
+        }
+        base.push(matrix(f));
+    }
     let mut search = Search {
         input,
         freqs,
@@ -358,6 +380,7 @@ pub fn design(input: &DesignInput) -> Result<Design, PdnAcError> {
         } else {
             (1..=input.sites.len()).collect()
         },
+        stop,
     };
 
     let mut chosen: Vec<Choice> = Vec::new();
@@ -373,7 +396,11 @@ pub fn design(input: &DesignInput) -> Result<Design, PdnAcError> {
                 break;
             }
         }
-        after = with_added(input, &chosen).sweep(range)?;
+        // also ends a search that was told to stop
+        let Some(swept) = with_added(input, &chosen).sweep_unless(range, stop)? else {
+            return Ok(None);
+        };
+        after = swept;
         let missed: Vec<ZPoint> = after
             .points
             .iter()
@@ -399,7 +426,7 @@ pub fn design(input: &DesignInput) -> Result<Design, PdnAcError> {
     for c in &chosen {
         count_per_part[c.0] += 1;
     }
-    Ok(Design {
+    Ok(Some(Design {
         met: after.worst().z.norm() <= input.target_ohm,
         added: search.steps(&chosen),
         removed: removed
@@ -413,5 +440,5 @@ pub fn design(input: &DesignInput) -> Result<Design, PdnAcError> {
         before,
         after,
         connection_limit_hz: search.connection_limit(),
-    })
+    }))
 }

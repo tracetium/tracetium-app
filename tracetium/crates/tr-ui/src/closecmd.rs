@@ -323,6 +323,7 @@ impl TracetiumApp {
     fn drop_document(&mut self, tab: &Tab) {
         match tab {
             Tab::Document(d) => return self.remove_document_tab(d),
+            Tab::FabView(k) => return self.close_fab(k),
             Tab::HarnessLib(k) => {
                 self.harness_docs.remove(k);
             }

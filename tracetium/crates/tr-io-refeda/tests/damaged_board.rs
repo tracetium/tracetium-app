@@ -132,7 +132,7 @@ fn a_damaged_board_record_never_stops_the_reader() {
             name,
             move |d, r| damage_framed(framing, 0, d, r),
             |bytes, _| {
-                // what is lost is not checked here: see the ignored tests of `pcbdoc.rs` below
+                // what is lost is checked below
                 let _ = pcbdoc::read_pcbdoc_bytes("damaged", bytes);
                 Ok(())
             },
@@ -357,7 +357,35 @@ fn a_library_in_an_intlib_cut_short_is_an_error() {
     }
 }
 
-// The next tests show faults of `pcbdoc.rs`, which other open changes work on. They are to be fixed there.
+/// Q-468: a text record whose geometry length says u32::MAX (read from what is left of the stream) and whose string
+/// is edited: saving the board is refused with an error, it never panics and leaves no file.
+#[test]
+fn saving_an_edited_text_with_a_damaged_geometry_length_is_an_error() {
+    let name = "/Texts6/Data";
+    let sound = board();
+    let mut data = stream(&sound, name);
+    let last = walk_framed(&data, Framing::Blocks).unwrap().pop().unwrap();
+    assert_eq!(data[(last.0).0], 5, "a text record");
+    let (from, _) = last.1[0];
+    data[from - 4..from].copy_from_slice(&u32::MAX.to_le_bytes());
+    let damaged = with_stream(&sound, name, &data);
+    let (b, _) = pcbdoc::read_pcbdoc_bytes("damaged", &damaged).unwrap();
+    let mut edit = BoardBuilder::from_board(b.clone());
+    for t in b.texts().iter() {
+        edit.text_mut(t.id).unwrap().text = format!("{}B", t.text);
+    }
+    let edited = edit.build();
+    let path = std::env::temp_dir().join(format!("tr_damaged_text_{}.PcbDoc", std::process::id()));
+    let r = std::panic::catch_unwind(|| pcbwrite::write_pcbdoc(&edited, &damaged, &path));
+    let saved = path.exists();
+    let _ = std::fs::remove_file(&path);
+    let r = r.expect("the writer panicked");
+    assert!(!saved, "a file was written: {r:?}");
+    let e = r
+        .expect_err("the damaged text record was saved")
+        .to_string();
+    assert!(e.contains("geometry runs past the record"), "{e}");
+}
 
 /// The messages of a board that a sound one does not have.
 fn new_messages(file: &[u8]) -> Vec<String> {
@@ -373,7 +401,6 @@ fn new_messages(file: &[u8]) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "pcbdoc.rs: an arc, fill or text on an unknown layer is dropped without a word"]
 fn a_board_object_on_an_unknown_layer_is_reported() {
     for name in [
         "/Tracks6/Data",
@@ -388,7 +415,6 @@ fn a_board_object_on_an_unknown_layer_is_reported() {
 }
 
 #[test]
-#[ignore = "pcbdoc.rs: a record that runs past the end of its stream is read from what is left, without a word"]
 fn a_board_record_past_the_end_is_reported() {
     for (name, framing) in STREAMS {
         let mut data = stream(&board(), name);
@@ -403,7 +429,6 @@ fn a_board_record_past_the_end_is_reported() {
 }
 
 #[test]
-#[ignore = "pcbdoc.rs: a 3D body record without its text part is dropped without a word"]
 fn a_board_body_cut_short_is_reported() {
     let name = "/ComponentBodies6/Data";
     let mut data = vec![12];
@@ -412,4 +437,126 @@ fn a_board_body_cut_short_is_reported() {
     data.extend(stream(&board(), name));
     let m = new_messages(&with_stream(&board(), name, &data));
     assert!(!m.is_empty(), "no message");
+}
+
+/// Every kind of damage the tests above report: (stream, the file).
+fn damaged_boards() -> Vec<(&'static str, Vec<u8>)> {
+    let sound = board();
+    let mut out: Vec<(&str, Vec<u8>)> = [
+        "/Tracks6/Data",
+        "/Arcs6/Data",
+        "/Fills6/Data",
+        "/Texts6/Data",
+    ]
+    .map(|name| (name, with_byte(&sound, name, 0, 200)))
+    .to_vec();
+    for (name, framing) in STREAMS {
+        let data = stream(&sound, name);
+        let last = walk_framed(&data, framing).unwrap().pop().unwrap();
+        let (from, to) = *last.1.last().unwrap();
+        // a length past the end, and a stream that ends within its last record
+        let mut long = data.clone();
+        long[from - 4..from].copy_from_slice(&((to - from) as u32 + 1000).to_le_bytes());
+        out.push((name, with_stream(&sound, name, &long)));
+        out.push((name, with_stream(&sound, name, &data[..data.len() - 1])));
+    }
+    let body = [
+        &[12, 10, 0, 0, 0][..],
+        &[0; 10],
+        &stream(&sound, "/ComponentBodies6/Data"),
+    ]
+    .concat();
+    out.push((
+        "/ComponentBodies6/Data",
+        with_stream(&sound, "/ComponentBodies6/Data", &body),
+    ));
+    out
+}
+
+fn p(x: f64, y: f64) -> Point {
+    Point::mil(x, y)
+}
+
+/// Saves `b`, read from `original`: the new file.
+fn saved(b: &tr_model::Board, original: &[u8]) -> Result<Vec<u8>, String> {
+    let mut result = Ok(());
+    let bytes = file("Saved.PcbDoc", |path| {
+        result = pcbwrite::write_pcbdoc(b, original, path)
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+        if result.is_err() {
+            assert!(!path.exists(), "a refused save leaves no file");
+            std::fs::write(path, [])?;
+        }
+        Ok(())
+    });
+    result.map(|()| bytes)
+}
+
+/// A moved object of another stream: the damaged stream is saved byte for byte, and the board says the same again.
+#[test]
+fn saving_a_damaged_board_leaves_the_damaged_stream_alone() {
+    for (name, bytes) in damaged_boards() {
+        let (b, st) = pcbdoc::read_pcbdoc_bytes("damaged", &bytes).unwrap();
+        let mut edit = BoardBuilder::from_board(b.clone());
+        let id: tr_model::ObjectId = match name {
+            "/Vias6/Data" => b.tracks().iter().next().unwrap().id.into(),
+            _ => b.vias().iter().next().unwrap().id.into(),
+        };
+        edit.translate(id, p(10.0, 0.0));
+        let now = saved(edit.board(), &bytes).unwrap();
+        for (other, _) in STREAMS {
+            let moved = match name {
+                "/Vias6/Data" => "/Tracks6/Data",
+                _ => "/Vias6/Data",
+            };
+            let same = stream(&now, other) == stream(&bytes, other);
+            assert_eq!(same, other != moved, "{name}: {other}");
+        }
+        let (_, again) = pcbdoc::read_pcbdoc_bytes("damaged", &now).unwrap();
+        assert_eq!(again.skipped, st.skipped, "{name}");
+    }
+}
+
+/// An object added behind a cut record would be taken for a part of it: that save is refused, every other one has it.
+#[test]
+fn an_object_added_behind_a_cut_record_is_never_lost() {
+    type Add = fn(&mut BoardBuilder, Layer);
+    let kinds: [(&str, Add); 4] = [
+        ("/Tracks6/Data", |b, l| {
+            b.add_track(l, p(1.0, 2.0), p(3.0, 4.0), mil(5.0), None);
+        }),
+        ("/Arcs6/Data", |b, l| {
+            b.add_arc(l, p(1.0, 2.0), mil(30.0), 0.0, 90.0, mil(5.0), None);
+        }),
+        ("/Fills6/Data", |b, l| {
+            b.add_fill(l, p(1.0, 2.0), p(3.0, 4.0), 0.0, None);
+        }),
+        ("/Texts6/Data", |b, l| {
+            b.add_text(l, p(1.0, 2.0), mil(50.0), "NEW");
+        }),
+    ];
+    let count = |b: &tr_model::Board| {
+        [
+            b.tracks().iter().count(),
+            b.arcs().iter().count(),
+            b.fills().iter().count(),
+            b.texts().iter().count(),
+        ]
+    };
+    let boards = damaged_boards();
+    for (name, bytes) in boards.iter().filter(|b| kinds.iter().any(|k| k.0 == b.0)) {
+        let (b, st) = pcbdoc::read_pcbdoc_bytes("damaged", bytes).unwrap();
+        let cut = st.skipped.iter().any(|m| m.contains("is longer than"));
+        for (added, add) in &kinds {
+            let mut edit = BoardBuilder::from_board(b.clone());
+            add(&mut edit, Layer::Copper(0));
+            let now = saved(edit.board(), bytes);
+            assert_eq!(now.is_err(), cut && added == name, "{name}, new {added}");
+            if let Ok(now) = now {
+                let (now, _) = pcbdoc::read_pcbdoc_bytes("damaged", &now).unwrap();
+                assert_eq!(count(&now), count(edit.board()), "{name}, new {added}");
+            }
+        }
+    }
 }

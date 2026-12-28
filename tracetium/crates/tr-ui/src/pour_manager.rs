@@ -795,9 +795,9 @@ impl crate::TracetiumApp {
                                     Some(c) => {
                                         let mark = if m.sort == c {
                                             if m.ascending {
-                                                " ▲"
+                                                " ⏶"
                                             } else {
-                                                " ▼"
+                                                " ⏷"
                                             }
                                         } else {
                                             ""

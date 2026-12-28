@@ -9,8 +9,7 @@ use tr_render::board_pick;
 pub(crate) struct Pickable<'a> {
     pub visible: &'a dyn Fn(tr_model::Layer) -> bool,
     pub allow: &'a dyn Fn(ObjectId) -> bool,
-    /// Selection Filter › Polygons / Other (dimensions and guides).
-    pub polygons: bool,
+    /// Selection Filter › Other (dimensions and guides).
     pub others: bool,
 }
 
@@ -30,31 +29,39 @@ pub(crate) struct Click<'a> {
 }
 
 /// Everything a plain click at `c` could mean, the object it takes first: what lies under the pointer, and only where
-/// nothing does what is within the pick tolerance (zoomed out, a neighbour is close without overlapping). A pour's area counts only where nothing else
-/// is under the pointer, as for a click without the list. Pours cover most of a board and lie in each other, so the
-/// first click takes the smallest one as before; a click on that selected pour offers all of them.
+/// nothing does what is within the pick tolerance (zoomed out, a neighbour is close without overlapping). The area of a
+/// pour or a free 3D body counts only where nothing else is under the pointer, as for a click without the list. They
+/// cover most of a board and lie in each other, so the first click takes the smallest one; a click on that selected
+/// area offers all of them.
 fn candidates(board: &Board, c: &Click<'_>, what: &Pickable<'_>) -> Vec<ObjectId> {
     let at = |tol| board_pick::pick_all_board_where(board, c.world, tol, what.visible, what.allow);
     let hits = match at(0) {
-        under if !under.is_empty() => under,
+        mut under if !under.is_empty() => {
+            // the outline of a free 3D body is a thin line: near it the body is meant too (Q-473)
+            for id in board_pick::body_edges_at(board, c.world, c.tol, what.visible) {
+                if (what.allow)(id) && !under.contains(&id) {
+                    under.push(id);
+                }
+            }
+            under
+        }
         _ => at(c.tol),
     };
     let dimension =
         || what.others && board_pick::dimension_at(board, c.world, c.tol, what.visible).is_some();
-    if !hits.is_empty() || !what.polygons || dimension() {
+    if !hits.is_empty() || dimension() {
         return hits;
     }
     // a linear snap guide is taken before a pour's area (Q-110)
     if what.others && grids::guide_at(board.guides(), c.world, c.scale, true).is_some() {
         return hits;
     }
-    let pours: Vec<ObjectId> = board_pick::polygons_at(board, c.world, what.visible)
+    let areas: Vec<ObjectId> = board_pick::areas_at(board, c.world, what.visible)
         .into_iter()
-        .map(ObjectId::from)
         .filter(|id| (what.allow)(*id))
         .collect();
     match c.selected {
-        [one] if pours.contains(one) => pours,
+        [one] if areas.contains(one) => areas,
         _ => Vec::new(),
     }
 }

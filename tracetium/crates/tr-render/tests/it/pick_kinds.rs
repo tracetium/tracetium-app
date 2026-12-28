@@ -14,7 +14,7 @@ fn junction_note_no_erc_directive_are_picked() {
         (SchKind::Junction, Point::mil(3005.0, 2005.0)),
         (SchKind::TextFrame, Point::mil(7000.0, 3500.0)),
         (SchKind::NoErc, Point::mil(7020.0, 2480.0)),
-        // inside the directive's circle (Large, Orientation 0: stem 6500..6560, circle Ø120 around 6620, 2000; Q-228)
+        // inside the directive's circle (Large, Orientation 0: stem 6500..6560, circle Ø120 around 6620, 2000)
         (SchKind::ParameterSet, Point::mil(6620.0, 2040.0)),
     ];
     for (kind, at) in cases {

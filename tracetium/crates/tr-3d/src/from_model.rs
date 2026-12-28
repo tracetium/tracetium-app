@@ -5,13 +5,16 @@
 //! Conventions taken from tr-model (README): coordinates in 10 pm units, Y up,
 //! angles CCW in degrees as seen from the top, bottom-side part = T · Rz(θ) · MirrorY (tr-model 0.13.1; was
 //! documented as mirror X).
-//! Assumptions not (yet) fixed by the model are listed in MODEL_REQUESTS.md:
+//! Assumptions not (yet) fixed by the model:
 //! a slot's `length` is end-to-end; slot `rotation` and the hole `offset` are
 //! relative to the pad (offset rotated by the pad rotation, slot rotation added
 //! to it); a bottom component's `rotation` is measured as seen from the top
 //! and applied after the flip.
 
-use crate::assembly::{export_assembly_to, BoardSpec, ExportError, ExportReport, Placement, Side};
+use crate::assembly::{
+    export_assembly_to, export_system_to, BoardSpec, ExportError, ExportReport, Placement, Side,
+    SystemBoard, SystemInstance, SystemPart, SystemReport,
+};
 use crate::brep::{Profile, Seg};
 use crate::geom::Transform;
 use crate::p21::StepFile;
@@ -50,7 +53,7 @@ impl Default for ModelExportOptions {
 }
 
 /// Where a component's 3D model comes from (the model has no 3D-model
-/// reference yet, see MODEL_REQUESTS.md item 5 – the caller resolves it).
+/// reference yet – the caller resolves it).
 #[derive(Clone, Debug)]
 pub struct ModelRef {
     /// Key into the STEP model map.
@@ -246,7 +249,11 @@ pub fn board_spec(b: &Board, opts: &ModelExportOptions) -> (BoardSpec, Vec<Strin
         }
         let c = h.offset.rotated(Point::ORIGIN, p.rotation);
         let c = pmm(Point::new(p.position.x + c.x, p.position.y + c.y));
-        let name = format!("pad {}", p.name);
+        let part = p.component.and_then(|c| b.component(c));
+        let name = match part {
+            Some(c) => format!("pad {}-{}", c.designator, p.name),
+            None => format!("pad {}", p.name),
+        };
         let dr = match h.kind {
             HoleKind::Round => Drill::Round {
                 x: c[0],
@@ -638,7 +645,7 @@ pub fn body_placements(
 /// A 3D body's placement with the board side the body is mounted on.
 pub type PlacedBody = (tr_model::Side, Placement);
 
-/// [`body_placements`] with the side of every body (QUEUE Q-249), for a view that treats the two sides differently.
+/// [`body_placements`] with the side of every body, for a view that treats the two sides differently.
 pub fn placed_bodies(
     b: &Board,
     thickness: f64,
@@ -713,6 +720,148 @@ fn export_board_step_bodies_impl(
     export_common(
         b, models, generated, pls, &mut notes, opts, file_name, timestamp, out,
     )
+}
+
+/// One board document of a multi-board assembly for [`export_system_step`].
+pub struct SystemBoardModel {
+    /// Name of the board in the file (made unique when two boards have the same one).
+    pub name: String,
+    pub board: Board,
+    /// STEP models of the board's bodies by `model_id` (the ids of two boards need not agree).
+    pub models: BTreeMap<String, StepFile>,
+}
+
+/// A mechanical part of a multi-board assembly for [`export_system_step`].
+pub struct SystemPartModel {
+    /// Instance name (the designator, `Chassis`).
+    pub name: String,
+    /// Name of the STEP file and what is in it; parts from one file are written once.
+    pub file: String,
+    pub model: std::sync::Arc<StepFile>,
+    /// One colour (sRGB, 0 to 1) for the whole part instead of those in the file.
+    pub colour: Option<[f64; 3]>,
+    /// File frame → assembly frame.
+    pub transform: Transform,
+}
+
+/// Key of the model `file` in `models`: that of an equal one, else `key`, with `other` behind it when it is taken.
+fn shared_key(
+    models: &mut BTreeMap<String, StepFile>,
+    key: &str,
+    other: &str,
+    file: StepFile,
+) -> String {
+    let same = models
+        .iter()
+        .find(|(_, f)| f.entities.len() == file.entities.len() && f.entities == file.entities);
+    if let Some((k, _)) = same {
+        return k.clone();
+    }
+    let mut k = key.to_string();
+    if models.contains_key(&k) {
+        k = format!("{key} ({other})");
+    }
+    models.insert(k.clone(), file);
+    k
+}
+
+/// Several boards with their 3D bodies as one STEP file: the root product `name`, one sub-assembly per instance
+/// (a board entry of the assembly, `transform` = its placement) and in it the board solid and the bodies as
+/// [`export_board_step_bodies`] writes them. The board frame (bottom face at z = 0) is the one of
+/// [`bodies_scene`], so the same placement puts the board where the 3D view shows it. Equal models of different
+/// boards are written once. Beside the boards stand the mechanical `parts`. The report has one entry per board of
+/// `boards` and one per part.
+#[allow(clippy::too_many_arguments)]
+pub fn export_system_step(
+    name: &str,
+    boards: Vec<SystemBoardModel>,
+    instances: &[SystemInstance],
+    parts: Vec<SystemPartModel>,
+    opts: &ModelExportOptions,
+    file_name: &str,
+    timestamp: &str,
+    out: Option<Box<dyn std::io::Write + Send>>,
+) -> Result<(String, SystemReport), ExportError> {
+    let mut models: BTreeMap<String, StepFile> = BTreeMap::new();
+    let mut names: Vec<String> = vec![name.to_string()];
+    let mut out_boards = vec![];
+    let mut notes = vec![];
+    for (i, b) in boards.into_iter().enumerate() {
+        let (mut spec, mut warn) = board_spec(&b.board, opts);
+        let (mut pls, generated, mut body_notes) = body_placements(&b.board, spec.thickness);
+        warn.append(&mut body_notes);
+        // the board's own model keys → keys of the whole file
+        let mut keys: BTreeMap<String, String> = BTreeMap::new();
+        for (key, file) in b.models.into_iter().chain(generated) {
+            let global = shared_key(&mut models, &key, &format!("board {}", i + 1), file);
+            keys.insert(key, global);
+        }
+        // a model this board does not have: never the model another board has under that key
+        let mut skip = vec![];
+        pls.retain_mut(|p| match keys.get(&p.model) {
+            Some(k) => {
+                p.model = k.clone();
+                true
+            }
+            None => {
+                warn.push(format!("{}: model '{}' not provided", p.refdes, p.model));
+                skip.push(p.refdes.clone());
+                false
+            }
+        });
+        let product = unique_name(&b.name, &mut names);
+        spec.name = unique_name(&format!("{product} PCB"), &mut names);
+        out_boards.push(SystemBoard {
+            name: product,
+            board: spec,
+            placements: pls,
+        });
+        notes.push((warn, skip));
+    }
+    let mut out_parts = vec![];
+    for (i, p) in parts.into_iter().enumerate() {
+        let (key, file) = match p.colour {
+            Some(rgb) => (
+                format!("{} {rgb:.3?}", p.file),
+                crate::recolour::recoloured(&p.model, rgb),
+            ),
+            None => (p.file, StepFile::clone(&p.model)),
+        };
+        out_parts.push(SystemPart {
+            name: p.name,
+            model: shared_key(&mut models, &key, &format!("part {}", i + 1), file),
+            transform: p.transform,
+        });
+    }
+    let (text, mut rep) = export_system_to(
+        name,
+        &out_boards,
+        instances,
+        &out_parts,
+        &models,
+        file_name,
+        timestamp,
+        out,
+    )?;
+    for (r, (mut warn, skip)) in rep.boards.iter_mut().zip(notes) {
+        if let Ok(r) = r {
+            warn.append(&mut r.warnings);
+            r.warnings = warn;
+            r.skipped.extend(skip);
+        }
+    }
+    Ok((text, rep))
+}
+
+/// `want`, or `want (2)`, `want (3)` … when the name is taken; readers may join products of one name.
+fn unique_name(want: &str, taken: &mut Vec<String>) -> String {
+    let want = if want.is_empty() { "BOARD" } else { want };
+    let name = std::iter::once(want.to_string())
+        .chain((2..).map(|n| format!("{want} ({n})")))
+        .find(|n| !taken.contains(n))
+        .unwrap_or_default();
+    taken.push(name.clone());
+    name
 }
 
 /// 3D view of the board with its bodies: STEP bodies use `meshes` (keyed by
@@ -795,7 +944,7 @@ pub fn bodies_scene_layers_to<W: std::io::Write>(
     ))
 }
 
-/// Scene-level vetting summary of a board's 3D bodies (run 13): every model
+/// Scene-level vetting summary of a board's 3D bodies: every model
 /// once, with its tag and designators ([`crate::vet::model_list`]). Generated
 /// extruded bodies are always clean; `tag_of` answers for STEP models (e.g.
 /// `GlbMeta::vet` of their cache entries).
@@ -816,7 +965,7 @@ pub fn bodies_model_list(
 
 /// [`bodies_model_list`] from the cache metadata of each STEP model
 /// (`GlbMeta`: vetting tag and whether the native mesh needs the fallback
-/// mesher – run 14). Generated extruded bodies are clean and complete.
+/// mesher). Generated extruded bodies are clean and complete.
 pub fn bodies_model_list_meta(
     b: &Board,
     meta_of: &dyn Fn(&str) -> Option<crate::glb::GlbMeta>,
@@ -870,7 +1019,8 @@ pub fn embedded_step(raw: &[u8]) -> Result<String, EmbeddedError> {
             .or_else(|_| {
                 miniz_oxide::inflate::decompress_to_vec_with_limit(raw, EMBEDDED_MAX_BYTES)
             })
-            .map_err(|e| EmbeddedError::Inflate(format!("{e:?}")))?
+            // not the error itself: it holds the data unpacked so far
+            .map_err(|e| EmbeddedError::Inflate(format!("{:?}", e.status)))?
     };
     if !is_step(&data) {
         return Err(EmbeddedError::NotStep);
