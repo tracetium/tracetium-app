@@ -512,15 +512,16 @@ pub fn clearance_cells(raw: &[(String, String)]) -> Vec<(String, String, Coord)>
     let Some(v) = get(raw, "OBJECTCLEARANCES") else {
         return Vec::new();
     };
-    v.split(';')
-        .filter_map(|e| {
-            let (kinds, gap) = e.trim().rsplit_once(':')?;
-            let (a, b) = kinds.split_once('-')?;
-            let k = |s: &str| s.trim().strip_prefix("ClearanceObj_").map(str::to_string);
-            let g = crate::units::read_refeda(gap.trim().parse().ok()?)?;
-            Some((k(a)?, k(b)?, g))
-        })
-        .collect()
+    v.split(';').filter_map(read_clearance_pair).collect()
+}
+
+/// One entry of `OBJECTCLEARANCES`; `None` when it is not such a pair, or its gap is no length a file can hold.
+pub(crate) fn read_clearance_pair(e: &str) -> Option<(String, String, Coord)> {
+    let (kinds, gap) = e.trim().rsplit_once(':')?;
+    let (a, b) = kinds.split_once('-')?;
+    let k = |s: &str| s.trim().strip_prefix("ClearanceObj_").map(str::to_string);
+    let g = crate::units::read_refeda(gap.trim().parse().ok()?)?;
+    Some((k(a)?, k(b)?, g))
 }
 
 /// The rule's clearance for objects without a stored pair (`GENERICCLEARANCE`, else `GAP`).
