@@ -13,3 +13,5 @@ mod dfm;
 mod dfm_fab;
 #[path = "../it/online_more.rs"]
 mod online_more;
+#[path = "../it/plane_way_speed.rs"]
+mod plane_way_speed;
