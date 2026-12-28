@@ -1092,3 +1092,60 @@ fn a_new_item_takes_the_designator_of_a_renamed_one() {
     assert!(places(&s, &doc).iter().all(|(_, p)| *p == Place::Same));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn an_item_takes_the_designator_of_a_removed_one() {
+    for at_once in [false, true] {
+        let (dir, doc, p, mut link) = placed(if at_once { "taken1" } else { "taken2" });
+        edit(&doc, |s| {
+            for (name, x) in [("a", 1), ("b", 2)] {
+                let mut part = PartUse::new(&mut OsIds, name, "case.step");
+                part.transform.origin[0] = x * MM;
+                s.restore_part(part).unwrap();
+            }
+        });
+        looks(&mut link, &doc);
+        let part = |s: &mut Assembly, name: &str| {
+            let id = s.parts().find(|p| p.designator == name).unwrap().id();
+            s.remove_part(id).unwrap()
+        };
+        let mut removed = None;
+        edit(&doc, |s| removed = Some(part(s, "a")));
+        if !at_once {
+            looks(&mut link, &doc);
+        }
+        edit(&doc, |s| {
+            let mut b = part(s, "b");
+            b.designator = "a".into();
+            s.restore_part(b).unwrap();
+        });
+        p.asked();
+        let (s, said) = looks(&mut link, &doc);
+        assert_eq!(p.asked(), ["rename b"], "{said:?}");
+        assert!(places(&s, &doc).contains(&("a".into(), Place::Same)));
+        edit(&doc, |s| {
+            let mut b = part(s, "a");
+            b.transform.origin[0] = 7 * MM;
+            s.restore_part(b).unwrap();
+        });
+        let (s, said) = looks(&mut link, &doc);
+        assert_eq!(p.asked(), ["move a"], "{said:?}");
+        assert!(places(&s, &doc).contains(&("a".into(), Place::Same)));
+        let there = |p: &Program| -> Vec<(String, f64)> {
+            let d = p.design.lock().unwrap();
+            let new = d.components[2..].iter();
+            new.map(|c| (c.name.clone(), c.matrix[3])).collect()
+        };
+        assert_eq!(there(&p), [("a".into(), 1.0), ("a".into(), 7.0)]);
+
+        // both taken out and the first one back again: it is its own component, nothing is placed twice
+        edit(&doc, |s| drop(part(s, "a")));
+        looks(&mut link, &doc);
+        let mut back = removed.unwrap();
+        back.designator = "a".into();
+        edit(&doc, |s| s.restore_part(back).unwrap());
+        looks(&mut link, &doc);
+        assert_eq!(there(&p).len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -517,6 +517,8 @@ pub struct LiveLink {
     refused: BTreeMap<(String, PathBuf, String), (Instant, String)>,
     /// (design, document, item) that was moved on both sides; it is left to the user.
     both: BTreeSet<(String, PathBuf, String)>,
+    /// (design, component) of an item that was taken out of its document; another one may have its designator now.
+    left: BTreeSet<(String, u64)>,
     /// Board files as they were read last.
     boards: BTreeMap<PathBuf, (Stamp, Option<BoardFile>)>,
     /// The state of the design and the files `outlines` was made from.
@@ -625,6 +627,7 @@ impl LiveLink {
         let links = self.run("component.links", json!({}))?;
         let components = self.run("component.list", json!({"compact": true, "bodies": true}))?;
         self.links = linked(&links, &components);
+        self.sort_left();
         self.seen = now;
         // read again by hand, or deleted: the reason is out of date
         let design = self.document();
@@ -664,6 +667,14 @@ impl LiveLink {
         of_file()
             .find(|l| l.name == item.name)
             .or_else(|| of_file().next().filter(|_| alone))
+    }
+
+    /// The first component with a name is taken for the item: those of items that are gone come last.
+    fn sort_left(&mut self) {
+        let design = self.document();
+        let left = &self.left;
+        self.links
+            .sort_by_key(|l| left.contains(&(design.clone(), l.id)));
     }
 
     /// The component of a file with exactly this name.
@@ -1111,13 +1122,32 @@ impl LiveLink {
             }
         }
         let mut gone: Vec<String> = Vec::new();
-        given.retain(|id, (name, _)| {
+        for (id, (name, _)) in &before {
             let there = items.iter().any(|i| i.id == *id);
-            if !there && !items.iter().any(|i| i.name == *name) {
+            if there
+                || items
+                    .iter()
+                    .any(|i| i.name == *name && !before.contains_key(&i.id))
+            {
+                // a new item with the designator has got the component
+                continue;
+            }
+            if !items.iter().any(|i| i.name == *name) {
                 gone.push(name.clone());
             }
-            there
-        });
+            // renamed ones have their new designator in the list by now
+            let of_name = theirs.links.iter().filter(|l| l.name == *name);
+            let of_name = of_name.filter(|l| !items.iter().any(|i| theirs.owns(i, l)));
+            self.left.extend(of_name.map(|l| (design.clone(), l.id)));
+        }
+        self.sort_left();
+        given.retain(|id, _| items.iter().any(|i| i.id == *id));
+        for i in items {
+            if let Some(id) = self.component(i, false).map(|l| l.id) {
+                self.left.remove(&(design.clone(), id));
+            }
+        }
+        self.sort_left();
         gone.sort();
         for name in gone {
             if self.links.iter().any(|l| l.name == name) {
@@ -1320,10 +1350,16 @@ impl Handed<'_> {
 
     /// Whether the component belongs to another item, which has got a new designator now.
     fn taken(&self, l: &Linked, item: &Item) -> bool {
-        self.items.iter().any(|i| {
-            let theirs = self.given.get(&i.id).and_then(|(n, _)| self.get(n, i));
-            i.id != item.id && theirs.is_some_and(|t| t.id == l.id)
-        })
+        self.items
+            .iter()
+            .any(|i| i.id != item.id && self.owns(i, l))
+    }
+
+    /// Whether the item was handed to the design as this component.
+    fn owns(&self, item: &Item, l: &Linked) -> bool {
+        let given = self.given.get(&item.id);
+        let own = given.and_then(|(name, _)| self.get(name, item));
+        own.is_some_and(|own| own.id == l.id)
     }
 
     /// Where the item `name` was that is not in the document any more.
