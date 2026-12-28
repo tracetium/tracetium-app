@@ -5,6 +5,7 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::{by, Queryable};
 use egui_kittest::Harness;
 use tr_model::units::{mil, mm, Point};
+use tr_model::{Layer, Side};
 use tr_ui::{Tab, Tool, TracetiumApp};
 
 const KEY: &str = "Sample.PcbLib|R0603";
@@ -225,6 +226,18 @@ fn the_first_pad_of_an_empty_footprint_is_a_through_hole_pad_and_is_saved() {
     let spot2 = view.to_screen(Point::new(mm(2.0), 0));
     click(&mut h, spot2);
     key(&mut h, egui::Key::Escape);
+    // the outline: the overlay has its layer tab although nothing is on it yet
+    h.get_by_label("Top Overlay").click();
+    h.run();
+    click(&mut h, view.to_screen(Point::new(0, mm(2.0))));
+    key(&mut h, egui::Key::Escape);
+    key(&mut h, egui::Key::P);
+    key(&mut h, egui::Key::L);
+    for x in [-1.0, 3.0] {
+        click(&mut h, view.to_screen(Point::new(mm(x), mm(1.5))));
+    }
+    key(&mut h, egui::Key::Escape);
+    key(&mut h, egui::Key::Escape);
     h.hover_at(spot);
     h.run();
     h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::S);
@@ -255,5 +268,7 @@ fn the_first_pad_of_an_empty_footprint_is_a_through_hole_pad_and_is_saved() {
     assert_eq!(saved[1].0, "2");
     assert_eq!((saved[0].1, saved[1].1), (750, 750));
     assert!((saved[1].2 - saved[0].2 - 2000).abs() <= 100, "{saved:?}");
+    let on: Vec<_> = fp.board.tracks().iter().map(|t| t.layer).collect();
+    assert_eq!(on, [Layer::Overlay(Side::Top)], "the outline line");
     let _ = std::fs::remove_dir_all(&dir);
 }
