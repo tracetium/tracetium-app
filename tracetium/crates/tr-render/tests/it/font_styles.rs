@@ -1,4 +1,4 @@
-//! QUEUE Q-020: bold / italic / underline sheet fonts (font table `Bold<n>` / `Italic<n>` / `Underline<n>`) are drawn –
+//! Bold / italic / underline sheet fonts (font table `Bold<n>` / `Italic<n>` / `Underline<n>`) are drawn –
 //! bold with the bold family, italic as slanted glyphs, underline as a stroke under the row – and written to the
 //! Smart PDF page as Helvetica-Bold / -Oblique / -BoldOblique plus an underline path. Synthetic sheet, no private data.
 use egui::{Context, FontFamily, LayerId, Pos2, Rect, Shape};

@@ -47,6 +47,9 @@ impl<T: HasId> Store<T> {
     pub(crate) fn remove(&mut self, id: T::Id) -> Option<T> {
         self.pos(id).map(|i| self.items.remove(i))
     }
+    pub(crate) fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
+        self.items.retain(keep);
+    }
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.items.iter()
     }

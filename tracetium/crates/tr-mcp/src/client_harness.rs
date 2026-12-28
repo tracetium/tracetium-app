@@ -1,4 +1,4 @@
-//! The script `mcp_harness` of the test client ([`crate::client`], QUEUE Q-430): the four read-only harness tools of
+//! The script `mcp_harness` of the test client ([`crate::client`]): the four read-only harness tools of
 //! the installed application, `harness_library_summary`, `connector_family`, `mating_parts` and `contact_options`.
 //! The project is the synthetic KiCad board of the ui-script hlmate with `Syn.TrHlib` beside it (written by the
 //! installed-app test). The expected values are written here by hand from those files, not computed by the lookups.

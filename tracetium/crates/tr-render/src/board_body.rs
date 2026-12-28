@@ -1,4 +1,4 @@
-//! 3D bodies in the 2D board view (QUEUE Q-437), as measured in the reference tool: the stored outline of the body
+//! 3D bodies in the 2D board view, as measured in the reference tool: the stored outline of the body
 //! as a thin line and a 45° hatch inside it, both in the colour of the body's layer and see-through, so what lies
 //! below stays visible. The outline comes from the file ([`tr_model::pcb::ComponentBody::outline`]: the contour of
 //! an extruded body, the turned rectangle of a model); the body's own 3D colour and opacity have no effect here.

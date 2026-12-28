@@ -1,4 +1,4 @@
-//! QUEUE Q-227 (render regression gate, phase 1): the sheet inventory. Every stored object of a sheet gets one verdict
+//! Render regression gate: the sheet inventory. Every stored object of a sheet gets one verdict
 //! – drawn, placeholder, container, hidden or silent – from the canvas painter itself; an object of a kind the painter
 //! has no look for is drawn as the visible placeholder `unsupported: record <n>`, never dropped silently and never in
 //! an invented shape. Synthetic sheets, no private data.
@@ -401,7 +401,7 @@ fn a_placeholder_is_never_culled_while_its_text_reaches_into_the_view() {
     );
 }
 
-/// Phase 2: the inventory made without a window (its own bare context) is the inventory of the canvas painter, and
+/// The inventory made without a window (its own bare context) is the inventory of the canvas painter, and
 /// its paint stats count the placeholders.
 #[test]
 fn the_headless_inventory_is_the_painters_inventory() {
@@ -419,7 +419,7 @@ fn the_headless_inventory_is_the_painters_inventory() {
     assert!(tr_render::sheet::has_unsupported(&s));
 }
 
-/// Phase 2: the gate's own test hook – a record number judged as if nothing had been drawn for it is reported silent
+/// The gate's own test hook – a record number judged as if nothing had been drawn for it is reported silent
 /// (a painted kind and an unsupported one), everything else keeps its verdict.
 #[test]
 fn a_record_number_forced_undrawn_is_reported_silent() {

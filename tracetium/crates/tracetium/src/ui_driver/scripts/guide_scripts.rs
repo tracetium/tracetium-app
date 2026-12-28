@@ -11,8 +11,8 @@ pub(super) fn script(name: &str, _arg: &str) -> Option<Vec<(String, Step)>> {
 }
 
 /// The first start of the installed program (its config folder is new): the tour shows itself, every card comes up, the
-/// last one leads to the guides; a search unfolds the guide; the light bulb closes and opens them; the Help menu starts
-/// the tour again and Esc ends it.
+/// last one leads to the guides; a search unfolds the guide, which shows the newer text of the web; the light bulb
+/// closes and opens them; the Help menu starts the tour again and Esc ends it.
 fn tour_and_guides() -> Vec<(String, Step)> {
     let k = |what: &str, s: Step| (c(what), s);
     let mut steps = Vec::new();
@@ -39,6 +39,10 @@ fn tour_and_guides() -> Vec<(String, Step)> {
         k("the search field", Step::ClickField(c("Search the guides"))),
         k("search: gerber", Step::Type(c("gerber"))),
         k("the guide with the menu path", Step::WaitLabel(path, 1)),
+        k(
+            "a sentence that is newer on the web (a stand-in, no connection)",
+            Step::WaitLabel(format!("3. {}", crate::web_guides::STAND_IN.1), 1),
+        ),
         k(
             "the light bulb closes the guides",
             Step::Click(c(guides::BULB_LABEL)),
