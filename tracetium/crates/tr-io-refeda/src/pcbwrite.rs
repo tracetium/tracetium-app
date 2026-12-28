@@ -5340,6 +5340,7 @@ mod bodies;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
 use bodies::{finish_extruded_body, old_form_to_board};
+pub(crate) use masks::pad_name_bytes;
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
 pub fn write_pcbdoc(

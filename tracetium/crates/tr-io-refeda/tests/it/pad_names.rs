@@ -67,3 +67,65 @@ fn a_renamed_pad_takes_the_code_page_and_refuses_what_it_lacks() {
     let e = board("Ω1", "bad_new").unwrap_err();
     assert!(e.contains("pad designator \"Ω1\""), "{e}");
 }
+
+/// A new library footprint with a wizard-form SMD pad and a through-hole pad named `smd` / `th`, saved.
+fn library(smd: &str, th: &str, tag: &str) -> Result<Vec<u8>, String> {
+    use tr_io_refeda::pcblib::{add_pcblib_footprint_from, empty_pcblib_bytes};
+    let mut b = BoardBuilder::new(2, 0);
+    b.add_smd_pad(
+        None,
+        smd,
+        Point::new(mil(-50.0), 0),
+        tr_model::Layer::Copper(0),
+        PadShape::rect(mil(40.0), mil(30.0)),
+        None,
+    );
+    b.add_th_pad(
+        None,
+        th,
+        Point::new(mil(100.0), 0),
+        PadShape::round(mil(60.0)),
+        Hole::round(mil(30.0), true),
+        None,
+    );
+    let dir = std::env::temp_dir().join(format!("tr_pad_lib_{}_{tag}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Names.PcbLib");
+    let done = add_pcblib_footprint_from(
+        &empty_pcblib_bytes().unwrap(),
+        "FP",
+        "",
+        0,
+        &b.build(),
+        &path,
+    )
+    .map_err(|e| e.to_string());
+    let bytes = std::fs::read(&path).ok();
+    let _ = std::fs::remove_dir_all(&dir);
+    match done {
+        Ok(()) => Ok(bytes.expect("written library")),
+        Err(e) => {
+            assert!(bytes.is_none(), "{tag}: a refused footprint leaves no file");
+            Err(e)
+        }
+    }
+}
+
+/// Q-537: a new library footprint stores its pad designators as Windows-1252 (not Latin-1 with `?` for the rest) and
+/// refuses a designator the code page cannot hold by name, on both pad record forms.
+#[test]
+fn a_new_library_footprint_takes_the_code_page_and_refuses_what_it_lacks() {
+    let file = library("Ž1", "€2", "cp").unwrap();
+    let back = tr_io_refeda::pcblib::read_pcblib_bytes(&file).unwrap();
+    let fp = back.iter().find(|f| f.name == "FP").unwrap();
+    let mut names: Vec<String> = fp.board.pads().iter().map(|p| p.name.clone()).collect();
+    names.sort();
+    assert_eq!(names, ["Ž1", "€2"]);
+    for (smd, th, bad) in [("Ω1", "2", "Ω1"), ("1", "ř2", "ř2"), ("1", "a\0", "a\0")] {
+        let e = library(smd, th, "bad").unwrap_err();
+        assert!(
+            e.contains(&format!("pad designator \"{bad}\"")) && e.contains("no place"),
+            "{bad:?}: {e}"
+        );
+    }
+}

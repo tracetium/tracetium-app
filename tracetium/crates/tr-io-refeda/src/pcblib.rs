@@ -1120,23 +1120,22 @@ fn new_free_smd_pad(p: &tr_model::Pad, salt: u64) -> crate::Result<Vec<u8>> {
             b
         }
     };
-    let mut name = vec![0u8];
-    name.extend(p.name.chars().map(|c| {
-        if (c as u32) < 256 {
-            c as u32 as u8
-        } else {
-            b'?'
-        }
-    }));
-    if name.len() > 256 {
-        return Err(err("pad designator too long"));
-    }
-    name[0] = (name.len() - 1) as u8;
+    let name = pad_name_block(&p.name)?;
     let mut out = vec![2u8];
     for blk in [name, vec![0], b"|&|0".to_vec(), vec![0], g, per] {
         out.extend((blk.len() as u32).to_le_bytes());
         out.extend(blk);
     }
+    Ok(out)
+}
+
+/// Block 0 of a new library pad record: u8 length + the designator's Windows-1252 bytes. A designator with a
+/// character outside that code page is refused by name (Q-537), as the PcbDoc writer does, instead of written as `?`.
+fn pad_name_block(name: &str) -> crate::Result<Vec<u8>> {
+    let bytes = crate::pcbwrite::pad_name_bytes(name)?;
+    let mut out = Vec::with_capacity(bytes.len() + 1);
+    out.push(u8::try_from(bytes.len()).map_err(|_| err("pad designator too long"))?);
+    out.extend(bytes);
     Ok(out)
 }
 
@@ -1174,18 +1173,7 @@ fn new_free_other_pad(p: &tr_model::Pad, copper_count: u8) -> crate::Result<Vec<
         crate::Error::NotWritable(format!("pad {}: {why}", p.name))
     };
     let tpl = crate::pcbwrite::fresh_pad_record_on(p, &copper, || Ok(0xffff)).map_err(not)?;
-    let mut name = vec![0u8];
-    name.extend(p.name.chars().map(|c| {
-        if (c as u32) < 256 {
-            c as u32 as u8
-        } else {
-            b'?'
-        }
-    }));
-    if name.len() > 256 {
-        return Err(err("pad designator too long"));
-    }
-    name[0] = (name.len() - 1) as u8;
+    let name = pad_name_block(&p.name)?;
     // the fresh record: type, then 6 × (u32 len | block); block 0 = designator, block 4 = geometry
     let mut blocks: Vec<Vec<u8>> = Vec::with_capacity(6);
     let mut i = 1usize;
