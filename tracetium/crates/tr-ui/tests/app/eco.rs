@@ -848,15 +848,14 @@ fn project_options_switch_class_generation_and_store_pair_suffixes() {
         &h.get_by_label("Generate Net Classes for Components")
     )
     .is_disabled());
-    for kept in [
-        "Generate Separate Net Classes for Bus Sections",
-        "Generate Net Classes for Named Signal Harnesses",
-        "Generate Rooms for Component Classes",
+    for (name, off) in [
+        ("Generate Separate Net Classes for Bus Sections", false),
+        ("Generate Net Classes for Named Signal Harnesses", false),
+        ("Generate Rooms for Component Classes", true),
     ] {
-        assert!(
-            egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_label(kept)).is_disabled(),
-            "{kept}"
-        );
+        let node = h.get_by_label(name);
+        let node = egui_kittest::kittest::NodeT::accesskit_node(&node);
+        assert_eq!(node.is_disabled(), off, "{name}");
     }
     // two sheets (Top, Child): the second row is Child.SchDoc
     let boxes: Vec<_> = h.get_all_by_label("Component Classes").collect();
