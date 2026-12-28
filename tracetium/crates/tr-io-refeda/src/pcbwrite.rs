@@ -1469,16 +1469,28 @@ fn renumber_side_streams(
                         out.extend_from_slice(rec);
                         continue;
                     };
-                    let ix: usize = text
+                    let index = text
                         .split('|')
                         .find_map(|kv| kv.strip_prefix("PRIMITIVEINDEX="))
-                        .and_then(|v| v.trim_end_matches('\0').parse().ok())
-                        .unwrap_or(usize::MAX);
+                        .unwrap_or("");
+                    let Ok(ix) = index.trim_end_matches('\0').parse::<usize>() else {
+                        out.extend_from_slice(rec);
+                        if st.moves_records() {
+                            let bad = crate::pcbwrite_remove::unreadable(
+                                "UniqueIDPrimitiveInformation",
+                                "PRIMITIVEINDEX",
+                                index.as_bytes(),
+                                kind.as_bytes(),
+                            );
+                            stats.notes.push(format!("{bad}; it was saved as it was"));
+                        }
+                        continue;
+                    };
                     changed = true;
                     let nix = if kind == "Region" {
-                        (ix != usize::MAX).then(|| region_ix(ix)).flatten()
+                        region_ix(ix)
                     } else {
-                        (ix != usize::MAX).then(|| shift(set, ix)).flatten()
+                        shift(set, ix)
                     };
                     if let Some(nix) = nix {
                         let mut r = rec.to_vec();
@@ -2113,7 +2125,7 @@ impl Structure {
             b"Region" => &self.del_regions,
             b"Dimension" => &self.del_dims,
             b"Polygon" => &self.del_polys,
-            // deleted pads left the file before (`pcbwrite_remove`), added ones are at the end; no other kind is deleted
+            // deleted pads left the file before (`pcbwrite_remove`), added ones are at the end; no other kind goes
             _ => return Ok(Some(ix)),
         };
         let new = crate::pcbwrite_remove::shift(gone, ix);
@@ -2123,6 +2135,21 @@ impl Structure {
             _ => 0,
         };
         Ok(new.map(|n| n + added))
+    }
+
+    /// A record of the file gets another number, or goes.
+    fn moves_records(&self) -> bool {
+        let gone = [
+            &self.del_tracks,
+            &self.del_vias,
+            &self.del_arcs,
+            &self.del_fills,
+            &self.del_texts,
+            &self.del_regions,
+            &self.del_dims,
+            &self.del_polys,
+        ];
+        gone.iter().any(|set| !set.is_empty()) || !self.region_ins.is_empty()
     }
 
     /// No record is added or dropped (flag patches do not count).
@@ -4137,7 +4164,7 @@ fn num_of(s: &str) -> f64 {
     s.trim().parse().unwrap_or(0.0)
 }
 
-fn frames(data: &[u8], kind: Framing) -> Vec<(usize, usize)> {
+pub(crate) fn frames(data: &[u8], kind: Framing) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut i = 0usize;
     let len = |i: usize| -> Option<usize> {
@@ -4169,7 +4196,7 @@ fn frames(data: &[u8], kind: Framing) -> Vec<(usize, usize)> {
 }
 
 #[derive(Clone, Copy)]
-enum Framing {
+pub(crate) enum Framing {
     Text,
     Bin,
     Blocks(usize),
@@ -4760,6 +4787,7 @@ fn write_pcbdoc_on(
         comp.open_stream(&n)?.read_to_end(&mut data)?;
         streams.push((n, data));
     }
+    let records = crate::pcbwrite_lists::Records::of(&streams);
     let mut kept_dims = crate::pcbwrite_dims::KeptRecords::new();
     // QUEUE Q-548: the count of Unicode texts as the file holds it, before this save touches the table
     let wide_wrong = wide::wrong_count(&streams);
@@ -5881,8 +5909,11 @@ fn write_pcbdoc_on(
         renumber_side_streams(&mut streams, &structure, &mut stats)?;
         reliefs::renumber(&mut streams, &structure, &mut stats)?;
         let moved = |_: &str, kind: &[u8], ix: usize| structure.moved(kind, ix);
-        let lists = crate::pcbwrite_lists::renumber_all(&mut streams, &moved);
-        stats.streams.extend(lists);
+        if structure.moves_records() {
+            let moved = records.within(&moved);
+            let lists = crate::pcbwrite_lists::renumber_all(&mut streams, &moved, &mut stats.notes);
+            stats.streams.extend(lists);
+        }
     }
     // SmartUnions (type 9 parametric rectangles): RefEDA rebuilds the members from the union on load, so an edited member
     // must either move the union (pure translation of all members) or leave it (docs/smartunion.md)

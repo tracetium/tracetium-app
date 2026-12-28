@@ -4,6 +4,7 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
+use crate::pcbwrite::{frames, Framing};
 use crate::pcbwrite_remove::{
     err, find, find_mut, is_violation, set_header, stem, text_side_stream, u32_le, Moved,
 };
@@ -24,13 +25,50 @@ pub(crate) fn names(streams: &Streams) -> BTreeSet<String> {
     stems.filter(known).map(str::to_string).collect()
 }
 
+/// How many records of each kind the file had before a deletion.
+pub(crate) struct Records(Vec<(&'static [u8], usize)>);
+
+impl Records {
+    pub fn of(streams: &Streams) -> Records {
+        let kinds: [(&'static [u8], &str, Framing); 7] = [
+            (b"Pad", "Pads6/Data", Framing::Blocks(6)),
+            (b"Via", "Vias6/Data", Framing::Bin),
+            (b"Track", "Tracks6/Data", Framing::Bin),
+            (b"Arc", "Arcs6/Data", Framing::Bin),
+            (b"Fill", "Fills6/Data", Framing::Bin),
+            (b"Text", "Texts6/Data", Framing::Blocks(2)),
+            (b"Region", "Regions6/Data", Framing::Bin),
+        ];
+        if names(streams).is_empty() {
+            return Records(Vec::new());
+        }
+        let count = |(kind, st, framing)| Some((kind, frames(find(streams, st)?, framing).len()));
+        Records(kinds.into_iter().filter_map(count).collect())
+    }
+
+    /// `moved` for the numbers of records the file had. A number past the last one names nothing in a damaged list: it
+    /// stays, or a new object could get the entry.
+    pub fn within<'a>(
+        &'a self,
+        moved: Moved<'a>,
+    ) -> impl Fn(&str, &[u8], usize) -> crate::Result<Option<usize>> + 'a {
+        move |st, kind, ix| {
+            let past = |(k, n): &(&[u8], usize)| *k == kind && ix >= *n;
+            if self.0.iter().any(past) {
+                return Ok(Some(ix));
+            }
+            moved(st, kind, ix)
+        }
+    }
+}
+
 /// Gives the entries of one list their new numbers; the ones of records that are gone go. Nothing is changed when the
-/// list cannot be read. `strict`: see [`text_side_stream`].
+/// list cannot be read. `unread`: see [`text_side_stream`].
 pub(crate) fn renumber(
     streams: &mut Streams,
     list: &str,
     moved: Moved,
-    strict: bool,
+    unread: Option<&mut Vec<String>>,
 ) -> crate::Result<()> {
     match list {
         "PadViaCacheLibraryLinksSection" => library_links(streams, moved),
@@ -48,7 +86,7 @@ pub(crate) fn renumber(
                     .then(|| format!("REF{n}OBJID"))
             },
             None,
-            strict,
+            unread,
         ),
         name => text_side_stream(
             streams,
@@ -59,23 +97,34 @@ pub(crate) fn renumber(
                 Some(format!("PRIM{n}ID"))
             },
             None,
-            strict,
+            unread,
         ),
     }
 }
 
 /// Renumbers all lists after the writer deleted records. A list this version cannot read stays as it is: it was not
-/// understood before the deletion either, and the board must not become impossible to save by it. Returns the names of
-/// the changed streams.
-pub(crate) fn renumber_all(streams: &mut Streams, moved: Moved) -> Vec<String> {
+/// understood before the deletion either, and the board must not become impossible to save by it. `notes` gets a
+/// sentence for it and for each entry whose record number cannot be read. Returns the names of the changed streams.
+pub(crate) fn renumber_all(
+    streams: &mut Streams,
+    moved: Moved,
+    notes: &mut Vec<String>,
+) -> Vec<String> {
     let mut changed = Vec::new();
     for list in names(streams) {
         let own = |n: &str| stem(n) == list;
         let mut work: Vec<_> = streams.iter().filter(|(n, _)| own(n)).cloned().collect();
         let data = format!("{list}/Data");
-        if renumber(&mut work, &list, moved, false).is_err()
-            || find(&work, &data) == find(streams, &data)
-        {
+        let mut unread = Vec::new();
+        if renumber(&mut work, &list, moved, Some(&mut unread)).is_err() {
+            notes.push(format!(
+                "the board file's stream {list} cannot be read; it was saved as it was, and its record numbers may now \
+                 name other objects"
+            ));
+            continue;
+        }
+        notes.append(&mut unread);
+        if find(&work, &data) == find(streams, &data) {
             continue;
         }
         for (name, new) in work {
@@ -125,51 +174,39 @@ fn library_links(streams: &mut Streams, moved: Moved) -> crate::Result<()> {
 
 /// The pads and vias of each tool.
 fn drill_table(streams: &mut Streams, moved: Moved) -> crate::Result<()> {
-    if let Some(data) = find(streams, "DrillManager/Data").cloned() {
-        if !data.is_empty() {
-            let bad = || {
-                err("the board file's stream DrillManager cannot be read – nothing can be removed from this file yet")
-            };
-            let tools = u32_le(&data, 4).ok_or_else(bad)?;
-            let mut out = data[..8].to_vec();
-            let mut o = 8usize;
-            for _ in 0..tools {
-                let ln = u32_le(&data, o).ok_or_else(bad)?;
-                let name_end = o + 4 + ln;
-                out.extend_from_slice(data.get(o..name_end).ok_or_else(bad)?);
-                o = name_end;
-                let np = u32_le(&data, o).ok_or_else(bad)?;
-                let mut pads = Vec::new();
-                for k in 0..np {
-                    let p = u32_le(&data, o + 4 + 4 * k).ok_or_else(bad)?;
-                    if let Some(x) = moved("DrillManager", b"Pad", p)? {
-                        pads.push(x as u32);
-                    }
-                }
-                o += 4 + 4 * np;
-                out.extend_from_slice(&(pads.len() as u32).to_le_bytes());
-                for p in pads {
-                    out.extend_from_slice(&p.to_le_bytes());
-                }
-                let nv = u32_le(&data, o).ok_or_else(bad)?;
-                let mut vias = Vec::new();
-                for k in 0..nv {
-                    let v = u32_le(&data, o + 4 + 4 * k).ok_or_else(bad)?;
-                    if let Some(x) = moved("DrillManager", b"Via", v)? {
-                        vias.push(x as u32);
-                    }
-                }
-                o += 4 + 4 * nv;
-                out.extend_from_slice(&(vias.len() as u32).to_le_bytes());
-                for v in vias {
-                    out.extend_from_slice(&v.to_le_bytes());
+    let Some(data) = find_mut(streams, "DrillManager/Data").filter(|d| !d.is_empty()) else {
+        return Ok(());
+    };
+    let bad = || {
+        err("the board file's stream DrillManager cannot be read – nothing can be removed from this file yet")
+    };
+    let mut rest = &data[..];
+    let mut take = |n: usize| -> crate::Result<&[u8]> {
+        let (head, tail) = rest.split_at_checked(n).ok_or_else(bad)?;
+        rest = tail;
+        Ok(head)
+    };
+    let number = |d: &[u8]| u32_le(d, 0).ok_or_else(bad);
+    let mut out = take(4)?.to_vec();
+    let tools = take(4)?;
+    out.extend_from_slice(tools);
+    for _ in 0..number(tools)? {
+        let name = take(4)?;
+        out.extend_from_slice(name);
+        out.extend_from_slice(take(number(name)?)?);
+        for kind in [b"Pad", b"Via"] {
+            let n = number(take(4)?)?.checked_mul(4).ok_or_else(bad)?;
+            let mut kept = Vec::new();
+            for record in take(n)?.chunks(4) {
+                if let Some(ix) = moved("DrillManager", kind, number(record)?)? {
+                    kept.push(ix as u32);
                 }
             }
-            out.extend_from_slice(data.get(o..).ok_or_else(bad)?);
-            if let Some(dst) = find_mut(streams, "DrillManager/Data") {
-                *dst = out;
-            }
+            out.extend((kept.len() as u32).to_le_bytes());
+            out.extend(kept.iter().flat_map(|ix| ix.to_le_bytes()));
         }
     }
+    out.extend_from_slice(rest);
+    *data = out;
     Ok(())
 }

@@ -546,6 +546,30 @@ fn index_of(v: &[u8]) -> Option<usize> {
     std::str::from_utf8(v).ok()?.trim().parse::<usize>().ok()
 }
 
+/// The kinds of objects the side streams name.
+const KINDS: &[&[u8]] = &[
+    b"Pad",
+    b"Track",
+    b"Arc",
+    b"Fill",
+    b"Text",
+    b"Region",
+    b"Component",
+    b"Net",
+    b"Via",
+    b"Polygon",
+    b"Dimension",
+];
+
+/// The sentence for an entry of stream `st` whose `key` holds `value` in place of a record number.
+pub(crate) fn unreadable(st: &str, key: &str, value: &[u8], kind: &[u8]) -> String {
+    format!(
+        "the board file's stream {st} has an entry whose {key} is not a record number ({key}={}, {})",
+        String::from_utf8_lossy(value).trim_end_matches('\0'),
+        String::from_utf8_lossy(kind)
+    )
+}
+
 /// The new number of record `.2` of the kind named `.1`, which stream `.0` names; `None` = the record is gone.
 pub(crate) type Moved<'a> = &'a dyn Fn(&str, &[u8], usize) -> crate::Result<Option<usize>>;
 
@@ -601,15 +625,15 @@ pub(crate) fn set_header(streams: &mut [(String, Vec<u8>)], stem: &str, n: usize
 }
 
 /// A text side stream whose records name primitives by kind name + index: `keys(pairs, text)` gives, per index key,
-/// the kind name. A record that names a dropped primitive is dropped; the header counts the records. `strict` = a record
-/// number that is not a number is an error (the removal pass); without it the entry stays as it is (the writer).
+/// the kind name. A record that names a dropped primitive is dropped; the header counts the records. An entry
+/// whose record number is not a number stays as it is and is told in `unread`; without `unread` it is an error.
 pub(crate) fn text_side_stream(
     streams: &mut [(String, Vec<u8>)],
     st: &str,
     moved: Moved,
     kind_key: &dyn Fn(&str) -> Option<String>,
     fixed: Option<&[u8]>,
-    strict: bool,
+    mut unread: Option<&mut Vec<String>>,
 ) -> crate::Result<()> {
     let key = format!("{st}/Data");
     let Some(data) = find(streams, &key).cloned() else {
@@ -631,15 +655,19 @@ pub(crate) fn text_side_stream(
             let Some(name) = name else { continue };
             let Some(ix) = index_of(&body[*vs..*ve]) else {
                 // an index of a kind the pass renumbers must be a number, or the entry would outlive its object
-                let renumbered =
-                    !matches!(&name[..], b"Polygon" | b"Dimension") && moved(st, &name, 0).is_ok();
-                if strict && renumbered {
-                    return Err(err(format!(
-                        "the board file's stream {st} has an entry whose {k} is not a record number ({k}={}, {}) \
-                         – nothing can be removed from this file yet",
-                        String::from_utf8_lossy(&body[*vs..*ve]),
-                        String::from_utf8_lossy(&name)
-                    )));
+                let bad = unreadable(st, k, &body[*vs..*ve], &name);
+                match &mut unread {
+                    Some(notes) if KINDS.contains(&&name[..]) => {
+                        notes.push(format!("{bad}; it was saved as it was"))
+                    }
+                    None if !matches!(&name[..], b"Polygon" | b"Dimension")
+                        && moved(st, &name, 0).is_ok() =>
+                    {
+                        return Err(err(format!(
+                            "{bad} – nothing can be removed from this file yet"
+                        )))
+                    }
+                    _ => {}
                 }
                 continue;
             };
@@ -727,6 +755,7 @@ fn region_pad(rec: &[u8]) -> Option<(usize, usize, usize)> {
 
 fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Dropped> {
     let mut d = Dropped::default();
+    let records = crate::pcbwrite_lists::Records::of(streams);
     // 1. which primitive records go: the parts deleted one by one, the ones that name a removed component, and the
     //    custom shape regions of the pads that go
     for (st, blocks) in PRIMS {
@@ -951,7 +980,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
         &moved,
         &|k| (k == "PRIMITIVEINDEX").then(|| "PRIMITIVEOBJECTID".to_string()),
         None,
-        true,
+        None,
     )?;
     text_side_stream(
         streams,
@@ -959,7 +988,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
         &moved,
         &|_| None,
         Some(b"Pad"),
-        true,
+        None,
     )?;
     text_side_stream(
         streams,
@@ -967,7 +996,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
         &moved,
         &|_| None,
         Some(b"Pad"),
-        true,
+        None,
     )?;
     text_side_stream(
         streams,
@@ -975,7 +1004,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
         &moved,
         &|k| (k == "PRIMITIVEINDEX").then(|| "OBJECTID".to_string()),
         None,
-        true,
+        None,
     )?;
     // 7. PrimitiveParameters: groups of the removed components go, the others are renumbered
     if let Some(data) = find(streams, "PrimitiveParameters/Data").cloned() {
@@ -1031,7 +1060,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
     }
     // 8. the unions, the stored violations, the library links and the drill table
     for list in crate::pcbwrite_lists::names(streams) {
-        crate::pcbwrite_lists::renumber(streams, &list, &moved, true)?;
+        crate::pcbwrite_lists::renumber(streams, &list, &records.within(&moved), None)?;
     }
     // 9. Dimensions6: references to objects by record index; one to a removed object becomes a free point
     if let Some(data) = find(streams, "Dimensions6/Data").cloned() {

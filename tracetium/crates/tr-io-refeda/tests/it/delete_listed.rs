@@ -274,3 +274,66 @@ fn one_unreadable_record_number_does_not_stop_the_others() {
     let refused = t.save(&pad, &damaged).unwrap_err();
     assert!(refused.contains("not a record number"), "{refused}");
 }
+
+/// The board saved over `file`, and what the save says about it.
+fn told(t: &Tmp, b: &Board, file: &[u8]) -> (BTreeMap<String, Vec<u8>>, Vec<String>) {
+    let target = t.0.join("told.PcbDoc");
+    let stats = tr_io_refeda::pcbwrite::write_pcbdoc(b, file, &target).unwrap();
+    (streams(&std::fs::read(&target).unwrap()), stats.notes)
+}
+
+/// The user reads which list the save could not follow: one number of an entry, or the whole list.
+#[test]
+fn a_save_says_what_it_could_not_read_in_the_lists() {
+    let t = Tmp::new("lists_told");
+    let file = listed(&t);
+    let b = read(&file);
+    let mut e = BoardBuilder::from_board(b.clone());
+    e.remove(b.vias().iter().next().unwrap().id);
+    let e = e.build();
+    assert_eq!(told(&t, &e, &file).1, Vec::<String>::new());
+
+    let spoilt = "|OBJECTID=Via|PRIMITIVEINDEX=Z|REF0OBJID=Via|REF0INDEX=1";
+    let one = with_stream(&file, UNION, |d| d.extend(text(spoilt)));
+    let (saved, notes) = told(&t, &e, &one);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("SharedUnion") && notes[0].contains("PRIMITIVEINDEX=Z, Via"));
+    let last = texts(&saved[UNION]).pop().unwrap();
+    assert_eq!(last, spoilt.replace("REF0INDEX=1", "REF0INDEX=0"));
+    // nothing moves, nothing to say
+    assert!(told(&t, &b, &one).1.is_empty());
+
+    for name in [VIOLATION, UNION, LINKS, DRILLS] {
+        let cut = with_stream(&file, name, |d| d.truncate(d.len() - 1));
+        let notes = told(&t, &e, &cut).1;
+        assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+        let list = name.trim_start_matches('/').trim_end_matches("/Data");
+        assert!(notes[0].contains(list) && notes[0].contains("cannot be read"));
+    }
+
+    let ids = "/UniqueIDPrimitiveInformation/Data";
+    let spoilt = "|PRIMITIVEINDEX=Z|PRIMITIVEOBJECTID=Via|UNIQUEID=ZZZZZZZZ";
+    let one = with_stream(&file, ids, |d| d.extend(text(spoilt)));
+    let (saved, notes) = told(&t, &e, &one);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("UniqueIDPrimitiveInformation"));
+    assert!(texts(&saved[ids]).iter().any(|r| r == spoilt));
+}
+
+/// An entry of a damaged file names the via behind the last one: a via added in the save that deletes another does
+/// not get it.
+#[test]
+fn a_new_via_does_not_get_the_entry_of_a_number_past_the_end() {
+    let t = Tmp::new("past_the_end");
+    let file = listed(&t);
+    let b = read(&file);
+    let n = b.vias().len();
+    let entry = format!("|OBJECTID=Via|PRIMITIVEINDEX={n}|REF0OBJID=Via|REF0INDEX=1");
+    let file = with_stream(&file, UNION, |d| d.extend(text(&entry)));
+    let mut e = BoardBuilder::from_board(b.clone());
+    e.remove(b.vias().iter().next().unwrap().id);
+    e.add_via(Point::mil(1300.0, 900.0), mil(30.0), mil(15.0), None);
+    let (saved, _) = told(&t, &e.build(), &file);
+    let last = texts(&saved[UNION]).pop().unwrap();
+    assert_eq!(last, entry.replace("REF0INDEX=1", "REF0INDEX=0"));
+}
