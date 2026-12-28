@@ -15,7 +15,8 @@
 //! * `Polygons6` `NET=<net index>` (a pour of a removed net loses the key).
 //! * `PrimitiveGuids`: `u32 kind | u32 index | guid` – one entry per net (0x0208), component (0x0309) and primitive.
 //! * text side streams: `UniqueIDPrimitiveInformation` (`PRIMITIVEOBJECTID` + `PRIMITIVEINDEX`), `CustomShapes` /
-//!   `CustomMaskShapes` (`PRIMITIVEINDEX` = pad), `SharedUnion` (`OBJECTID` + `PRIMITIVEINDEX`, `REF<n>OBJID` +
+//!   `CustomMaskShapes` (`PRIMITIVEINDEX` = pad), `CustomReliefs` (`OBJECTID` = pad or via + `PRIMITIVEINDEX`),
+//!   `SharedUnion` (`OBJECTID` + `PRIMITIVEINDEX`, `REF<n>OBJID` +
 //!   `REF<n>INDEX`), `T…Violation` (`PRIM<n>ID` + `PRIM<n>INDEX`) – kinds by NAME.
 //! * `PrimitiveParameters`: groups `ID=Component#<index>`.
 //! * `PadViaCacheLibraryLinksSection`: `u8 | u32 index | u8 kind (2 pad, 3 via) | u32 entry`.
@@ -63,6 +64,9 @@ const PLAIN: &[&str] = &[
     "WideStrings6",
 ];
 
+/// Thermal relief conductors moved by hand (Q-438), one text record per pad or via.
+const CUSTOM_RELIEFS: &str = "CustomReliefs";
+
 /// Streams the pass rewrites.
 const HANDLED: &[&str] = &[
     "Nets6",
@@ -86,6 +90,7 @@ const HANDLED: &[&str] = &[
     "Dimensions6",
     "CustomShapes",
     "CustomMaskShapes",
+    CUSTOM_RELIEFS,
     "SharedUnion",
     "LettersGeometry",
 ];
@@ -182,7 +187,23 @@ pub fn refusal(streams: &[(String, Vec<u8>)]) -> Option<String> {
             None => return refuse("LettersGeometry/PrimIndexes", "cannot be read"),
         }
     }
+    if let Some(d) = find(streams, &format!("{CUSTOM_RELIEFS}/Data")) {
+        if !names_pads_and_vias(d) {
+            return refuse(CUSTOM_RELIEFS, "cannot be read");
+        }
+    }
     None
+}
+
+/// Whether every record of `CustomReliefs` names its pad or via.
+fn names_pads_and_vias(d: &[u8]) -> bool {
+    let named = |(s, e): (usize, usize)| {
+        let body = &d[s + 4..e];
+        let ps = pairs(body);
+        matches!(value(body, &ps, "OBJECTID"), Some(b"Pad" | b"Via"))
+            && value(body, &ps, "PRIMITIVEINDEX").is_some_and(|v| index_of(v).is_some())
+    };
+    text_frames(d, CUSTOM_RELIEFS).is_ok_and(|f| f.into_iter().all(named))
 }
 
 /// [`refusal`] of a board file's bytes.
@@ -846,6 +867,14 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
     )?;
     text_side_stream(streams, "CustomShapes", &d, rm, &|_| None, Some(b"Pad"))?;
     text_side_stream(streams, "CustomMaskShapes", &d, rm, &|_| None, Some(b"Pad"))?;
+    text_side_stream(
+        streams,
+        CUSTOM_RELIEFS,
+        &d,
+        rm,
+        &|k| (k == "PRIMITIVEINDEX").then(|| "OBJECTID".to_string()),
+        None,
+    )?;
     text_side_stream(
         streams,
         "SharedUnion",
