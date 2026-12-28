@@ -8,9 +8,12 @@ use tr_model::units::{to_mil, to_mm, Point};
 use tr_ui::project::OpenProject;
 use tr_ui::TracetiumApp;
 
+mod move_objects;
 mod off_sheet;
 mod params;
 use params::set_parameter;
+mod line_ends;
+mod pour_follow;
 mod text_frame;
 mod title_block;
 
@@ -209,7 +212,7 @@ fn follow_cutouts(app: &mut TracetiumApp, r: &mut ToolOk) {
                 " – {} polygon pour(s) poured again around the changed cutout, in the same undo step",
                 repoured.len()
             ));
-            m.insert("repoured".into(), Value::Array(repoured));
+            pour_follow::merge_repoured(m, repoured);
         }
         if lb.modified_pours.len() > waiting {
             r.text.push_str(
@@ -288,6 +291,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "list_parts" => list_parts(app, args),
         "list_nets" => list_nets(app, args),
         "export_design" => export_design(app),
+        "get_mcad_snapshot" => crate::mcad::get_mcad_snapshot(app, args),
         "get_rules" => get_rules(app, args),
         "get_messages" => get_messages(app, args),
         "assembly_summary" => crate::assembly::assembly_summary(app, args),
@@ -325,7 +329,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
         "place_directive" => place_directive(app, args),
         "place_compile_mask" => place_compile_mask(app, args),
         "set_compile_mask" => set_compile_mask(app, args),
-        "move_objects" => move_objects(app, args),
+        "move_objects" => move_objects::move_objects(app, args),
         "delete_objects" => delete_objects(app, args),
         "set_text" => set_text(app, args),
         "set_parameter" => set_parameter(app, args),
@@ -380,6 +384,7 @@ fn call_tool(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
             let back = name == "undo";
             crate::power::undo_redo(app, args, back).unwrap_or_else(|| undo_redo(app, args, back))
         }
+        "update_footprints" => crate::board_footprints::update_footprints(app, args),
         n if crate::library::handles(n) => crate::library::call(app, n, args),
         _ => Err(ToolError::new(
             "unknown_tool",
@@ -680,6 +685,7 @@ fn sch_object(sheet: &Sheet, o: &SchObject) -> Value {
             "line_width".into(),
             json!(DRAW_WIDTHS[usize::from(o.line_width.min(3))]),
         );
+        line_ends::describe(o, &mut m);
         if !matches!(o.kind, SchKind::Polyline | SchKind::Arc) {
             m.insert("filled".into(), json!(o.solid));
         }
@@ -1368,6 +1374,10 @@ fn message_rows(app: &TracetiumApp) -> Vec<Value> {
                 }
                 Some(Target::Assembly { key, .. }) => {
                     m.insert("document".into(), json!(key));
+                }
+                Some(Target::Fabrication { key, at, .. }) => {
+                    m.insert("document".into(), json!(key));
+                    m.insert("at".into(), pt_mm(*at));
                 }
                 None => {}
             }
@@ -2370,15 +2380,10 @@ fn draw_shape(app: &mut TracetiumApp, args: &Value, kind: Draw) -> ToolResult {
         Draw::Arc => (4, "arc"),
     };
     let mut d = app.sheet_defaults.clone();
-    if let Some(w) = args.get("line_width").and_then(Value::as_str) {
-        let Some(i) = DRAW_WIDTHS.iter().position(|n| n.eq_ignore_ascii_case(w)) else {
-            return Err(ToolError::new(
-                "invalid",
-                format!("line_width {w:?} is not one of {}", DRAW_WIDTHS.join(", ")),
-            ));
-        };
+    if let Some(i) = line_ends::word(args, "line_width", &DRAW_WIDTHS)? {
         d.draw_width[k] = i as u8;
     }
+    let ends = line_ends::keys(args)?;
     if let Some(f) = args.get("filled").and_then(Value::as_bool) {
         if (1..=3).contains(&k) {
             d.draw_solid[k - 1] = f;
@@ -2421,7 +2426,11 @@ fn draw_shape(app: &mut TracetiumApp, args: &Value, kind: Draw) -> ToolResult {
                 }
                 tr_ui::place::draw_polygon(ed, &pts, &d)
             } else {
-                tr_ui::place::draw_line(ed, &pts, &d)
+                tr_ui::place::draw_line_with(ed, &pts, &d, |o| {
+                    for (key, v) in ends {
+                        o.props.set(key, v.to_string());
+                    }
+                })
             }
         }
         Draw::Rectangle => {
@@ -2897,66 +2906,6 @@ fn board_ids(board: &tr_model::Board, ids: &[u64]) -> Result<Vec<tr_model::Objec
     Ok(out)
 }
 
-fn move_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
-    let (doc, kind) = doc_for_edit(app, args)?;
-    let ids = id_list(args);
-    let (dx, dy) = (
-        args["dx"].as_f64().unwrap_or_default(),
-        args["dy"].as_f64().unwrap_or_default(),
-    );
-    let p = app.project.as_mut().ok_or_else(no_project)?;
-    let (delta, unit, undo) = if kind == DocKind::Schematic {
-        let ed = p.editor(&doc).ok_or_else(|| failed("sheet not loaded"))?;
-        let sids = sheet_ids(&ed.sheet, &ids)?;
-        let delta = Point::mil(dx, dy);
-        if delta == Point::ORIGIN {
-            return Err(ToolError::new(
-                "invalid",
-                "dx and dy are both 0 – nothing to move",
-            ));
-        }
-        ed.move_by(&sids, delta, "Move");
-        (
-            delta,
-            "mil",
-            ed.undo_label().unwrap_or_default().to_string(),
-        )
-    } else {
-        let ed = p
-            .board_editor(&doc)
-            .ok_or_else(|| failed("board not loaded"))?;
-        let bids = board_ids(&ed.board, &ids)?;
-        let locked = ed.locked_objects(&bids);
-        if !locked.is_empty() {
-            return Err(ToolError::new(
-                "invalid",
-                format!(
-                    "Locked – the window would ask the user before moving: {}",
-                    locked.join(", ")
-                ),
-            )
-            .hint("ask the user to unlock it (Properties › Locked) or leave it where it is"));
-        }
-        let delta = board_xy(dx, dy);
-        if delta == Point::ORIGIN {
-            return Err(ToolError::new(
-                "invalid",
-                "dx and dy are both 0 – nothing to move",
-            ));
-        }
-        ed.move_by(&bids, delta, "Move");
-        (delta, "mm", ed.undo_label().unwrap_or_default().to_string())
-    };
-    let _ = delta;
-    ok(
-        format!(
-            "{doc}: moved {} object(s) by ({dx}, {dy}) {unit} (undo: {undo})",
-            ids.len()
-        ),
-        json!({"document": doc, "moved": ids, "by": [dx, dy], "units": unit, "undo": undo, "modified": [doc]}),
-    )
-}
-
 fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let (doc, kind) = doc_for_edit(app, args)?;
     let ids = id_list(args);
@@ -3363,7 +3312,7 @@ fn list_filter_keywords(args: &Value) -> ToolResult {
 // ------------------------------------------------------------------------------------------------ board edits
 
 /// The board document of a board placement tool: shown in the window and loaded.
-fn board_for_edit(app: &mut TracetiumApp, args: &Value) -> Result<String, ToolError> {
+pub(crate) fn board_for_edit(app: &mut TracetiumApp, args: &Value) -> Result<String, ToolError> {
     let p = app.project.as_ref().ok_or_else(no_project)?;
     let doc = board_doc(p, args)?;
     app.open_document(&doc);
@@ -5414,6 +5363,7 @@ fn region_json(b: &tr_model::Board, g: &tr_model::Region) -> Value {
         tr_model::RegionKind::PolygonCutout => "polygon_pour_cutout",
         tr_model::RegionKind::BoardCutout => "board_cutout",
         tr_model::RegionKind::Cavity => "cavity",
+        tr_model::RegionKind::Named => "named_region",
     };
     let bb = tr_ui::pour_edit::outline_box(&g.shape.outer);
     json!({"id": g.id.0, "kind": kind, "layer": b.stackup().layer_name(g.layer), "net": b.net_name(g.net),
@@ -6585,6 +6535,7 @@ fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
         "sheet_entries_name_nets": s.entry_names,
         "power_port_names_take_priority": s.power_names_first,
         "higher_level_names_take_priority": s.higher_level_first,
+        "append_sheet_numbers_to_local_nets": s.sheet_numbers,
         "differential_pair_suffixes": suffixes,
         "built_in_differential_pair_suffixes": {"positive": "_P", "negative": "_N"},
         "connection_matrix": matrix_json(s),
@@ -6841,6 +6792,10 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         (
             "higher_level_names_take_priority",
             &mut w.now.higher_level_first,
+        ),
+        (
+            "append_sheet_numbers_to_local_nets",
+            &mut w.now.sheet_numbers,
         ),
     ] {
         if let Some(on) = args.get(key).and_then(Value::as_bool) {
@@ -7637,15 +7592,14 @@ fn generate_outputs(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     let dir = p.dir.clone();
     let kind = args["kind"].as_str().unwrap_or_default();
     let before = app.messages.len();
-    // Smart PDF replaces the Messages panel with its own lines
-    let mut whole_panel = false;
+    // every output but the netlist replaces the lines of the Messages panel with its own
+    let whole_panel = kind != "netlist";
     let files: Vec<std::path::PathBuf> = if kind == "netlist" {
         app.export_netlist().into_iter().collect()
     } else if kind == "smart_pdf" {
         // File › Smart PDF…: every sheet and board of the project in one file (drawn with the window's fonts)
         let was = app.messages.clone();
         let pdf = app.smart_pdf_now();
-        whole_panel = true;
         if pdf.is_none() && app.messages == was {
             return Err(ToolError::new(
                 "not_available",

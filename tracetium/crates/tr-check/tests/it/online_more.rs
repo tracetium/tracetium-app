@@ -697,3 +697,77 @@ fn timing_of_one_edit_on_a_larger_synthetic_board() {
     );
     same(&s, &b, "after the timed edits");
 }
+
+/// Q-520 (measured): a track over a named region (`KIND=2`) of another net is a clearance violation and a short
+/// circuit like over a solid one; on the Keep-Out layer a clearance violation; with the keep-out flag nothing, where a
+/// solid one is a clearance violation. The online check follows the region and its moves without a rebuild.
+#[test]
+fn a_track_over_a_named_region() {
+    use tr_model::{mm, Contour, Point, Rect, RegionKind, Shape};
+    let mut b = Board::builder(2, mm(1.6));
+    b.outline_rect(Rect::new(Point::mm(0.0, 0.0), Point::mm(40.0, 30.0)));
+    let (a, other) = (b.net("A"), b.net("B"));
+    rule(&mut b, "Clearance", RuleKind::Clearance { gap: mm(0.254) });
+    let short = RuleKind::ShortCircuit { allowed: false };
+    rule(&mut b, "ShortCircuit", short);
+    b.add_track(
+        TOP,
+        Point::mm(5.0, 10.0),
+        Point::mm(25.0, 10.0),
+        mm(0.2),
+        Some(a),
+    );
+    let square = Shape::new(Contour::rect(Rect::new(
+        Point::mm(10.0, 8.0),
+        Point::mm(14.0, 12.0),
+    )));
+    let id = b.add_region(TOP, square, RegionKind::Copper, None);
+    let base = b.build();
+    let types: BTreeSet<RuleType> = [RuleType::Clearance, RuleType::ShortCircuit].into();
+    let over = |layer, keepout, kind, net| {
+        let mut e = BoardBuilder::from_board(base.clone());
+        let r = e.region_mut(id).unwrap();
+        (r.layer, r.flags.keepout, r.kind, r.net) = (layer, keepout, kind, net);
+        let v = batch(&e.build(), &types);
+        v.iter()
+            .filter_map(|x| x.rule_type.clone())
+            .collect::<BTreeSet<_>>()
+    };
+    let clearance = BTreeSet::from([RuleType::Clearance]);
+    let ko = Layer::KeepOut;
+    for (layer, keepout, net, solid, named) in [
+        // (measured: a short circuit too, which our check reports only between two nets)
+        (TOP, false, None, &clearance, &clearance),
+        (TOP, false, Some(other), &types, &types),
+        (TOP, true, None, &clearance, &BTreeSet::new()),
+        (ko, false, None, &clearance, &clearance),
+        (ko, true, None, &clearance, &BTreeSet::new()),
+    ] {
+        let what = format!("{layer:?} {keepout} {net:?}");
+        assert_eq!(
+            over(layer, keepout, RegionKind::Copper, net),
+            *solid,
+            "{what}"
+        );
+        assert_eq!(
+            over(layer, keepout, RegionKind::Named, net),
+            *named,
+            "{what}"
+        );
+    }
+
+    let mut e = BoardBuilder::from_board(base.clone());
+    e.region_mut(id).unwrap().kind = RegionKind::Named;
+    let mut b = e.build();
+    let mut s = OnlineState::new(&b, &self::types());
+    let found = s.violations().len();
+    assert!(found > 0);
+    step(&mut s, &mut b, "moved away", |b| {
+        b.translate(id, Point::mm(0.0, 10.0));
+    });
+    assert_eq!(s.violations().len(), 0);
+    step(&mut s, &mut b, "moved back", |b| {
+        b.translate(id, Point::mm(0.0, -10.0));
+    });
+    assert_eq!(s.violations().len(), found);
+}

@@ -1,4 +1,4 @@
-//! QUEUE Q-402 (owner, MCP drawing 2026-12-22): a Generic No ERC placed with `place_no_erc` on the end of an input
+//! Found in an MCP drawing: a Generic No ERC placed with `place_no_erc` on the end of an input
 //! pin takes "Nets containing floating input pins" and "Unconnected objects in net" of that pin out of `validate`;
 //! placed on a wire it takes "Nets with no driving source" of that net out. Pins and nets without a marker are
 //! still reported. Sample project + a part made with `create_symbol` (CI).

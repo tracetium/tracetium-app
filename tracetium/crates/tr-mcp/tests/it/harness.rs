@@ -1,4 +1,4 @@
-//! QUEUE Q-216 ph4 step 4: the read-only tools `harness_library_summary`, `connector_family`, `mating_parts` and
+//! The read-only tools `harness_library_summary`, `connector_family`, `mating_parts` and
 //! `contact_options`. The synthetic KiCad board and library are the files of the Properties test (tr-ui
 //! tests/data/hlmate, ui-script hlmate): J1 = SYN-B2 (in the board MPN table), J2 = SYN-NOPE (in no table). Every
 //! answer is compared with a direct call of the pure lookup on the same library.

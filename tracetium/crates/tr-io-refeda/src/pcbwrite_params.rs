@@ -9,7 +9,7 @@
 //!   empty `VARIANTGUID`. Only the last one is written here.
 //! * a record of the own list is `NAME=…|VALUE=…|ISIMPORTED=TRUE` (9877 of 9877 plain records); with a character
 //!   outside ASCII in the name or the value it is `UNICODE=EXISTS|NAME=…|VALUE=…|ISIMPORTED=TRUE|[UNICODE__NAME=…|]
-//!   [UNICODE__VALUE=…|]UNICODE=EXISTS` – the `UNICODE__` keys hold decimal code points (comma list), NAME / VALUE
+//!   [UNICODE__VALUE=…|]UNICODE=EXISTS` – the `UNICODE__` keys hold decimal UTF-16 codes (comma list), NAME / VALUE
 //!   the Windows-1252 bytes (865 of 865; a character Windows-1252 cannot hold is `?` or a look-alike letter there –
 //!   `?` is written here).
 //!
@@ -30,6 +30,8 @@ fn err(m: impl Into<String>) -> crate::Error {
     crate::Error::Format(m.into())
 }
 
+/// The text of a list with codes beyond 16 bits, as earlier versions of this writer stored a character outside the
+/// basic plane; [`crate::unicode_keys`] reads the others.
 fn code_points(v: &str) -> String {
     v.split(',')
         .filter_map(|n| n.trim().parse::<u32>().ok())
@@ -75,9 +77,9 @@ fn parameter_record(name: &str, value: &str) -> Vec<u8> {
             .map(|c| cp1252_encode(c).unwrap_or(b'?'))
             .collect()
     };
-    let points = |s: &str| -> String {
-        s.chars()
-            .map(|c| (c as u32).to_string())
+    let codes = |s: &str| -> String {
+        s.encode_utf16()
+            .map(|unit| unit.to_string())
             .collect::<Vec<_>>()
             .join(",")
     };
@@ -93,11 +95,11 @@ fn parameter_record(name: &str, value: &str) -> Vec<u8> {
     body.extend(b"|ISIMPORTED=TRUE");
     if !name.is_ascii() {
         body.extend(b"|UNICODE__NAME=");
-        body.extend(points(name).bytes());
+        body.extend(codes(name).bytes());
     }
     if !value.is_ascii() {
         body.extend(b"|UNICODE__VALUE=");
-        body.extend(points(value).bytes());
+        body.extend(codes(value).bytes());
     }
     if unicode {
         body.extend(b"|UNICODE=EXISTS");
@@ -196,7 +198,7 @@ pub(crate) fn write_parameters(
         done.insert(ix);
         let have: Vec<(String, String)> = body
             .iter()
-            .map(|r| parameter_of(&crate::records::parse_props(r)))
+            .map(|r| parameter_of(&crate::unicode_keys::props(r)))
             .collect();
         if have == w.list {
             out.extend(framed(recs[i]));
@@ -311,7 +313,7 @@ mod tests {
         let mut take = 0usize;
         let mut keep = false;
         for r in recs {
-            let p = crate::records::parse_props(r);
+            let p = crate::unicode_keys::props(r);
             if p.get("PRIMITIVEID").is_some() {
                 take = p.get("COUNT").unwrap().parse().unwrap();
                 keep = p.get("APPURTENANCE").is_none();
@@ -379,7 +381,7 @@ mod tests {
         assert!(data.ends_with(&before[t0..]));
         let kept = text("|NAME=Tolerance|VALUE=1%|ISIMPORTED=TRUE");
         assert!(data.windows(kept.len()).any(|w| w == kept));
-        // the text outside ASCII: Windows-1252 bytes (`?` for the ohm sign) plus its code points
+        // the text outside ASCII: Windows-1252 bytes (`?` for the ohm sign) plus its codes
         let mut uni = b"|UNICODE=EXISTS|NAME=Rating|VALUE=0,1 W \xb15 ?|ISIMPORTED=TRUE|UNICODE__VALUE=48,44,49,32,87,32,177,53,32,937|UNICODE=EXISTS".to_vec();
         uni.push(0);
         let uni = framed(&uni);
@@ -416,6 +418,44 @@ mod tests {
             },
         )]);
         assert!(write_parameters(&mut stream(), &want).is_err());
+    }
+
+    /// A character outside the basic plane is two codes, as for every other text of the board. A record nobody changed
+    /// keeps its bytes, also one with the single large code an earlier version wrote.
+    #[test]
+    fn a_character_of_two_codes_is_written_as_two_and_kept_when_a_neighbour_changes() {
+        let kept = [
+            text("|UNICODE=EXISTS|NAME=?|VALUE=?|ISIMPORTED=TRUE|UNICODE__NAME=55357,56833|UNICODE__VALUE=55357,56832|UNICODE=EXISTS"),
+            text("|UNICODE=EXISTS|NAME=Old|VALUE=?|ISIMPORTED=TRUE|UNICODE__VALUE=128512|UNICODE=EXISTS"),
+        ];
+        let mut data = text("|PRIMITIVEID=AAAAAAAA|ID=Component#0|VARIANTGUID=|COUNT=3");
+        data.extend(kept.concat());
+        data.extend(text("|NAME=Tolerance|VALUE=1%|ISIMPORTED=TRUE"));
+        let mut s = vec![
+            ("/PrimitiveParameters/Header".into(), vec![1, 0, 0, 0]),
+            ("/PrimitiveParameters/Data".into(), data),
+        ];
+        let list = l(&[
+            ("\u{1f601}", "\u{1f600}"),
+            ("Old", "\u{1f600}"),
+            ("Tolerance", "2%"),
+            ("New\u{1f601}", "a\u{1f600}Ω"),
+        ]);
+        let want = BTreeMap::from([(
+            0,
+            Wanted {
+                uid: None,
+                designator: "R1",
+                list: &list,
+            },
+        )]);
+        assert_eq!(write_parameters(&mut s, &want).unwrap(), 1);
+        assert_eq!(own(&s)[0].1, list);
+        let has = |r: &[u8]| s[1].1.windows(r.len()).any(|w| w == r);
+        assert!(kept.iter().all(|r| has(r)));
+        assert!(has(
+            b"|UNICODE__NAME=78,101,119,55357,56833|UNICODE__VALUE=97,55357,56832,937|"
+        ));
     }
 
     #[test]

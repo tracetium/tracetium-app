@@ -409,13 +409,13 @@ pub struct Coverage {
     pub vet: crate::vet::VetStatus,
     /// Bodies that repeat an earlier body's (shell, unit) – under another
     /// placement or another solid record: meshed once, copied with the
-    /// relative transform (run 14).
+    /// relative transform.
     pub bodies_shared: usize,
     /// Own-meshed faces whose record repeats an earlier face of the same
     /// shell without its name (a face cloned under a new id, a face listed
-    /// twice): meshed once, the copy reused (run 18).
+    /// twice): meshed once, the copy reused.
     pub faces_shared: usize,
-    /// Q-226: budget checks of this (calling) thread that found the wall-clock
+    /// Budget checks of this (calling) thread that found the wall-clock
     /// cap of the nominal clock passed ([`MeshOptions::nominal_clock`]); > 0
     /// means a refinement may have stopped at a load-dependent point.
     pub budget_wall_cuts: usize,
@@ -517,7 +517,7 @@ pub struct MeshOptions {
     /// [`Coverage::faces_cut`]). Bounds the caller's time after a truck
     /// deadline on hostile geometry.
     pub own_budget: Option<Duration>,
-    /// Q-226: `Some(cap)` runs the own-mesher budgets on the nominal work
+    /// `Some(cap)` runs the own-mesher budgets on the nominal work
     /// clock (`uvfix::budget::nominal_clock`): a budget ends after the same
     /// work on every machine and at every load, so a mesh is repeatable
     /// (tests, corpus probes); `cap` times a budget is still the wall-clock
@@ -656,12 +656,22 @@ fn mesh_shell(
         .collect();
     retry.extend((0..faces).filter(|&i| own[i]));
     let failed_idx = retry;
+    // vertices of the merged polygon come face by face: first vertex → step face
+    let mut first_vertex: Vec<(usize, usize)> = vec![];
+    let mut count = 0;
+    for (k, face) in meshed.faces.iter().enumerate() {
+        if let Some(s) = &face.surface {
+            first_vertex.push((count, truck_idx[k]));
+            count += s.positions().len();
+        }
+    }
     let poly = meshed.to_polygon();
     let t = body.transform;
     let mut m = Mesh::default();
     let mut map: HashMap<(usize, Option<usize>), u32> = HashMap::new();
     let pos = poly.positions();
     let nor = poly.normals();
+    let face_known = aligned && count == pos.len();
     for tri in poly.faces().triangle_iter() {
         let ps: Vec<[f64; 3]> = tri
             .iter()
@@ -699,6 +709,12 @@ fn mesh_shell(
                 };
                 m.positions.push(ps[k].map(|x| x as f32));
                 m.normals.push(n.arr().map(|x| x as f32));
+                m.colors.push(if face_known {
+                    let k = first_vertex.partition_point(|&(p, _)| p <= v.pos);
+                    face_mark(k.checked_sub(1).map(|k| first_vertex[k].1))
+                } else {
+                    face_mark(None)
+                });
                 (m.positions.len() - 1) as u32
             });
             m.indices.push(idx);
@@ -731,6 +747,7 @@ fn mesh_shell(
                     let q = t.apply_vec(crate::geom::v3(n[0] as f64, n[1] as f64, n[2] as f64));
                     *n = [q.x as f32, q.y as f32, q.z as f32];
                 }
+                fm.paint(face_mark(Some(i)));
                 m.append(&fm);
                 failed -= 1;
                 rescued += 1;
@@ -738,6 +755,53 @@ fn mesh_shell(
         }
     }
     Ok((m, faces, failed, rescued, paths))
+}
+
+/// While a body is meshed its vertex colours carry the position of the face
+/// in the shell's face list, so that bodies sharing one mesh still get the
+/// colours of their own faces. [`paint_faces`] turns the marks into colours.
+/// `f32` holds the position exactly up to 2^24 faces, later ones stay unmarked.
+pub(crate) fn face_mark(face: Option<usize>) -> [f32; 3] {
+    match face {
+        Some(i) if i < (1 << 24) => [i as f32, 0.0, 0.0],
+        _ => [-1.0, 0.0, 0.0],
+    }
+}
+
+/// The own style of every face of a shell, in the order of its face list
+/// (empty when no face has one).
+fn face_colours(
+    f: &StepFile,
+    shell: u64,
+    colours: &HashMap<u64, [f32; 3]>,
+) -> Vec<Option<[f32; 3]>> {
+    if colours.is_empty() {
+        return vec![];
+    }
+    let of_face = |id: u64| {
+        colours.get(&id).copied().or_else(|| {
+            let r = f.get(id).filter(|r| r.is("ORIENTED_FACE"))?;
+            let element = r.params().get(1).and_then(|x| x.as_ref_id())?;
+            colours.get(&element).copied()
+        })
+    };
+    let all: Vec<_> = shell_faces(f, shell).into_iter().map(of_face).collect();
+    if all.iter().all(Option::is_none) {
+        return vec![];
+    }
+    all
+}
+
+/// Colour a body: a face with its own style keeps it, everything else takes
+/// the colour of the body.
+fn paint_faces(m: &mut Mesh, faces: &[Option<[f32; 3]>], body: [f32; 3]) {
+    if faces.is_empty() || m.colors.len() != m.positions.len() {
+        return m.paint(body);
+    }
+    for c in &mut m.colors {
+        let own = (c[0] >= 0.0).then(|| faces.get(c[0] as usize)).flatten();
+        *c = own.copied().flatten().unwrap_or(body);
+    }
 }
 
 /// Sharing key of a shell: plain CLOSED_SHELL / OPEN_SHELL records by their
@@ -815,7 +879,7 @@ pub fn mesh_shell_own(f: &StepFile, body: &Body, opts: &MeshOptions, scale: f64)
         Option<(Mesh, crate::facemesh::FacePath, usize)>,
     > = std::collections::HashMap::new();
     let mut shared_faces = 0usize;
-    for &fid in &faces {
+    for (i, &fid) in faces.iter().enumerate() {
         // ORIENTED_FACE(name, face_element, orientation)
         let (face, flip) = match f.get(fid) {
             Some(r) if r.is("ORIENTED_FACE") => (
@@ -825,7 +889,7 @@ pub fn mesh_shell_own(f: &StepFile, body: &Body, opts: &MeshOptions, scale: f64)
             _ => (fid, false),
         };
         // faces with the same content (a face record cloned under a new id,
-        // one face listed twice) are meshed once (run 18): the content is
+        // one face listed twice) are meshed once: the content is
         // the record without its name, so clones share every boundary and
         // the surface and give the identical mesh
         let key = face_key(f, face);
@@ -873,6 +937,7 @@ pub fn mesh_shell_own(f: &StepFile, body: &Body, opts: &MeshOptions, scale: f64)
             let q = t.apply_vec(crate::geom::v3(n[0] as f64, n[1] as f64, n[2] as f64));
             *n = [q.x as f32, q.y as f32, q.z as f32];
         }
+        fm.paint(face_mark(Some(i)));
         m.append(&fm);
     }
     paths[3] = shared_faces;
@@ -1067,7 +1132,7 @@ pub(crate) fn wrong_ref_type<L: crate::p21::Lookup + ?Sized>(
     r: &crate::p21::Record,
 ) -> Option<String> {
     // simple records (nearly all): one match on the name instead of a part
-    // lookup per table row (run 12: 30 → ≈ 10 ms on a 100 k-record file)
+    // lookup per table row (30 → ≈ 10 ms on a 100 k-record file)
     if let crate::p21::Record::Simple(p) = r {
         if !matches!(
             p.name.as_str(),
@@ -1265,7 +1330,7 @@ pub fn tessellate_parsed(
     opts: &MeshOptions,
 ) -> Result<(Mesh, Coverage), MeshError> {
     let mut cov = Coverage::default();
-    // Q-226: deterministic budgets on request (tests, probes); the app keeps the wall clock
+    // deterministic budgets on request (tests, probes); the app keeps the wall clock
     let _clock = opts.nominal_clock.map(crate::uvfix::budget::nominal_clock);
     crate::uvfix::budget::take_wall_cut();
     for (n, c) in f.type_histogram() {
@@ -1316,11 +1381,11 @@ pub fn tessellate_parsed(
         ));
     }
     let colours = crate::style::item_colours(f);
-    // a body repeating an earlier (shell, unit) is meshed once: run 14 found a
+    // a body repeating an earlier (shell, unit) is meshed once: a
     // representation diamond with 82 k placements of one box meshed body by
     // body (6.9 s past a 1 s budget), and 20 k solid records on one shell.
     // The item only picks the colour (painted per body below).
-    // Run 15: distinct plain shell records listing the same faces (a cloned
+    // Distinct plain shell records listing the same faces (a cloned
     // shell record) share as well – keyed by their face list.
     let leader: Vec<usize> = {
         let mut content: HashMap<u64, u128> = HashMap::new();
@@ -1380,7 +1445,7 @@ pub fn tessellate_parsed(
         }
     }
     // bodies that never go to truck are meshed here, in parallel with the
-    // truck worker, each under its own budget (run 12: in the worker their
+    // truck worker, each under its own budget (in the worker their
     // meshing was cut at the truck deadline and then done a second time here)
     let (own_jobs, for_truck): (Vec<Job>, Vec<Job>) = for_truck
         .into_iter()
@@ -1427,7 +1492,7 @@ pub fn tessellate_parsed(
                 let _clock = o.nominal_clock.map(crate::uvfix::budget::nominal_clock);
                 // own meshing in the worker stops at the truck deadline (past
                 // it the caller re-meshes the body itself and abandons this
-                // thread) and after the own budget per body: run 12 found a
+                // thread) and after the own budget per body: a
                 // CBS face on a cylinder at 1e308 meshed here without any
                 // budget, still running long after the caller had given up
                 let _deadline = crate::uvfix::budget::set_wall(end);
@@ -1589,7 +1654,9 @@ pub fn tessellate_parsed(
                     .or_else(|| colours.get(&b.shell))
                     .copied()
                     .unwrap_or(DEFAULT_COLOR);
-                m.paint(c);
+                // the marks count along the face list of the shell that was meshed
+                let meshed = bs[leader[i]].shell;
+                paint_faces(&mut m, &face_colours(f, meshed, &colours), c);
                 mesh.append(&m);
             }
             Err(e) => {
@@ -1651,7 +1718,7 @@ mod ref_type_table_tests {
 mod nominal_clock_tests {
     use super::*;
 
-    /// Q-226: on the nominal work clock the own-mesher budget ends after the same work at any machine speed or
+    /// On the nominal work clock the own-mesher budget ends after the same work at any machine speed or
     /// load, so the same file gives the very same mesh. A fine torus whose refinement the budget cuts is meshed
     /// at normal speed and on a pretended much slower machine (every counted nanosecond of work burns 10 more of
     /// CPU): identical positions and indices, and the wall-clock cap never hit. Control: on the wall clock the
@@ -1694,9 +1761,9 @@ mod nominal_clock_tests {
             m.positions.iter().map(|p| p.map(f32::to_bits)).collect()
         };
         assert_eq!(bits(&a), bits(&b));
-        // control: the wall clock gives the slower machine a coarser mesh. On a busy shared test machine (D-127)
-        // both wall-clock runs can be cut at their first budget check and give the same coarsest mesh (desktop run
-        // 47537327537, linux-wsl: 22654 / 22654), so the control is tried up to 5 times with a growing pause.
+        // control: the wall clock gives the slower machine a coarser mesh. On a busy shared test machine
+        // both wall-clock runs can be cut at their first budget check and give the same coarsest mesh (seen on
+        // linux-wsl: 22654 / 22654), so the control is tried up to 5 times with a growing pause.
         let mut pause = Duration::from_secs(1);
         let (w, ws) = loop {
             let (w, cw) = run(None, 0);

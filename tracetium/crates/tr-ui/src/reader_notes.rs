@@ -1,4 +1,4 @@
-//! What a reader could not use of a library, or of the images of a sheet, said in Messages (QUEUE Q-250): one line
+//! What a reader could not use of a library, or of the images and harness objects of a sheet, said in Messages (QUEUE Q-250): one line
 //! for each file, again only when it changes. A board says it when it is opened (`inventory::board_message`).
 
 use std::collections::HashMap;
@@ -15,6 +15,7 @@ pub enum Part {
     Symbols,
     Footprints,
     Images,
+    Harness,
 }
 
 #[derive(Default)]

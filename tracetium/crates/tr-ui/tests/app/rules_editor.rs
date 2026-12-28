@@ -648,6 +648,22 @@ fn values_units_clearance_matrix_and_invalid_ranges() {
         raw(&h, "OBJECTCLEARANCES"),
         "ClearanceObj_Via-ClearanceObj_Hole:120000"
     );
+    // the pairs differ: Minimum Clearance has no single value, one typed there is every pair's – also the value the
+    // rule already has (measured in RefEDA)
+    let value =
+        |h: &Harness<'static, TracetiumApp>| h.get_by_label("Minimum Clearance field").value();
+    assert_eq!(value(&h).as_deref(), Some("N/A"));
+    type_into(&mut h, "Minimum Clearance field", "8");
+    assert_eq!(raw(&h, "OBJECTCLEARANCES"), "");
+    assert_eq!(raw(&h, "GENERICCLEARANCE"), "8mil");
+    assert_eq!(value(&h).as_deref(), Some("8 mil"));
+    click(&mut h, "Cell Hole Via");
+    let cells = "Clearance for the selected cells";
+    h.get_by_label(cells).focus();
+    h.run_steps(2);
+    h.get_by_label(cells).type_text("12");
+    h.run_steps(2);
+    click(&mut h, "Set");
     // OK: one undo step for everything; save → reopen shows the edits
     let depth = undo_depth(&h);
     click(&mut h, "OK");

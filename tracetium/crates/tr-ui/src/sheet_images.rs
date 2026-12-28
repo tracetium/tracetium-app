@@ -5,7 +5,7 @@ use crate::reader_notes::Part;
 use crate::{decode_rgba, TracetiumApp};
 use std::path::Path;
 use std::sync::Arc;
-use tr_render::sheet::{DecodedImage, SheetImages};
+use tr_render::sheet::{with_system_texts, DecodedImage, SheetImages, SystemValues};
 
 /// The images of one loaded sheet; the handles keep the textures alive.
 pub(crate) struct Loaded {
@@ -18,10 +18,16 @@ pub(crate) struct Loaded {
 /// Loaded sheet document → its images.
 pub(crate) type LoadedImages = std::collections::HashMap<String, Loaded>;
 
-/// Run `f`, which paints the sheet `doc`, with the sheet's own images: two sheets can embed different images under one
-/// name.
-pub(crate) fn with_images_of<R>(loaded: &LoadedImages, doc: &str, f: impl FnOnce() -> R) -> R {
-    tr_render::sheet::with_sheet_images(loaded.get(doc).map(|l| l.images.clone()), f)
+/// Run `f`, which paints the sheet `doc`, with the sheet's own images (two sheets can embed different images under one
+/// name) and its own `texts` ([`OpenProject::system_texts`]).
+pub(crate) fn with_images_of<R>(
+    loaded: &LoadedImages,
+    doc: &str,
+    texts: Option<SystemValues>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let images = loaded.get(doc).map(|l| l.images.clone());
+    with_system_texts(texts, || tr_render::sheet::with_sheet_images(images, f))
 }
 
 /// The embedded images (`Storage` stream) of a sheet file. Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the
@@ -83,9 +89,12 @@ impl TracetiumApp {
         }
     }
 
-    /// Run `f`, which paints the open sheet `doc` outside the window's frame, with the sheet's own images.
+    /// Run `f`, which paints the open sheet `doc` outside the window's frame, with the sheet's own images and
+    /// system texts.
     pub fn with_images_of<R>(&self, doc: &str, f: impl FnOnce() -> R) -> R {
-        with_images_of(&self.sheet_images, doc, f)
+        let p = self.project.as_ref();
+        let texts = p.and_then(|p| p.system_texts(doc, self.variant.as_deref()));
+        with_images_of(&self.sheet_images, doc, texts, f)
     }
 }
 

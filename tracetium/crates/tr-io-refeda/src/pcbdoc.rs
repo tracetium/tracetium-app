@@ -11,7 +11,6 @@ pub use crate::pcbdoc_follow::{
 };
 use crate::records::parse_props;
 use std::collections::HashMap;
-use std::io::Read;
 use tr_model::layer::{CopperKind, DielectricKind, Layer, Side, StackEntry, Stackup};
 use tr_model::pcb::*;
 use tr_model::sch::Props;
@@ -23,9 +22,15 @@ use tr_model::{Board, BoardBuilder, ComponentId, NetId};
 mod board_regions;
 #[path = "pcbdoc_pad_sides.rs"]
 mod pad_sides;
+#[path = "pcbdoc_source.rs"]
+mod source;
 
+pub use crate::dimension_words::dimension_affix;
+use crate::dimension_words::value_format;
 use board_regions::{board_region_ring, wider_than};
-use pad_sides::{mask_sides, through_hole_paste};
+pub(crate) use pad_sides::flip_copper_shift;
+use pad_sides::{copper_shift, mask_sides, through_hole_paste};
+use source::{stream, Source};
 
 /// Statistics of one read (counts per kind, skipped records) – for oracle tests and the Messages panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -54,13 +59,9 @@ pub struct PcbReadStats {
     /// The file has no Design Rule Checker options record (a board made by Add New before Q-114): the board got the
     /// default record ([`crate::sample::drc_options_record`]); the writer adds the section once the options change.
     pub drc_options_default: bool,
-}
-
-fn stream(comp: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
-    let mut s = comp.open_stream(name).ok()?;
-    let mut v = Vec::new();
-    s.read_to_end(&mut v).ok()?;
-    Some(v)
+    /// The file holds what an earlier version wrote wrong and every save repairs, also one without an edit: a wrong
+    /// count of its Unicode texts (Q-548) or texts with zeros as their second place (Q-137).
+    pub repaired_by_save: bool,
 }
 
 /// The settings of a polygon pour from its `Polygons6` record.
@@ -114,7 +115,7 @@ fn text_records(data: &[u8]) -> Vec<Props> {
     while i + 4 <= data.len() {
         let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
         let end = (i + 4 + n).min(data.len());
-        out.push(parse_props(&data[i + 4..end]));
+        out.push(crate::unicode_keys::props(&data[i + 4..end]));
         i = end;
     }
     out
@@ -873,7 +874,7 @@ pub fn read_pcbdoc_mapped(
     name: &str,
     bytes: &[u8],
 ) -> crate::Result<(Board, PcbReadStats, SourceMap)> {
-    let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(bytes))
+    let mut comp = Source::open(bytes)
         .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
     let board_p = stream(&mut comp, "/Board6/Data")
         .map(|d| text_records(&d))
@@ -888,6 +889,7 @@ pub fn read_pcbdoc_mapped(
         length(board_p.get("ORIGINX").unwrap_or("0")),
         length(board_p.get("ORIGINY").unwrap_or("0")),
     ));
+    b.shows_mil(board_p.get("DISPLAYUNIT").map(str::trim) == Some("1"));
     b.set_grids(crate::pcbgrid::grids_from(&board_p));
     b.set_guides(crate::pcbgrid::guides_from(&board_p));
     b.drill_symbols(drill_symbols(
@@ -1192,6 +1194,7 @@ pub fn read_pcbdoc_mapped(
     {
         let h = head(r);
         let Some(layer) = layer_of(h.layer, &copper) else {
+            st.skipped.push(format!("arc on layer id {}", h.layer));
             continue;
         };
         let layer = mech_beyond_16(r, 52, layer);
@@ -1255,6 +1258,7 @@ pub fn read_pcbdoc_mapped(
                 x.tented_top = h.flags & VIA_TENTED_TOP != 0;
                 x.tented_bottom = h.flags & VIA_TENTED_BOTTOM != 0;
             }
+            crate::own_connect::read_via(x, r, &mut st.skipped);
         }
         if !manual {
             via_ids.push(id);
@@ -1269,6 +1273,7 @@ pub fn read_pcbdoc_mapped(
     {
         let h = head(r);
         let Some(layer) = layer_of(h.layer, &copper) else {
+            st.skipped.push(format!("fill on layer id {}", h.layer));
             continue;
         };
         let layer = mech_beyond_16(r, 42, layer);
@@ -1319,6 +1324,7 @@ pub fn read_pcbdoc_mapped(
         let h = head(g);
         let per = blocks.get(5).copied().unwrap_or(&[]);
         let pos = Point::new(c(g, 13), c(g, 17));
+        let shift = copper_shift(per);
         let shape_of = |code: u8, sx: Coord, sy: Coord, layer_idx: usize| -> PadShape {
             // alternative shape per layer: 32-entry tables at 532 (shape code, 9 = rounded rectangle) and 564 (corner
             // radius %) of the per-layer block – same offsets in the 651-, 666- and 681-byte blocks of the corpus
@@ -1341,7 +1347,7 @@ pub fn read_pcbdoc_mapped(
                 kind,
                 size_x: sx,
                 size_y: sy,
-                offset: Point::ORIGIN,
+                offset: shift,
             }
         };
         let top = shape_of(g[49], c(g, 21), c(g, 25), 0);
@@ -1392,6 +1398,7 @@ pub fn read_pcbdoc_mapped(
         if let Some(p) = b.pad_mut(id) {
             p.rotation = rot;
             p.flags = flags(&h);
+            crate::own_connect::read_pad(p, g, &copper, &mut st.skipped);
             // paste / solder-mask "no opening" (census R20261104T1108 on the RefEDA ODB++ oracle board, 553 pads):
             // geometry i32 @86 = paste-mask expansion, @90 = solder-mask expansion (internal units); a value
             // <= PAD_NO_OPENING means RefEDA writes no paste (41 pads) / no mask opening (18 pads) for that pad,
@@ -1442,9 +1449,11 @@ pub fn read_pcbdoc_mapped(
     // texts: type 5 | u32 len | geometry | u32 len | pascal string (special strings like ".Designator" kept raw)
     let tdata = stream(&mut comp, "/Texts6/Data").unwrap_or_default();
     // Unicode texts (LOUT 26a): the 8-bit pascal string is a stand-in where the text has non-Latin-1 characters
-    let wide = stream(&mut comp, "/WideStrings6/Data")
-        .map(|d| wide_strings(&d))
-        .unwrap_or_default();
+    let wide = stream(&mut comp, "/WideStrings6/Data").unwrap_or_default();
+    let header = stream(&mut comp, "/WideStrings6/Header").unwrap_or_default();
+    st.repaired_by_save = crate::pcbwrite::wide::wrong_count_of(&wide, &header).is_some()
+        || crate::pcbwrite::text_place::has_zero_place(&tdata);
+    let wide = wide_strings(&wide);
     let mut i = 0usize;
     let mut rec_ix = 0usize;
     while i + 5 <= tdata.len() {
@@ -1474,6 +1483,7 @@ pub fn read_pcbdoc_mapped(
         }
         let h = head(g);
         let Some(layer) = layer_of(h.layer, &copper) else {
+            st.skipped.push(format!("text on layer id {}", h.layer));
             continue;
         };
         let layer = mech_beyond_16(g, 226, layer);
@@ -1537,18 +1547,7 @@ pub fn read_pcbdoc_mapped(
             .and_then(|n| u16::try_from(n).ok())
             .and_then(net);
         let settings = pour_settings(&p);
-        // names are sometimes stored as comma-separated character codes ("71,78,68" = "GND")
-        let raw_name = p.get("NAME").unwrap_or("");
-        let name: String = if !raw_name.is_empty()
-            && raw_name.split(',').all(|c| c.trim().parse::<u8>().is_ok())
-        {
-            raw_name
-                .split(',')
-                .map(|c| c.trim().parse::<u8>().unwrap_or(b'?') as char)
-                .collect()
-        } else {
-            raw_name.to_string()
-        };
+        let name = crate::polygon_name::decode(p.get("NAME").unwrap_or(""));
         let id = b.add_polygon(&name, layer, outline_from(&p), pn, settings);
         if let Some(x) = b.polygon_mut(id) {
             // LOCKED = the Properties tick "Locked" (the same key locks a component); PRIMITIVELOCK is another
@@ -1645,6 +1644,8 @@ pub fn read_pcbdoc_mapped(
         let kind = match props.get_i64("KIND").unwrap_or(0) {
             _ if props.flag("ISBOARDCUTOUT") => RegionKind::BoardCutout,
             1 => RegionKind::PolygonCutout,
+            // Q-520 (measured): the copper files of RefEDA hold KIND 0 only
+            2 => RegionKind::Named,
             3 => RegionKind::BoardCutout,
             4 => RegionKind::Cavity,
             _ => RegionKind::Copper,
@@ -1679,6 +1680,7 @@ pub fn read_pcbdoc_mapped(
     {
         let h = head(r);
         if r.len() < 22 {
+            st.skipped.push("3D body without its text part".into());
             continue;
         }
         let pl = u32::from_le_bytes([r[18], r[19], r[20], r[21]]) as usize;
@@ -1788,11 +1790,13 @@ pub fn read_pcbdoc_mapped(
             let ordinal = u16::from_le_bytes([d[i], d[i + 1]]);
             let n = u32::from_le_bytes([d[i + 2], d[i + 3], d[i + 4], d[i + 5]]) as usize;
             let end = (i + 6 + n).min(d.len());
-            let p = parse_props(&d[i + 6..end]);
+            let p = crate::unicode_keys::props(&d[i + 6..end]);
             i = end;
             let before = b.board().rules().len();
             let ignored = tr_model::rule_record::ignored_connect_options(&p.0);
             st.skipped.extend(ignored.into_iter().map(String::from));
+            st.notes
+                .extend(tr_model::rule_lengths::unusable_lengths(&p.0));
             let id = b.add_rule_record(Some(ordinal), p.0);
             map.rules.push(id);
             // via / pad tenting of a SolderMaskExpansion rule (applied below)
@@ -1930,6 +1934,8 @@ pub fn read_pcbdoc_mapped(
             }
         }
     }
+    b.pours_pass_edge(true);
+    st.skipped.append(&mut comp.notes);
     Ok((b.build(), st, map))
 }
 
@@ -2053,7 +2059,7 @@ pub(crate) fn dimension_lines(
         line(at(c0 - arrow_len), lo, lw);
         line(hi, at(c1 + arrow_len), lw);
     }
-    let text = dimension_text(p, c1 - c0, manual, inside);
+    let text = dimension_text(p, c1 - c0, board.shows_mil(), manual, inside);
     Some(tr_model::Dimension {
         measured,
         layer,
@@ -2215,10 +2221,12 @@ pub(crate) fn linear_dimension_record(
         .map(|(_, v)| length(v) as f64)
         .filter(|v| *v > 0.0)
         .unwrap_or(mil(NEW_DIM_TEXT_HEIGHT_MIL) as f64);
-    let text = format!(
-        "{}mm",
-        dim_value_string(len / tr_model::units::UNITS_PER_MM as f64, 2)
-    );
+    let text = tr_dim::ValueFormat {
+        suffix: "mm".into(),
+        precision: 2,
+        ..Default::default()
+    }
+    .length(len);
     // the text runs along w; its up direction is w turned 90° (+y unrotated, -x at 90°); the stored location sits
     // half a box below the line
     let text_rot = (wy.atan2(wx).to_degrees() * 1000.0).round() / 1000.0;
@@ -2854,7 +2862,7 @@ pub fn dimension_unit_changes(rec: &[(String, String)], unit: &str) -> Vec<(Stri
             .map(|(_, s)| *s)
     };
     if let (Some(os), Some(ns)) = (suffix_of(old), suffix_of(unit)) {
-        if get("TEXTSUFFIX") == Some(os) && os != ns {
+        if dimension_affix(rec, "TEXTSUFFIX") == os && os != ns {
             out.extend(dimension_affix_changes("TEXTSUFFIX", ns).unwrap_or_default());
         }
     }
@@ -2871,53 +2879,25 @@ pub fn dimension_unit_changes(rec: &[(String, String)], unit: &str) -> Vec<(Stri
 /// across-line offset is kept. Stroke-font dimension texts have no corpus instance: the same rule is applied, unproven.
 const DIM_TEXT_BOX_DELTA: f64 = 0.134_965_4;
 
-/// Decimal string of a dimension value with `prec` decimals and `.` as separator (RefEDA follows the OS locale there).
-/// The value is first rounded to 5 decimals, then half-up to `prec` (RefEDA rounds a span just below a half step up – a single binary
-/// rounding would round it down; one corpus instance).
-fn dim_value_string(v: f64, prec: usize) -> String {
-    let fine = (v.abs() * 1e5).round() as i128;
-    let prec = prec.min(5) as u32;
-    let step = 10i128.pow(5 - prec);
-    let q = (fine + step / 2) / step;
-    let neg = v < 0.0 && q != 0;
-    let scale = 10i128.pow(prec);
-    let (int, frac) = (q / scale, q % scale);
-    let sign = if neg { "-" } else { "" };
-    if prec == 0 {
-        format!("{sign}{int}")
-    } else {
-        format!("{sign}{int}.{frac:0w$}", w = prec as usize)
-    }
-}
-
 /// The text RefEDA generates for a linear dimension of length `len` (model units):
-/// - string = TEXTPREFIX + length in TEXTDIMENSIONUNIT with TEXTPRECISION decimals + TEXTSUFFIX (the suffix holds the
-///   unit when RefEDA shows one; TEXTFORMAT 10 is the only corpus value);
+/// - the string as [`value_format`] says (`mils`: the board's unit is mil), `None` when nothing is left of it;
 /// - Manual: the location is TEXT1X / TEXT1Y as stored;
 /// - Auto: along the line the location is TEXT1's (RefEDA keeps the stored value there – recomputing it would need the
 ///   TrueType ink widths); across the line it moves by [`DIM_TEXT_BOX_DELTA`] × TEXTHEIGHT: half of it towards the
 ///   text's top when the text sits between the arrows, all of it towards the bottom otherwise;
 /// - rotation TEXT1ANGLE, height TEXTHEIGHT, font FONTNAME when USETTFONTS, else the stroke font (TEXTLINEWIDTH).
-fn dimension_text(p: &Props, len: f64, manual: bool, inside: bool) -> Option<tr_model::DimText> {
+fn dimension_text(
+    p: &Props,
+    len: f64,
+    mils: bool,
+    manual: bool,
+    inside: bool,
+) -> Option<tr_model::DimText> {
     let num = |k: &str| p.get(k).map(length);
-    let per_unit = match p.get("TEXTDIMENSIONUNIT").map(str::trim) {
-        Some("Mils") => tr_model::units::UNITS_PER_MIL as f64,
-        Some("Inches") => tr_model::units::UNITS_PER_INCH as f64,
-        Some("Centimeters") => 10.0 * tr_model::units::UNITS_PER_MM as f64,
-        Some("Meters") => 1000.0 * tr_model::units::UNITS_PER_MM as f64,
-        _ => tr_model::units::UNITS_PER_MM as f64,
-    };
-    let prec = p
-        .get("TEXTPRECISION")
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .unwrap_or(2)
-        .min(12);
-    let text = format!(
-        "{}{}{}",
-        p.get("TEXTPREFIX").unwrap_or(""),
-        dim_value_string(len / per_unit, prec),
-        p.get("TEXTSUFFIX").unwrap_or("")
-    );
+    let text = value_format(&|k| p.get(k), 1, mils).length(len);
+    if text.is_empty() {
+        return None;
+    }
     let height = num("TEXTHEIGHT")?;
     let rotation = float(p.get("TEXT1ANGLE"));
     let t1 = (num("TEXT1X")? as f64, num("TEXT1Y")? as f64);
@@ -2984,11 +2964,24 @@ pub fn read_embedded_model_raw(
     path: &std::path::Path,
     stream_index: u32,
 ) -> crate::Result<Vec<u8>> {
-    let bytes = std::fs::read(path)?;
-    let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(&bytes[..]))
-        .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
-    stream(&mut comp, &format!("/Models/{stream_index}"))
-        .ok_or_else(|| crate::Error::Format(format!("no model stream {stream_index}")))
+    EmbeddedModels::of(&std::fs::read(path)?)?.raw(stream_index)
+}
+
+/// The embedded model streams of a PcbDoc that is in memory.
+pub struct EmbeddedModels<'a>(Source<'a>);
+
+impl<'a> EmbeddedModels<'a> {
+    pub fn of(bytes: &'a [u8]) -> crate::Result<Self> {
+        Source::open(bytes)
+            .map(EmbeddedModels)
+            .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))
+    }
+
+    /// As [`read_embedded_model_raw`].
+    pub fn raw(&mut self, stream_index: u32) -> crate::Result<Vec<u8>> {
+        stream(&mut self.0, &format!("/Models/{stream_index}"))
+            .ok_or_else(|| crate::Error::Format(format!("no model stream {stream_index}")))
+    }
 }
 
 /// Simple scope forms → model scopes; everything else stays a raw query (since tr-model 0.23.0 the code lives in
@@ -3215,6 +3208,18 @@ mod dimension_text_tests {
     }
 
     #[test]
+    fn a_linear_dimension_reads_its_words_from_the_codes_and_the_form() {
+        const AT: &str = "|REFERENCE1POINTX=1000mil|REFERENCE1POINTY=0mil|TEXT1X=0mil|TEXT1Y=0mil";
+        let codes = "|TEXTPREFIXUNIV=76,32|TEXTSUFFIXUNIV=";
+        let t = text(&format!("{AT}{MM}{codes}|TEXTFORMAT=10 (mil)"));
+        assert_eq!(t.text, "L 25.40 (mm)");
+        let board = BoardBuilder::new(2, mil(62.0)).build();
+        let none = record(&format!("{AT}{MM}|TEXTSUFFIXUNIV=|TEXTFORMAT="));
+        let d = dimension_lines(&none, &HashMap::new(), &board, &[]).unwrap();
+        assert!(d.text.is_none() && !d.lines.is_empty());
+    }
+
+    #[test]
     fn auto_text_outside_moves_a_full_box_delta_down() {
         // 40 mil span: the text box does not fit between the arrows
         let t = text(&format!("|TEXTPOSITION=Auto|REFERENCE1POINTX=40mil|REFERENCE1POINTY=0mil|TEXT1X=-100mil|TEXT1Y=230mil{MM}"));
@@ -3231,15 +3236,6 @@ mod dimension_text_tests {
         assert_eq!(t.position, Point::new(mil(123.0), mil(456.0)));
         assert_eq!(t.font, Font::Stroke);
         assert_eq!(t.stroke_width, mil(6.0));
-    }
-
-    #[test]
-    fn value_rounds_in_two_decimal_steps() {
-        assert_eq!(dim_value_string(2.004_999_6, 2), "2.01");
-        assert_eq!(dim_value_string(3.25, 4), "3.2500");
-        assert_eq!(dim_value_string(0.125, 3), "0.125");
-        assert_eq!(dim_value_string(12.0, 0), "12");
-        assert_eq!(dim_value_string(-0.001, 2), "0.00");
     }
 }
 
