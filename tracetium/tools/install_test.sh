@@ -2577,7 +2577,9 @@ _pp = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^
 _ppd = [x for x in _pp if "|libreference=dual|" in x.lower()]
 partprops_saved = [len(_ppd) == 1, all("|currentpartid=2|" in x.lower() for x in _ppd), all("|DesignatorLocked=T|" in x for x in _ppd),
                    sum("|PartIDLocked=F|" in x for x in _ppd) == 1 and sum("|PartIDLocked=" in x for x in _pp) == 1, sum("|DesignatorLocked=" in x for x in _pp) == 1]
-q349_ok = partprops_saved == [True] * 5 and uq349.get("ok") is True and uq349.get("steps_done") == uq349.get("steps_total")
+# the part had no footprint; Properties gave it one
+partprops_saved.append(len(_re.findall(rb"(?i)\|RECORD=45\|[^\x00]*\|ModelName=SOIC14\|", open(os.path.join(sys.argv[6], "sample_partprops", "Child.SchDoc"), "rb").read())) == 1)
+q349_ok = partprops_saved == [True] * 6 and uq349.get("ok") is True and uq349.get("steps_done") == uq349.get("steps_total")
 sheets_ok = sheets_ok and q349_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q349_ok")
 print("Q-349 partprops", partprops_saved, f'{uq349.get("steps_done")}/{uq349.get("steps_total")}', file=sys.stderr)

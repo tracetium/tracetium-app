@@ -3507,9 +3507,11 @@ $ppDual = @($ppRecs | Where-Object { $_ -match '\|LibReference=DUAL\|' })
 $ppPart = ($ppDual.Count -eq 1) -and ($ppDual[0] -match '\|CurrentPartId=2\|')
 $ppDes = ($ppDual.Count -eq 1) -and $ppDual[0].Contains('|DesignatorLocked=T|') -and (@($ppRecs | Where-Object { $_.Contains('|DesignatorLocked=') }).Count -eq 1)
 $ppNoPart = ($ppDual.Count -eq 1) -and $ppDual[0].Contains('|PartIDLocked=F|') -and (@($ppRecs | Where-Object { $_.Contains('|PartIDLocked=') }).Count -eq 1)
-$q349Ok = $ppPart -and $ppDes -and $ppNoPart -and ($uq349.ok -eq $true) -and ($uq349.steps_done -eq $uq349.steps_total)
+# the part had no footprint; Properties gave it one
+$ppFoot = [regex]::Matches($ppText, '(?i)\|RECORD=45\|[^\x00]*\|ModelName=SOIC14\|').Count -eq 1
+$q349Ok = $ppPart -and $ppDes -and $ppNoPart -and $ppFoot -and ($uq349.ok -eq $true) -and ($uq349.steps_done -eq $uq349.steps_total)
 $sheetsOk = $sheetsOk -and $q349Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q349Ok'
-Write-Host "Q-349 partprops part=$ppPart designator=$ppDes unlocked=$ppNoPart $($uq349.steps_done)/$($uq349.steps_total)"
+Write-Host "Q-349 partprops part=$ppPart designator=$ppDes unlocked=$ppNoPart footprint=$ppFoot $($uq349.steps_done)/$($uq349.steps_total)"
 # Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
 $uq250 = Read-Json (Join-Path $Out "ui_script_damagedlibs.json")
 $q250Patch = ((Get-Content -Raw -LiteralPath (Join-Path $Out "patch_damagedlibs.txt")).Trim() -eq "1 1")
