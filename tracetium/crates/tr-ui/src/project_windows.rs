@@ -157,6 +157,7 @@ impl TracetiumApp {
             replace_text,
             prj_end,
             entry_sync,
+            make_pcblib,
             sheet_choice,
             make_schlib,
             param_manager,
@@ -289,6 +290,7 @@ impl TracetiumApp {
         replace_text.project_changed();
         *prj_end = None;
         *entry_sync = None;
+        *make_pcblib = None;
         *sheet_choice = None;
         *make_schlib = None;
         *param_manager = None;

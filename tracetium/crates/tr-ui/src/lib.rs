@@ -86,6 +86,7 @@ pub mod libclip;
 pub mod libimport;
 pub mod libimport_sym;
 pub mod links;
+pub mod make_pcblib;
 pub mod make_schlib;
 pub mod mcp_guide;
 pub mod measure;
@@ -1930,6 +1931,8 @@ pub struct TracetiumApp {
     pub sheet_numbering: Option<sheetnum::SheetNumDialog>,
     /// Q-399: Synchronize Sheet Entries and Ports, while open.
     pub entry_sync: Option<entrysync::EntrySync>,
+    /// Q-493: Make PCB Library, while open.
+    pub make_pcblib: Option<make_pcblib::MakePcbLib>,
     /// Q-481: the list of the sheets above a port.
     pub hierarchy_choice: Option<sheet_hierarchy::Choice>,
     /// Design › Create Sheet Symbol From Sheet: the window that asks for the sheet (Q-382).
@@ -2160,6 +2163,7 @@ impl TracetiumApp {
             prj_end: None,
             sheet_numbering: None,
             entry_sync: None,
+            make_pcblib: None,
             hierarchy_choice: None,
             sheet_choice: None,
             make_schlib: None,
@@ -6390,6 +6394,7 @@ impl TracetiumApp {
         self.shape_cutouts_window(ui);
         self.sheet_numbering_window(ui);
         self.entry_sync_window(ui);
+        self.make_pcblib_window(ui);
         self.sheet_choice_window(ui);
         self.make_schlib_window(ui);
         self.project_options_window(ui);
@@ -10278,6 +10283,7 @@ impl TracetiumApp {
             self.sheet_from_menu_items(ui); // Q-382
             self.entry_sync_menu_item(ui); // Q-399
             self.make_schlib_menu_item(ui); // Q-488
+            self.make_pcblib_menu_item(ui); // Q-493
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui
