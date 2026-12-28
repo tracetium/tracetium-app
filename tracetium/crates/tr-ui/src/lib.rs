@@ -120,6 +120,7 @@ pub mod projopts;
 pub mod propfield;
 pub mod sheet_from;
 pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
+pub mod fusion_addin;
 pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
@@ -1714,6 +1715,8 @@ pub struct TracetiumApp {
     pub step_live: step_live::StepLive,
     /// Tools › Live Link to SolidCraft… (solidcraft_live.rs).
     pub solidcraft: solidcraft_live::SolidCraftLive,
+    /// Tools › Live Link to Fusion… (fusion_addin.rs).
+    pub fusion: fusion_addin::FusionAddin,
     show_open: bool,
     /// File › New › Project…: the open Create Project window (QUEUE Q-011).
     pub new_project: Option<newproject::NewProject>,
@@ -2224,6 +2227,7 @@ impl TracetiumApp {
             tour: tour::Tour::default(),
             step_live: step_live::StepLive::default(),
             solidcraft: solidcraft_live::SolidCraftLive::default(),
+            fusion: fusion_addin::FusionAddin::default(),
             show_open: false,
             new_project: None,
             add_existing: None,
@@ -4926,6 +4930,7 @@ impl TracetiumApp {
         self.assembly_export_poll(ctx);
         self.step_live_poll(ctx);
         self.solidcraft_live_poll(ctx);
+        self.fusion_addin_window(ctx);
         // Q-215 ph3 (b): the Import Connectors window
         if let Some(mut d) = self.assembly_import.take() {
             if self.assembly_docs.contains_key(&d.key) {
@@ -9897,6 +9902,7 @@ impl TracetiumApp {
             });
             ui.separator();
             self.solidcraft_live_item(ui);
+            self.fusion_addin_item(ui);
         });
         ui.menu_button("Design", |ui| {
             let board = self.active_board.clone();

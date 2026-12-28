@@ -424,6 +424,8 @@ $sheetsOk = $sheetsOk -and $openOk; Note-Sheets 'install_test.ps1:164 $sheetsOk 
 # check the reports and the saved files.
 $stepsDef = Get-Content (Join-Path $PSScriptRoot 'install_steps.json') -Raw | ConvertFrom-Json
 if (-not $env:UI_STEP_TIMEOUT) { $script:uiTimeout = [int]$stepsDef.timeout_s }
+# Q-237: the Fusion add-in goes into a folder of the test, not into the one of the user
+$env:TRACETIUM_AUTODESK_DIR = Join-Path $Out "autodesk"
 $appDefaultTimeout = $script:uiTimeout
 # Q-333: the shard of every step (whole groups); a merge run has the steps' outputs from the shards already
 $stepIdx = -1; $shardRan = @(); $shardMissing = @(); $shardDone = $false; $shardSw = [Diagnostics.Stopwatch]::StartNew()
@@ -5233,11 +5235,15 @@ $mbstepOk = $mstFile -and $mstKept -and ($umst.ok -eq $true) -and ($umst.steps_d
 Write-Host "Q-237 mbstep $mbstepOk $($umst.steps_done) / $($umst.steps_total) file $mstFile $($mstText.Length) kept $mstKept"
 $sheetsOk = $sheetsOk -and $mbstepOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbstepOk'
 # QUEUE Q-237: mbsolid - the window of the live link to SolidCraft, on a machine without SolidCraft; the package carries
-# the plugin (asserted by the script). Here: the choice to follow every save is kept in the config folder
+# the plugin (asserted by the script). Here: the choice to follow every save is kept in the config folder; the Fusion
+# add-in is where Fusion looks for it (TRACETIUM_AUTODESK_DIR) and names this program
 $umso = Read-Json (Join-Path $Out "ui_script_mbsolid.json")
 $msoKept = Test-Path (Join-Path (Join-Path $Out "mbsolid_cfg") "solidcraft_live.txt")
-$mbsolidOk = $msoKept -and ($umso.ok -eq $true) -and ($umso.steps_done -eq $umso.steps_total)
-Write-Host "Q-237 mbsolid $mbsolidOk $($umso.steps_done) / $($umso.steps_total) kept $msoKept"
+$msoAdd = Join-Path (Join-Path (Join-Path $Out "autodesk") "FusionAddins") "tracetium_fusion_live"
+$msoFusion = (Test-Path (Join-Path $msoAdd "tracetium_fusion_live.py")) -and (Test-Path (Join-Path $msoAdd "tracetium_fusion_live.manifest")) -and (Test-Path (Join-Path $msoAdd "link_core.py")) -and (Test-Path (Join-Path $msoAdd "settings.json"))
+if ($msoFusion) { $msoFusion = Test-Path (Read-Json (Join-Path $msoAdd "settings.json")).program }
+$mbsolidOk = $msoKept -and $msoFusion -and ($umso.ok -eq $true) -and ($umso.steps_done -eq $umso.steps_total)
+Write-Host "Q-237 mbsolid $mbsolidOk $($umso.steps_done) / $($umso.steps_total) kept $msoKept Fusion add-in $msoFusion"
 $sheetsOk = $sheetsOk -and $mbsolidOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbsolidOk'
 # QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
 # 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
