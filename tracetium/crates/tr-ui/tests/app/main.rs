@@ -120,6 +120,7 @@ mod odb_variant;
 mod online_drc;
 mod order;
 mod overlay_layout;
+mod pad_properties;
 mod palette;
 mod param_manager;
 mod params_grid;

@@ -649,10 +649,12 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    head net / polygon / component replaced as for new tracks (free, unlocked) – Place › Pad adopting a net;
 ///    in 1 and 2 only a record whose masks have the same sides ([`tr_model::Pad::mask_sides`], Q-284); a pad whose
 ///    sides differ is refused without one;
-/// 3. a fresh record for a pad with a simple Round / Rect / Octagon shape and a round hole (or an SMD pad) in the
+/// 3. a fresh record for a pad with a simple Round / Rect / Octagon / rounded rectangle shape and a round hole (or an SMD pad) in the
 ///    layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer block). Self-consistent
 ///    with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same status as the fresh
-///    track record of an empty board).
+///    track record of an empty board);
+/// 4. what the fresh form cannot hold (a turned pad, one with overrides): a copy of a pad record that differs in size,
+///    shape, hole or layer only, with these replaced – a pad edited in Properties and then copied.
 fn new_pad_record(
     p: &tr_model::Pad,
     recs: &[&[u8]],
@@ -663,15 +665,18 @@ fn new_pad_record(
         Some((ix, patch_head)) => (Some(ix), patch_head),
         None => (None, true),
     };
-    let fresh;
+    let other;
     let tpl: &[u8] = match tpl_ix {
         Some(ix) => recs
             .get(ix)
             .copied()
             .ok_or_else(|| err("pad template record missing"))?,
         None => {
-            fresh = fresh_pad_record(p, map)?;
-            &fresh
+            other = match fresh_pad_record(p, map) {
+                Ok(r) => r,
+                Err(e) => pads::from_other_size(p, recs, orig, map).ok_or(e)?,
+            };
+            &other
         }
     };
     // blocks: type u8, then 6 × (u32 len | block)
@@ -703,7 +708,7 @@ fn new_pad_record(
     let mut b0 = vec![name.len() as u8];
     b0.extend(name);
     blocks[0] = b0;
-    if patch_head && tpl_ix.is_some() {
+    if patch_head {
         let g = &mut blocks[4];
         if g.len() < 14 {
             return Err(err("pad template geometry too short"));
@@ -752,6 +757,8 @@ pub(crate) fn fresh_pad_record_on(
                     PadShapeKind::Round => 1,
                     PadShapeKind::Rect => 2,
                     PadShapeKind::Octagon => 3,
+                    // written as a round pad first, `pads::rounded` adds the corners
+                    PadShapeKind::RoundedRect { .. } => 1,
                     _ => {
                         return Err(err(
                             "a new pad of this shape needs a pad of the same shape in the file",
@@ -827,7 +834,18 @@ pub(crate) fn fresh_pad_record_on(
     g.extend(net()?.to_le_bytes());
     g.extend([0xff; 4]); // no polygon, no component
     g.extend([0xff; 4]);
-    for v in [0, 0, top.1, top.2, mid.1, mid.2, bot.1, bot.2, hole] {
+    let at = p.position; // the caller sets it again; here it tells the records of two pads apart
+    for v in [
+        to_refeda(at.x),
+        to_refeda(at.y),
+        top.1,
+        top.2,
+        mid.1,
+        mid.2,
+        bot.1,
+        bot.2,
+        hole,
+    ] {
         g.extend((v as i32).to_le_bytes());
     }
     g.extend([top.0, mid.0, bot.0]);
@@ -842,6 +860,24 @@ pub(crate) fn fresh_pad_record_on(
     for blk in [vec![0u8], vec![0], b"|&|0".to_vec(), vec![0], g, Vec::new()] {
         out.extend((blk.len() as u32).to_le_bytes());
         out.extend(blk);
+    }
+    let has_corners = |s: &PadShape| {
+        matches!(
+            s,
+            PadShape::Simple {
+                kind: PadShapeKind::RoundedRect { .. },
+                ..
+            }
+        )
+    };
+    let corners = match &p.stack {
+        PadStack::Smd { shape, .. } => has_corners(shape),
+        PadStack::Through {
+            top, mid, bottom, ..
+        } => [top, mid, bottom].into_iter().any(has_corners),
+    };
+    if corners {
+        pads::rounded(&mut out, p)?;
     }
     Ok(out)
 }
@@ -2102,6 +2138,8 @@ struct PropPatch {
     locked: Option<bool>,
     /// Changed solder / paste mask of a pad or via (Q-284).
     masks: Option<masks::MaskPatch>,
+    /// Changed size, shape, hole, layer or rotation of a free pad.
+    pad: Option<pads::PadPatch>,
 }
 
 impl Structure {
@@ -3857,6 +3895,7 @@ fn plan(
         expect.copy_rules_from(e);
         expect.refresh_rule_tenting();
     }
+    pads::plan_pads(&mut expect, e, map, &mut st.props)?;
     masks::plan_masks(&mut expect, e, map, &mut st.props)?;
     let (expect, e_old) = (expect.build(), e_old.build());
     let expect = angles::like(&expect, &e_old).unwrap_or(expect);
@@ -4602,6 +4641,8 @@ mod bodies;
 mod flips;
 #[path = "pcbwrite_masks.rs"]
 pub(crate) mod masks;
+#[path = "pcbwrite_pads.rs"]
+mod pads;
 #[path = "pcbwrite_string_moves.rs"]
 mod string_moves;
 #[path = "pcbwrite_text_place.rs"]
@@ -5400,6 +5441,9 @@ fn write_pcbdoc_on(
                         f |= crate::pcbdoc::PRIM_UNLOCKED;
                     }
                     r[fo..fo + 2].copy_from_slice(&f.to_le_bytes());
+                }
+                if let Some(c) = &pp.pad {
+                    pads::patch(&mut r, ix, c)?;
                 }
                 if let Some(m) = &pp.masks {
                     masks::patch_masks(rec, ix, &mut r, m)?;

@@ -1221,6 +1221,23 @@ pub fn free_pad(
     })
 }
 
+/// Click of Place › Pad: a free pad like `like` with the designator `name` at `at` on `net`, ONE undo step.
+pub fn pad_like(
+    ed: &mut BoardEditor,
+    like: &tr_model::Pad,
+    at: Point,
+    name: &str,
+    net: Option<NetId>,
+) -> PadId {
+    ed.edit_with("Place Pad", |b| {
+        let id = b.add_pad_like(like, at, name);
+        if let Some(p) = b.pad_mut(id) {
+            p.net = net;
+        }
+        id
+    })
+}
+
 /// Close of Place › Polygon Pour: the closed outline `c` becomes a solid pour on `layer` and `net`, put on the
 /// file's 1e-4 mil grid (the polygon record stores mil text), named by the naming scheme and poured at once – ONE
 /// undo step "Place Polygon Pour".
