@@ -634,7 +634,7 @@ $ubp = Read-Json $ubpF
 $tbBytes = [System.IO.File]::ReadAllBytes((Join-Path $sampleBp 'Demo.PcbDoc'))
 $tb = [System.Text.Encoding]::GetEncoding(28591).GetString($tbBytes)
 function Get-I32Pattern([int[]]$vals) { $b = New-Object System.Collections.Generic.List[byte]; foreach ($v in $vals) { $b.AddRange([System.BitConverter]::GetBytes([int32]$v)) }; [System.Text.Encoding]::GetEncoding(28591).GetString($b.ToArray()) }
-$bpropsOk = ($tb.Contains('|X=700mil|')) -and ($tb.Contains((Get-I32Pattern @(6300000, 6000000, 10000000, 6000000, 196850)))) -and ($tb.Contains((Get-I32Pattern @(10000000, 6000000, 472441, 120000)))) -and ($tb.Contains([string][char]2 + 'R7')) -and ($tb.Contains([string][char]3 + '4k7')) -and (-not $tb.Contains([string][char]2 + 'R1')) -and ($tb.Contains('|ROTATION= 3.00000000000000E+0001|'))
+$bpropsOk = ($tb.Contains('|X=700mil|')) -and ($tb.Contains((Get-I32Pattern @(6300000, 6000000, 10000000, 6000000, 196850)))) -and ($tb.Contains((Get-I32Pattern @(10000000, 6000000, 472441, 120000)))) -and ($tb.Contains([string][char]2 + 'R7')) -and ($tb.Contains([string][char]3 + '4k7')) -and (-not $tb.Contains([string][char]2 + 'R1')) -and ($tb.Contains('|ROTATION= 3.00000000000000E+0001|')) -and ($tb.Contains((Get-I32Pattern @(11811024, 6346410))))
 $sheetsOk = $sheetsOk -and ($ubp.ok -eq $true) -and ($ubp.steps_done -eq $ubp.steps_total) -and $bpropsOk; Note-Sheets 'install_test.ps1:255 $sheetsOk = $sheetsOk -and ($ubp.ok -eq $true) -and ($ubp.steps_done -eq $ubp.steps_total) -and $bpropsOk'
 # R3 locked parts: Properties › Locked, a drag opens Confirm (No = stays, Yes = follows to the next click), saved
 $sampleLk = Join-Path $Out "sample_locked"

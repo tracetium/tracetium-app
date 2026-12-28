@@ -91,6 +91,7 @@ mod inplace_labels;
 mod inspector;
 mod keymap;
 mod kicad_models;
+mod kicad_own_text;
 mod kicad_part_names;
 mod kicad_stackup;
 mod label_on_wire;

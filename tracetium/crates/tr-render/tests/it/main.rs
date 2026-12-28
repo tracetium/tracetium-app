@@ -22,6 +22,7 @@ mod net_colours;
 mod net_label_look;
 mod noerc_look;
 mod off_sheet_look;
+mod own_text_pick;
 mod pick_kinds;
 mod pin_symbols_look;
 mod port_look;

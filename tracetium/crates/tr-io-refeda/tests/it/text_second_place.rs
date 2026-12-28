@@ -245,3 +245,26 @@ fn a_damaged_end_of_the_texts_is_reported() {
     }
     assert!(write(&sample()).0.notes.is_empty());
 }
+
+/// The designator string of a component moved on its own: a second place that the file holds does not stay behind.
+#[test]
+fn a_designator_moved_on_its_own_stands_at_its_new_position() {
+    for old in [NO_PLACE, place(1_000_000, 2_000_000), [0; 8]] {
+        let file = with_places(&sample(), old);
+        let mut b = BoardBuilder::from_board(read(&file));
+        let r1 = b.board().component_by_designator("R1").unwrap().id;
+        let own = |t: &&tr_model::Text| {
+            t.component == Some(r1) && t.role == tr_model::TextRole::Designator
+        };
+        let at = b.board().texts().iter().position(|t| own(&t)).unwrap();
+        let id = b.board().texts().iter().find(own).unwrap().id;
+        let to = b.board().texts().get(id).unwrap().position + Point::new(mil(35.0), mil(-20.0));
+        b.text_mut(id).unwrap().position = to;
+        let out = save(&b.build(), &file);
+        let d = texts(&out);
+        let (s, _) = blocks(&d)[at];
+        assert_eq!(d[s + 232..s + 240], NO_PLACE, "{old:?}");
+        assert_eq!(d[s + 244..s + 252], d[s + 13..s + 21], "{old:?}");
+        assert_eq!(read(&out).texts().get(id).unwrap().position, to);
+    }
+}
