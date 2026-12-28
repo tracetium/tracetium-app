@@ -56,7 +56,7 @@ fn top_tenting_rule(b: &mut BoardBuilder) {
     let raw =
         "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
         SCOPE2EXPRESSION=All|NAME=TentTop|ENABLED=TRUE|PRIORITY=0|EXPANSION=4mil|\
-        ISTENTINGTOP=TRUE|ISTENTINGBOTTOM=FALSE";
+        ISTENTINGTOP=TRUE|USESEPARATEEXPANSIONS=TRUE|EXPANSIONBOTTOM=4mil|ISTENTINGBOTTOM=FALSE";
     let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
     b.add_rule_record(
         Some(13),

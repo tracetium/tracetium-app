@@ -147,3 +147,38 @@ fn a_mask_of_its_own_outlives_the_rule_that_tented_the_pad() {
         assert_eq!(b.board().pad(pad).unwrap().solder_mask, own);
     }
 }
+
+/// The bottom has a tenting of its own only in a rule with separate sides. The first three rows were measured in the
+/// reference tool 26.10.1 on a board with surface pads and pads with a hole: which mask layers of its Gerber output had
+/// openings.
+#[test]
+fn the_bottom_is_tented_on_its_own_only_with_separate_sides() {
+    for (top, bottom, separate, want) in [
+        ("FALSE", "TRUE", None, (false, false)),
+        ("TRUE", "TRUE", None, (true, true)),
+        ("FALSE", "TRUE", Some("TRUE"), (false, true)),
+        // not measured with these keys: the tool drops ISTENTINGBOTTOM when it saves such a rule
+        ("TRUE", "FALSE", None, (true, true)),
+        ("FALSE", "TRUE", Some("FALSE"), (false, false)),
+    ] {
+        let mut b = Board::builder(2, mm(1.6));
+        let at = |x: f64| Point::mm(x, 1.0);
+        let t = b.add_smd_pad(None, "1", at(1.0), Layer::Copper(0), shape(), None);
+        let u = b.add_smd_pad(None, "2", at(3.0), Layer::Copper(1), shape(), None);
+        let v = b.add_via(at(5.0), mm(0.6), mm(0.3), None);
+        let mut rule = mask_rule("Mask", 1, "All", top);
+        rule.push(("ISTENTINGBOTTOM".into(), bottom.into()));
+        if let Some(s) = separate {
+            rule.push(("USESEPARATEEXPANSIONS".into(), s.into()));
+            rule.push(("EXPANSIONBOTTOM".into(), "4mil".into()));
+        }
+        b.add_rule_record(Some(13), rule);
+        b.refresh_rule_tenting();
+        let b = b.build();
+        let closed = |id| b.pad(id).unwrap().solder_mask == Expansion::None;
+        let case = (top, bottom, separate);
+        assert_eq!((closed(t), closed(u)), want, "pads, {case:?}");
+        let v = b.via(v).unwrap();
+        assert_eq!((v.tented_top, v.tented_bottom), want, "via, {case:?}");
+    }
+}
