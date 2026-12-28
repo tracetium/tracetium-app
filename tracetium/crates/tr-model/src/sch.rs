@@ -185,6 +185,11 @@ impl SchKind {
             Other(n) => n,
         }
     }
+    /// Kinds drawn from their `points` alone: a file gives them no location of their own.
+    pub fn is_drawn_by_points(self) -> bool {
+        use SchKind::*;
+        matches!(self, Wire | Bus | Polyline | Polygon | Bezier)
+    }
     /// Objects that carry no graphics (model links, implementation lists).
     pub fn is_non_graphical(self) -> bool {
         use SchKind::*;
@@ -317,6 +322,14 @@ pub struct SchObject {
 }
 
 impl SchObject {
+    /// Where the object starts: its location, or the first point of a wire, a curve or a polygon, which has no
+    /// location of its own (the field then holds the unused sheet origin).
+    pub fn anchor(&self) -> Point {
+        match self.points.first() {
+            Some(p) if self.kind.is_drawn_by_points() => *p,
+            _ => self.location,
+        }
+    }
     pub fn new(id: SchId, kind: SchKind) -> SchObject {
         SchObject {
             id,
