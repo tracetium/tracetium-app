@@ -280,7 +280,7 @@ impl QueryRuleCheck for BoardBuilder {
         self.add_rule(
             "raw",
             0,
-            Scope::Query("HasFootprint('X')".into()),
+            Scope::Query("HasPad('X-1')".into()),
             Scope::All,
             RuleKind::Clearance { gap: 3 * MM },
         );
