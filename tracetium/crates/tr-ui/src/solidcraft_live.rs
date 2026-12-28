@@ -268,7 +268,7 @@ impl TracetiumApp {
     }
 
     /// The document in front: the assembly, else the board.
-    fn solidcraft_front(&self) -> Option<PathBuf> {
+    pub(crate) fn mcad_front(&self) -> Option<PathBuf> {
         let assembly = |k: String| self.assembly_docs.get(&k).map(|d| d.path.clone());
         let board = || Some(self.project.as_ref()?.resolve(self.active_board.as_ref()?));
         self.focused_assembly()
@@ -280,7 +280,7 @@ impl TracetiumApp {
     /// Opens the window for the document in front.
     pub(crate) fn open_solidcraft_live(&mut self) {
         self.solidcraft.open = true;
-        self.solidcraft.doc = self.solidcraft_front();
+        self.solidcraft.doc = self.mcad_front();
     }
 
     /// The item of the Tools and the Assembly menu.
@@ -319,7 +319,7 @@ impl TracetiumApp {
     }
 
     fn solidcraft_live_window(&mut self, ctx: &egui::Context, docs: &[(PathBuf, bool)]) {
-        let front = self.solidcraft_front();
+        let front = self.mcad_front();
         let live = &mut self.solidcraft;
         if !docs.iter().any(|(d, _)| Some(d) == live.doc.as_ref()) {
             live.doc = front;
