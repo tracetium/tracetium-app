@@ -729,7 +729,12 @@ fn out_of_reach(
     p: &tr_model::Polygon,
     left: &std::collections::BTreeMap<tr_model::PolygonId, tr_geom::reach::LeftWhy>,
 ) -> Option<String> {
-    let copper = p.fill.iter().flatten().map(|s| &s.outer);
+    // every contour of the stored copper, holes too: `exploded` hands all of them to the engine
+    let copper = p
+        .fill
+        .iter()
+        .flatten()
+        .flat_map(|s| std::iter::once(&s.outer).chain(&s.holes));
     let shape = [&p.outline, board.outline()];
     contours_refused(&p.name, shape.into_iter().chain(copper)).or_else(|| {
         left.contains_key(&p.id).then(|| {

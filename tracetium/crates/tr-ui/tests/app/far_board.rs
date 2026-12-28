@@ -360,3 +360,58 @@ fn a_far_board_shape_leaves_the_far_objects_out_of_the_plane_board() {
     let far = |t: &&Track| t.start.x > mm(1100.0);
     assert_eq!(near.tracks().iter().filter(far).count(), 0);
 }
+
+fn hatched() -> PourFill {
+    PourFill::Hatched {
+        track_width: mm(0.3),
+        grid: mm(1.0),
+        hatch_45: false,
+        lines: Default::default(),
+    }
+}
+
+#[test]
+fn saving_a_pour_with_a_far_copper_hole_refuses_with_the_reason() {
+    let a = app("save-far-hole", |b| {
+        let id = pour(b, "NEAR", 0.0);
+        let p = b.polygon_mut(id).unwrap();
+        p.settings.fill = hatched();
+        let mut copper = Shape::new(square(1.0, 8.0));
+        copper.holes.push(square(1500.0, 1.0));
+        p.fill = Some(vec![copper]);
+    });
+    let b = board(&a);
+    let form = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        tr_ui::polyops::file_form(b)
+    }));
+    let why = form.expect("no panic on a far copper hole").unwrap_err();
+    assert!(
+        why.contains("NEAR") && why.contains("reaches farther than"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_refused_save_copy_as_leaves_no_file_at_the_destination() {
+    let mut a = app("copy-as-refused", |b| {
+        let id = pour(b, "NEAR", 0.0);
+        let p = b.polygon_mut(id).unwrap();
+        p.settings.fill = hatched();
+        p.fill = Some(vec![Shape::new(square(1.0, 8.0))]);
+        b.outline(square(0.0, 1500.0));
+    });
+    let p = a.project.as_mut().unwrap();
+    let source = p.resolve(DOC);
+    let before = std::fs::read(&source).unwrap();
+    let target = source.with_file_name("Refused.PcbDoc");
+    let why = p.save_copy_as(DOC, &target).unwrap_err();
+    assert!(why.contains("reaches farther than"), "{why}");
+    assert!(
+        !target.exists(),
+        "a refused Save Copy As left a file at the destination"
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+    // the retry with the same destination is not blocked by a leftover file
+    let again = p.save_copy_as(DOC, &target).unwrap_err();
+    assert!(!again.contains("exists"), "{again}");
+}

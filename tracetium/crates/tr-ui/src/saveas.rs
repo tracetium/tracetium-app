@@ -261,11 +261,12 @@ impl OpenProject {
             let Some(Ok(lb)) = self.boards.get(doc) else {
                 return Err(format!("{doc} is not open as a board"));
             };
+            // the file form first: a refused board leaves no file at the destination
+            let form =
+                crate::polyops::file_form(&lb.ed.board).map_err(|e| format!("Not saved – {e}"))?;
             create_new(target, &template)?;
             tr_io_refeda::pcbwrite::write_pcbdoc(
-                &crate::polyops::file_form(&lb.ed.board)
-                    .map_err(|e| format!("Not saved – {e}"))?
-                    .unwrap_or_else(|| lb.ed.board.clone()),
+                form.as_ref().unwrap_or(&lb.ed.board),
                 &template,
                 target,
             )
