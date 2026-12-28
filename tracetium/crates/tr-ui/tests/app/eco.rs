@@ -16,13 +16,20 @@ fn harness(tag: &str) -> (Harness<'static, TracetiumApp>, std::path::PathBuf) {
 }
 
 fn harness_at(dir: std::path::PathBuf) -> (Harness<'static, TracetiumApp>, std::path::PathBuf) {
+    harness_sized(dir, egui::vec2(1500.0, 950.0))
+}
+
+fn harness_sized(
+    dir: std::path::PathBuf,
+    size: egui::Vec2,
+) -> (Harness<'static, TracetiumApp>, std::path::PathBuf) {
     let _ = std::fs::remove_dir_all(&dir);
     let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
     let mut app = TracetiumApp::new();
     app.open_project(&prj).unwrap();
     app.open_document(CHILD);
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1500.0, 950.0))
+        .with_size(size)
         .with_step_dt(0.005)
         .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
     h.run();
@@ -1661,6 +1668,74 @@ fn close_still_works_after_report_changes_in_a_long_project_folder() {
     h.run();
     assert!(h.state().eco.is_none(), "Close closes the window");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The buttons of the change order stay inside its window and inside the main window on a low screen, at a large
+/// scaling (1366×768 at 100 to 200 %, in points) and below a long list of warnings, before and after the changes ran.
+#[test]
+fn the_buttons_stay_visible_in_a_low_window_and_below_many_notes() {
+    let screens = [
+        (1920.0, 1080.0),
+        (1366.0, 768.0),
+        (1093.0, 614.0),
+        (911.0, 512.0),
+        (683.0, 384.0),
+    ];
+    for (i, (w, high)) in screens.into_iter().enumerate() {
+        for notes in [0, 1, 40] {
+            let dir = std::env::temp_dir()
+                .join(format!("tr-ui-eco-low-{i}-{notes}-{}", std::process::id()));
+            let (mut h, dir) = harness_sized(dir, egui::vec2(w, high));
+            add_part(h.state_mut(), "R2", None);
+            h.run();
+            // (the menu bar of the narrowest screen has no room for every menu)
+            h.state_mut().open_eco(BOARD);
+            h.state_mut().eco.as_mut().unwrap().notes =
+                (1..=notes).map(|n| format!("warning {n}")).collect();
+            let what = format!("{w}x{high}, {notes} notes");
+            h.run();
+            buttons_visible(&h, egui::vec2(w, high), &what);
+            h.get_by_label("Execute Changes").click();
+            h.run();
+            assert!(h.state().eco.as_ref().unwrap().executed, "{what}");
+            h.get_by_label("Report Changes…").click();
+            h.run();
+            buttons_visible(&h, egui::vec2(w, high), &format!("{what}, executed"));
+            // the notice of the written report lies over the lower right corner of the main window for a moment
+            h.state_mut().toast = None;
+            h.run();
+            h.get_by_label("Close").click();
+            h.run();
+            assert!(h.state().eco.is_none(), "{what}: Close closes the window");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// Every button of the change order lies inside one window and on the screen, and the list
+/// above them still shows a row.
+fn buttons_visible(h: &Harness<'static, TracetiumApp>, screen: egui::Vec2, what: &str) {
+    for b in [
+        "Validate Changes",
+        "Execute Changes",
+        "Report Changes…",
+        "Only Show Errors",
+        "Close",
+    ] {
+        let r = h.get_by_label(b).rect();
+        assert!(
+            r.max.x <= screen.x && r.max.y <= screen.y,
+            "{what}: {b} at {r:?} is off the screen"
+        );
+        let inside = h
+            .get_all_by_role(egui::accesskit::Role::Window)
+            .any(|n| n.rect().contains_rect(r));
+        assert!(inside, "{what}: {b} at {r:?} lies outside every window");
+    }
+    assert!(
+        h.query_by_label("Add Components (1)").is_some(),
+        "{what}: no row is shown"
+    );
 }
 
 /// A part turned by 45° takes another footprint: its pads come to lie between the units of the board file, which the
