@@ -28,6 +28,7 @@ mod pcbwrite_rules;
 mod pcbwrite_snap;
 mod pcbwrite_stats;
 mod pcbwrite_templates;
+mod polygon_name;
 pub mod project;
 pub mod records;
 pub mod sample;

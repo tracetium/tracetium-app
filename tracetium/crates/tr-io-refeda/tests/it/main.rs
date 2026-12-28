@@ -46,6 +46,7 @@ mod polygon_closing_vertex;
 mod polygon_delete;
 mod polygon_fill_direction;
 mod polygon_hatch_tracks;
+mod polygon_names;
 mod polygon_shelve_pour_over;
 mod probe_rules;
 mod region_arcs;
