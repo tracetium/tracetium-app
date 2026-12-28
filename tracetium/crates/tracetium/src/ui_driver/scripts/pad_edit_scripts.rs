@@ -1,4 +1,4 @@
-//! The ui-script of the pad rows in Properties: layer, shape, size and hole.
+//! The ui-script of the pad rows in Properties: layer, shape, size, rotation and hole.
 use super::*;
 use std::path::Path;
 
@@ -47,7 +47,7 @@ fn pick(shown: &str, item: &str) -> Vec<(String, Step)> {
 
 /// A new footprint EDGEPAD in Sample.PcbLib: Place › Pad, Tab, a rectangular surface pad of 0.6 × 1.2 mm on the top
 /// layer; a second pad like it. The second one is selected and becomes a through-hole pad: rounded rectangle, 1.6 mm,
-/// hole 0.7 mm. File › Save; the install tests read both pads from the saved library. Screenshots padprops_place.png and padprops.png.
+/// turned by 30 degrees, with a slot of 0.7 × 1.1 mm. File › Save; the install tests read both pads from the saved library. Screenshots padprops_place.png and padprops.png.
 fn pad_properties(arg: &str) -> Vec<(String, Step)> {
     let out = Path::new(arg).parent().and_then(Path::parent);
     let out = out.unwrap_or(Path::new("."));
@@ -122,6 +122,9 @@ fn pad_properties(arg: &str) -> Vec<(String, Step)> {
     v.extend(pick("Rectangular", "Rounded Rectangle"));
     v.extend(retype("X Size", "1.6mm"));
     v.extend(retype("Hole Size", "0.7mm"));
+    v.extend(retype("Rotation", "30"));
+    v.extend(pick("Round", "Slot"));
+    v.extend(retype("Slot Length", "1.1mm"));
     v.extend([
         k("screenshot padprops.png", shot("padprops.png")),
         k("File", Step::Click(c("File"))),

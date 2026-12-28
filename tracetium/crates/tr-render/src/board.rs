@@ -288,6 +288,30 @@ impl<'a> Tess<'a> {
             .collect();
         self.convex(&pts);
     }
+    /// The hole of a pad: round, square or a slot, turned with the pad.
+    fn hole(&mut self, p: &tr_model::Pad, h: &tr_model::Hole) {
+        let c = (p.position + h.offset).rotated(p.position, p.rotation);
+        let turned = |v: Coord, deg: f64| {
+            let (s, k) = deg.to_radians().sin_cos();
+            Point::new(
+                (v as f64 * k).round() as Coord,
+                (v as f64 * s).round() as Coord,
+            )
+        };
+        match h.kind {
+            tr_model::HoleKind::Round => self.circle(c, h.diameter as f64 / 2.0),
+            tr_model::HoleKind::Square => {
+                let x = turned(h.diameter / 2, p.rotation);
+                let y = turned(h.diameter / 2, p.rotation + 90.0);
+                let at = |q: Point| [q.x as f64, q.y as f64];
+                self.convex(&[at(c - x - y), at(c + x - y), at(c + x + y), at(c - x + y)]);
+            }
+            tr_model::HoleKind::Slot { length, rotation } => {
+                let half = turned((length - h.diameter).max(0) / 2, p.rotation + rotation);
+                self.stadium(c - half, c + half, h.diameter);
+            }
+        }
+    }
     /// Line with round ends.
     fn stadium(&mut self, a: Point, b: Point, w: Coord) {
         let r = (w.max(1) as f64) / 2.0;
@@ -833,7 +857,7 @@ pub(crate) fn scene_of(
         if let Some(h) = p.hole {
             if h.diameter > 0 {
                 let b0 = t.idx.len();
-                t.circle(p.position, h.diameter as f64 / 2.0);
+                t.hole(p, &h);
                 drew!(t, b0, p.id.0);
             }
         }

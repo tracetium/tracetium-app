@@ -194,6 +194,105 @@ fn a_slot_keeps_its_length_and_goes_with_the_hole() {
     assert_eq!(per[262..275], [0; 13]);
 }
 
+fn slot(length: f64, rotation: f64) -> HoleKind {
+    HoleKind::Slot {
+        length: mil(length),
+        rotation,
+    }
+}
+
+/// Type, slot length and angle at 262 to 275 of the per-layer block, from a pad without that block and back again.
+#[test]
+fn a_hole_becomes_a_slot_a_square_and_round_again() {
+    let t = Tmp::new("pad-hole-kind");
+    let sample = t.sample();
+    let mut file = sample.clone();
+    for (kind, code, length, angle) in [
+        (slot(60.0, 45.0), 2u8, 600_000i32, 45f64),
+        (HoleKind::Square, 1, 0, 0.0),
+        (slot(55.5, 0.0), 2, 555_000, 0.0),
+        (HoleKind::Round, 0, 0, 0.0),
+    ] {
+        let was = blocks(&file, HOLE_PAD);
+        let b = edit_pad(&file, HOLE_PAD, |p| p.hole.as_mut().unwrap().kind = kind);
+        file = t.save(&b, &file).unwrap();
+        assert_eq!(pad(&read(&file), HOLE_PAD), pad(&b, HOLE_PAD), "{kind:?}");
+        let (g, per) = blocks(&file, HOLE_PAD);
+        assert_eq!((g.len(), per.len()), (FULL, 651));
+        let mut want = vec![code];
+        want.extend(length.to_le_bytes());
+        want.extend(angle.to_le_bytes());
+        assert_eq!(per[262..275], want);
+        // the rest of the record says what it said before
+        assert_eq!(g[..86], was.0[..86]);
+        if !was.1.is_empty() {
+            assert_eq!((&g, &per[..262]), (&was.0, &was.1[..262]));
+            assert_eq!(per[275..], was.1[275..]);
+        }
+    }
+    // a pad that was round all along gets no block
+    let b = edit_pad(&sample, HOLE_PAD, |p| {
+        p.hole.as_mut().unwrap().diameter = mil(20.0)
+    });
+    let out = t.save(&b, &sample).unwrap();
+    assert!(blocks(&out, HOLE_PAD).1.is_empty());
+}
+
+#[test]
+fn a_slot_shorter_than_wide_is_refused() {
+    let t = Tmp::new("pad-slot-short");
+    let file = t.sample();
+    let b = edit_pad(&file, HOLE_PAD, |p| {
+        let h = p.hole.as_mut().unwrap();
+        (h.diameter, h.kind) = (mil(30.0), slot(29.0, 0.0));
+    });
+    assert!(t.save(&b, &file).unwrap_err().contains("slot"));
+}
+
+#[test]
+fn new_pads_with_a_slot_a_square_hole_or_turned_are_saved() {
+    let t = Tmp::new("pad-new-kinds");
+    let file = t.sample();
+    let mut b = BoardBuilder::from_board(read(&file));
+    let first = b.board().pads().iter().count();
+    for (k, (kind, deg)) in [
+        (slot(70.0, 90.0), 0.0),
+        (HoleKind::Square, 30.0),
+        (slot(70.0, 0.0), 12.5),
+        (HoleKind::Round, 90.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = Point::new(mil(200.0 * k as f64), mil(1500.0));
+        let hole = Hole {
+            kind,
+            ..Hole::round(mil(30.0), k != 1)
+        };
+        let s = shape(ROUNDED, 100.0, 90.0);
+        let id = b.add_th_pad(None, &format!("H{k}"), at, s, hole, None);
+        b.pad_mut(id).unwrap().rotation = deg;
+    }
+    let id = b.add_smd_pad(
+        None,
+        "T",
+        Point::new(0, mil(1700.0)),
+        Layer::Copper(0),
+        shape(PadShapeKind::Rect, 50.0, 20.0),
+        None,
+    );
+    b.pad_mut(id).unwrap().rotation = 33.0;
+    let b = b.build();
+    let out = read(&t.save(&b, &file).unwrap());
+    for k in first..first + 5 {
+        let (x, y) = (pad(&out, k), pad(&b, k));
+        assert_eq!(
+            (&x.name, &x.stack, x.hole, x.rotation),
+            (&y.name, &y.stack, y.hole, y.rotation)
+        );
+    }
+}
+
 /// Layer byte, layer code @114 and paste switch @185 for each layer, in the tool's own block of 202 bytes and in one of
 /// 103 bytes, which has neither.
 #[test]
@@ -461,6 +560,20 @@ fn a_pad_of_a_library_footprint_is_changed_and_saved() {
                 &shape(PadShapeKind::Rect, 40.0, 30.0),
             );
         }
+    });
+    save(&|b| {
+        let hole = Hole {
+            kind: slot(50.0, 0.0),
+            ..Hole::round(mil(20.0), false)
+        };
+        let s = shape(PadShapeKind::Rect, 80.0, 40.0);
+        let at = Point::new(0, mil(200.0));
+        let id = b.add_th_pad(None, "3", at, s, hole, None);
+        b.pad_mut(id).unwrap().rotation = 45.0;
+    });
+    save(&|b| {
+        let id = pad_id(b.board(), 2);
+        b.pad_mut(id).unwrap().hole.as_mut().unwrap().kind = HoleKind::Square;
     });
     let _ = std::fs::remove_dir_all(&dir);
 }

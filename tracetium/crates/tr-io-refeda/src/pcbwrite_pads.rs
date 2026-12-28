@@ -50,12 +50,24 @@ struct Shape {
     y: i32,
 }
 
+/// The kind of a hole: type @262, slot length @263 and rotation against the pad @267 of the per-layer block. A round
+/// or square hole has zeros behind its type; that the reference tool writes them so is not measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HoleType {
+    code: u8,
+    length: i32,
+    rotation: f64,
+    /// The shape for a record that has no per-layer block yet; `None` = the pad has no single shape.
+    block: Option<Shape>,
+}
+
 /// The changed fields of a pad record; `None` = that field did not change.
 #[derive(Debug, Clone, Default)]
 pub(super) struct PadPatch {
     layer: Option<u8>,
     /// Diameter (0 = no hole) and plating.
     hole: Option<(i32, bool)>,
+    hole_type: Option<HoleType>,
     shape: Option<Shape>,
     rotation: Option<f64>,
     /// A surface pad became a through-hole pad or the other way round: its paste follows the rules from then on, and
@@ -137,17 +149,44 @@ fn stored_hole(o: &Pad, x: &Pad) -> crate::Result<(i32, bool)> {
             let same = Hole {
                 diameter: h.diameter,
                 plated: h.plated,
+                kind: h.kind,
                 ..like
             };
             if same != *h {
-                return Err(no("another kind of hole cannot be saved yet"));
-            }
-            if matches!(h.kind, HoleKind::Slot { length, .. } if length < h.diameter) {
-                return Err(no("the slot is shorter than it is wide"));
+                return Err(no(
+                    "a hole beside the middle of its pad cannot be saved yet",
+                ));
             }
             Ok((length(x, h.diameter)?, h.plated))
         }
     }
+}
+
+/// The kind of hole of `x` for its record.
+fn stored_hole_type(x: &Pad, h: &Hole) -> crate::Result<HoleType> {
+    let (code, length, rotation) = match h.kind {
+        HoleKind::Round => (0, 0, 0.0),
+        HoleKind::Square => (1, 0, 0.0),
+        HoleKind::Slot { length, .. } if length < h.diameter => {
+            return Err(err(format!(
+                "pad {}: the slot is shorter than it is wide",
+                x.name
+            )))
+        }
+        HoleKind::Slot {
+            length: l,
+            rotation,
+        } => (2, length(x, l)?, rotation),
+    };
+    if !rotation.is_finite() {
+        return Err(err(format!("pad {}: the angle of its slot", x.name)));
+    }
+    Ok(HoleType {
+        code,
+        length,
+        rotation,
+        block: one_shape(x).and_then(|s| stored_shape(x, s).ok()),
+    })
 }
 
 /// What has to change in the record of `o` for the pad to be like `x`, `None` = nothing. Position, name, net and masks
@@ -167,6 +206,15 @@ fn change(
     };
     if o.hole != x.hole {
         p.hole = Some(stored_hole(o, x)?);
+        // a slot is checked again when only its width changed
+        let was = o.hole.map_or(HoleKind::Round, |h| h.kind);
+        if let Some(h) = x
+            .hole
+            .filter(|h| h.kind != HoleKind::Round || was != h.kind)
+        {
+            let kind = stored_hole_type(x, &h)?;
+            p.hole_type = (was != h.kind).then_some(kind);
+        }
     }
     if o.stack == x.stack {
         return Ok(Some(p));
@@ -288,10 +336,32 @@ pub(super) fn patch(r: &mut Vec<u8>, ix: usize, p: &PadPatch) -> crate::Result<(
             }
         }
     }
-    match p.shape {
-        Some(s) => put_shape(r, ix, s),
+    if let Some(s) = p.shape {
+        put_shape(r, ix, s, false)?;
+    }
+    match p.hole_type {
+        Some(h) => put_hole_type(r, ix, h),
         None => Ok(()),
     }
+}
+
+fn put_hole_type(r: &mut Vec<u8>, ix: usize, h: HoleType) -> crate::Result<()> {
+    if per_layer(r)?.is_empty() {
+        if h.code == 0 {
+            return Ok(());
+        }
+        let shape = h.block.ok_or_else(|| {
+            err("a pad with other shapes on other layers cannot get this hole and be saved yet")
+        })?;
+        put_shape(r, ix, shape, true)?;
+    }
+    let b = per_layer(r)?
+        .get_mut(HOLE_TYPE)
+        .ok_or_else(|| err("the record of this pad is too short for this kind of hole"))?;
+    b[0] = h.code;
+    b[1..5].copy_from_slice(&h.length.to_le_bytes());
+    b[5..].copy_from_slice(&h.rotation.to_le_bytes());
+    Ok(())
 }
 
 /// The per-layer block of a framed pad record, empty when it has none.
@@ -339,7 +409,9 @@ fn same_everywhere(g: &[u8], per: &mut [u8]) -> crate::Result<bool> {
     Ok(same)
 }
 
-fn put_shape(r: &mut Vec<u8>, ix: usize, s: Shape) -> crate::Result<()> {
+/// Writes the shape `s` for every layer. A record without a per-layer block gets one for rounded corners, or when
+/// `with_block` asks for it.
+fn put_shape(r: &mut Vec<u8>, ix: usize, s: Shape, with_block: bool) -> crate::Result<()> {
     let geometry = masks::pad_geometry(r)?.to_vec();
     let per = per_layer(r)?;
     if geometry.get(STACK_MODE).is_some_and(|m| *m != 0) && !same_everywhere(&geometry, per)? {
@@ -347,7 +419,7 @@ fn put_shape(r: &mut Vec<u8>, ix: usize, s: Shape) -> crate::Result<()> {
             "a pad with other shapes on inner layers cannot be changed and saved yet",
         ));
     }
-    if per.is_empty() && s.radius.is_some() {
+    if per.is_empty() && (with_block || s.radius.is_some()) {
         masks::grow(r, ix)?;
         let at = {
             let g = pad_geometry_offset(r)?;
@@ -404,16 +476,33 @@ fn put_shape(r: &mut Vec<u8>, ix: usize, s: Shape) -> crate::Result<()> {
     Ok(())
 }
 
-/// Gives the fresh record `r` of a round pad the rounded rectangle that `p` has on all its layers.
-pub(super) fn rounded(r: &mut Vec<u8>, p: &Pad) -> crate::Result<()> {
-    let s = one_shape(p)
-        .ok_or_else(|| err("a new pad of this shape needs a pad of the same shape in the file"))?;
+/// Gives the fresh record `r` of the pad `p` its rounded corners and its square hole or slot.
+pub(super) fn finish_fresh(r: &mut Vec<u8>, p: &Pad) -> crate::Result<()> {
     let seed = usize::try_from(p.id.0).unwrap_or(0);
-    put_shape(r, seed, stored_shape(p, s)?)
+    let corners = |s: &PadShape| match s {
+        PadShape::Simple { kind, .. } => matches!(kind, PadShapeKind::RoundedRect { .. }),
+        PadShape::Custom { .. } => false,
+    };
+    let rounded = match &p.stack {
+        PadStack::Smd { shape, .. } => corners(shape),
+        PadStack::Through {
+            top, mid, bottom, ..
+        } => [top, mid, bottom].into_iter().any(corners),
+    };
+    if rounded {
+        let s = one_shape(p).ok_or_else(|| {
+            err("a new pad of this shape needs a pad of the same shape in the file")
+        })?;
+        put_shape(r, seed, stored_shape(p, s)?, false)?;
+    }
+    match p.hole.filter(|h| h.kind != HoleKind::Round) {
+        Some(h) => put_hole_type(r, seed, stored_hole_type(p, &h)?),
+        None => Ok(()),
+    }
 }
 
 /// A record of the file for the new pad `p` that no pad of the file equals: that of a pad of the same kind which
-/// differs in size, shape, hole or layer only, with these changed. `None` = the file has none.
+/// differs in rotation, size, shape, hole or layer only, with these changed. `None` = the file has none.
 pub(super) fn from_other_size(
     p: &Pad,
     recs: &[&[u8]],
@@ -422,7 +511,6 @@ pub(super) fn from_other_size(
 ) -> Option<Vec<u8>> {
     let like = |q: &&Pad| {
         q.is_smd() == p.is_smd()
-            && q.rotation == p.rotation
             && (q.solder_mask, q.paste_mask) == (p.solder_mask, p.paste_mask)
             && q.mask_sides() == p.mask_sides()
             && q.clearance == p.clearance

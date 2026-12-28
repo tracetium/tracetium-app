@@ -912,6 +912,10 @@ pub struct BoardPlaceDefaults {
     pub pad_side: Option<tr_model::Side>,
     /// Its hole is not plated.
     pub pad_unplated: bool,
+    /// The kind of its hole; `None` = round.
+    pub pad_hole_kind: Option<tr_model::HoleKind>,
+    /// Its rotation in degrees.
+    pub pad_rotation: f64,
     /// The next pad of a footprint that has pads, once Properties changed it while the placement was paused: the
     /// document and the pad. Without it the next pad is like the last one.
     #[serde(skip)]
@@ -21728,7 +21732,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         Tool::BoardTrack(..) => {
             "Track · click adds a corner · right-click ends · Tab properties · Esc finish".into()
         }
-        Tool::BoardPad => "Pad · click places · Tab layer, shape, size and hole · Esc finish".into(),
+        Tool::BoardPad => "Pad · click places · Tab layer, shape, size, hole and rotation · Esc finish".into(),
         Tool::BoardVia => "Via · click places · Tab properties · Esc finish".into(),
         Tool::WorkGuide(k) => format!(
             "Work Guide ({}) · click places a snap guide · Space turns 90° · X / Y mirror · G grid menu · Esc finish",

@@ -1,11 +1,11 @@
-//! Layer, shape, size and hole of a pad in Properties: a pad of a footprint, a free pad of a board, several pads at
+//! Layer, shape, size, rotation and hole of a pad in Properties: a pad of a footprint, a free pad of a board, several pads at
 //! once and the pad Place › Pad is about to place; a component's pad shows them as text. File › Save writes the change
 //! and the file reads back with it.
 use egui::accesskit::Role;
 use egui_kittest::kittest::{by, Queryable};
 use egui_kittest::Harness;
 use tr_model::units::{mm, to_mm, Point};
-use tr_model::{Layer, ObjectId, Pad, PadShape, PadShapeKind, PadStack};
+use tr_model::{HoleKind, Layer, ObjectId, Pad, PadShape, PadShapeKind, PadStack};
 use tr_ui::{Tool, TracetiumApp};
 
 type App = Harness<'static, TracetiumApp>;
@@ -139,6 +139,32 @@ fn pick(h: &mut App, shown: &str, item: &str) {
     settle(h);
 }
 
+/// The list right of the label `label`: its place and what it shows.
+fn combo_beside(h: &App, label: &str) -> (egui::Pos2, String) {
+    let l = h.get_by_label(label).rect();
+    h.query_all(by().role(Role::ComboBox))
+        .find(|n| n.rect().left() >= l.right() - 1.0 && n.rect().y_range().contains(l.center().y))
+        .map(|n| (n.rect().center(), n.value().unwrap_or_default()))
+        .unwrap_or_else(|| panic!("a list right of {label:?}"))
+}
+
+fn pick_beside(h: &mut App, label: &str, item: &str) {
+    let (at, _) = combo_beside(h, label);
+    h.query_all(by().role(Role::ComboBox))
+        .find(|n| n.rect().contains(at))
+        .unwrap()
+        .click();
+    settle(h);
+    h.query_all(by().label(item))
+        .min_by(|a, b| {
+            let d = |n: &egui_kittest::Node<'_>| n.rect().center().distance(at);
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap_or_else(|| panic!("the entry {item:?}"))
+        .click();
+    settle(h);
+}
+
 fn board(h: &App, doc: &str) -> tr_model::Board {
     let p = h.state().project.as_ref().unwrap();
     p.boards[doc].as_ref().unwrap().board().clone()
@@ -245,6 +271,51 @@ fn a_footprint_pad_changes_layer_shape_size_and_hole_in_properties() {
 }
 
 #[test]
+fn a_footprint_pad_gets_a_slot_and_turns_in_properties() {
+    let dir = temp_dir("slot");
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let lib = prj.with_file_name("Sample.PcbLib");
+    let mut h = open(&prj);
+    edit_first_footprint(&mut h);
+    let id = pad_named(&board(&h, FOOTPRINT), "1").id;
+    select(&mut h, FOOTPRINT, vec![id.into()]);
+    set_field(&mut h, "X Size", "1mm");
+    set_field(&mut h, "Y Size", "2mm");
+    pick(&mut h, "Top Layer", "Multi-Layer");
+    set_field(&mut h, "Hole Size", "0.5mm");
+    set_field(&mut h, "Rotation", "30");
+    assert!(h.query_by_label("Slot Length").is_none());
+    assert_eq!(combo_beside(&h, "Hole Shape").1, "Round");
+    pick_beside(&mut h, "Hole Shape", "Slot");
+    // it lies along the longer side of the pad
+    assert_eq!(field(&h, "Slot Length"), "1mm");
+    assert_eq!(field(&h, "Slot Rotation"), "90");
+    set_field(&mut h, "Slot Length", "0.4mm");
+    let hole = |h: &App| pad_named(&board(h, FOOTPRINT), "1").hole.unwrap();
+    let um = |v: i64| (to_mm(v) * 1000.0).round() as i64;
+    let is = |k: HoleKind, len: i64, deg: f64| matches!(k, HoleKind::Slot { length, rotation } if um(length) == len && rotation == deg);
+    assert!(
+        is(hole(&h).kind, 1000, 90.0),
+        "shorter than wide is refused"
+    );
+    set_field(&mut h, "Slot Length", "1.3mm");
+    set_field(&mut h, "Slot Rotation", "85.5°");
+    assert!(is(hole(&h).kind, 1300, 85.5), "{:?}", hole(&h));
+
+    let view = h.state().project.as_ref().unwrap().views[FOOTPRINT];
+    save(&mut h, view.to_screen(Point::ORIGIN), "Saved R0603 in");
+    let read = saved_footprint(&lib, "R0603");
+    let p = pad_named(&read, "1");
+    assert_eq!(p.rotation, 30.0);
+    assert!(is(p.hole.unwrap().kind, 1300, 85.5), "{:?}", p.hole);
+
+    pick_beside(&mut h, "Hole Shape", "Square");
+    assert_eq!(hole(&h).kind, HoleKind::Square);
+    assert!(h.query_by_label("Slot Length").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn two_pads_change_together_and_one_undo_brings_both_back() {
     let dir = temp_dir("several");
     let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
@@ -297,6 +368,7 @@ fn the_first_pad_of_an_empty_footprint_can_be_a_surface_pad() {
     h.key_press(egui::Key::Tab);
     h.run();
     assert!(h.state().placement_paused);
+    set_field(&mut h, "Rotation", "45");
     pick(&mut h, "Multi-Layer", "Top Layer");
     pick(&mut h, "Round", "Rectangular");
     set_field(&mut h, "X Size", "0.6mm");
@@ -322,6 +394,7 @@ fn the_first_pad_of_an_empty_footprint_can_be_a_surface_pad() {
     let (one, two) = (pad_named(&read, "1"), pad_named(&read, "2"));
     assert_eq!(facts(one), (top, rect, (600, 1200), None));
     assert_eq!(facts(two), (top, rect, (600, 800), None));
+    assert_eq!((one.rotation, two.rotation), (45.0, 45.0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

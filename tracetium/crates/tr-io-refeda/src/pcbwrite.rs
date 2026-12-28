@@ -649,12 +649,12 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    head net / polygon / component replaced as for new tracks (free, unlocked) – Place › Pad adopting a net;
 ///    in 1 and 2 only a record whose masks have the same sides ([`tr_model::Pad::mask_sides`], Q-284); a pad whose
 ///    sides differ is refused without one;
-/// 3. a fresh record for a pad with a simple Round / Rect / Octagon / rounded rectangle shape and a round hole (or an SMD pad) in the
-///    layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer block). Self-consistent
-///    with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same status as the fresh
+/// 3. a fresh record for a pad with one Round / Rect / Octagon / rounded rectangle shape and a hole in its middle (or
+///    an SMD pad) in the layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer
+///    block unless rounded corners, a square hole or a slot need it). Self-consistent with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same status as the fresh
 ///    track record of an empty board);
-/// 4. what the fresh form cannot hold (a turned pad, one with overrides): a copy of a pad record that differs in size,
-///    shape, hole or layer only, with these replaced – a pad edited in Properties and then copied.
+/// 4. what the fresh form cannot hold (a pad with overrides): a copy of a pad record that differs in size, shape,
+///    rotation, hole or layer only, with these replaced – a pad edited in Properties and then copied.
 fn new_pad_record(
     p: &tr_model::Pad,
     recs: &[&[u8]],
@@ -757,7 +757,7 @@ pub(crate) fn fresh_pad_record_on(
                     PadShapeKind::Round => 1,
                     PadShapeKind::Rect => 2,
                     PadShapeKind::Octagon => 3,
-                    // written as a round pad first, `pads::rounded` adds the corners
+                    // written as a round pad first, `pads::finish_fresh` adds the corners
                     PadShapeKind::RoundedRect { .. } => 1,
                     _ => {
                         return Err(err(
@@ -783,19 +783,14 @@ pub(crate) fn fresh_pad_record_on(
                 ..
             },
             Some(h),
-        ) if per_layer.is_empty()
-            && h.kind == tr_model::HoleKind::Round
-            && h.offset == Point::ORIGIN =>
-        {
-            (
-                74u8,
-                simple(top)?,
-                simple(mid)?,
-                simple(bottom)?,
-                to_refeda(h.diameter),
-                h.plated,
-            )
-        }
+        ) if per_layer.is_empty() && h.offset == Point::ORIGIN => (
+            74u8,
+            simple(top)?,
+            simple(mid)?,
+            simple(bottom)?,
+            to_refeda(h.diameter),
+            h.plated,
+        ),
         (PadStack::Smd { layer, shape }, None) => {
             let id = crate::pcbdoc::layer_id(*layer, copper)
                 .ok_or_else(|| err("pad layer cannot be written"))?;
@@ -808,8 +803,7 @@ pub(crate) fn fresh_pad_record_on(
             ))
         }
     };
-    // the half turn of a flip leaves a simple shape as it is
-    if (p.rotation != 0.0 && p.rotation != 180.0)
+    if !p.rotation.is_finite()
         || p.clearance.is_some()
         || p.connect.is_some()
         || p.connect_detail != tr_model::ConnectDetail::default()
@@ -861,24 +855,7 @@ pub(crate) fn fresh_pad_record_on(
         out.extend((blk.len() as u32).to_le_bytes());
         out.extend(blk);
     }
-    let has_corners = |s: &PadShape| {
-        matches!(
-            s,
-            PadShape::Simple {
-                kind: PadShapeKind::RoundedRect { .. },
-                ..
-            }
-        )
-    };
-    let corners = match &p.stack {
-        PadStack::Smd { shape, .. } => has_corners(shape),
-        PadStack::Through {
-            top, mid, bottom, ..
-        } => [top, mid, bottom].into_iter().any(has_corners),
-    };
-    if corners {
-        pads::rounded(&mut out, p)?;
-    }
+    pads::finish_fresh(&mut out, p)?;
     Ok(out)
 }
 
