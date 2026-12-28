@@ -253,6 +253,16 @@ fn a_place_that_really_changed_is_refused() {
     assert!(!is_manual(&save("by_part", &board, &bytes)));
 }
 
+/// How many components of the file do not place their designator themselves?
+fn marked(bytes: &[u8]) -> usize {
+    let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+    let mut data = Vec::new();
+    let mut from = file.open_stream("/Components6/Data").unwrap();
+    from.read_to_end(&mut data).unwrap();
+    let text = String::from_utf8_lossy(&data).into_owned();
+    text.matches("|NAMEAUTOPOSITION=0").count()
+}
+
 /// Does the first component of the file no longer place its designator itself?
 fn is_manual(bytes: &[u8]) -> bool {
     let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
@@ -280,14 +290,6 @@ fn a_designator_that_turned_many_times_with_its_component_keeps_its_automatic_pl
     );
     assert!(!is_manual(&saved));
     // a copy takes the key over from the component it is a copy of
-    let marked = |bytes: &[u8]| {
-        let mut file = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
-        let mut data = Vec::new();
-        let mut from = file.open_stream("/Components6/Data").unwrap();
-        from.read_to_end(&mut data).unwrap();
-        let text = String::from_utf8_lossy(&data).into_owned();
-        text.matches("|NAMEAUTOPOSITION=0").count()
-    };
     let board = read(&bytes);
     let source = board.component(id).unwrap().clone();
     let mut b = BoardBuilder::from_board(board.clone());
@@ -352,6 +354,58 @@ fn a_designator_moved_by_hand_between_many_turns_is_manual() {
     b.translate(text, Point::new(UNIT, 0));
     b.translate(text, d - Point::new(UNIT, 0));
     assert!(is_manual(&save("by_hand", &b.build(), &bytes)));
+}
+
+/// The same on a copy: moved after it was pasted, or a copy of a component whose string was moved before.
+#[test]
+fn a_designator_moved_by_hand_is_manual_on_a_copy_too() {
+    let (bytes, id) = sample();
+    let start = read(&bytes);
+    let turned = |mut board: Board, id: ComponentId| {
+        for _ in 0..40 {
+            board = turn(board, id, 1.7);
+        }
+        board
+    };
+    let copied = |board: Board, id: ComponentId| {
+        let source = board.component(id).unwrap().clone();
+        let parts = board.component_parts(id);
+        let mut b = BoardBuilder::from_board(board);
+        let copy = b.add_component_copy(&source, &parts);
+        b.translate(copy, Point::new(mil(800.0), 0));
+        (b.build(), copy)
+    };
+    let step = |board: Board, id: ComponentId, by: Point| {
+        let text = board.component_parts(id).texts[0].id;
+        let mut b = BoardBuilder::from_board(board);
+        assert!(b.translate(text, by));
+        b.build()
+    };
+    let place = |b: &Board, id: ComponentId| b.component_parts(id).texts[0].position;
+    let before = marked(&bytes);
+    for (x, y) in [(-10, 0), (10, 0), (0, -10), (0, 10), (1, 0)] {
+        let by = Point::new(x * UNIT, y * UNIT);
+        let (board, copy) = copied(start.clone(), id);
+        let after = step(turned(board.clone(), copy), copy, by);
+        let first = turned(step(board, copy, by), copy);
+        for board in [after, first] {
+            let saved = save("copy_by_hand", &board, &bytes);
+            assert_eq!(marked(&saved), before + 1, "{x} {y}");
+            let last = read(&saved);
+            let id = last.components().iter().last().unwrap().id;
+            assert_eq!(place(&last, id), place(&board, copy), "{x} {y}");
+        }
+        let (board, copy) = copied(step(turned(start.clone(), id), id, by), id);
+        let saved = save("copy_of_moved", &board, &bytes);
+        assert_eq!(marked(&saved), before + 2, "{x} {y}");
+        let back = read(&saved);
+        let last = back.components().iter().last().unwrap().id;
+        assert_eq!(place(&back, last), place(&board, copy), "{x} {y}");
+        assert_eq!(place(&back, id), place(&board, id), "{x} {y}");
+    }
+    // a copy nobody touched is as automatic as its template, however often it turned
+    let (board, copy) = copied(start, id);
+    assert_eq!(marked(&save("plain", &turned(board, copy), &bytes)), before);
 }
 
 #[test]

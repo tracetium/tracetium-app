@@ -1777,6 +1777,16 @@ mod tests {
         assert_eq!(e.board.texts().get(text).unwrap().position, before);
         assert!(e.redo());
         assert!(noted(&e));
+        // a pasted copy keeps it for its own string
+        let clip = e.copy(&[part.into()]);
+        e.paste(&clip, Point::mil(100.0, 0.0), "Paste");
+        let copy = e.board.components().iter().last().unwrap().id;
+        assert_ne!(copy, part);
+        let own = e.board.component_parts(copy);
+        assert_eq!(
+            own.hand_placed.into_iter().collect::<Vec<_>>(),
+            [own.texts[0].id]
+        );
     }
 
     #[test]
