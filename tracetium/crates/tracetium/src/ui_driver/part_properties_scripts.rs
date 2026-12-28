@@ -4,7 +4,8 @@ use super::*;
 /// QUEUE Q-349: Child.SchDoc – Place › Part DUAL of Dual.SchLib at (1500,1500) mil; selected, Properties › Lock
 /// Designator and Lock Part (the Part list is disabled), unlocked Part A → B, Undo and Redo, locked, File › Save; the
 /// tab is closed and the sheet opened again: Lock Part off is an unlock (Edit shows Undo Unlock Part), so the lock was read from
-/// the file; File › Save. The install tests read CurrentPartId=2 and DesignatorLocked=T and PartIDLocked=F.
+/// the file; the part has no footprint, Properties › Footprint gives it SOIC14; File › Save. The install tests read one
+/// PCB model SOIC14, CurrentPartId=2 and DesignatorLocked=T and PartIDLocked=F.
 pub(super) fn part_props(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let sch = c("Child.SchDoc");
@@ -146,6 +147,17 @@ pub(super) fn part_props(arg: &str) -> Option<Vec<(String, Step)>> {
         settle(3),
     ]);
     v.extend(undo_shows("Unlock Part"));
+    v.extend([
+        k(
+            "Properties › the empty Footprint field",
+            Step::ClickFieldRightOf(c("Footprint")),
+        ),
+        k("settle (field focused)", Step::Frames(3)),
+        k("type SOIC14", Step::Type(c("SOIC14"))),
+        key("Enter", egui::Key::Enter),
+        settle(3),
+    ]);
+    v.extend(undo_shows("Add Footprint"));
     v.extend(save());
     Some(v)
 }

@@ -161,6 +161,7 @@ pub fn drop_net(doc: &mut PowerNetwork, net: &str, refused: bool) {
     } else {
         doc.nets.retain(|n| n.id != id);
     }
+    doc.release_impedance_nets();
 }
 
 /// Every component with a power pin on a supply net and a pin on a return net becomes a load there, its current open,

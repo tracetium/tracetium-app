@@ -1,6 +1,10 @@
 //! The ui-script of Edit › Origin (QUEUE Q-395); a module of its own (G22).
 use super::super::*;
 
+/// The status bar at (1500, 1000) mil, counted from the absolute origin and from the point set.
+const ABSOLUTE: &str = "X:38.100mm Y:25.400mm";
+const RELATIVE: &str = "X:12.700mm Y:12.700mm";
+
 /// File › Open Project by Path… the sample, Demo.PcbDoc; Edit › Origin › Reset is disabled; Set and a click at
 /// (1000, 500) mil: Messages names the point, the status bar counts from it. Edit › Undo Set Origin, Redo; Reset, Undo.
 /// File › Save: the install tests read ORIGINX=1000mil and ORIGINY=500mil from the file.
@@ -22,7 +26,16 @@ pub(super) fn board_origin(arg: &str) -> Option<Vec<(String, Step)>> {
         ]
     };
     let shows = |text: &str| {
+        let (x, y) = if text == RELATIVE {
+            (1000.0, 500.0)
+        } else {
+            (0.0, 0.0)
+        };
         vec![
+            k(
+                &format!("origin marker at ({x}, {y}) mil"),
+                Step::WaitOriginMarker(pcb.clone(), x, y),
+            ),
             k(
                 "pointer at (1500, 1000) mil",
                 Step::HoverWorld(pcb.clone(), 1500.0, 1000.0),
@@ -30,7 +43,6 @@ pub(super) fn board_origin(arg: &str) -> Option<Vec<(String, Step)>> {
             k(&format!("status bar: {text}"), Step::WaitLabel(c(text), 1)),
         ]
     };
-    let (absolute, relative) = ("X:38.100mm Y:25.400mm", "X:12.700mm Y:12.700mm");
     let mut v = vec![
         k("File", Step::Click(c("File"))),
         k(
@@ -53,7 +65,7 @@ pub(super) fn board_origin(arg: &str) -> Option<Vec<(String, Step)>> {
         k("Demo.PcbDoc tab open", Step::WaitTab(pcb.clone())),
         k("settle (board fitted)", Step::Frames(10)),
     ];
-    v.extend(shows(absolute));
+    v.extend(shows(ABSOLUTE));
     v.extend(menu());
     v.extend([
         k(
@@ -77,11 +89,11 @@ pub(super) fn board_origin(arg: &str) -> Option<Vec<(String, Step)>> {
             )),
         ),
     ]);
-    v.extend(shows(relative));
+    v.extend(shows(RELATIVE));
     v.extend(edit("Undo Set Origin"));
-    v.extend(shows(absolute));
+    v.extend(shows(ABSOLUTE));
     v.extend(edit("Redo Set Origin"));
-    v.extend(shows(relative));
+    v.extend(shows(RELATIVE));
     v.extend(menu());
     v.extend([
         k("Edit › Origin › Reset", Step::Click(c("Reset"))),
@@ -90,9 +102,9 @@ pub(super) fn board_origin(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitPrefix(c("Reset Origin: coordinates count from the absolute")),
         ),
     ]);
-    v.extend(shows(absolute));
+    v.extend(shows(ABSOLUTE));
     v.extend(edit("Undo Reset Origin"));
-    v.extend(shows(relative));
+    v.extend(shows(RELATIVE));
     v.extend([
         k("File", Step::Click(c("File"))),
         k("File › Save", Step::Click(c("Save  Ctrl+S"))),

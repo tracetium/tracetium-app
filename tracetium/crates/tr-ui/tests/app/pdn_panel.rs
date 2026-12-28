@@ -71,7 +71,7 @@ fn bench(basis: Basis, taken: &[(&str, NetRole)]) -> H {
         .build_ui_state(
             |ui, b: &mut Bench| {
                 let v = View::new("Board.PcbDoc", b.doc.clone(), b.basis.clone());
-                for c in panel::show(ui, &mut b.panel, &v, None) {
+                for c in panel::show(ui, &mut b.panel, &v, None, Default::default()) {
                     match c {
                         Cmd::Change(c) => {
                             c.apply(&mut b.doc, &b.basis, &mut b.ids).unwrap();

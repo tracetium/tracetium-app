@@ -208,6 +208,10 @@ impl TracetiumApp {
     /// never carried over, not even to the same project opened again.
     pub(crate) fn drop_power_setups(&mut self) {
         self.pdn.setups = Setups::default();
+        self.pdn.runs.clear();
+        if self.pdn.panel.step == super::view::Step::Results {
+            self.pdn.panel.step = Default::default();
+        }
         // a question about one of them has nothing left to save
         if matches!(self.pdn.question, Some(super::app::Question::Save(_))) {
             self.pdn.question = None;

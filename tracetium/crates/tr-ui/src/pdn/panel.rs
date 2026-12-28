@@ -1,4 +1,5 @@
-//! The Power Analysis panel: steps 1 to 3 (nets, sources and loads, limits) of docs/pdn-ui.md, sections 3.2 to 3.4.
+//! The Power Analysis panel: steps 1 to 3 (nets, sources and loads, limits) of docs/pdn-ui.md, sections 3.2 to 3.4,
+//! and the way to step 4 ([`results`]).
 //! It draws a [`View`] and answers with commands; nothing is changed here.
 
 use std::path::PathBuf;
@@ -14,14 +15,17 @@ use tr_pdn_tree::settings::{
 
 use super::change::{estimate, value, Change, Field};
 use super::field::{self, Spec, ANY, NOT_NEGATIVE};
+use super::impedance_panel;
+use super::map::MapChoice;
+use super::results::{self, RunView, TableChoice, NO_RESULT};
+use super::run::WayOut;
+use super::tables::Place;
 use super::value::Unit;
 use super::view::{Line, NetRow, Step, View};
 use crate::theme::palette;
 
 /// Says what the results leave out; shown beside the button that will give them.
 pub const DC_ONLY: &str = "DC only - no ripple, no noise, no heating by the current itself";
-/// The answer of `Run Analysis` in this version.
-pub const NOT_YET: &str = "The setup is complete. The calculation is not part of this version yet.";
 
 /// What the user asked for in the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +35,19 @@ pub enum Cmd {
     Select(ComponentRef, Vec<String>),
     LayerStack,
     Run,
+    /// Stop the run under way.
+    Cancel,
+    /// The way out of the error of the last run.
+    WayOut(WayOut),
+    /// Show a place of the result on the board.
+    Jump(Place),
+    Report,
+    /// Calculate the impedance of this supply net.
+    Impedance(OurId),
+    /// Search for capacitors that bring this supply net below its target.
+    Propose(OurId),
+    /// Write the page with the impedance alone.
+    ImpedanceReport,
     /// Open a setup file.
     Open(PathBuf),
     /// Right-click on copper: this net of the board.
@@ -53,7 +70,20 @@ pub struct Panel {
     picker: Option<Picker>,
     /// `Set Current…`: this load's field takes the keyboard.
     to_current: Option<OurId>,
+    /// A part that was just added: the first field of its line takes the keyboard.
+    added: Option<ComponentRef>,
+    pub map: MapChoice,
+    pub table: TableChoice,
+    /// The supply net of the Impedance part.
+    pub rail: Option<OurId>,
 }
+
+/// From this width on a net, a limit, or a device with its fields, stands on one line of a table. The panel opens beside
+/// Properties and is narrower: there each part gets lines of its own, so that nothing is out of sight.
+const WIDE: f32 = 420.0;
+const WIDE_DEVICES: f32 = 760.0;
+/// How far the lines below the first one of a part stand in.
+const INDENT: f32 = 22.0;
 
 /// Longest list of the net search.
 const HITS: usize = 40;
@@ -128,32 +158,59 @@ fn role_name(role: NetRole) -> &'static str {
     }
 }
 
-/// Draws the panel. `selected`: the board on screen, when it is the board of the setup.
-pub fn show(ui: &mut Ui, panel: &mut Panel, v: &View, selected: Option<Selected<'_>>) -> Vec<Cmd> {
+/// Draws the panel. `selected`: the board on screen, when it is the board of the setup. `run`: what its runs left.
+pub fn show(
+    ui: &mut Ui,
+    panel: &mut Panel,
+    v: &View,
+    selected: Option<Selected<'_>>,
+    run: RunView<'_>,
+) -> Vec<Cmd> {
+    if panel.step == Step::Results && run.done.is_none() {
+        panel.step = Step::Limits;
+    }
     let mut out = Vec::new();
     ui.horizontal_wrapped(|ui| {
         ui.label("Board:");
         ui.strong(crate::tab_name(&v.board));
     });
-    step_strip(ui, panel, v);
+    step_strip(ui, panel, v, run);
     ui.separator();
-    let foot = 92.0;
+    if panel.step == Step::Impedance {
+        impedance_panel::show(ui, panel, v, run, &mut out);
+        return out;
+    }
+    // the lines the footer needs: in a narrow panel the buttons and what stands beside them take two
+    let told = run.stage.is_some() || run.error.is_some();
+    let more = [told, !v.blockers.is_empty()];
+    let foot = 96.0 + 26.0 * more.iter().filter(|l| **l).count() as f32;
     let height = (ui.available_height() - foot).max(80.0);
-    egui::ScrollArea::both()
-        .id_salt("pdn_step")
-        .auto_shrink([false, false])
-        .max_height(height)
-        .show(ui, |ui| match panel.step {
-            Step::Rails => rails(ui, panel, v, &mut out),
-            Step::Devices => devices(ui, panel, v, selected.as_ref(), &mut out),
-            Step::Limits => limits(ui, v, &mut out),
+    if panel.step == Step::Results {
+        // the tables scroll on their own, so that their heads stay in view
+        let size = egui::vec2(ui.available_width(), height);
+        ui.allocate_ui(size, |ui| {
+            ui.set_min_height(height);
+            results::show(ui, panel, &v.board, run, &mut out);
         });
+    } else {
+        egui::ScrollArea::both()
+            .id_salt("pdn_step")
+            .auto_shrink([false, false])
+            .max_height(height)
+            .show(ui, |ui| match panel.step {
+                Step::Rails => rails(ui, panel, v, &mut out),
+                Step::Devices => devices(ui, panel, v, selected.as_ref(), &mut out),
+                Step::Limits => limits(ui, v, &mut out),
+                Step::Results | Step::Impedance => {}
+            });
+    }
     ui.separator();
-    footer(ui, panel, v, &mut out);
+    results::status(ui, run, &mut out);
+    footer(ui, panel, v, run, &mut out);
     out
 }
 
-fn step_strip(ui: &mut Ui, panel: &mut Panel, v: &View) {
+fn step_strip(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>) {
     let pal = palette(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         for (step, name) in [
@@ -181,12 +238,30 @@ fn step_strip(ui: &mut Ui, panel: &mut Panel, v: &View) {
             }
             ui.weak("–");
         }
-        ui.add_enabled(false, egui::Button::selectable(false, "4 Results"))
-            .on_disabled_hover_text("The calculation is not part of this version yet");
+        let on = panel.step == Step::Results;
+        let text = match run.done.is_some_and(|d| d.outdated) {
+            true => RichText::new("4 Results !").color(pal.wrn),
+            false => RichText::new("4 Results"),
+        };
+        let r = ui.add_enabled(run.done.is_some(), egui::Button::selectable(on, text));
+        field::name(ui, &r, "4 Results");
+        if r.on_disabled_hover_text(NO_RESULT).clicked() {
+            panel.step = Step::Results;
+            panel.picker = None;
+        }
+        // no dash: it does not follow from the results
+        let on = panel.step == Step::Impedance;
+        let r = ui.selectable_label(on, "Impedance");
+        if r.on_hover_text("Impedance of a supply over frequency, against its target")
+            .clicked()
+        {
+            panel.step = Step::Impedance;
+            panel.picker = None;
+        }
     });
 }
 
-fn footer(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
+fn footer(ui: &mut Ui, panel: &mut Panel, v: &View, run: RunView<'_>, out: &mut Vec<Cmd>) {
     let ready = v.blockers.is_empty();
     let pal = palette(ui.ctx());
     let strong = |text: &str| egui::Button::new(RichText::new(text).color(pal.ac_tx)).fill(pal.ac);
@@ -194,7 +269,7 @@ fn footer(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
         let next = match panel.step {
             Step::Rails => Some((Step::Devices, "Next: Sources and Loads")),
             Step::Devices => Some((Step::Limits, "Next: Limits")),
-            Step::Limits => None,
+            Step::Limits | Step::Results | Step::Impedance => None,
         };
         if let Some((step, text)) = next {
             // the way on is lit once this step has all it needs
@@ -209,18 +284,36 @@ fn footer(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
                 panel.picker = None;
             }
         }
-        let run = if ready {
-            strong("Run Analysis")
-        } else {
-            egui::Button::new("Run Analysis")
+        // a result that still fits needs no second run
+        let current = run.done.is_some_and(|d| !d.outdated);
+        let text = match run.done.is_some_and(|d| d.outdated) {
+            true => "Run Again",
+            false => "Run Analysis",
+        };
+        let free = ready && run.stage.is_none();
+        let button = match free && !current {
+            true => strong(text),
+            false => egui::Button::new(text),
         };
         let list: Vec<&str> = v.blockers.iter().map(|b| b.text.as_str()).collect();
-        if ui
-            .add_enabled(ready, run)
-            .on_disabled_hover_text(list.join("\n"))
+        let why = match ready {
+            true => "A run is under way".to_string(),
+            false => list.join("\n"),
+        };
+        let r = ui.add_enabled(free, button);
+        if r.on_disabled_hover_text(why).clicked() {
+            out.push(Cmd::Run);
+        }
+        let report = egui::Button::new("Write Report…");
+        let r = ui.add_enabled(run.done.is_some(), report);
+        if r.on_hover_text("One page with the result, for the output folder of the project")
+            .on_disabled_hover_text(NO_RESULT)
             .clicked()
         {
-            out.push(Cmd::Run);
+            out.push(Cmd::Report);
+        }
+        if let Some(d) = run.done {
+            ui.weak(results::assumptions_text(&d.analysis));
         }
     });
     if let Some(first) = v.blockers.first() {
@@ -290,19 +383,30 @@ fn rails(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
     if v.nets.is_empty() {
         return;
     }
-    egui::Grid::new("pdn_nets")
-        .striped(true)
-        .num_columns(4)
-        .show(ui, |ui| {
-            for head in ["Net", "Role", "Voltage", "Why"] {
-                ui.strong(head);
-            }
-            ui.end_row();
-            for row in &v.nets {
-                net_row(ui, row, pal.wrn, out);
+    if ui.available_width() < WIDE {
+        for row in &v.nets {
+            ui.horizontal(|ui| net_cells(ui, row, out));
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(INDENT);
+                ui.label(why(row, pal.wrn));
+            });
+        }
+    } else {
+        egui::Grid::new("pdn_nets")
+            .striped(true)
+            .num_columns(4)
+            .show(ui, |ui| {
+                for head in ["Net", "Role", "Voltage", "Why"] {
+                    ui.strong(head);
+                }
                 ui.end_row();
-            }
-        });
+                for row in &v.nets {
+                    net_cells(ui, row, out);
+                    ui.label(why(row, pal.wrn));
+                    ui.end_row();
+                }
+            });
+    }
     if v.nets.iter().any(|n| n.ticked) {
         let back: Vec<&str> = v
             .nets
@@ -318,7 +422,8 @@ fn rails(ui: &mut Ui, panel: &mut Panel, v: &View, out: &mut Vec<Cmd>) {
     }
 }
 
-fn net_row(ui: &mut Ui, row: &NetRow, warn: egui::Color32, out: &mut Vec<Cmd>) {
+/// The tick box, the role and the voltage of a net.
+fn net_cells(ui: &mut Ui, row: &NetRow, out: &mut Vec<Cmd>) {
     let mut on = row.ticked;
     if ui.checkbox(&mut on, &row.net).changed() {
         out.push(Cmd::Change(match on {
@@ -347,11 +452,14 @@ fn net_row(ui: &mut Ui, row: &NetRow, warn: egui::Color32, out: &mut Vec<Cmd>) {
             .on_hover_text("No source with a voltage reaches this net yet"),
         _ => ui.label(""),
     };
-    let text = match row.why.ends_with("please confirm") && !row.ticked {
+}
+
+/// Why the net is in the list.
+fn why(row: &NetRow, warn: egui::Color32) -> RichText {
+    match row.why.ends_with("please confirm") && !row.ticked {
         true => RichText::new(&row.why).color(warn),
         false => RichText::new(&row.why),
-    };
-    ui.label(text);
+    }
 }
 
 fn open_picker(panel: &mut Panel, role: NetRole) {
@@ -471,32 +579,51 @@ fn devices(
     }
     let mut notes: Vec<String> = Vec::new();
     if !v.lines.is_empty() {
-        egui::Grid::new("pdn_devices")
-            .striped(true)
-            .num_columns(4)
-            .show(ui, |ui| {
-                for head in ["Device", "Kind", "Pins", "Value"] {
-                    ui.strong(head);
-                }
-                ui.end_row();
-                for line in &v.lines {
-                    match line {
-                        Line::Heading(text) => {
-                            ui.weak(*text);
-                        }
-                        Line::Rail { net, depth } => rail_line(ui, v, *net, *depth),
-                        Line::Device { id, depth } => {
-                            let Some(d) = v.doc.devices.iter().find(|d| d.id == *id) else {
-                                continue;
-                            };
-                            let on = selected.is_some_and(|s| s.has(d));
-                            let current = panel.to_current.take_if(|c| c == id).is_some();
-                            device_line(ui, v, d, *depth, on, current, out, &mut notes);
+        let wide = ui.available_width() >= WIDE_DEVICES;
+        let mut lines = |ui: &mut Ui| {
+            for line in &v.lines {
+                match line {
+                    Line::Heading(text) => {
+                        ui.weak(*text);
+                    }
+                    Line::Rail { net, depth } => {
+                        let line = |ui: &mut Ui| rail_line(ui, v, *net, *depth);
+                        match wide {
+                            true => line(ui),
+                            false => ui.horizontal(line).inner,
                         }
                     }
-                    ui.end_row();
+                    Line::Device { id, depth } => {
+                        let Some(d) = v.doc.devices.iter().find(|d| d.id == *id) else {
+                            continue;
+                        };
+                        let row = Row {
+                            wide,
+                            depth: *depth,
+                            selected: selected.is_some_and(|s| s.has(d)),
+                            to_current: panel.to_current.take_if(|c| c == id).is_some()
+                                | panel.added.take_if(|c| *c == d.component).is_some(),
+                        };
+                        device_line(ui, v, d, row, out, &mut notes);
+                    }
                 }
-            });
+                ui.end_row();
+            }
+        };
+        if wide {
+            egui::Grid::new("pdn_devices")
+                .striped(true)
+                .num_columns(4)
+                .show(ui, |ui| {
+                    for head in ["Device", "Kind", "Pins", "Value"] {
+                        ui.strong(head);
+                    }
+                    ui.end_row();
+                    lines(ui);
+                });
+        } else {
+            lines(ui);
+        }
     }
     let pal = palette(ui.ctx());
     for n in notes {
@@ -504,6 +631,11 @@ fn devices(
     }
     ignored(ui, v, out);
     others(ui, v, out);
+    for cmd in out.iter() {
+        if let Cmd::Change(Change::AddPart(part, ..)) = cmd {
+            panel.added = Some(part.clone());
+        }
+    }
     if !v.notes.is_empty() {
         egui::CollapsingHeader::new(format!("Notes ({})", v.notes.len()))
             .id_salt("pdn_notes")
@@ -560,23 +692,58 @@ fn rail_line(ui: &mut Ui, v: &View, net: OurId, depth: usize) {
         .on_hover_text(hover);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// How a device is drawn: on one line of the table or on lines of its own, how deep in the tree, marked as selected,
+/// and whether its current takes the keyboard.
+struct Row {
+    wide: bool,
+    depth: usize,
+    selected: bool,
+    to_current: bool,
+}
+
 fn device_line(
     ui: &mut Ui,
     v: &View,
     d: &PowerDevice,
-    depth: usize,
-    selected: bool,
-    to_current: bool,
+    row: Row,
     out: &mut Vec<Cmd>,
     notes: &mut Vec<String>,
+) {
+    let mut current = row.to_current;
+    if row.wide {
+        device_name(ui, v, d, &row, &mut current, out);
+        pins_cell(ui, v, &d.kind);
+        ui.horizontal(|ui| values(ui, &v.board, d, current, false, out, notes));
+        return;
+    }
+    ui.horizontal(|ui| device_name(ui, v, d, &row, &mut current, out));
+    ui.horizontal(|ui| {
+        ui.add_space(14.0 * row.depth as f32 + INDENT);
+        ui.vertical(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Pins");
+                pins_cell(ui, v, &d.kind);
+            });
+            values(ui, &v.board, d, current, true, out, notes);
+        });
+    });
+}
+
+/// The name with its menu and the list of kinds.
+fn device_name(
+    ui: &mut Ui,
+    v: &View,
+    d: &PowerDevice,
+    row: &Row,
+    current: &mut bool,
+    out: &mut Vec<Cmd>,
 ) {
     let name = &d.component.designator;
     let select = || Cmd::Select(d.component.clone(), pins(&d.kind));
     let r = ui
         .horizontal(|ui| {
-            ui.add_space(14.0 * depth as f32);
-            ui.selectable_label(selected, name)
+            ui.add_space(14.0 * row.depth as f32);
+            ui.selectable_label(row.selected, name)
         })
         .inner;
     let comment = tr_pdn_tree::edit::component(&v.basis.netlist, &d.component)
@@ -587,7 +754,6 @@ fn device_line(
     if r.clicked() {
         out.push(select());
     }
-    let mut current = to_current;
     r.context_menu(|ui| {
         if ui.button("Select on Board").clicked() {
             out.push(select());
@@ -599,7 +765,7 @@ fn device_line(
             .on_disabled_hover_text("Only a load has a current of its own")
             .clicked()
         {
-            current = true;
+            *current = true;
             ui.close();
         }
         if let DeviceKind::Load { current, .. } = &d.kind {
@@ -632,8 +798,6 @@ fn device_line(
             None => Change::Ignore(d.component.clone()),
         }));
     }
-    pins_cell(ui, v, &d.kind);
-    ui.horizontal(|ui| values(ui, &v.board, d, current, out, notes));
 }
 
 /// The list of kinds. `Some(None)`: `Ignored` was chosen.
@@ -757,11 +921,13 @@ fn fields(kind: &DeviceKind) -> Vec<(Field, String, Unit, field::Range, &'static
     }
 }
 
+/// The fields of a device; `below`: one below the other.
 fn values(
     ui: &mut Ui,
     board: &str,
     d: &PowerDevice,
     to_current: bool,
+    below: bool,
     out: &mut Vec<Cmd>,
     notes: &mut Vec<String>,
 ) {
@@ -794,7 +960,10 @@ fn values(
             empty,
         };
         missing |= stored.is_none() && matches!(f, Field::Current | Field::PinCurrent(_));
-        let (r, new) = field::show(ui, id, &spec, stored);
+        let (r, new) = match below {
+            true => ui.horizontal(|ui| field::show(ui, id, &spec, stored)).inner,
+            false => field::show(ui, id, &spec, stored),
+        };
         if to_current && i == 0 {
             r.request_focus();
             r.scroll_to_me(None);
@@ -843,21 +1012,21 @@ fn others(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
     if v.candidates.is_empty() {
         return;
     }
-    let source = v
-        .doc
-        .devices
-        .iter()
-        .any(|d| matches!(d.kind, DeviceKind::Source { .. }));
+    let any = |of: fn(&DeviceKind) -> bool| v.doc.devices.iter().any(|d| of(&d.kind));
+    let source = any(|k| matches!(k, DeviceKind::Source { .. }));
+    let load = any(|k| matches!(k, DeviceKind::Load { .. }));
     ui.add_space(6.0);
     if !source {
         ui.label("Choose what feeds the supply: open the list and add it as a Voltage Source.");
+    } else if !load {
+        ui.label("Choose what the supply feeds: open the list and add it as a Load.");
     }
     egui::CollapsingHeader::new(format!(
         "Other Parts on These Nets ({})",
         v.candidates.len()
     ))
     .id_salt("pdn_others")
-    .default_open(!source)
+    .default_open(!source || !load)
     .show(ui, |ui| {
         egui::Grid::new("pdn_candidates")
             .striped(true)
@@ -868,8 +1037,7 @@ fn others(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
                     let comment = tr_pdn_tree::edit::component(&v.basis.netlist, &c.component)
                         .map_or("", |c| c.comment.as_str());
                     ui.label(name).on_hover_text(comment);
-                    ui.label(v.doc.net(c.net).map_or("?", |n| n.net.as_str()));
-                    ui.label(comment);
+                    // the way on stands before the texts of any length
                     ui.menu_button(format!("Add {name} as"), |ui| {
                         for p in KINDS {
                             if ui.button(kind_name(p)).clicked() {
@@ -879,6 +1047,8 @@ fn others(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
                             }
                         }
                     });
+                    ui.label(v.doc.net(c.net).map_or("?", |n| n.net.as_str()));
+                    ui.label(comment);
                     ui.end_row();
                 }
             });
@@ -893,10 +1063,21 @@ const LIMITS: [(&str, Unit, field::Range); 3] = [
     ("Allowed via current", Unit::Ampere, (1, 1 << 53)),
 ];
 
+/// The mark of a temperature nobody gave, and the button that takes it over.
+fn assumed(ui: &mut Ui, shown: i64, out: &mut Vec<Cmd>) {
+    ui.colored_label(palette(ui.ctx()).wrn, "assumed")
+        .on_hover_text("Hot copper has a higher resistance: about 0.4 % for each °C");
+    let r = ui.button("Confirm Temperature");
+    if r.on_hover_text("Take it as your own value").clicked() {
+        out.push(Cmd::Change(Change::Temperature(Some(shown))));
+    }
+}
+
 fn limits(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
     let pal = palette(ui.ctx());
     let mut notes: Vec<String> = Vec::new();
     let all = v.doc.limits.entries();
+    let wide = ui.available_width() >= WIDE;
     egui::Grid::new("pdn_limits").num_columns(3).show(ui, |ui| {
         for (i, ((about, limit), (label, unit, range))) in all.into_iter().zip(LIMITS).enumerate() {
             let id = Id::new(("pdn_limit", &v.board, about.key));
@@ -918,6 +1099,10 @@ fn limits(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
                     ui.close();
                 }
             });
+            if !wide {
+                ui.end_row();
+                ui.label("");
+            }
             ui.horizontal(|ui| match limit {
                 Limit::Estimate(_) => {
                     let same = limit == estimate(i);
@@ -961,16 +1146,17 @@ fn limits(ui: &mut Ui, v: &View, out: &mut Vec<Cmd>) {
         if let Some(t) = new {
             out.push(Cmd::Change(Change::Temperature(t)));
         }
-        if given.is_none() {
-            ui.colored_label(pal.wrn, "assumed")
-                .on_hover_text("Hot copper has a higher resistance: about 0.4 % for each °C");
-            let r = ui.button("Confirm Temperature");
-            if r.on_hover_text("Take it as your own value").clicked() {
-                out.push(Cmd::Change(Change::Temperature(Some(shown))));
-            }
+        if given.is_none() && wide {
+            assumed(ui, shown, out);
         }
         notes.extend(field::note(ui, id));
     });
+    if let (None, false) = (v.doc.copper.temperature_mc, wide) {
+        ui.horizontal(|ui| {
+            ui.add_space(INDENT);
+            assumed(ui, ASSUMED_TEMPERATURE_MC, out);
+        });
+    }
     ui.horizontal(|ui| {
         let id = Id::new(("pdn_plating", &v.board));
         let spec = Spec {
