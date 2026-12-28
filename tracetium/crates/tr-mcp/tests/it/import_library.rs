@@ -1,4 +1,4 @@
-//! R14 phase 2 (Q-301 step 4): `import_library_items` – a `.kicad_mod` footprint file imported into a footprint
+//! `import_library_items` – a `.kicad_mod` footprint file imported into a footprint
 //! library of the project over MCP: list_footprints returns it with the file's pads, also after reopening; a project
 //! without PcbLib gets `<project>.PcbLib`; a taken name, a newer format version, a library outside the project folder
 //! and a file of another kind are refused and nothing is written.
@@ -236,7 +236,7 @@ fn every_refusal_writes_nothing() {
         assert_eq!(e["code"], "invalid", "{e}");
         assert!(e["message"].as_str().unwrap().contains(why), "{path}: {e}");
     }
-    // a missing symbol file (Q-301 step 7: .kicad_sym is imported into a SchLib) fails with the reader's reason
+    // a missing symbol file (.kicad_sym is imported into a SchLib) fails with the reader's reason
     let e = c.err("import_library_items", json!({"path": "part.kicad_sym"}));
     assert_eq!(e["code"], "failed", "{e}");
     assert!(
@@ -282,7 +282,7 @@ fn every_refusal_writes_nothing() {
     assert_eq!(e["code"], "no_project", "{e}");
 }
 
-/// Q-301 step 7: a `.kicad_sym` symbol imported over MCP is listed by list_library_parts, placed by place_part with its
+/// A `.kicad_sym` symbol imported over MCP is listed by list_library_parts, placed by place_part with its
 /// pins at the file's pin ends, passes validate and goes to the board through update_pcb with its footprint.
 #[test]
 fn an_imported_symbol_is_listed_placed_and_reaches_the_board() {

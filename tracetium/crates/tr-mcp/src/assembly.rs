@@ -1,4 +1,4 @@
-//! The tools of a multi-board assembly (`.TrMbd`, QUEUE Q-215 phase 4): `assembly_summary` and `assembly_check`.
+//! The tools of a multi-board assembly (`.TrMbd`): `assembly_summary` and `assembly_check`.
 //! Both only read: the assembly open in the window as its tab holds it, or a file from the disk for this one call.
 //! Messages, the tab's `Last check` line, the undo history and every file stay as they are.
 
