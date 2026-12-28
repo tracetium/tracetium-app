@@ -613,7 +613,7 @@ fn the_areas_of_a_net_are_its_copper_and_holes_only() {
 /// A plane with thousands of openings: they are cut together, not one by one over the whole layer (4 000 took 19 s in an
 /// optimised build). What is drawn after them stays, also inside an opening.
 #[test]
-fn a_plane_with_thousands_of_openings_is_ready_at_once() {
+fn timing_a_plane_with_thousands_of_openings_is_ready_at_once() {
     use std::fmt::Write;
     const SIDE: usize = 64;
     let mut text =

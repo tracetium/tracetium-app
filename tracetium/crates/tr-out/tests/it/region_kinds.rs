@@ -138,6 +138,17 @@ fn only_a_solid_region_is_copper_in_the_fabrication_files() {
         }
         let t = String::from_utf8_lossy(bytes);
         let got = found(&t, |x| format!(" {} ", in_mm(x)));
+        if name.ends_with("/layers/rout/features") {
+            // `L x y x y …`: only the x of the start, a y can be the same number
+            let starts = t
+                .lines()
+                .filter_map(|l| l.strip_prefix("L ")?.split(' ').next());
+            let xs: String = starts.map(|x| format!(" {x} \n")).collect();
+            let got = found(&xs, |x| format!(" {} ", in_mm(x)));
+            let want = std::array::from_fn(|k| (k == 3, false));
+            assert_eq!(got, want, "only the board cut-out is routed: {t}");
+            continue;
+        }
         if got != NOWHERE {
             assert_eq!(got, ONLY_SOLID, "{name}: {t}");
             assert!(t

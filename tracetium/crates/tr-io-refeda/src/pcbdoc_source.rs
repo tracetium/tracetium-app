@@ -160,7 +160,7 @@ mod tests {
     }
     /// A wiped part of a stream reads as empty records: the time grows with its length, not with the square of it.
     #[test]
-    fn a_megabyte_of_zeros_is_checked_at_once() {
+    fn timing_a_megabyte_of_zeros_is_checked_at_once() {
         let mut data = vec![0; 1 << 20];
         let start = std::time::Instant::now();
         for name in ["/Nets6/Data", "/Pads6/Data"] {
