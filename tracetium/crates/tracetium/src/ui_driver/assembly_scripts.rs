@@ -821,8 +821,10 @@ pub(super) fn step_on_save(arg: &str) -> Option<Vec<(String, Step)>> {
 /// Assembly › Live Link to SolidCraft…: the window says that no SolidCraft is there and that the plugin comes with
 /// this program → Update SolidCraft after every save → Escape → Tools lists the window as well. The install test reads
 /// the choice from the config folder. SolidCraft itself is not on the test machines.
+/// Then Tools › Live Link to Fusion… › Install Add-In, Remove Add-In and Install Add-In again (into the folder
+/// TRACETIUM_AUTODESK_DIR of the test, read there too).
 pub(super) fn solidcraft_window(arg: &str) -> Option<Vec<(String, Step)>> {
-    use tr_ui::solidcraft_live as live;
+    use tr_ui::{fusion_addin as fusion, solidcraft_live as live};
     let dir = std::path::absolute(arg)
         .unwrap_or_else(|_| std::path::PathBuf::from(arg))
         .parent()
@@ -886,7 +888,21 @@ pub(super) fn solidcraft_window(arg: &str) -> Option<Vec<(String, Step)>> {
         sk("the window is gone", Step::WaitGone(c(live::UPDATE))),
         sk("Tools", Step::Click(c("Tools"))),
         sk("Tools lists it", Step::WaitLabel(c(live::MENU_LABEL), 1)),
-        escape("close the menu (Escape)"),
+        sk(
+            "Tools › Live Link to Fusion…",
+            Step::Click(c(fusion::MENU_LABEL)),
+        ),
+        sk("Install Add-In", Step::Click(c(fusion::INSTALL))),
+        sk("it is installed", Step::WaitLabel(c(fusion::INSTALLED), 1)),
+        sk("Remove Add-In", Step::Click(c(fusion::REMOVE))),
+        sk("it is gone", Step::WaitGone(c(fusion::INSTALLED))),
+        sk("Install Add-In once more", Step::Click(c(fusion::INSTALL))),
+        sk(
+            "it is there again",
+            Step::WaitLabel(c(fusion::INSTALLED), 1),
+        ),
+        escape("close the window (Escape)"),
+        sk("the window is gone", Step::WaitGone(c(fusion::REMOVE))),
         sk("settle", Step::Frames(5)),
     ]);
     Some(v)

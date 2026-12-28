@@ -147,20 +147,36 @@ class Dialog:
         return 0 if self.answer else 1
 
 
+class App(types.SimpleNamespace):
+    """While Fusion starts it has no active product: asking for it is an error."""
+
+    @property
+    def activeProduct(self):
+        if not self.isStartupComplete:
+            raise RuntimeError("2 : InternalValidationError")
+        return self.product
+
+    @activeProduct.setter
+    def activeProduct(self, product):
+        self.product = product
+
+
 design = types.SimpleNamespace(rootComponent=Component(), snapshots=Snapshots(), designType="with history")
 panel = types.SimpleNamespace(controls=Definitions())
 ui = types.SimpleNamespace(
     activeCommand="SelectCommand",
     said=[],
     commandDefinitions=Definitions(),
-    allToolbarPanels=types.SimpleNamespace(itemById=lambda name: panel),
+    allToolbarPanels=types.SimpleNamespace(itemById=lambda name: panel if app.isStartupComplete else None),
     createFileDialog=Dialog,
 )
 ui.messageBox = ui.said.append
 events = {}
-app = types.SimpleNamespace(
+app = App(
     userInterface=ui,
-    activeProduct=design,
+    isStartupComplete=False,
+    product=design,
+    startupCompleted=Event(),
     importManager=Imports(),
     documentActivated=Event(),
     lines=[],
@@ -179,7 +195,7 @@ app.fireCustomEvent = fire
 
 adsk = types.ModuleType("adsk")
 adsk.core, adsk.fusion = types.ModuleType("adsk.core"), types.ModuleType("adsk.fusion")
-for base in ("CustomEventHandler", "DocumentEventHandler", "CommandCreatedEventHandler"):
+for base in ("ApplicationEventHandler", "CustomEventHandler", "DocumentEventHandler", "CommandCreatedEventHandler"):
     setattr(adsk.core, base, type(base, (), {}))
 adsk.core.Application = types.SimpleNamespace(get=lambda: app)
 adsk.core.Matrix3D = types.SimpleNamespace(create=Matrix)
@@ -263,7 +279,19 @@ write_board(40)
 write_assembly(100)
 imports = app.importManager.log
 
+# started together with Fusion and stopped before it is there: not a word
 addin.run(None)
+app.documentActivated.fire()
+assert addin.link.thread.is_alive() and not panel.controls.known
+addin.stop(None)
+assert not events and not app.startupCompleted.handlers and not ui.said, ui.said
+
+# started together with Fusion: the buttons come when Fusion is there
+addin.run(None)
+assert addin.link.thread.is_alive() and not panel.controls.known and not ui.said, ui.said
+app.isStartupComplete = True
+app.startupCompleted.fire()
+assert len(panel.controls.known) == 3 and not ui.said, ui.said
 press("TracetiumUpdateBoards")
 assert "no Tracetium boards yet" in ui.said.pop()
 
@@ -359,6 +387,14 @@ assert (len(imports), len(boards())) == (6, 2)
 addin.stop(None)
 assert not events and not panel.controls.known and not ui.commandDefinitions.known
 assert not app.documentActivated.handlers
+
+# switched on in a running Fusion: a linked design is followed at once
+design.rootComponent.attributes.add("Tracetium", "project", str(ASSEMBLY))
+addin.run(None)
+assert len(panel.controls.known) == 3
+wait(lambda: len(imports) == 7)
+addin.stop(None)
+assert not events and not panel.controls.known and not app.startupCompleted.handlers
 assert not ui.said, ui.said
 assert not list(pathlib.Path(tempfile.gettempdir()).glob("tracetium-link-*")), "temporary folders are left"
 print("fusion add-in: ok")

@@ -6,8 +6,8 @@
 	"description": {
 		"": "Shows the boards of a Tracetium project or multi-board assembly in the open design and follows every save."
 	},
-	"version": "0.1.0",
-	"runOnStartup": false,
+	"version": "0.2.0",
+	"runOnStartup": true,
 	"supportedOS": "windows|mac",
 	"editEnabled": true
 }
