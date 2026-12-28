@@ -40,6 +40,7 @@ mod pdf;
 mod pdf_tables;
 mod place_point;
 mod plain_gerber;
+mod plane_clearance;
 mod pnp_separator_rotation;
 mod pour_holes;
 mod profile;

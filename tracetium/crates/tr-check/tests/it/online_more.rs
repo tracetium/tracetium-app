@@ -163,7 +163,8 @@ fn net_antennae_follow_the_tracks_of_the_edited_net() {
         e.track_mut(stub).unwrap().end = p(15_000, 14_000);
     });
     assert_eq!((d.removed.len(), d.added.len()), (1, 1), "{d:?}");
-    assert_eq!(d.added[0].actual, Some(4 * MM));
+    // 4 mm less half the width of each of the two tracks
+    assert_eq!(d.added[0].actual, Some(3_800 * UM));
     // a pad of the net under the open end: connected
     let mut pad = None;
     let d = step_rebuilt(&mut s, &mut b, "pad on the end", |e| {
