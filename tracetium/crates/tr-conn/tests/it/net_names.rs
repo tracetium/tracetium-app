@@ -2,7 +2,7 @@
 //! Names Take Priority. The expected names are the measured ones; where a case was not measured the test says so.
 use super::off_sheet::{nets, Draw, On, On::*, Project};
 use tr_conn::{Netlist, Options, Scope};
-use tr_model::sch::SchKind;
+use tr_model::sch::{SchId, SchKind};
 use tr_model::units::{mil, Point};
 
 fn options(scope: Scope, ports: bool, entries: bool, power: bool) -> Options {
@@ -217,8 +217,8 @@ fn the_options_are_read_from_the_design_section() {
     assert_eq!(read(&t.replace("[Design]", "[Other]")), without);
 }
 
-/// A sheet with the port SIG, placed by the symbols CH1 to CH3; with `joined` a wire connects their entries.
-fn channels(joined: bool) -> Project {
+/// A sheet with a part on `names`, placed by the symbols CH1 to CH3; with `joined` a wire connects their entries.
+fn channels(joined: bool, names: &[On]) -> Project {
     let mut top = Draw::default();
     for i in 1..=3 {
         let y = 1500.0 * f64::from(i);
@@ -246,7 +246,7 @@ fn channels(joined: bool) -> Project {
         w.points = vec![Point::mil(2000.0, 1000.0), Point::mil(2000.0, 4000.0)];
         top.add(w);
     }
-    let channel = Draw::default().part("J1", true, &[Port("SIG")]);
+    let channel = Draw::default().part("J1", true, names);
     Project::of(vec![("Top.SchDoc", top), ("A.SchDoc", channel)])
 }
 
@@ -254,7 +254,7 @@ fn channels(joined: bool) -> Project {
 fn a_port_of_a_channel_names_its_net_with_the_channel() {
     let names = |joined: bool, ports: bool| -> Vec<String> {
         let o = options(Scope::Automatic, ports, true, false);
-        let nl = channels(joined).compile_with(&o);
+        let nl = channels(joined, &[Port("SIG")]).compile_with(&o);
         nl.nets.iter().map(|n| n.name.clone()).collect()
     };
     assert_eq!(names(false, true), ["SIG_CH1", "SIG_CH2", "SIG_CH3"]);
@@ -364,4 +364,213 @@ fn an_auto_name_comes_from_a_part_of_the_higher_sheet_with_the_option() {
         assert_eq!(o.higher_level_first, higher);
         assert_eq!(nets(&p.compile_with(&o)), [format!("{want}: B72 D72")]);
     }
+}
+
+/// Gives the sheets `doc` their number (the sheet parameter SheetNumber).
+fn numbered(mut p: Project, numbers: &[(&str, &str)]) -> Project {
+    for (doc, sheet) in &mut p.0 {
+        if let Some((_, number)) = numbers.iter().find(|(d, _)| d == doc) {
+            let mut o = Draw::at(SchKind::Parameter, 0.0, 0.0);
+            o.id = SchId(sheet.objects.len() as u32);
+            o.name = "SheetNumber".into();
+            o.text = (*number).into();
+            sheet.objects.push(o);
+        }
+    }
+    p
+}
+
+fn with_numbers(p: &Project, scope: Scope, higher: bool) -> Vec<String> {
+    let nl = p.compile_with(&Options {
+        sheet_numbers: true,
+        higher_level_first: higher,
+        ..options(scope, false, true, false)
+    });
+    nets(&nl)
+}
+
+#[test]
+fn a_local_label_gets_the_number_of_its_sheet() {
+    let sheets = |a: &[On], b: &[On], n: [&'static str; 2]| {
+        let p = Project::of(vec![
+            ("A.SchDoc", Draw::default().part("A1", true, a)),
+            ("B.SchDoc", Draw::default().part("B1", true, b)),
+        ]);
+        numbered(p, &[("A.SchDoc", n[0]), ("B.SchDoc", n[1])])
+    };
+    let loc = &[Label("LOC")];
+    let flat = |n| with_numbers(&sheets(loc, loc, n), Scope::Flat, false);
+    assert_eq!(flat(["30", "20"]), ["LOC_20: B1", "LOC_30: A1"]);
+    assert_eq!(flat(["2A", "*"]), ["LOC: B1", "LOC_2A: A1"]);
+    assert_eq!(flat(["", "7"]), ["LOC: A1", "LOC_7: B1"]);
+    assert_eq!(flat(["30", "30"]), ["LOC_30: A1", "LOC_30: B1"]);
+    // Global: one net with one number (which one was not found out: the first sheet's)
+    let global = with_numbers(&sheets(loc, loc, ["30", "20"]), Scope::Global, false);
+    assert_eq!(global, ["LOC_30: A1 B1"]);
+    // no number: a power port or a port of the sheet on the net, an automatic name
+    for (a, want) in [
+        (&[Label("L"), Power("VCC")][..], "L: A1"),
+        (&[Label("L"), Port("P")], "L: A1"),
+        (&[Power("VCC")], "VCC: A1"),
+        (&[], "NetA1_1: A1"),
+    ] {
+        let p = sheets(a, &[], ["1", "2"]);
+        let got = with_numbers(&p, Scope::Flat, false);
+        assert!(got.iter().any(|n| n == want), "{want}: {got:?}");
+    }
+    // before the ending of a differential pair, after any other name
+    for (label, want) in [
+        ("USB_P", "USB_20_P"),
+        ("USB_N", "USB_20_N"),
+        ("USB_p", "USB_20_p"),
+        ("USB_n", "USB_20_n"),
+        ("_P", "_20_P"),
+        ("P", "P_20"),
+        ("A_DP", "A_DP_20"),
+        ("Ωp", "Ωp_20"),
+        ("USB+", "USB+_20"),
+        ("USB_PX", "USB_PX_20"),
+    ] {
+        let p = sheets(&[Label(label)], &[], ["20", ""]);
+        let got = with_numbers(&p, Scope::Flat, false);
+        assert!(got.contains(&format!("{want}: A1")), "{want}: {got:?}");
+    }
+    // without the option no name has a number
+    let off =
+        sheets(loc, loc, ["30", "20"]).compile_with(&options(Scope::Flat, false, true, false));
+    assert_eq!(nets(&off), ["LOC: A1", "LOC: B1"]);
+}
+
+#[test]
+fn the_number_is_that_of_the_sheet_of_the_label_that_names_the_net() {
+    let of = |top: &[On], sub: &[On], higher| {
+        let p = two_levels(top, sub, ["R1", "R2"]);
+        let p = numbered(p, &[("Top.SchDoc", "10"), ("Sub.SchDoc", "20")]);
+        with_numbers(&p, Scope::Automatic, higher)
+    };
+    // the port is on the lower sheet: the label above gets its number, the one below does not
+    assert_eq!(
+        of(&[Label("AH1")], &[Label("BH1")], false),
+        ["AH1_10: R1 R2"]
+    );
+    assert_eq!(of(&[Label("BH2")], &[Label("AH2")], false), ["AH2: R1 R2"]);
+    assert_eq!(
+        of(&[Label("BH2")], &[Label("AH2")], true),
+        ["BH2_10: R1 R2"]
+    );
+    // label and port above
+    assert_eq!(of(&[Label("ZT1"), Port("P")], &[], false), ["ZT1: R1 R2"]);
+}
+
+#[test]
+fn a_channel_has_no_sheet_number_and_flat_scope_no_channels() {
+    let p = channels(false, &[Label("LOC")]);
+    let p = numbered(p, &[("A.SchDoc", "20")]);
+    assert_eq!(
+        with_numbers(&p, Scope::Automatic, false),
+        ["LOC_CH1: J1_CH1", "LOC_CH2: J1_CH2", "LOC_CH3: J1_CH3"]
+    );
+    // no channels in Flat and Global scope: the sheet is there once and has its number like every other
+    for scope in [Scope::Flat, Scope::Global] {
+        assert_eq!(with_numbers(&p, scope, false), ["LOC_20: J1"], "{scope:?}");
+    }
+}
+
+/// MEASURED: a net label on the bus line takes the number from its elements on the whole sheet; a port or sheet entry
+/// only from a net that a bus entry connects to the line, and never without a line.
+#[test]
+fn a_bus_element_has_no_sheet_number() {
+    use SchKind::{NetLabel, Port, SheetEntry};
+    // (what names the bus, a bus line, bus entries, the name of the net D0)
+    let cases = [
+        (Some(Port), false, false, "D0_20"),
+        (Some(Port), true, false, "D0_20"),
+        (Some(Port), true, true, "D0"),
+        (Some(SheetEntry), false, false, "D0_20"),
+        (Some(SheetEntry), true, false, "D0_20"),
+        (Some(SheetEntry), true, true, "D0"),
+        (Some(NetLabel), true, false, "D0"),
+        (Some(NetLabel), true, true, "D0"),
+        (None, true, false, "D0_20"),
+        (None, false, false, "D0_20"),
+    ]
+    .map(|(kind, line, tapped, want)| (kind, line, tapped, want, "D[0..1]"));
+    // the range of the port must hold the element, and only the first part of it counts
+    let other = ["DATA[0..1]", "E[1..2],D[0..1]"];
+    let other = other.map(|name| (Some(Port), true, true, "D0_20", name));
+    for (kind, line, tapped, want, name) in cases.into_iter().chain(other) {
+        let mut d = Draw::default().part("A1", true, &[On::Label("D0")]);
+        let y = 1000.0 * d.objects.len() as f64;
+        d = d.part("A2", true, &[On::Label("E0")]);
+        if line {
+            let mut bus = Draw::at(SchKind::Bus, 0.0, 0.0);
+            bus.points = vec![Point::mil(5000.0, 0.0), Point::mil(5000.0, 1000.0)];
+            d.add(bus);
+        }
+        if tapped {
+            // from the wires to the line, drawn either way round
+            for (from, to) in [
+                (Point::mil(300.0, 0.0), Point::mil(5000.0, 100.0)),
+                (Point::mil(5000.0, 200.0), Point::mil(500.0, y)),
+            ] {
+                let mut e = Draw::at(SchKind::BusEntry, 0.0, 0.0);
+                (e.location, e.corner) = (from, Some(to));
+                d.add(e);
+            }
+        }
+        if let Some(kind) = kind {
+            let mut o = Draw::at(kind, 5000.0, 500.0);
+            (o.text, o.name) = (name.into(), name.into());
+            if kind == SheetEntry {
+                let mut s = Draw::at(SchKind::SheetSymbol, 5000.0, 1000.0);
+                s.corner = Some(Point::mil(6000.0, 0.0));
+                o.owner = Some(d.add(s));
+                o.radius = mil(500.0);
+            }
+            d.add(o);
+        }
+        let p = numbered(Project::one(d), &[("A.SchDoc", "20")]);
+        let names = with_numbers(&p, Scope::Automatic, false);
+        let case = format!("{kind:?} {name} line {line} tapped {tapped}");
+        assert_eq!(names, [format!("{want}: A1"), "E0_20: A2".into()], "{case}");
+    }
+}
+
+/// MEASURED: how the range of a bus is written, and where the label of a bus holds.
+#[test]
+fn which_bus_names_take_the_sheet_number_from_an_element() {
+    // sheet 20 with a label `bus` on a bus line, and the nets `a` and `b`; sheet 30 with the net D0
+    let names = |bus: &str, [a, b]: [&'static str; 2], scope| {
+        let mut one =
+            Draw::default()
+                .part("A1", true, &[On::Label(a)])
+                .part("A2", true, &[On::Label(b)]);
+        let mut line = Draw::at(SchKind::Bus, 0.0, 0.0);
+        line.points = vec![Point::mil(5000.0, 0.0), Point::mil(5000.0, 1000.0)];
+        one.add(line);
+        let mut l = Draw::at(SchKind::NetLabel, 5000.0, 500.0);
+        l.text = bus.into();
+        one.add(l);
+        let two = Draw::default().part("B1", true, &[On::Label("D0")]);
+        let p = Project::of(vec![("A.SchDoc", one), ("B.SchDoc", two)]);
+        let p = numbered(p, &[("A.SchDoc", "20"), ("B.SchDoc", "30")]);
+        with_numbers(&p, scope, false)
+    };
+    for (bus, want) in [
+        ("D[0..1]", ["D0: A1", "E0_20: A2"]),
+        ("D[1..0]", ["D0: A1", "E0_20: A2"]),
+        ("d[0..1]", ["D0: A1", "E0_20: A2"]),
+        ("D[0..1],E[0..1]", ["D0: A1", "E0_20: A2"]),
+        ("D[0..4..2]", ["D0_20: A1", "E0_20: A2"]),
+        ("D[0]", ["D0_20: A1", "E0_20: A2"]),
+        ("D", ["D0_20: A1", "E0_20: A2"]),
+        ("DATA[0..1]", ["D0_20: A1", "E0_20: A2"]),
+    ] {
+        let mut want = want.map(String::from).to_vec();
+        want.insert(1, "D0_30: B1".into());
+        assert_eq!(names(bus, ["D0", "E0"], Scope::Flat), want, "{bus}");
+    }
+    // in Global scope the label holds on every sheet
+    let global = names("D[0..1]", ["D1", "E0"], Scope::Global);
+    assert_eq!(global, ["D0: B1", "D1: A1", "E0_20: A2"]);
 }

@@ -133,7 +133,7 @@ pub fn mesh_faceted(f: &StepFile, shell: u64, t: &Transform, scale: f64) -> (Mes
     };
     let faces = refs(sh.params().get(1));
     let mut failed = 0;
-    for &fc in &faces {
+    for (i, &fc) in faces.iter().enumerate() {
         let Some(face) = f.get(fc) else {
             failed += 1;
             continue;
@@ -233,6 +233,8 @@ pub fn mesh_faceted(f: &StepFile, shell: u64, t: &Transform, scale: f64) -> (Mes
             let tri = if ccw { tri } else { [tri[0], tri[2], tri[1]] };
             m.indices.extend(tri.iter().map(|&i| base + i as u32));
         }
+        m.colors
+            .resize(m.positions.len(), crate::mesh::face_mark(Some(i)));
     }
     (m, faces.len(), failed)
 }

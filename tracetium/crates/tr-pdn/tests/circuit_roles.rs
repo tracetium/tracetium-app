@@ -2453,7 +2453,7 @@ fn a_nominal_that_drops_to_zero_is_zero_in_whatever_order_the_drops_come() {
 }
 
 #[test]
-fn too_many_different_drops_on_equal_paths_are_rejected_quickly_and_equal_ones_are_judged() {
+fn timing_too_many_different_drops_on_equal_paths_are_rejected_quickly() {
     let start = std::time::Instant::now();
     let r = sixteen_stages(true);
     assert!(
@@ -2461,6 +2461,15 @@ fn too_many_different_drops_on_equal_paths_are_rejected_quickly_and_equal_ones_a
         "{:?}",
         start.elapsed()
     );
+    assert!(
+        matches!(&r, Err(PdnError::TooManyReferences { .. })),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn too_many_different_drops_on_equal_paths_are_rejected_and_equal_ones_are_judged() {
+    let r = sixteen_stages(true);
     assert!(
         matches!(&r, Err(PdnError::TooManyReferences { count, .. }) if *count > 4096),
         "{r:?}"

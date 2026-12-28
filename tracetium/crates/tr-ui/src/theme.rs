@@ -1497,7 +1497,7 @@ mod tests {
     fn chrome_and_status_colours_use_semantic_tokens() {
         const WHOLE_FILE_EXEMPT: &[(&str, usize)] = &[
             ("tr-ui/src/theme.rs", 32),
-            ("tr-render/src/palette.rs", 41),
+            ("tr-render/src/palette.rs", 42),
             ("tr-render/src/board.rs", 19),
             ("tr-render/src/sheet.rs", 17),
             ("tr-render/src/viewcfg.rs", 2),
@@ -1509,9 +1509,20 @@ mod tests {
             ("tr-ui/src/lib.rs", "paint_brand_mark", "token-def", 9),
             // design-layer (1 entry, 1 hit)
             ("tr-ui/src/lib.rs", "library_document", "design-layer", 1),
-            // user-color (16 entries, 24 hits)
+            // user-color (19 entries, 27 hits)
+            // the colour the user gives a mechanical part
+            ("tr-ui/src/assembly_parts.rs", "picker", "user-color", 1),
+            // the colour of a wire as its harness file names it
+            (
+                "tr-ui/src/assembly_harness_edit.rs",
+                "colour_menu",
+                "user-color",
+                1,
+            ),
             ("tr-ui/src/connections.rs", "refeda_color", "user-color", 1),
             ("tr-ui/src/editnet.rs", "edit_net_window", "user-color", 1),
+            // the faces of a STEP model in the colours of its file
+            ("tr-ui/src/footprint_model.rs", "faces", "user-color", 1),
             ("tr-ui/src/grids.rs", "color_of", "user-color", 1),
             ("tr-ui/src/grids.rs", "shade", "user-color", 1),
             ("tr-ui/src/grids.rs", "paint_grids_with", "user-color", 1),

@@ -296,7 +296,11 @@ impl LibUpdate {
             };
             parts += picked.len();
             let mut change = libupdate::take(&ed.sheet, &picked);
-            tr_io_refeda::schdoc::fresh_unique_ids(&mut change.added);
+            for o in &mut change.added {
+                if !change.moved.contains(&o.id) {
+                    tr_io_refeda::schdoc::fresh_unique_ids(std::slice::from_mut(o));
+                }
+            }
             ed.change_and_add(change.changed, change.added, LABEL);
             sheets.push(doc);
         }

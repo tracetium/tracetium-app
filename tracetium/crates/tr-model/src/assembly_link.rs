@@ -6,7 +6,8 @@
 //!   the component (`source_key`, when the file has one), its pin numbers, and whether it is marked as a system
 //!   connector (a parameter `System` with the value `Connector`, compared without case);
 //! * [`connector_candidates`] – the components Import Connectors offers: the marked ones, or – when the board marks
-//!   none – the ones whose designator starts with `J`, `P`, `X` or `CN` followed by a digit;
+//!   none – the ones whose designator starts with `J`, `P`, `X`, `CN`, `CON` or `CONN` followed by a digit
+//!   ([`crate::assembly_connector`] tells which of them are likely connectors and why);
 //! * [`resolve`] – after a board was read again: which component each stored reference now means. The source key
 //!   decides first (a renamed connector is followed), then the designator; a reference that matches nothing is kept
 //!   as it is and reported as unresolved – it is never dropped.
@@ -24,6 +25,9 @@ pub struct BoardComponent {
     pub designator: String,
     /// The board file's own identity of the component (survives a designator change); `None` when the file has none.
     pub source_key: Option<String>,
+    /// Footprint name and comment as the board has them (each may be empty): shown to the user, never stored.
+    pub footprint: String,
+    pub comment: String,
     /// Pin numbers (pad names), each once, in [`pin_order`]; pads without a name are left out.
     pub pins: Vec<String>,
     /// The component carries the parameter `System` = `Connector`.
@@ -87,6 +91,8 @@ pub fn board_components(board: &Board) -> Vec<BoardComponent> {
                     .as_ref()
                     .map(|s| s.unique_id.clone())
                     .filter(|key| usable(key)),
+                footprint: c.footprint.clone(),
+                comment: c.comment.clone(),
                 pins: own,
                 system_connector: marked,
             }
@@ -101,8 +107,8 @@ pub fn board_components(board: &Board) -> Vec<BoardComponent> {
 pub enum CandidateRule {
     /// The board marks its connectors (parameter `System` = `Connector`): exactly those.
     System,
-    /// The board marks none: components whose designator starts with `J`, `P`, `X` or `CN` and a digit – offered
-    /// for the user to tick.
+    /// The board marks none: components whose designator starts with `J`, `P`, `X`, `CN`, `CON` or `CONN` and a digit
+    /// – offered with the likely ones ticked.
     Prefix,
 }
 
@@ -121,7 +127,7 @@ pub fn has_connector_prefix(designator: &str) -> bool {
         .count();
     let (prefix, rest) = designator.split_at(letters);
     rest.bytes().next().is_some_and(|c| c.is_ascii_digit())
-        && ["J", "P", "X", "CN"]
+        && ["J", "P", "X", "CN", "CON", "CONN"]
             .iter()
             .any(|p| prefix.eq_ignore_ascii_case(p))
 }

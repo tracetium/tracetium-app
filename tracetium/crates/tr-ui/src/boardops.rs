@@ -124,9 +124,8 @@ pub fn contents(board: &Board) -> (Vec<ObjectId>, Vec<usize>) {
         .filter(|&k| !board.dimension_is_associative(k))
         .filter(|&k| {
             board.dimensions()[k]
-                .lines
-                .first()
-                .is_some_and(|l| on_board(o, l.start))
+                .first_point()
+                .is_some_and(|p| on_board(o, p))
         })
         .collect();
     (ids, dims)

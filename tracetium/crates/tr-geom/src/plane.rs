@@ -30,7 +30,7 @@ use crate::board::{GeomBoard, Kind, Obj, Part};
 use crate::boolean::{self, Shapes};
 use crate::index::{LayerId, LayerMask, ObjId, Placement, SpatialIndex};
 use crate::model::{poly_of, ring_of};
-use crate::range::{bounded_gap, grown_ring};
+use crate::range::{bounded_gap, bounded_width, edge_distance, grown_ring};
 use crate::shape::*;
 use std::collections::HashMap;
 use tr_model::rules::{resolve, ObjCtx};
@@ -243,7 +243,7 @@ impl PlaneRelief {
     }
 }
 
-/// `c` with its lengths as [`bounded_gap`] allows them.
+/// `c` with its lengths as [`bounded_gap`] and, for the conductor, [`bounded_width`] allow them.
 fn bounded(mut c: tr_model::PlaneConnection) -> tr_model::PlaneConnection {
     c.expansion = bounded_gap(c.expansion);
     if let ConnectStyle::Relief {
@@ -252,7 +252,7 @@ fn bounded(mut c: tr_model::PlaneConnection) -> tr_model::PlaneConnection {
         ..
     } = &mut c.style
     {
-        *conductor_width = bounded_gap(*conductor_width);
+        *conductor_width = bounded_width(*conductor_width);
         *air_gap = bounded_gap(*air_gap);
     }
     c
@@ -453,9 +453,9 @@ pub fn plane_edge_distance(b: &Board, layer: LayerId, tol: Coord) -> Coord {
 /// ignores the `BoardOutlineClearance` rule (bare pull-back plus the slack),
 /// see [`crate::model::PLANE_EDGE_RULE`].
 pub fn plane_edge_distance_rule(b: &Board, layer: LayerId, tol: Coord, rule: bool) -> Coord {
-    let pull = bounded_gap(b.stackup().plane_pullback(layer));
+    let pull = edge_distance(b.stackup().plane_pullback(layer));
     let gap = if rule {
-        bounded_gap(crate::model::edge_clearance_for(
+        edge_distance(crate::model::edge_clearance_for(
             b,
             plane_net_of(b, layer),
             Layer::Copper(layer),
@@ -676,6 +676,8 @@ impl PlaneLayer {
             net: self.net,
             clearance: None,
             connect: None,
+            connect_detail: Default::default(),
+            layer_connects: Default::default(),
             comp: None,
             pin: None,
             smd: false,

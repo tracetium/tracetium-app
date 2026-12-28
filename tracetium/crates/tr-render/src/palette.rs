@@ -74,6 +74,8 @@ pub const ACCENT: Color32 = hex(0x3cc7ce);
 
 // board canvas (tokens.json `pcb_layers`; background = the identity page's darkest tile)
 pub const PCB_BG: Color32 = hex(0x111214);
+/// Behind the 3D views: a mid grey, so black parts and cables stand out from it as well as white ones.
+pub const VIEW3D_BG: Color32 = hex(0x3a3e45);
 pub const PCB_TOP: Color32 = hex(0xf05653);
 pub const PCB_IN1: Color32 = hex(0x53be70);
 pub const PCB_IN2: Color32 = hex(0xa682e1);

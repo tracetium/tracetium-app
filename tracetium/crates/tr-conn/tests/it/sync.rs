@@ -7,7 +7,12 @@ use tr_model::{
     Side, SourceLink,
 };
 
-fn dcomp(des: &str, uid: &str, fp: &str, pins: &[(&str, Option<&str>)]) -> CompiledComponent {
+pub(super) fn dcomp(
+    des: &str,
+    uid: &str,
+    fp: &str,
+    pins: &[(&str, Option<&str>)],
+) -> CompiledComponent {
     CompiledComponent {
         designator: des.into(),
         source_designator: des.into(),
@@ -31,14 +36,14 @@ fn dcomp(des: &str, uid: &str, fp: &str, pins: &[(&str, Option<&str>)]) -> Compi
     }
 }
 
-fn design(c: Vec<CompiledComponent>) -> Netlist {
+pub(super) fn design(c: Vec<CompiledComponent>) -> Netlist {
     Netlist {
         components: c,
         ..Default::default()
     }
 }
 
-fn shape() -> PadShape {
+pub(super) fn shape() -> PadShape {
     PadShape::Simple {
         kind: PadShapeKind::Rect,
         size_x: mm(1.0),
@@ -101,7 +106,7 @@ pub(super) fn board() -> BoardBuilder {
 }
 
 /// Library: footprints by name → pad names.
-struct Lib(Vec<(&'static str, Vec<&'static str>)>);
+pub(super) struct Lib(Vec<(&'static str, Vec<&'static str>)>);
 impl FootprintSource for Lib {
     fn find(&self, name: &str, library: &str) -> Result<Footprint, String> {
         let pads = self
@@ -133,7 +138,7 @@ impl FootprintSource for Lib {
         Footprint::from_board(&nb, id).ok_or_else(|| "bad footprint".into())
     }
 }
-fn lib() -> Lib {
+pub(super) fn lib() -> Lib {
     Lib(vec![
         ("VIAPAD", vec!["1", "2"]),
         ("R0603", vec!["1", "2"]),
@@ -144,14 +149,14 @@ fn lib() -> Lib {
     ])
 }
 
-fn rows(l: &ChangeList) -> Vec<String> {
+pub(super) fn rows(l: &ChangeList) -> Vec<String> {
     l.changes
         .iter()
         .map(|c| format!("{}: {}", c.kind.group().title(), c.kind.object()))
         .collect()
 }
 
-fn run_all(d: &Netlist, b: &mut BoardBuilder) -> ChangeList {
+pub(super) fn run_all(d: &Netlist, b: &mut BoardBuilder) -> ChangeList {
     let mut l = diff(d, b.board(), &SyncOptions::default());
     execute(&mut l, d, b, &lib(), &Placement::default());
     l
@@ -820,7 +825,7 @@ fn kb_0312_a_pair_net_missing_on_one_side_syncs_as_nets_only_and_does_not_repeat
 }
 
 #[test]
-fn designators_that_would_collide_fail_validation() {
+pub(super) fn designators_that_would_collide_fail_validation() {
     // the linked board part R1 becomes R5 in the design and a NEW part takes the name R1
     let d = design(vec![
         dcomp("R1", "\\NEW", "R0603", &[("1", None), ("2", None)]),

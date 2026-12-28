@@ -11,7 +11,7 @@ use tr_model::{
     Board, CopperKind, DielectricKind, Hole, HoleKind, Layer, RuleKind, Scope, Side, StackEntry,
     Stackup,
 };
-use tr_ui::board_report::{Report, Table, Unit, Unrouted};
+use tr_ui::board_report::{Format, Report, Table, Unit, Unrouted};
 use tr_ui::TracetiumApp;
 
 const PCB: &str = "Demo.PcbDoc";
@@ -536,9 +536,59 @@ fn export_writes_one_csv_for_every_table() {
     for t in &w.tables {
         let file = out.join(format!("Board Information - Demo - {}.csv", t.name));
         let text = std::fs::read_to_string(&file).unwrap();
+        // a spreadsheet reads the accents of a file with the UTF-8 mark
+        let text = text.strip_prefix('\u{feff}').expect("the UTF-8 mark");
         assert_eq!(text.lines().count(), t.rows.len() + 1, "{}", t.name);
         assert!(text.starts_with(&t.heads[0]));
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A part of an .xlsx, a zip of XML files.
+fn part(xlsx: &Path, name: &str) -> String {
+    let mut z = zip::ZipArchive::new(std::fs::File::open(xlsx).unwrap()).unwrap();
+    let mut text = String::new();
+    let mut f = z.by_name(name).unwrap();
+    std::io::Read::read_to_string(&mut f, &mut text).unwrap();
+    text
+}
+
+#[test]
+fn export_writes_one_workbook_with_numbers_as_numbers() {
+    let (dir, mut h) = sample("export_excel");
+    let out = dir.join("Project Outputs for Demo");
+    for report in [Report::BoardInformation, Report::NetLengths] {
+        h.state_mut().open_board_report(PCB, report);
+        h.run();
+        let w = match report {
+            Report::BoardInformation => h.state_mut().board_info.take(),
+            Report::NetLengths => h.state_mut().net_lengths.take(),
+        };
+        let w = w.unwrap();
+        let files = h.state_mut().export_board_report(&w, Format::Excel);
+        assert_eq!(files, [out.join(format!("{} - Demo.xlsx", report.title()))]);
+        let book = part(&files[0], "xl/workbook.xml");
+        assert_eq!(book.matches("<sheet ").count(), w.tables.len());
+        for (i, t) in w.tables.iter().enumerate() {
+            assert!(book.contains(&format!("<sheet name=\"{}\"", t.name)));
+            let sheet = part(&files[0], &format!("xl/worksheets/sheet{}.xml", i + 1));
+            assert_eq!(sheet.matches("<row ").count(), t.rows.len() + 1);
+            // a text cell has t="s"; a number has no type
+            let cells = t.rows.iter().flat_map(|r| &r.cells);
+            let numbers = cells.filter(|c| c.number.is_some()).count();
+            let texts = sheet.matches("t=\"s\"").count();
+            let values = sheet.matches("<v>").count();
+            assert_eq!(values - texts, numbers, "{}", t.name);
+        }
+    }
+    // the button; SIG is one straight track of 9.398 mm
+    h.state_mut().open_board_report(PCB, Report::NetLengths);
+    h.run();
+    let file = out.join("Net Lengths - Demo.xlsx");
+    std::fs::remove_file(&file).unwrap();
+    click(&mut h, "Export Excel");
+    let nets = part(&file, "xl/worksheets/sheet1.xml");
+    assert!(nets.contains("<v>9.398</v>"), "{nets}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

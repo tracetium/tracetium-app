@@ -5,12 +5,25 @@
 //! branches that each add a module do not conflict. `cargo fmt` puts the lines back in order after such a merge.
 use super::*;
 
+mod assembly_harness_scripts;
+mod assembly_mate_scripts;
+mod assembly_parts_scripts;
+mod assembly_recovery_scripts;
+mod assembly_start_scripts;
 mod cursor_scripts;
+mod dimension_scripts;
+mod flip_scripts;
+mod footprint_model_scripts;
+mod footprint_update_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
+mod kicad3d_scripts;
 mod lib_update_scripts;
 mod net_colour_scripts;
+mod pdn_scripts;
+mod port_sheet_scripts;
+mod pour_edge_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
@@ -18,6 +31,7 @@ mod save_scripts;
 mod select_scripts;
 mod sheet_from_scripts;
 mod stitching_scripts;
+mod symbol_drawing_scripts;
 mod symbol_wizard_scripts;
 mod system_text_scripts;
 
@@ -25,25 +39,39 @@ type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 
 /// Every module's lookup. The order has no meaning: each name belongs to one module (tested).
 pub(super) const MODULES: &[Lookup] = &[
+    assembly_harness_scripts::script,
+    assembly_parts_scripts::script,
+    assembly_mate_scripts::script,
+    assembly_recovery_scripts::script,
     assembly_scripts::script,
+    assembly_start_scripts::script,
     cursor_scripts::script,
     design_sync_scripts::script,
+    dimension_scripts::script,
     eco_scripts::script,
+    footprint_model_scripts::script,
+    flip_scripts::script,
     guide_scripts::script,
     hierarchy_scripts::script,
     image_scripts::script,
     kicad_scripts::script,
+    kicad3d_scripts::script,
+    pdn_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,
+    footprint_update_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     report_scripts::script,
     region_scripts::script,
+    pour_edge_scripts::script,
+    port_sheet_scripts::script,
     save_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,
     stitching_scripts::script,
     system_text_scripts::script,
+    symbol_drawing_scripts::script,
     symbol_wizard_scripts::script,
 ];
 

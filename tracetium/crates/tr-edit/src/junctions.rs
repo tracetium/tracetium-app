@@ -171,6 +171,10 @@ impl SheetEditor {
         points: &BTreeSet<(i64, i64)>,
         done: &[Change],
     ) -> Vec<Change> {
+        // a symbol has no wiring: pins that share one end (the sources of a power transistor) get no dot in the library
+        if self.sheet.file_name.ends_with(".SchLib") {
+            return Vec::new();
+        }
         let mut changes = Vec::new();
         let bus_records = self.sheet.stores_bus_dots();
         for &(x, y) in points {

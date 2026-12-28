@@ -14,15 +14,17 @@ use crate::contours::rings_of;
 pub use crate::contours::{poly_of, ring_of};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
+pub use crate::land_connect::connect_of;
+use crate::land_connect::layer_connects;
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
-use crate::range::bounded_gap;
+use crate::range::{bounded_gap, edge_distance};
 use crate::shape::*;
-use crate::spokes::{spoke_angle, AutoSpokes};
+use crate::spokes::AutoSpokes;
 use std::collections::HashMap;
 use tr_model::rules::{scope_matches, scope_matches_kind, ObjCtx, Scope};
 use tr_model::{
-    Board, ConnectStyle, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape,
-    PadShapeKind, PolygonId, PourFill, RegionKind, RuleKind,
+    Board, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape, PadShapeKind, PolygonId,
+    PourFill, RegionKind, RuleKind,
 };
 
 /// Chord tolerance for contours with arc edges (regions, custom pads, outlines).
@@ -131,26 +133,6 @@ pub const TEXT_COPPER: TextCopper = TextCopper::Box;
 pub enum TextCopper {
     Glyphs,
     Box,
-}
-
-/// tr-model connect style → pour connection mode, spokes at `angle_deg`
-/// (from `RuleKind::PolygonConnectFull`; pad overrides carry
-/// none and take the pour's angle, see [`crate::pour::connect_mode`]).
-pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
-    match c {
-        ConnectStyle::Direct => PadConnect::Direct,
-        ConnectStyle::NoConnect => PadConnect::None,
-        ConnectStyle::Relief {
-            conductor_width,
-            entries,
-            air_gap,
-        } => PadConnect::Thermal {
-            gap: bounded_gap(air_gap),
-            spoke_hw: bounded_gap(conductor_width) / 2,
-            spokes: entries,
-            angle_deg: spoke_angle(entries, angle_deg),
-        },
-    }
 }
 
 /// Pad copper shape at `pos` rotated by `rot` (degrees). A custom shape without a corner is a point.
@@ -375,6 +357,8 @@ pub fn pad_obj(p: &tr_model::Pad, n: u8, strip: u64) -> Option<Obj> {
         net: p.net,
         clearance: p.clearance,
         connect: p.connect.map(|c| connect_of(c, DEFAULT_ANGLE)),
+        connect_detail: p.connect_detail,
+        layer_connects: layer_connects(p, n),
         comp: p.component.map(|c| c.0),
         pin: Some(Pin::of(p)),
         smd: p.is_smd(),
@@ -468,7 +452,9 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
                 kind: Kind::Via,
                 net,
                 clearance: None,
-                connect: None,
+                connect: v.connect.map(|c| connect_of(c, DEFAULT_ANGLE)),
+                connect_detail: v.connect_detail,
+                layer_connects: Default::default(),
                 comp: None,
                 pin: None,
                 smd: false,
@@ -562,6 +548,7 @@ pub fn apply_pad_role(b: &Board, c: &CopperRef<'_>, o: &mut Obj) {
     if let CopperRef::Pad(p) = c {
         if anchor_covered(b, p, o) {
             o.connect = Some(PadConnect::Direct);
+            o.connect_detail = Default::default();
         }
         return;
     }
@@ -572,6 +559,8 @@ pub fn apply_pad_role(b: &Board, c: &CopperRef<'_>, o: &mut Obj) {
     o.pin = Some(Pin::of(p));
     o.smd = p.is_smd();
     o.connect = p.connect.map(|c| connect_of(c, DEFAULT_ANGLE));
+    o.connect_detail = p.connect_detail;
+    o.layer_connects = layer_connects(p, b.copper_count());
     if o.net.is_none() {
         o.net = p.net;
     }
@@ -625,7 +614,7 @@ pub fn copper_ref(b: &Board, id: ObjectId) -> Option<CopperRef<'_>> {
         ObjKind::Fill => CopperRef::Fill(b.fill(FillId(raw))?),
         ObjKind::Region => {
             let r = b.region(RegionId(raw))?;
-            if r.kind != RegionKind::Copper || r.flags.keepout {
+            if !r.kind.rules_as_copper() || r.flags.keepout {
                 return None;
             }
             CopperRef::Region(r)
@@ -915,7 +904,7 @@ pub(crate) fn is_copper_obj(c: &CopperRef<'_>) -> bool {
         CopperRef::Track(t) => !t.flags.keepout,
         CopperRef::Arc(t) => !t.flags.keepout,
         CopperRef::Fill(t) => !t.flags.keepout,
-        CopperRef::Region(r) => r.kind == RegionKind::Copper && !r.flags.keepout,
+        CopperRef::Region(r) => r.kind.rules_as_copper() && !r.flags.keepout,
         _ => true,
     }
 }
@@ -1942,8 +1931,8 @@ pub fn pour_all(g: &mut GeomBoard, b: &mut tr_model::BoardBuilder, rule: &dyn Cl
     }
 }
 
-/// The area a polygon may pour into: its outline ∩ board outline − board
-/// cut-outs − polygon cut-out regions on its layer − keepouts that restrict
+/// The area a polygon may pour into: its outline ∩ board outline
+/// (see [`Board::pours_pass_edge`]) − board cut-outs − polygon cut-out regions on its layer − keepouts that restrict
 /// pours on its layer.
 pub fn zone_of(b: &Board, p: &tr_model::Polygon, tol: Coord) -> Zone {
     zone_of_slits(b, p, tol, OUTLINE_SLITS)
@@ -1963,7 +1952,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    let edge = bounded_gap(edge_clearance_for(b, p.net, p.layer, Some("Polygon")));
+    let edge = edge_distance(edge_clearance_for(b, p.net, p.layer, Some("Polygon")));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
@@ -1976,7 +1965,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // circumscribed N-gon of the rule (`boolean::ngon_erode`), as RefEDA does
     // (main's R3 corpus comparison, run 15): straight edges then keep between
     // the rule and rule / cos(π/N) (≤ rule + tol) depending on direction.
-    if !b.outline().is_empty() {
+    if !b.outline().is_empty() && (edge > 0 || !b.pours_pass_edge()) {
         let d = edge + slack + arc_extra(b.outline());
         let o = if edge > 0 {
             boolean::ngon_erode(&poly(b.outline()), d, tol)
@@ -1985,11 +1974,12 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
+    let cut_edge = crate::pour_edge::cutout_gap(b, p, edge);
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {
-            if edge > 0 {
-                boolean::ngon_dilate(&poly(c), edge + slack + arc_extra(c), tol)
+            if cut_edge > 0 {
+                boolean::ngon_dilate(&poly(c), cut_edge + slack + arc_extra(c), tol)
             } else {
                 boolean::inflated_area(&poly(c), arc_extra(c).max(boolean::GRID), tol)
             }
@@ -1997,7 +1987,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         .collect();
     // zero-area contour parts (outline slits / spikes, flat cut-outs) are
     // lost by the overlay but measured by the board-edge check (run 24)
-    let lost_hw = |c: &Contour| {
+    let lost_hw = |c: &Contour, edge: Coord| {
         if edge > 0 {
             edge + slack + arc_extra(c)
         } else {
@@ -2008,7 +1998,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(b.outline(), tol),
             true,
-            lost_hw(b.outline()),
+            lost_hw(b.outline(), edge),
             tol,
         ));
     }
@@ -2016,7 +2006,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(c, tol),
             false,
-            lost_hw(c),
+            lost_hw(c, cut_edge),
             tol,
         ));
     }
@@ -2107,7 +2097,7 @@ pub fn keepout_ids(b: &Board) -> std::collections::BTreeSet<u64> {
     s.extend(
         b.regions()
             .iter()
-            .filter(|t| t.kind == RegionKind::Copper && is_keepout_for(t.layer, &t.flags, None))
+            .filter(|t| t.kind.rules_as_copper() && is_keepout_for(t.layer, &t.flags, None))
             .map(|t| t.id.0),
     );
     s
@@ -2126,7 +2116,7 @@ pub fn is_keepout_prim(b: &Board, id: ObjectId) -> bool {
         return is_keepout_for(t.layer, &t.flags, None);
     }
     if let Some(t) = b.region(RegionId(id.0)) {
-        return t.kind == RegionKind::Copper && is_keepout_for(t.layer, &t.flags, None);
+        return t.kind.rules_as_copper() && is_keepout_for(t.layer, &t.flags, None);
     }
     false
 }
@@ -2181,7 +2171,7 @@ pub fn keepout_prims(
     for r in b
         .regions()
         .iter()
-        .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
+        .filter(|r| r.kind.rules_as_copper() && ko(r.layer, &r.flags))
     {
         out.push((
             Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
@@ -2275,7 +2265,8 @@ pub type KeepoutPrim = (
 
 /// Keep-out primitives of the board with their ids: (id, copper layer it
 /// restricts – `None` = every copper layer (Keep-Out layer), shape, rule-query
-/// kind, component).
+/// kind, component). A named region with the keep-out flag is left out: pours
+/// avoid it ([`keepout_prims`]), the rule check says nothing (Q-520, measured).
 pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
     let on = |l: Layer| if l == Layer::KeepOut { None } else { Some(l) };
     let ko = |l: Layer, f: &tr_model::PrimFlags| is_keepout_for(l, f, None);
@@ -2321,7 +2312,8 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
     for r in b
         .regions()
         .iter()
-        .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
+        .filter(|r| r.kind.rules_as_copper() && ko(r.layer, &r.flags))
+        .filter(|r| r.kind != RegionKind::Named || !r.flags.keepout)
     {
         out.push((
             gid(r.id),
@@ -3413,6 +3405,8 @@ impl PourCache {
                     net: p.net,
                     clearance: None,
                     connect: None,
+                    connect_detail: Default::default(),
+                    layer_connects: Default::default(),
                     comp: None,
                     pin: None,
                     smd: false,

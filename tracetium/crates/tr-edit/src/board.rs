@@ -10,6 +10,7 @@
 //! applies it once.
 
 use std::sync::Arc;
+use tr_io_refeda::pcbdoc::{follow_associative, follow_edit};
 use tr_model::{
     Board, BoardBuilder, Coord, Layer, NetId, ObjKind, ObjectId, Point, TrackId, ViaId,
 };
@@ -212,6 +213,14 @@ pub struct BoardEditor {
     /// when the step swapped whole boards, i.e. undo / redo of a snapshot step). See
     /// [`BoardEditor::changes_since`].
     journal: std::collections::VecDeque<(u64, Option<Vec<tr_model::Change>>)>,
+    /// See [`BoardEditor::take_lost_references`].
+    lost_references: usize,
+}
+
+/// [`BoardEditor::strings_stay`] for a board without its editor.
+pub fn strings_stay(board: &Board) -> bool {
+    let ext = std::path::Path::new(board.name()).extension();
+    ext.is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb"))
 }
 
 /// How many revision steps [`BoardEditor::changes_since`] can look back.
@@ -228,6 +237,7 @@ impl BoardEditor {
             edits: 0,
             revision: 0,
             journal: std::collections::VecDeque::new(),
+            lost_references: 0,
         }
     }
 
@@ -392,6 +402,7 @@ impl BoardEditor {
     }
 
     fn flip_step(&mut self, ids: &[ObjectId], axis: Option<Coord>, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.flip(ids, axis) {
             return false;
         }
@@ -401,11 +412,13 @@ impl BoardEditor {
             op: BoardOp::Flip(axis),
             snap: None,
         });
+        self.follow_step(before);
         true
     }
 
     /// Rotate the selected components by `deg` (CCW, RefEDA Space = 90°) about their reference points, one step.
     pub fn rotate_by(&mut self, ids: &[ObjectId], deg: f64, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.rotate(ids, deg) {
             return false;
         }
@@ -415,7 +428,36 @@ impl BoardEditor {
             op: BoardOp::Rotate(deg),
             snap: None,
         });
+        self.follow_step(before);
         true
+    }
+
+    /// The board before an edit, when it holds a dimension attached to an object. Every step ends in
+    /// `follow_edit` with it: the dimensions follow the objects they measure, whoever makes the edit.
+    fn before_edit(&self) -> Option<Board> {
+        let dimensions = 0..self.board.dimensions().len();
+        let attached = dimensions
+            .into_iter()
+            .any(|k| self.board.dimension_is_associative(k));
+        attached.then(|| self.board.clone())
+    }
+
+    /// Lets the dimensions follow the step just pushed, as part of that step.
+    fn follow_step(&mut self, before: Option<Board>) {
+        let Some(before) = before else {
+            return;
+        };
+        if follow_associative(&before, &self.board).is_empty() {
+            return;
+        }
+        let lost = self.amend(|b| follow_edit(&before, b));
+        self.lost_references += lost.unwrap_or(0);
+    }
+
+    /// How many dimensions lost an object they measured in the steps since the last call: the object was deleted and
+    /// the dimension stays with free points. For a message to the user.
+    pub fn take_lost_references(&mut self) -> usize {
+        std::mem::take(&mut self.lost_references)
     }
 
     fn push(&mut self, t: BoardTxn) {
@@ -440,6 +482,15 @@ impl BoardEditor {
     /// snapshot step). `None` (and nothing done) when there is no step to amend. For what an edit drags along by
     /// rule, e.g. the repour of the pours around a moved cutout.
     pub fn amend_last<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
+        let before = self.before_edit();
+        let r = self.amend(f);
+        if r.is_some() {
+            self.follow_step(before);
+        }
+        r
+    }
+
+    fn amend<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
         let t = self.undo.pop()?;
         let before = match (&t.op, &t.snap) {
             (BoardOp::Snapshot, Some((before, _))) => before.clone(),
@@ -478,6 +529,16 @@ impl BoardEditor {
         if d == Point::ORIGIN || ids.is_empty() {
             return;
         }
+        if ids.iter().any(|id| self.is_own_string(*id)) {
+            // the board notes that the string was placed by hand; an undo takes the note back with the move
+            self.structural(label, |b| {
+                for id in &ids {
+                    b.translate(*id, d);
+                }
+            });
+            return;
+        }
+        let before = self.before_edit();
         self.translate(&ids, d);
         self.push(BoardTxn {
             label: label.into(),
@@ -485,6 +546,7 @@ impl BoardEditor {
             op: BoardOp::Move(d),
             snap: None,
         });
+        self.follow_step(before);
     }
     /// Move objects and the dimensions at the indices `dims` by `d` as ONE undo step (UX baseline gap 8e slice 2);
     /// without dimensions the same as [`BoardEditor::move_by`].
@@ -513,19 +575,37 @@ impl BoardEditor {
             }
         });
     }
-    /// The objects among `ids` a move takes: all but the pads of components and the free 3D bodies. Such a pad can be
-    /// selected on its own (Select Connected Copper, Find Similar), but it stays in its footprint and moves only with
-    /// the component. The PcbDoc writer cannot save a changed free body: one moved body made the whole board
-    /// unsaveable (Q-473).
+    /// The objects among `ids` a move takes. A pad of a component can be selected on its own (Select Connected Copper,
+    /// Find Similar), but it moves only with the component. The designator / comment string does move on its own, and
+    /// only once when its component moves as well; on a KiCad board it stays ([`strings_stay`]). A free 3D body stays:
+    /// the PcbDoc writer cannot save a changed one, and one moved body made the whole board unsaveable (Q-473).
     pub fn movable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
-        let part_of = |id: ObjectId| match self.board.kind_of(id)? {
-            ObjKind::Pad => self.board.pad(tr_model::PadId(id.0))?.component,
-            _ => None,
+        let takes = |id: &ObjectId| match self.part_of(*id) {
+            Some(c) => self.is_own_string(*id) && !self.strings_stay() && !ids.contains(&c.into()),
+            None => !self.is_free_body(*id),
         };
-        ids.iter()
-            .copied()
-            .filter(|id| part_of(*id).is_none() && !self.is_free_body(*id))
-            .collect()
+        ids.iter().copied().filter(takes).collect()
+    }
+
+    /// Do the designator / comment strings of this board move only with their component? The writer of KiCad boards
+    /// refuses the whole board when one was moved on its own.
+    pub fn strings_stay(&self) -> bool {
+        strings_stay(&self.board)
+    }
+
+    /// The component the pad or string `id` belongs to.
+    fn part_of(&self, id: ObjectId) -> Option<tr_model::ComponentId> {
+        match self.board.kind_of(id)? {
+            ObjKind::Pad => self.board.pad(tr_model::PadId(id.0))?.component,
+            ObjKind::Text => self.board.texts().get(tr_model::TextId(id.0))?.component,
+            _ => None,
+        }
+    }
+
+    /// Is `id` the designator / comment string of a component (not another text of its footprint)?
+    fn is_own_string(&self, id: ObjectId) -> bool {
+        let t = self.board.texts().get(tr_model::TextId(id.0));
+        t.is_some_and(|t| t.component.is_some() && t.role != tr_model::TextRole::Free)
     }
 
     fn is_free_body(&self, id: ObjectId) -> bool {
@@ -533,18 +613,14 @@ impl BoardEditor {
         body.is_some_and(|b| b.component.is_none())
     }
 
-    /// The objects among `ids` a move leaves where they are: pads whose component is not among `ids`, free 3D bodies.
+    /// The objects among `ids` a move leaves where they are: what [`BoardEditor::movable`] leaves out and no component
+    /// among `ids` takes along.
     pub fn left_behind(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
-        let stays = |id: &ObjectId| {
-            let pad = (self.board.kind_of(*id) == Some(ObjKind::Pad))
-                .then(|| self.board.pad(tr_model::PadId(id.0)))
-                .flatten();
-            pad.and_then(|p| p.component)
-                .is_some_and(|c| !ids.contains(&c.into()))
-        };
+        let movable = self.movable(ids);
+        let along = |id: &ObjectId| self.part_of(*id).is_some_and(|c| ids.contains(&c.into()));
         ids.iter()
             .copied()
-            .filter(|id| stays(id) || self.is_free_body(*id))
+            .filter(|id| !movable.contains(id) && !along(id))
             .collect()
     }
 
@@ -587,6 +663,7 @@ impl BoardEditor {
         let before = Arc::new(self.board.clone());
         let mut b = BoardBuilder::from_board(self.board.clone());
         let r = f(&mut b);
+        self.lost_references += follow_edit(&before, &mut b);
         let changes = b.take_changes();
         self.board = b.build();
         self.bump(Some(changes));
@@ -1401,6 +1478,10 @@ impl BoardEditor {
                 comp.designator = des;
                 let id = b.add_component_copy(&comp, &parts);
                 b.translate(id, offset);
+                // a PcbDoc needs both strings of a component; a KiCad footprint keeps its name without them
+                if tr_model::units::file_unit() == tr_model::units::FILE_UNIT_REFEDA {
+                    b.complete_component_texts(id);
+                }
                 out.push(id.into());
             }
             for (d, r) in dims {
@@ -1546,6 +1627,38 @@ mod tests {
         assert_eq!(e.board.track(track).unwrap().start, Point::mil(30.0, 0.0));
     }
 
+    /// The designator string of a component moves on its own, and once when its component is selected with it.
+    #[test]
+    fn a_designator_string_moves_alone_and_once_with_its_component() {
+        let mut b = BoardBuilder::new(2, 0);
+        let top = tr_model::Side::Top;
+        let comp = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, top);
+        let text = b.add_text(Layer::Overlay(top), Point::ORIGIN, mil(60.0), "R1");
+        let t = b.text_mut(text).unwrap();
+        (t.component, t.role) = (Some(comp), tr_model::TextRole::Designator);
+        let mut e = BoardEditor::new(b.build());
+        let at = |e: &BoardEditor| {
+            let part = e.board.component(comp).unwrap().position;
+            (part.x, e.board.texts().get(text).unwrap().position.x)
+        };
+        let d = Point::mil(5.0, 0.0);
+        e.move_by(&[text.into()], d, "Move");
+        assert_eq!(at(&e), (0, mil(5.0)));
+        e.move_by(&[text.into(), comp.into()], d, "Move");
+        assert_eq!(at(&e), (mil(5.0), mil(10.0)));
+        assert!(e.undo() && e.undo());
+        assert_eq!(at(&e), (0, 0));
+        assert_eq!(e.delete(&[text.into()], "Delete"), 0, "it stays");
+        // a KiCad board cannot be saved with a string moved on its own: it moves only with its component
+        e.board.set_name("demo.kicad_pcb");
+        assert_eq!(e.left_behind(&[text.into()]), [text.into()]);
+        e.move_by(&[text.into()], d, "Move");
+        assert_eq!(at(&e), (0, 0));
+        assert!(e.left_behind(&[text.into(), comp.into()]).is_empty());
+        e.move_by(&[text.into(), comp.into()], d, "Move");
+        assert_eq!(at(&e), (mil(5.0), mil(5.0)));
+    }
+
     /// Q-473: the PcbDoc writer refuses a board with a changed free 3D body, so a move leaves it, and says so.
     #[test]
     fn a_free_3d_body_stays_and_the_body_of_a_component_goes_with_it() {
@@ -1639,6 +1752,41 @@ mod tests {
             b.translate(t, Point::mil(1.0, 0.0));
         });
         assert!(e.is_dirty());
+    }
+
+    /// The board remembers a string moved by hand, not one that went along with its component; undo takes that back.
+    #[test]
+    fn a_string_moved_by_hand_is_noted_until_the_move_is_undone() {
+        let mut b = BoardBuilder::new(2, 0);
+        let part = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, tr_model::Side::Top);
+        b.complete_component_texts(part);
+        let text = b.board().component_parts(part).texts[0].id;
+        let mut e = BoardEditor::new(b.build());
+        let noted = |e: &BoardEditor| e.board.hand_placed_strings().contains(&text);
+        let step = Point::mil(0.001, 0.0);
+        e.move_by(&[part.into()], step, "Move");
+        e.move_by(&[part.into(), text.into()], step, "Move");
+        e.rotate_by(&[part.into()], 1.7, "Rotate");
+        assert!(!noted(&e));
+        let before = e.board.texts().get(text).unwrap().position;
+        e.move_by(&[text.into()], step, "Move");
+        assert!(noted(&e));
+        assert_eq!(e.undo_depth(), 4);
+        assert!(e.undo());
+        assert!(!noted(&e));
+        assert_eq!(e.board.texts().get(text).unwrap().position, before);
+        assert!(e.redo());
+        assert!(noted(&e));
+        // a pasted copy keeps it for its own string
+        let clip = e.copy(&[part.into()]);
+        e.paste(&clip, Point::mil(100.0, 0.0), "Paste");
+        let copy = e.board.components().iter().last().unwrap().id;
+        assert_ne!(copy, part);
+        let own = e.board.component_parts(copy);
+        assert_eq!(
+            own.hand_placed.into_iter().collect::<Vec<_>>(),
+            [own.texts[0].id]
+        );
     }
 
     #[test]

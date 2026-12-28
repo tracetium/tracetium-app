@@ -72,6 +72,7 @@ impl TracetiumApp {
             hierarchy_choice,
             locked_ask,
             sheet_align,
+            flip_ask,
             find_similar,
             post_filter,
             pour_net_pick,
@@ -101,6 +102,8 @@ impl TracetiumApp {
             stitching,
             edit_net,
             place_image,
+            footprint_model,
+            footprint_update,
             drc_run,
             dfm_dialog,
             dfm_run,
@@ -168,6 +171,7 @@ impl TracetiumApp {
         close_of(pick_choice, gone, |w| &w.doc);
         close_of(hierarchy_choice, gone, |w| &w.doc);
         close_of(locked_ask, gone, |w| &w.0);
+        close_of(flip_ask, gone, |w| w);
         close_of(&mut sheet_align.align, gone, |w| &w.0);
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
         close_of(find_similar, gone, |w| &w.doc);
@@ -203,6 +207,8 @@ impl TracetiumApp {
             Gone::Document(d) => Some(d),
         });
         close_of(place_image, gone, |w| &w.doc);
+        close_of(footprint_model, gone, |w| &w.doc);
+        close_of(footprint_update, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);
@@ -459,8 +465,9 @@ mod tests {
         "exit_confirmed",
         "requests",
         // ---- documents and windows of their own, no part of the board project: harness libraries, assemblies,
-        //      a project that is being created, the Preferences, the recent files, Help
+        //      fabrication files, a project that is being created, the Preferences, the recent files, Help
         "harness_docs",
+        "fab",
         "harness_file",
         "harness_libs",
         "close_key",
@@ -478,6 +485,9 @@ mod tests {
         "show_mcp_guide",
         "guides",
         "tour",
+        "step_live",
+        "solidcraft",
+        "fusion",
         // ---- the clipboards and the library browser: made to carry objects from one project to another
         "clipboard",
         "board_clipboard",
@@ -534,7 +544,10 @@ mod tests {
         "assembly_picker",
         "was_picker",
         "was_picker_unavailable",
+        "step_picker",
+        "step_picker_unavailable",
         "image_picker",
+        "part_picker",
         "image_picker_unavailable",
         "assembly_picker_unavailable",
         "folder_picker_unavailable",

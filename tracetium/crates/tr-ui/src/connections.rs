@@ -935,16 +935,32 @@ pub fn copper_under(
 }
 
 /// Q-394: the Messages line of a move that leaves objects behind (`BoardEditor::movable`) – pads selected without their
-/// component stay in the footprint, a free 3D body cannot be moved yet (Q-473). `None` when everything selected moves.
+/// component stay in the footprint, so do its strings on a KiCad board, a free 3D body cannot be moved yet (Q-473). `None` when everything selected moves.
 pub(crate) fn pads_stay_message(ed: &tr_edit::BoardEditor, sel: &[ObjectId]) -> Option<String> {
     let left = ed.left_behind(sel);
-    let is_body = |id: &&ObjectId| ed.board.kind_of(**id) == Some(ObjKind::Body);
-    let bodies = left.iter().filter(is_body).count();
-    let pads = left.len() - bodies;
+    let count = |kind| {
+        let of_kind = |id: &&ObjectId| ed.board.kind_of(**id) == Some(kind);
+        left.iter().filter(of_kind).count()
+    };
+    let (pads, texts, bodies) = (
+        count(ObjKind::Pad),
+        count(ObjKind::Text),
+        count(ObjKind::Body),
+    );
     let mut parts = Vec::new();
     if pads > 0 {
         parts.push(format!(
             "{pads} pad(s) of components not moved – a pad moves with its component, select that"
+        ));
+    }
+    if texts > 0 {
+        let why = if ed.strings_stay() {
+            "moving one alone cannot be saved to a KiCad file yet"
+        } else {
+            "it moves with its component"
+        };
+        parts.push(format!(
+            "{texts} text(s) of components not moved – {why}, select the component"
         ));
     }
     if bodies > 0 {

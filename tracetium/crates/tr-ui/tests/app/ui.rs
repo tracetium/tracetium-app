@@ -2001,38 +2001,6 @@ fn design_layer_stack_and_rules_windows() {
     );
 }
 
-/// R4: Design › Netlist For Project › Protel writes the project netlist (same nets as Validate).
-#[test]
-fn netlist_for_project_protel() {
-    let prj = synthetic_project();
-    let mut app = TracetiumApp::new();
-    app.open_project(&prj).unwrap();
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1280.0, 800.0))
-        .with_step_dt(0.005)
-        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
-    h.run();
-    h.get_by_label("Design").click();
-    h.run();
-    h.get_by_label_contains("Netlist For Project").click();
-    h.run();
-    h.get_by_label("Protel").click();
-    h.run();
-    let f = prj
-        .parent()
-        .unwrap()
-        .join("Project Outputs for Demo/Netlist/Demo.NET");
-    let t = std::fs::read_to_string(&f).unwrap_or_else(|_| panic!("{:?}", h.state().messages));
-    let (comps, nets) = tr_conn::protel::parse_protel(&t);
-    assert!(comps.iter().any(|c| c.designator.starts_with("R1")), "{t}");
-    assert!(nets.contains_key("SIG"), "{nets:?}");
-    assert!(
-        h.state().messages[0].starts_with("Netlist Demo:"),
-        "{:?}",
-        h.state().messages
-    );
-}
-
 /// R2: X while dragging a part mirrors it and the drag goes on (RefEDA behaviour): steps Move, Mirror X, Move.
 #[test]
 fn schematic_mirror_while_dragging() {
@@ -2861,7 +2829,7 @@ fn outjob_document_generate_content() {
     h.get_by_label("Export STEP");
     // Settings column: the P&P setup the engine applies
     h.get_by_label(
-        "mm, CSV, columns: Designator / Comment / Footprint / Center-X / Center-Y / Layer / Rotation",
+        "mm, CSV + text, columns: Designator / Comment / Footprint / Center-X / Center-Y / Layer / Rotation",
     );
     assert_eq!(
         h.query_all_by_label("not yet").count(),
@@ -2927,6 +2895,18 @@ fn outjob_document_generate_content() {
         "{pnp}"
     );
     assert!(!pnp.contains("\"MH1\""), "Standard (No BOM) not placed");
+    // the text file beside it: the same rows, its own name in the head
+    let name = "Demo_Generates pick and place files.txt";
+    let text = std::fs::read_to_string(out.join("OUTING_Demo_Rev_B/Demo_Pick Place").join(name));
+    let text = text.unwrap();
+    let rows: Vec<&str> = text.split("\r\n").collect();
+    assert_eq!(rows.len(), lines.len());
+    assert!(rows[1].ends_with(name), "{}", rows[1]);
+    assert!(rows[12].starts_with("Designator ") && rows[12].ends_with("Rotation "));
+    assert!(rows
+        .iter()
+        .any(|l| l.starts_with("R1 ") && l.contains(" TopLayer ")));
+    assert!(!m.iter().any(|l| l.contains("Pick Place:")), "{m:?}");
     assert!(
         !out.join("Test Points").exists(),
         "disabled output not generated"

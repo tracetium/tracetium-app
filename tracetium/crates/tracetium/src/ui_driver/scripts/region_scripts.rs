@@ -7,9 +7,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 }
 
 /// QUEUE Q-520: a polygon pour with a cutout inside becomes a free region with a hole (Tools › Convert › Explode
-/// Polygon to Free Primitives); its corner is mitred to an arc (2 × Shift+Space). The arc becomes straight segments,
-/// Messages says so, it is one undo step, and File › Save takes the board – before, the save was refused. The install
-/// tests read the region record of the saved file.
+/// Polygon to Free Primitives); its corner is mitred to an arc (2 × Shift+Space). It is one undo step, and File › Save
+/// takes the board – before, the save was refused. The install tests read the arc and the hole from the saved file.
 fn region_arc(arg: &str) -> Vec<(String, Step)> {
     let k = |path: &str, s: Step| (c(path), s);
     let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
@@ -111,10 +110,6 @@ fn region_arc(arg: &str) -> Vec<(String, Step)> {
                 egui::Modifiers::SHIFT,
                 2,
             ),
-        ),
-        k(
-            "Messages: the arc became straight segments",
-            Step::WaitContains(c("the arc edges became straight segments")),
         ),
     ]);
     v.extend(undo_offered("Undo Edit Region Outline  Ctrl+Z"));

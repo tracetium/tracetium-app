@@ -2,11 +2,12 @@
 //! the rule of a port dropped on a port.
 
 use tr_model::assembly::{Assembly, ConnectionKind};
+use tr_model::assembly_harness::HarnessUse;
 use tr_model::assembly_view::{
     layout, port_drop, snap, PortDrop, Side, BLOCK_GAP, BLOCK_WIDTH, GRID, HEADER, MIN_HEIGHT,
     PORT_PITCH, STUB,
 };
-use tr_model::our_id::{OurId, SeededIds};
+use tr_model::our_id::{self, IdKind, OurId, SeededIds};
 
 const STEP: i64 = BLOCK_WIDTH + BLOCK_GAP;
 
@@ -409,4 +410,190 @@ fn a_port_dropped_on_a_free_port_of_another_board_connects() {
     // an ID that is not a connector of this assembly
     assert_eq!(port_drop(&s.asm, j1, s.boards[0]), PortDrop::Nothing);
     assert_eq!(port_drop(&s.asm, s.boards[0], j1), PortDrop::Nothing);
+}
+
+/// Every block apart from every other one.
+fn no_overlap(view: &tr_model::assembly_view::BlockView) {
+    for (i, a) in view.blocks.iter().enumerate() {
+        for b in &view.blocks[i + 1..] {
+            let apart =
+                (0..2).any(|k| a.at[k] + a.size[k] < b.at[k] || b.at[k] + b.size[k] < a.at[k]);
+            assert!(apart, "{} and {}", a.designator, b.designator);
+        }
+    }
+}
+
+#[test]
+fn many_boards_stand_around_the_one_joined_to_most_others() {
+    // MB3 is joined to every other board; MB1 and MB2 are also joined to each other
+    let mut s = boards(7);
+    let hub: Vec<OurId> = (1..=6).map(|n| s.connector(2, &format!("J{n}"))).collect();
+    for (n, board) in [1, 3, 0, 4, 5, 6].into_iter().enumerate() {
+        let p = s.connector(board, "P1");
+        s.direct(hub[n], p);
+    }
+    let (a, b) = (s.connector(0, "P2"), s.connector(1, "P2"));
+    s.direct(a, b);
+    let view = layout(&s.asm);
+    no_overlap(&view);
+    let at = |i: usize| view.block(s.boards[i]).unwrap().at;
+    // three boards on each side; the two joined to each other are on the same one
+    assert_eq!(at(2)[0], STEP);
+    assert_eq!([at(0)[0], at(1)[0]], [2 * STEP; 2]);
+    let left = (0..7).filter(|i| at(*i)[0] == 0).count();
+    let right = (0..7).filter(|i| at(*i)[0] == 2 * STEP).count();
+    assert_eq!((left, right), (3, 3));
+    // on each side the lines of the middle board do not cross: its ports and the blocks are in the same order
+    for side in [Side::Left, Side::Right] {
+        let mut ends: Vec<(i64, i64)> = view
+            .links
+            .iter()
+            .filter(|l| hub.iter().any(|h| view.port(*h).unwrap().1.at == l.from))
+            .filter(|l| l.from_side == side)
+            .map(|l| (l.from[1], l.to[1]))
+            .collect();
+        ends.sort_unstable();
+        assert_eq!(ends.len(), 3);
+        assert!(ends.windows(2).all(|w| w[0].1 < w[1].1), "{ends:?}");
+    }
+    assert!(view.blocks.iter().all(|b| !b.placed && b.at[1] % GRID == 0));
+    let (lo, _) = view.bounds().unwrap();
+    assert_eq!(lo, [0, 0]);
+}
+
+#[test]
+fn a_chain_of_boards_and_boards_joined_to_nothing_stay_in_one_row() {
+    // MB4 – MB2 – MB1 – MB5, and MB3 and MB6 alone
+    let mut s = boards(6);
+    for (n, (a, b)) in [(3, 1), (1, 0), (0, 4)].into_iter().enumerate() {
+        let (x, y) = (
+            s.connector(a, &format!("J{n}")),
+            s.connector(b, &format!("P{n}")),
+        );
+        s.direct(x, y);
+    }
+    let view = layout(&s.asm);
+    no_overlap(&view);
+    assert!(view.blocks.iter().all(|b| b.at[1] == 0));
+    let mut order: Vec<(i64, &str)> = view
+        .blocks
+        .iter()
+        .map(|b| (b.at[0] / STEP, b.designator.as_str()))
+        .collect();
+    order.sort_unstable();
+    let names: Vec<&str> = order.iter().map(|(_, n)| *n).collect();
+    let chain = names.iter().take(4).copied().collect::<Vec<_>>();
+    assert!(
+        chain == ["MB4", "MB2", "MB1", "MB5"] || chain == ["MB5", "MB1", "MB2", "MB4"],
+        "{names:?}"
+    );
+    assert_eq!(names[4..], ["MB3", "MB6"]);
+}
+
+#[test]
+fn one_stored_place_keeps_the_row_of_the_others() {
+    let mut s = boards(5);
+    for n in 1..5 {
+        let (a, b) = (s.connector(0, &format!("J{n}")), s.connector(n, "P1"));
+        s.direct(a, b);
+    }
+    assert!(layout(&s.asm).blocks.iter().any(|b| b.at[1] != 0));
+    s.place(0, [0, 20 * GRID]);
+    let view = layout(&s.asm);
+    for n in 1..5 {
+        let at = view.block(s.boards[n]).unwrap().at;
+        assert_eq!(at, [n as i64 * STEP, 0]);
+    }
+}
+
+/// Plugs a harness entry into `connectors`.
+fn harness(s: &mut Sample, connectors: &[OurId]) -> OurId {
+    let name = s.asm.next_harness_designator();
+    let mut h = HarnessUse::new(&mut s.ids, &name, "cables/A.TrHar");
+    for c in connectors {
+        let end = our_id::mint(IdKind::HarnessConnector, &mut s.ids);
+        h.plug(end, Some(*c));
+    }
+    let id = h.id();
+    s.asm.restore_harness(h).unwrap();
+    id
+}
+
+#[test]
+fn a_harness_joins_the_ports_it_is_plugged_into() {
+    let mut s = boards(3);
+    let ends = [
+        s.connector(0, "J1"),
+        s.connector(1, "P1"),
+        s.connector(2, "X1"),
+    ];
+    let free = s.connector(2, "X2");
+    let two = harness(&mut s, &ends[..2]);
+    let three = harness(&mut s, &ends);
+    let one = harness(&mut s, &[free]);
+    harness(&mut s, &[]);
+    let view = layout(&s.asm);
+    assert_eq!(
+        view.cables.len(),
+        3,
+        "the one plugged into nothing is left out"
+    );
+    let cable = |id| view.cables.iter().find(|c| c.harness == id).unwrap();
+    let port = |c| view.port(c).unwrap().1;
+
+    let mut want: Vec<_> = ends[..2]
+        .iter()
+        .map(|c| (port(*c).at, port(*c).side))
+        .collect();
+    let mut got = cable(two).ends.clone();
+    want.sort_by_key(|e| e.0);
+    got.sort_by_key(|e| e.0);
+    assert_eq!(got, want);
+    // the ports face each other, so the meeting point is half-way between the blocks
+    assert_eq!(
+        [port(ends[0]).side, port(ends[1]).side],
+        [Side::Right, Side::Left]
+    );
+    assert_eq!(cable(two).hub[0], BLOCK_WIDTH + BLOCK_GAP / 2);
+    assert_eq!(cable(three).ends.len(), 3);
+    let x2 = port(free);
+    assert!(x2.connected);
+    let out = if x2.side == Side::Right { STUB } else { -STUB };
+    assert_eq!(cable(one).hub, [x2.at[0] + out, x2.at[1]]);
+}
+
+#[test]
+fn many_boards_joined_by_harnesses_are_arranged_as_with_direct_connections() {
+    let sample = |cables: bool| {
+        let mut s = boards(5);
+        for k in 1..5 {
+            let (a, b) = (s.connector(0, &format!("J{k}")), s.connector(k, "P1"));
+            if cables {
+                harness(&mut s, &[a, b]);
+            } else {
+                s.direct(a, b);
+            }
+        }
+        let places: Vec<_> = layout(&s.asm).blocks.into_iter().map(|b| b.at).collect();
+        places
+    };
+    assert_eq!(sample(true), sample(false));
+}
+
+#[test]
+fn a_port_with_a_harness_takes_no_direct_connection() {
+    let mut s = boards(2);
+    let (j1, p1, p2) = (
+        s.connector(0, "J1"),
+        s.connector(1, "P1"),
+        s.connector(1, "P2"),
+    );
+    harness(&mut s, &[p1]);
+    for (from, onto) in [(j1, p1), (p1, j1)] {
+        assert_eq!(
+            port_drop(&s.asm, from, onto),
+            PortDrop::Refused("harness W1 is plugged into MB2:P1".to_string())
+        );
+    }
+    assert_eq!(port_drop(&s.asm, j1, p2), PortDrop::Connect);
 }

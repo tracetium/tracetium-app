@@ -1,8 +1,9 @@
-//! The tables of the board reports: cells with an optional number behind the text, sorting, filtering, CSV.
+//! The tables of the board reports: cells with an optional number behind the text, sorting, filtering, CSV and Excel sheets.
 use std::cmp::Ordering;
 
 use tr_model::units::{to_mil, to_mm, Rect, UNITS_PER_MIL, UNITS_PER_MM};
 use tr_model::{Layer, NetId, ObjectId};
+use tr_out::workbook::{Sheet, Value};
 
 /// One cell.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -29,6 +30,16 @@ impl Cell {
         Cell {
             text: format!("{value:.decimals$}"),
             number: Some(value),
+        }
+    }
+    /// The cell of an Excel sheet: a number stays a number and shows as many decimals as the text here.
+    fn value(&self) -> Value {
+        match self.number {
+            Some(n) => {
+                let decimals = self.text.split_once('.').map_or(0, |(_, d)| d.len());
+                Value::Number(n, decimals)
+            }
+            None => Value::Text(self.text.clone()),
         }
     }
 }
@@ -106,7 +117,7 @@ pub fn area(units2: f64) -> Cell {
 /// One table of a report.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
-    /// Name of its tab; the file name of its CSV ends with it.
+    /// Name of its tab and of its Excel sheet; the file name of its CSV ends with it.
     pub name: &'static str,
     pub heads: Vec<String>,
     pub rows: Vec<Row>,
@@ -156,6 +167,16 @@ impl Table {
             csv_line(&mut out, r.cells.iter().map(|c| c.text.as_str()));
         }
         out
+    }
+
+    /// The table as a sheet of an Excel workbook, all rows in their own order.
+    pub fn sheet(&self) -> Sheet {
+        let cells = |r: &Row| r.cells.iter().map(Cell::value).collect();
+        Sheet {
+            name: self.name.to_string(),
+            heads: self.heads.clone(),
+            rows: self.rows.iter().map(cells).collect(),
+        }
     }
 }
 

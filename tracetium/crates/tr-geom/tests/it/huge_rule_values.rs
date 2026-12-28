@@ -205,3 +205,143 @@ fn a_distance_longer_than_250_mm_is_kept_in_full() {
     assert!(copper_at(&clear(300 * MM), 0, wide).1);
     assert!(!copper_at(&clear(1000 * MM), 0, wide).1);
 }
+
+/// The plane of a board of 2 x 2 m with one via of its net at (-990, 990) mm, tied by two conductors (45 degrees and
+/// the opposite one) of the width `conductor` behind an air gap that covers the whole board, read from a rule record.
+fn plane_with_two_conductors(conductor: &str) -> tr_geom::boolean::Shapes {
+    let mut b = Board::builder(4, 16 * MM / 10);
+    let m = 1000 * MM;
+    b.outline_rect(Rect::new(Point::new(-m, -m), Point::new(m, m)));
+    let gnd = b.net("GND");
+    let mut st = b.board().stackup().clone();
+    for e in &mut st.entries {
+        if let StackEntry::Copper {
+            index: 1,
+            kind,
+            plane_net,
+            ..
+        } = e
+        {
+            (*kind, *plane_net) = (CopperKind::Plane, Some("GND".into()));
+        }
+    }
+    b.stackup(st);
+    b.add_via(
+        Point::new(-990 * MM, 990 * MM),
+        600 * UM,
+        300 * UM,
+        Some(gnd),
+    );
+    let mut raw: Vec<(String, String)> = [
+        ("RULEKIND", "PlaneConnect"),
+        ("NAME", "wide"),
+        ("ENABLED", "TRUE"),
+        ("SCOPE1EXPRESSION", "All"),
+        ("SCOPE2EXPRESSION", "All"),
+    ]
+    .map(|(k, v)| (k.into(), v.into()))
+    .to_vec();
+    for prefix in ["PAD", "VIA"] {
+        for (k, v) in [
+            ("PLANECONNECTSTYLE", "Relief"),
+            ("RELIEFENTRIES", "2"),
+            ("RELIEFCONDUCTORWIDTH", conductor),
+            ("RELIEFAIRGAP", "214748.3647mil"),
+            ("RELIEFEXPANSION", "10mil"),
+        ] {
+            raw.push((format!("{prefix}.{k}"), v.into()));
+        }
+    }
+    b.add_rule_record(None, raw);
+    let b = b.build();
+    let opts = PlaneOpts {
+        tile: m,
+        ..PlaneOpts::default()
+    };
+    let planes = PlaneCache::build(&b, opts);
+    let _ = planes.relief_report();
+    planes.layer(1).unwrap().copper()
+}
+
+/// Whether `plane` has copper at (`x`, `y`) mm.
+fn copper_at_mm(plane: &tr_geom::boolean::Shapes, x: Coord, y: Coord) -> bool {
+    let dot = tr_geom::shape::Shape::Circle {
+        c: tr_geom::shape::Pt::new(x * MM, y * MM),
+        r: UM,
+    };
+    let dot = tr_geom::boolean::to_polys(&dot, UM, false);
+    !tr_geom::boolean::intersection(plane, &dot).is_empty()
+}
+
+/// The widest conductor a file can hold reaches half its width, 2727.3 mm, to each side of its axis. Seen from the
+/// via, (900, -900) mm lies across the axis at 1890 * sqrt(2) = 2672.9 mm: copper. (997, -997) mm lies at
+/// 1987 * sqrt(2) = 2810.0 mm: in the air gap. A conductor of 150 000 mil reaches 1905 mm and leaves both bare
+/// (review tracetium-app#145 r2-1: the width was cut like a distance and the first point lost its copper).
+#[test]
+fn a_conductor_wider_than_the_board_keeps_all_the_copper_it_covers() {
+    let half = tr_model::units::to_mm(tr_model::units::MAX_REFEDA) / 2.0;
+    let across = |d: f64| d * std::f64::consts::SQRT_2;
+    assert!(across(1890.0) < half && half < across(1987.0));
+    let widest = plane_with_two_conductors("214748.3647mil");
+    assert!(copper_at_mm(&widest, 900, -900));
+    assert!(!copper_at_mm(&widest, 997, -997));
+    // along the axis the conductors cross the whole board
+    assert!(copper_at_mm(&widest, 0, 0));
+    let narrower = plane_with_two_conductors("150000mil");
+    assert!(!copper_at_mm(&narrower, 900, -900));
+    assert!(copper_at_mm(&narrower, 0, 0));
+}
+
+/// The pour and the plane of a 30 x 20 mm board whose pour outline is 5 mm larger than the board on every side.
+fn copper_past_the_edge(case: &Case) -> (Vec<Shape>, tr_geom::boolean::Shapes) {
+    let (b, _) = board(case, 0, 30 * MM);
+    let mut b = BoardBuilder::from_board(b);
+    let gnd = b.net("GND");
+    let around = Rect::new(Point::new(-5 * MM, -5 * MM), Point::new(35 * MM, 25 * MM));
+    let settings = PourSettings::default();
+    let poly = b.add_polygon(
+        "OVER",
+        Layer::Copper(3),
+        Contour::rect(around),
+        Some(gnd),
+        settings,
+    );
+    let b = b.build();
+    let rule = ModelClearance::new(&b);
+    let fill = pour_polygon(&from_model(&b), &b, poly, &rule).unwrap();
+    let plane = PlaneCache::build(&b, PlaneOpts::default());
+    (fill, plane.layer(1).unwrap().copper())
+}
+
+/// A negative distance from the board edge, of a rule or as the pull-back of a plane, counts as 0: the copper is the
+/// one of a board that asks for no distance, all of it on the board (review tracetium-app#145 r2-2: the outline was
+/// grown by the distance and the plane left the board by more than a metre).
+#[test]
+fn a_negative_distance_from_the_board_edge_counts_as_zero() {
+    let case = |gap: Coord, pullback: Coord| Case {
+        pullback: Some(pullback),
+        ..rules(vec![RuleKind::BoardOutlineClearance { gap }])
+    };
+    let zero = copper_past_the_edge(&case(0, 0));
+    assert!(!zero.0.is_empty() && !zero.1.is_empty());
+    let area = Rect::new(Point::new(0, 0), Point::new(30 * MM, 20 * MM));
+    let file = tr_model::units::MAX_REFEDA;
+    for d in [-mil(1.0), -MM, -file, Coord::MIN / 8] {
+        for (gap, pullback) in [(d, d), (d, 0), (0, d)] {
+            let got = copper_past_the_edge(&case(gap, pullback));
+            for s in &got.0 {
+                let bb = s.bbox();
+                assert!(
+                    area.contains(bb.min) && area.contains(bb.max),
+                    "{d}: {bb:?}"
+                );
+            }
+            for p in got.1.iter().flatten().flatten() {
+                let p = tr_geom::boolean::pt(*p);
+                assert!(area.contains(Point::new(p.x, p.y)), "{d}: {p:?}");
+            }
+            assert!(got == zero, "rule {gap}, pull-back {pullback}");
+            copper_at(&case(gap, pullback), 0, 30 * MM);
+        }
+    }
+}

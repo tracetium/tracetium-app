@@ -12,14 +12,30 @@ pub mod adddoc;
 pub mod annotate;
 pub mod arrange;
 pub mod assembly_3d;
+pub mod assembly_bom;
+pub mod assembly_cables;
 pub mod assembly_canvas;
 pub mod assembly_cmds;
+pub mod assembly_collide;
 pub mod assembly_doc;
+pub mod assembly_harness;
+pub mod assembly_harness_edit;
+pub mod assembly_import;
+pub mod assembly_job;
+pub mod assembly_mate;
+mod assembly_open_board;
+pub mod assembly_part_connectors;
+pub mod assembly_parts;
 pub mod assembly_props;
+pub mod assembly_recovery;
+pub mod assembly_route;
+pub mod assembly_step;
+mod assembly_wire_list;
 pub mod autosave;
 pub mod backannot;
 pub mod board_gpu;
 mod board_inplace;
+pub mod board_models;
 pub mod board_origin;
 mod board_pick_list;
 mod board_props;
@@ -45,12 +61,16 @@ pub mod eco;
 pub mod editnet;
 pub mod editor_beta_banner;
 pub mod entrysync;
+pub mod fab_view;
 mod fill_place;
 pub mod find_similar;
 pub mod find_text;
 pub mod flip;
+pub mod flip_selection;
+pub mod footprint_model;
 pub mod fpwizard;
 mod free_documents;
+pub mod fusion_addin;
 pub mod golden3d;
 pub mod gpu3d;
 pub mod grids;
@@ -97,13 +117,14 @@ pub mod polyops;
 pub mod pour_edit;
 pub mod pour_left;
 pub mod pour_manager;
+pub mod power_presets;
 pub mod prjend;
 pub mod project;
 pub mod project_windows;
 pub mod projopts;
 pub mod propfield;
 pub mod sheet_from;
-pub(crate) use propfield::{prop_text, prop_value, text_reason, TextLimits};
+pub(crate) use propfield::{prop_text, prop_value, sheet_text, text_reason, TextLimits};
 pub mod reader_notes;
 pub mod recent;
 mod recent_dialog;
@@ -121,6 +142,10 @@ mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod solidcraft_back;
+pub mod solidcraft_live;
+pub mod spreadsheet_csv;
+pub mod step_live;
 pub mod symwizard;
 pub mod syncopts;
 mod system_texts;
@@ -128,6 +153,7 @@ pub mod textbench;
 pub mod theme;
 pub mod toast;
 pub mod tour;
+pub mod update_footprints;
 pub mod update_from_libs;
 pub mod via_stitching;
 pub mod view3d;
@@ -151,6 +177,7 @@ use sheet_props::{
     no_erc_properties, off_sheet_style_combo, pin_properties, power_port_properties,
     power_style_combo, text_frame_properties, text_string_properties,
 };
+use spreadsheet_csv::CsvReader;
 use std::path::{Path, PathBuf};
 use tr_model::sch::DocKind;
 
@@ -211,6 +238,8 @@ pub enum Tab {
     /// Q-215 ph2: a multi-board assembly (`.TrMbd`, our format) by its file path – a document of its own beside the
     /// open board project ([`assembly_doc`]).
     Assembly(String),
+    /// Q-357: fabrication files ([`fab_view`]) by their folder; read-only, for this session.
+    FabView(String),
 }
 
 impl Tab {
@@ -224,7 +253,7 @@ impl Tab {
             Tab::Filter => "Filter",
             Tab::ViewConfiguration => "View Configuration",
             Tab::PowerAnalysis => "Power Analysis",
-            Tab::Document(p) | Tab::HarnessLib(p) | Tab::Assembly(p) => {
+            Tab::Document(p) | Tab::HarnessLib(p) | Tab::Assembly(p) | Tab::FabView(p) => {
                 p.rsplit(['\\', '/']).next().unwrap_or(p)
             }
         }
@@ -234,7 +263,7 @@ impl Tab {
     pub fn is_document_area(&self) -> bool {
         matches!(
             self,
-            Tab::Start | Tab::Document(_) | Tab::HarnessLib(_) | Tab::Assembly(_)
+            Tab::Start | Tab::Document(_) | Tab::HarnessLib(_) | Tab::Assembly(_) | Tab::FabView(_)
         )
     }
 }
@@ -457,6 +486,8 @@ enum Action {
     SetSelection(String, bool, Vec<u64>),
     /// Right-click menu of a sheet: Align ⏵ / Move Selection by X, Y….
     Align(String, sheet_align::Cmd),
+    /// Right-click menu of the board in front: Flip Selection.
+    FlipSelection,
     OpenDocument(String),
     /// Q-481: go where a sheet symbol, sheet entry or port of a sheet leads; the click's place on the screen.
     Hierarchy(String, tr_model::sch::SchId, egui::Pos2),
@@ -539,8 +570,12 @@ enum Action {
     /// Q-294: Start page › New Multi-board Assembly… / Open Multi-board Assembly….
     NewAssembly,
     OpenAssembly,
+    OpenFabrication,
+    FabReply(String, fab_view::Reply),
     /// PCB Library › Footprint Wizard… / Tools › IPC Compliant Footprint Wizard… for this library (R5).
     FootprintWizard(String),
+    /// PCB Library › 3D Model…: library and footprint.
+    FootprintModel(String, String),
     /// SCH Library › Symbol Wizard… of a library.
     SymbolWizard(String),
     OpenByPath,
@@ -578,7 +613,7 @@ pub struct SheetPlaceDefaults {
     pub power_port: String,
     pub text: String,
     /// Place › Wire / Place › Bus line width (slice 6): 0 Smallest, 1 Small, 2 Medium, 3 Large – RefEDA defaults
-    /// Small for wires, Medium for buses.
+    /// Small for both (measured in 26.10.1).
     pub wire_width: u8,
     pub bus_width: u8,
     /// Place › Sheet Symbol (slice 6): Designator (sheet name) and File Name; `None` = the automatic Sheet<n> /
@@ -630,6 +665,8 @@ pub struct SheetPlaceDefaults {
     /// Place › Power Port: Style of the next power port (stored ordinal, tr_render::power – QUEUE Q-056); the GND /
     /// VCC presets set Power Ground / Bar.
     pub power_style: i32,
+    /// The direction of the next power port (0 right, 1 up, 2 left, 3 down): Place › Power Port repeats the last one.
+    pub power_direction: u8,
     /// Place › Off Sheet Connector (Q-400): name of the next connector (`None` = the automatic OffSheet<n>; a typed name
     /// ending in a number counts up after each placement) and its stored style ([`tr_render::off_sheet::STYLES`]).
     pub off_sheet: Option<String>,
@@ -649,11 +686,12 @@ impl Default for SheetPlaceDefaults {
             port: None,
             power_port: "VCC".into(),
             power_style: tr_render::power::STYLE_BAR,
+            power_direction: 1,
             off_sheet: None,
             off_sheet_style: tr_render::off_sheet::STYLES[0].0,
             text: "Text".into(),
             wire_width: 1,
-            bus_width: 2,
+            bus_width: 1,
             sheet_name: None,
             sheet_file: None,
             entry: None,
@@ -1316,9 +1354,7 @@ fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_
         }
         None => (Vec::new(), false),
     };
-    let assoc0 = assoc_before(lb.board());
     lb.ed.drag_end();
-    follow_associative_dims(&mut lb.ed, assoc0.as_ref(), depth0);
     // Q-075 (P-pcb-0325): a component dropped onto a polar grid turns to face the grid's origin (in the move's step)
     if !comps.is_empty() && lb.ed.undo_depth() > depth0 {
         let turns = polar_turns(lb.board(), &comps, tr_model::Point::ORIGIN);
@@ -1346,39 +1382,6 @@ fn end_board_drag(ui: &egui::Ui, doc: &str, lb: &mut project::LoadedBoard, auto_
         });
         pour_edit::after_drag(lb, auto_repour, depth, &pours, all);
     }
-}
-
-/// QUEUE Q-076 (P-pcb-0415): associative dimensions follow the pads / tracks they reference – after an edit step that
-/// moved objects (`before` = the board before it, `depth0` = the undo depth before it) every dimension whose
-/// referenced object now stands elsewhere is regenerated in that same step (one undo step). `before` is `None` when
-/// the board has no associative dimension (nothing to do).
-pub(crate) fn follow_associative_dims(
-    ed: &mut tr_edit::BoardEditor,
-    before: Option<&tr_model::Board>,
-    depth0: usize,
-) {
-    let Some(before) = before else {
-        return;
-    };
-    if ed.undo_depth() <= depth0 {
-        return;
-    }
-    let edits = tr_io_refeda::pcbdoc::follow_associative(before, &ed.board);
-    if edits.is_empty() {
-        return;
-    }
-    ed.amend_last(|b| {
-        for (k, d, rec) in edits {
-            b.replace_dimension(k, d, rec);
-        }
-    });
-}
-
-/// The board before an edit when it holds an associative dimension (for [`follow_associative_dims`]).
-pub(crate) fn assoc_before(b: &tr_model::Board) -> Option<tr_model::Board> {
-    (0..b.dimensions().len())
-        .any(|k| b.dimension_is_associative(k))
-        .then(|| b.clone())
 }
 
 /// Corner of a "Line 45 Degree" segment from `a` to `b`: straight along the major axis, then 45° (RefEDA default
@@ -1579,7 +1582,7 @@ pub enum OutputKind {
     DocPdf,
     /// R4: board DXF (R12, mm) for mechanical CAD (File › Export › DXF).
     Dxf,
-    /// R4/R6: 3D STEP of the board assembly (board solid + the board's own embedded component models and extruded
+    /// R4/R6: 3D STEP of the board assembly (board solid + the board's own component models and extruded
     /// bodies) by tr-3d (L3D lane) – File › Export › STEP 3D, OutJob ExportSTEP.
     Step,
 }
@@ -1689,6 +1692,12 @@ pub struct TracetiumApp {
     pub guides: guides::Guides,
     /// The welcome tour (tour.rs); the binary starts it at the first start.
     pub tour: tour::Tour,
+    /// The documents whose STEP file is written again after a save.
+    pub step_live: step_live::StepLive,
+    /// Tools › Live Link to SolidCraft… (solidcraft_live.rs).
+    pub solidcraft: solidcraft_live::SolidCraftLive,
+    /// Tools › Live Link to Fusion… (fusion_addin.rs).
+    pub fusion: fusion_addin::FusionAddin,
     show_open: bool,
     /// File › New › Project…: the open Create Project window (QUEUE Q-011).
     pub new_project: Option<newproject::NewProject>,
@@ -1809,6 +1818,8 @@ pub struct TracetiumApp {
     pub sheet_align: sheet_align::SheetAlign,
     /// Q-490: Tools › Via Stitching, its window and the groups placed since the boards were opened.
     pub stitching: via_stitching::Stitching,
+    /// The board whose Flip Selection waits for the answer about its locked objects.
+    pub flip_ask: Option<String>,
     /// Q-025: the open Find Similar Objects window.
     pub find_similar: Option<find_similar::FindSimilar>,
     /// Q-025: post-selection filter of the Properties panel – the selection it narrowed (document, full selection).
@@ -1912,6 +1923,15 @@ pub struct TracetiumApp {
     /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
     pub image_picker: Option<FilePicker>,
     pub(crate) image_picker_unavailable: Option<String>,
+    /// Assembly › Add Mechanical Part… › Browse… (set by the binary, same contract as `was_picker`).
+    pub part_picker: Option<FilePicker>,
+    /// The open Update Footprints From Libraries window.
+    pub footprint_update: Option<update_footprints::FootprintUpdate>,
+    /// The open 3D Model window of a footprint library.
+    pub footprint_model: Option<footprint_model::FootprintModelWindow>,
+    /// Its Browse… (set by the binary, same contract as `was_picker`) and why that is off.
+    pub step_picker: Option<FilePicker>,
+    pub(crate) step_picker_unavailable: Option<String>,
     /// Design › Update PCB Document / Import Changes: the open Engineering Change Order window (Q-044).
     pub eco: Option<eco::EcoDialog>,
     /// Project › Show Differences…: the open Differences window (Q-050).
@@ -2018,6 +2038,7 @@ pub struct TracetiumApp {
     pub unapplied_ask: Option<project_windows::UnappliedAsk>,
     /// Q-216 ph2: open harness libraries by file path (key of their [`Tab::HarnessLib`]).
     pub harness_docs: std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
+    pub fab: fab_view::FabState,
     /// Tools › Power Analysis…: the setups of the open project and the panel's own state.
     pub pdn: pdn::Pdn,
     /// Q-216 ph2: File › New › Harness Library… / File › Open Harness Library… shown.
@@ -2086,6 +2107,7 @@ impl TracetiumApp {
             close_prompt: None,
             unapplied_ask: None,
             harness_docs: std::collections::BTreeMap::new(),
+            fab: Default::default(),
             pdn: pdn::Pdn::default(),
             harness_file: None,
             harness_libs: harness_use::LibsInUse::default(),
@@ -2116,6 +2138,11 @@ impl TracetiumApp {
             place_image: None,
             image_picker: None,
             image_picker_unavailable: None,
+            part_picker: None,
+            footprint_update: None,
+            footprint_model: None,
+            step_picker: None,
+            step_picker_unavailable: None,
             eco: None,
             differences: None,
             differences_choose: None,
@@ -2183,6 +2210,9 @@ impl TracetiumApp {
             show_mcp_guide: false,
             guides: guides::Guides::default(),
             tour: tour::Tour::default(),
+            step_live: step_live::StepLive::default(),
+            solidcraft: solidcraft_live::SolidCraftLive::default(),
+            fusion: fusion_addin::FusionAddin::default(),
             show_open: false,
             new_project: None,
             add_existing: None,
@@ -2235,6 +2265,7 @@ impl TracetiumApp {
             replace_text: Default::default(),
             sheet_align: Default::default(),
             stitching: Default::default(),
+            flip_ask: None,
             find_similar: None,
             post_filter: None,
             string_defaults: Default::default(),
@@ -2388,6 +2419,8 @@ impl TracetiumApp {
         }
         self.recent = recent::load(self.config_dir.as_deref());
         self.recent_docs = recent::load_docs(self.config_dir.as_deref());
+        self.step_live = step_live::StepLive::load(self.config_dir.as_deref());
+        self.solidcraft = solidcraft_live::SolidCraftLive::load(self.config_dir.as_deref());
         self.load_prefs();
         self
     }
@@ -3081,6 +3114,14 @@ impl TracetiumApp {
             newproject::default_location(self.config_dir.as_deref(), self.projects_dir.as_deref());
         self.new_project = Some(newproject::NewProject::new(loc));
     }
+    /// Asks for a project with the file dialog of the system, or by path where there is none.
+    pub(crate) fn start_browse_open(&mut self) {
+        if self.file_picker.is_some() {
+            self.pick_pending = true;
+        } else {
+            self.show_open = true;
+        }
+    }
 
     /// Q-294: File › New › Multi-board Assembly… / Start page – the Create Project window locked to a multi-board
     /// assembly (no type row: the open board project stays open; Create opens the new .TrMbd as its own tab).
@@ -3294,6 +3335,9 @@ impl TracetiumApp {
 
     /// [`Self::open_input`] without the save question.
     fn open_input_now(&mut self, input: &str) -> Result<(), String> {
+        if let Some(r) = self.open_fab_input(input) {
+            return r;
+        }
         if let Some(p) = self.setup_input(input) {
             let r = self.open_power_setup(Path::new(&p));
             self.open_error = r.as_ref().err().cloned();
@@ -3604,6 +3648,11 @@ impl TracetiumApp {
             .memory(|m| m.focused())
             .is_some_and(|id| egui::TextEdit::load_state(&ctx, id).is_some());
         if typing {
+            self.chord.clear();
+            return;
+        }
+        // Q-357: the keys below are commands of the project document behind a fabrication tab
+        if self.focused_fab().is_some() {
             self.chord.clear();
             return;
         }
@@ -4247,7 +4296,7 @@ impl TracetiumApp {
                 C::Save => {
                     let doc = self.active_doc.clone().or(self.active_sheet.clone());
                     if let Some(d) = doc {
-                        if self.project.as_ref().is_some_and(|p| p.is_dirty(&d)) {
+                        if self.project.as_ref().is_some_and(|p| p.can_save(&d)) {
                             self.save_interactive(&d);
                         }
                     }
@@ -4269,6 +4318,7 @@ impl TracetiumApp {
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::AddStitchingVias => self.open_stitching(),
+                C::FlipSelection => self.flip_selection(),
                 C::FitDocument => {
                     if let Some(d) = &self.active_doc {
                         ctx.memory_mut(|m| {
@@ -4538,7 +4588,7 @@ impl TracetiumApp {
                 DraftCmd::Save => {
                     let doc = self.active_doc.clone().or(self.active_sheet.clone());
                     if let Some(d) = doc {
-                        if self.project.as_ref().is_some_and(|p| p.is_dirty(&d)) {
+                        if self.project.as_ref().is_some_and(|p| p.can_save(&d)) {
                             self.save_interactive(&d);
                         }
                     }
@@ -4597,6 +4647,7 @@ impl TracetiumApp {
         if !self.assembly_docs.contains_key(&key) {
             let doc = assembly_doc::AssemblyDoc::open(&abs)?;
             self.assembly_docs.insert(key.clone(), doc);
+            self.assembly_copy_offer(&key);
         }
         self.show_assembly(&key);
         // Q-262: File › Recent Projects and the Start page list assemblies too (one most-recent-first list)
@@ -4712,7 +4763,7 @@ impl TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        let Some(id) = d.selected else {
+        let Some(id) = d.selected_board() else {
             return false;
         };
         d.cancel_rename();
@@ -4742,7 +4793,9 @@ impl TracetiumApp {
             rows.len() - bad,
             bad
         );
+        let kept = d.not_reloaded();
         self.messages.push(line);
+        self.messages.extend(kept);
         for n in notes {
             self.messages.push(n);
         }
@@ -4877,6 +4930,10 @@ impl TracetiumApp {
 
     /// Q-215 ph2 (c): the Add Board Project window (drawn with the other windows of our own documents).
     fn assembly_windows(&mut self, ctx: &egui::Context) {
+        self.assembly_export_poll(ctx);
+        self.step_live_poll(ctx);
+        self.solidcraft_live_poll(ctx);
+        self.fusion_addin_window(ctx);
         // Q-215 ph3 (b): the Import Connectors window
         if let Some(mut d) = self.assembly_import.take() {
             if self.assembly_docs.contains_key(&d.key) {
@@ -4919,13 +4976,14 @@ impl TracetiumApp {
         let Some(d) = self.assembly_docs.get_mut(key) else {
             return false;
         };
-        match d.save() {
-            Ok(()) => true,
-            Err(e) => {
-                self.messages.push(e);
-                false
-            }
+        if let Err(e) = d.save() {
+            self.messages.push(e);
+            return false;
         }
+        for (_, other) in self.assembly_docs.iter_mut().filter(|(k, _)| *k != key) {
+            other.harness_saved_elsewhere();
+        }
+        true
     }
 
     /// Q-215 ph2: the keys of a focused assembly tab – Ctrl+S (save; a designator being edited is committed first),
@@ -4953,10 +5011,9 @@ impl TracetiumApp {
         }
         // from the Properties panel: Ctrl+F4 is not the tab's, Ctrl+Z / Ctrl+Y stay with a text field being typed in
         let on_tab = self.focused_assembly().is_some();
-        let editing = self
-            .assembly_docs
-            .get(&k)
-            .is_some_and(|d| d.rename.is_some() || (!on_tab && ui.ctx().text_edit_focused()));
+        let editing = self.assembly_docs.get(&k).is_some_and(|d| {
+            d.rename.is_some() || d.typing_in_harness() || (!on_tab && ui.ctx().text_edit_focused())
+        });
         let (save, close, undo, redo) = ui.input_mut(|i| {
             use egui::Modifiers as M;
             let mut s = false;
@@ -5173,6 +5230,7 @@ impl TracetiumApp {
         }
         self.assembly_windows(&ctx);
         self.assembly_open_window(&ctx);
+        self.fab_window(&ctx);
     }
 
     /// Document tabs currently open (dock order).
@@ -5235,7 +5293,7 @@ impl TracetiumApp {
                 .find(|(p, _)| *p == path)
                 .map(|(_, t)| t.clone());
             // Q-215 ph2: a tab of our own format closes through its own path (its document is dropped too)
-            if let Some(t @ (Tab::HarnessLib(_) | Tab::Assembly(_))) = tab {
+            if let Some(t @ (Tab::HarnessLib(_) | Tab::Assembly(_) | Tab::FabView(_))) = tab {
                 self.close_tabs(vec![t], closecmd::CloseThen::Nothing);
                 return;
             }
@@ -5257,6 +5315,10 @@ impl TracetiumApp {
     /// the Properties panel – undo / redo in the active document (RUNBOOK §4g: every edit is one undo step reachable by
     /// Ctrl+Z; before, the keys only worked with the pointer over the canvas). Not while a text field takes the keys.
     fn undo_keys_outside_canvas(&mut self, ui: &mut egui::Ui) {
+        // a fabrication tab in front has nothing to undo (Q-357)
+        if self.focused_fab().is_some() {
+            return;
+        }
         // a focused TEXT field keeps its own Ctrl+Z (a clicked check box / button also holds the focus – not a reason)
         let focused = ui.ctx().memory(|m| m.focused());
         if focused.is_some_and(|f| egui::TextEdit::load_state(ui.ctx(), f).is_some()) {
@@ -5303,7 +5365,7 @@ impl TracetiumApp {
         if save {
             let doc = self.active_doc.clone().or(self.active_sheet.clone());
             if let Some(d) = doc {
-                if self.project.as_ref().is_some_and(|p| p.is_dirty(&d)) {
+                if self.project.as_ref().is_some_and(|p| p.can_save(&d)) {
                     self.save_interactive(&d);
                 }
             }
@@ -5588,6 +5650,7 @@ impl TracetiumApp {
 
     /// Draw one frame.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.lost_reference_messages();
         fill_place::sync_axis(
             ui.ctx(),
             self.active_doc.as_deref(),
@@ -5606,6 +5669,7 @@ impl TracetiumApp {
         self.power_frame(ui);
         self.harness_keys(ui);
         self.assembly_keys(ui);
+        self.fab_keys(ui);
         self.all_recent_keys(ui);
         self.messages.extend(propfield::take_messages(ui.ctx()));
         self.take_close_key(ui.ctx());
@@ -5678,8 +5742,10 @@ impl TracetiumApp {
                     );
                     // cursor position of the active document (board: mm or mil – Q toggles; sheet: mil)
                     let ctx = ui.ctx().clone();
-                    let board = self.active_doc.is_some() && self.active_doc == self.active_board;
-                    let sheet = self.active_doc.is_some() && self.active_doc == self.active_sheet;
+                    // a fabrication tab in front shows its own line (Q-357)
+                    let doc = self.active_doc.is_some() && self.focused_fab().is_none();
+                    let board = doc && self.active_doc == self.active_board;
+                    let sheet = doc && self.active_doc == self.active_sheet;
                     let key = if board {
                         "cursor_board"
                     } else {
@@ -5746,7 +5812,9 @@ impl TracetiumApp {
                         let d = &self.sheet_defaults;
                         hint = format!("{} · {hint}", d.wire_mode.label(d.wire_corner_end));
                     }
-                    ui.label(hint);
+                    if self.focused_fab().is_none() {
+                        ui.label(hint);
+                    }
                     // `tracetium --mcp`: the last tool call of the chat assistant, so the user sees every call
                     if let Some(line) = &self.assistant_line {
                         ui.separator();
@@ -5755,6 +5823,7 @@ impl TracetiumApp {
                     let zoom = self
                         .active_doc
                         .as_ref()
+                        .filter(|_| doc)
                         .and_then(|d| self.project.as_ref()?.views.get(d))
                         .map(|v| zoom_percent(v.scale));
                     // Q-348: snap state of the active sheet (status-bar Grid text + Snap On / Off button)
@@ -5857,6 +5926,7 @@ impl TracetiumApp {
         let asked = self.close_prompt.is_some();
         let hl_keys = self.focused_harness().filter(|_| !asked);
         let asm_keys = self.focused_assembly().filter(|_| !asked);
+        let fab_keys = self.focused_fab().filter(|_| !asked);
         let closable = self.closable_tabs();
         self.track_props_assembly();
         let now = ui.input(|i| i.time);
@@ -5869,6 +5939,7 @@ impl TracetiumApp {
         let mut viewer = Viewer {
             capture_canvas: self.capture_canvas,
             sheet_images: &self.sheet_images,
+            offered_outlines: &self.solidcraft.back.preview,
             variant: self.variant.as_deref(),
             messages: &self.messages,
             message_targets: &self.message_targets,
@@ -5915,6 +5986,8 @@ impl TracetiumApp {
             power: &mut self.pdn,
             recent_docs: &self.recent_docs,
             harness_docs: &mut self.harness_docs,
+            fab: &mut self.fab,
+            fab_keys,
             harness_keys: hl_keys,
             assembly_docs: &mut self.assembly_docs,
             assembly_keys: asm_keys,
@@ -6017,6 +6090,7 @@ impl TracetiumApp {
                 }
                 Action::Align(d, c) => self.align_command(&d, c),
                 Action::Deselect(d, cmd) => self.deselect(&d, cmd),
+                Action::FlipSelection => self.flip_selection(),
                 Action::ClearFilter(d) => {
                     self.clear_result_filter(&d);
                 }
@@ -6059,23 +6133,20 @@ impl TracetiumApp {
                     self.drc_start(&doc);
                 }
                 Action::SymbolWizard(d) => self.open_symbol_wizard(&d),
+                Action::FootprintModel(d, name) => self.open_footprint_model(&d, &name),
                 Action::FootprintWizard(d) => {
                     self.fp_wizard = Some(fpwizard::FpWizard::new(&d));
                     self.fp_wizard_error = None;
                 }
-                Action::BrowseOpen => {
-                    if self.file_picker.is_some() {
-                        self.pick_pending = true;
-                    } else {
-                        self.show_open = true;
-                    }
-                }
+                Action::BrowseOpen => self.start_browse_open(),
                 Action::OpenByPath => self.show_open = true,
                 Action::McpGuide => self.show_mcp_guide = true,
                 Action::QuickGuides => self.guides.open = true,
                 Action::StartTour => self.tour.start(),
                 Action::NewAssembly => self.open_new_assembly(),
                 Action::OpenAssembly => self.start_open_assembly(),
+                Action::OpenFabrication => self.open_fab_dialog(),
+                Action::FabReply(k, r) => self.fab_reply(&k, r),
                 Action::SetSelection(d, board, ids) => {
                     if let Some(p) = self.project.as_mut() {
                         if board {
@@ -6143,7 +6214,9 @@ impl TracetiumApp {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        if let Some(p) = dropped.first() {
+        if let Some(r) = self.open_if_fabrication(&dropped) {
+            self.messages.extend(r.err());
+        } else if let Some(p) = dropped.first() {
             if let Err(e) = self.open_input(&p.to_string_lossy()) {
                 if self.open_choices.is_empty() {
                     self.messages.push(e);
@@ -6265,6 +6338,8 @@ impl TracetiumApp {
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
         self.place_image_window(ui);
+        self.footprint_model_window(ui);
+        self.update_footprints_window(ui);
         self.all_recent_window(ui);
         self.eco_window(ui);
         self.differences_window(ui);
@@ -6283,6 +6358,7 @@ impl TracetiumApp {
         self.find_text_window(ui);
         self.replace_text_window(ui);
         self.align_windows(ui);
+        self.flip_ask_window(ui);
         self.find_similar_window(&ui.ctx().clone());
         self.connections_windows(ui);
         self.palette_window(ui);
@@ -6296,6 +6372,7 @@ impl TracetiumApp {
             && (self.exit_confirmed || !self.any_unsaved())
         {
             self.autosave_clear();
+            self.assembly_copies_clear();
         }
         if ui.input(|i| i.viewport().close_requested())
             && self.draft_cmd.is_none()
@@ -6336,7 +6413,11 @@ impl TracetiumApp {
 
     /// The quick guides and the welcome tour, with what their buttons ask for.
     fn help_windows(&mut self, ctx: &egui::Context) {
-        match guides::window(ctx, &mut self.guides) {
+        let asked = guides::window(ctx, &mut self.guides);
+        if let Some(e) = asked.error {
+            self.messages.push(e);
+        }
+        match asked.action {
             Some(guides::GuideAction::OpenProject) => {
                 if self.file_picker.is_some() {
                     self.pick_pending = true;
@@ -6603,6 +6684,7 @@ impl TracetiumApp {
         std::fs::write(dir.join("checks/validate.txt"), erc.join("\n") + "\n")
             .map_err(|e| io(e, &dir))?;
         let mut outputs = 0usize;
+        let mut past_outline = Vec::new();
         if let Some(b) = &board {
             self.design_rule_check(b);
             let drc = self.messages.clone();
@@ -6633,7 +6715,9 @@ impl TracetiumApp {
                         .join(format!("Project Outputs for {prj_name}"))
                         .join(k.folder())
                 });
-                for f in self.generate_outputs(b, k) {
+                let files = self.generate_outputs(b, k);
+                order::keep_outline_warnings(&mut past_outline, &self.messages);
+                for f in files {
                     let rel = gen_dir
                         .as_ref()
                         .and_then(|g| f.strip_prefix(g).ok())
@@ -6665,6 +6749,7 @@ impl TracetiumApp {
                 .iter()
                 .map(|(k, n)| format!("[Info] release check {k}: {n}")),
         );
+        msgs.extend(past_outline);
         self.messages = msgs;
         Ok(zip)
     }
@@ -6699,10 +6784,27 @@ impl TracetiumApp {
                 let line = self.open_folder_message(&dir);
                 self.messages.push(line);
             }
+            toast::ToastAction::SolidCraft(doc) => self.solidcraft.show(doc),
         }
     }
 
+    /// The output files of `kind` as programs read them (a CSV without the UTF-8 mark): the File menu, OutJob,
+    /// Release and the tools of an agent.
     pub fn generate_outputs(&mut self, doc: &str, kind: OutputKind) -> Vec<std::path::PathBuf> {
+        self.write_outputs(doc, kind, CsvReader::Program)
+    }
+
+    /// Reports › Bill of Materials: the files of [`OutputKind::Bom`], the CSV with the UTF-8 mark for a spreadsheet.
+    pub fn bom_report(&mut self, doc: &str) -> Vec<std::path::PathBuf> {
+        self.write_outputs(doc, OutputKind::Bom, CsvReader::Person)
+    }
+
+    fn write_outputs(
+        &mut self,
+        doc: &str,
+        kind: OutputKind,
+        reader: CsvReader,
+    ) -> Vec<std::path::PathBuf> {
         let Some(p) = self.project.as_mut() else {
             return Vec::new();
         };
@@ -6736,6 +6838,13 @@ impl TracetiumApp {
         } else {
             (Vec::new(), Vec::new())
         };
+        // what a KiCad board file names as 3D models; the file is there once the board is loaded
+        let kicad_models = if kind == OutputKind::Step && p.load_board(doc).is_ok() {
+            let file = p.kicad.as_ref().and_then(|k| k.boards.get(doc));
+            file.map(|f| board_models::KicadModels::of(f, &p.dir))
+        } else {
+            None
+        };
         let lb = match p.load_board(doc) {
             Ok(lb) => lb,
             Err(e) => {
@@ -6765,6 +6874,15 @@ impl TracetiumApp {
                 alt_board = variant_board(board, v);
                 &alt_board
             }
+            // the ODB++ part name is the comment of the variant; its packages keep the pads and the name of the board's
+            Some(v) if kind == OutputKind::Odb && !v.params.is_empty() => {
+                let mut comments = v.clone();
+                for values in comments.params.values_mut() {
+                    values.retain(|name, _| name == "Comment");
+                }
+                alt_board = variant_board(board, &comments);
+                &alt_board
+            }
             _ => board,
         };
         let t0 = std::time::Instant::now();
@@ -6774,11 +6892,13 @@ impl TracetiumApp {
         let gopts = tr_out::gerber::GerberOptions {
             software_version: format!("Tracetium {}", VERSION),
             project_id: Some(prj_name.clone()),
+            attributes: !self.fab.gerber_plain || self.outjob_naming.is_some(),
             ..Default::default()
         };
         let stem = tab_name(doc)
             .trim_end_matches(".PcbDoc")
             .trim_end_matches(".pcbdoc")
+            .trim_end_matches(".kicad_pcb")
             .to_string();
         // Fabrication and test files count from the board origin like the pick-and-place file, unless an OutJob output
         // asks for the absolute one (Q-395, measured)
@@ -6796,6 +6916,7 @@ impl TracetiumApp {
         ) {
             let name = cur_variant.as_ref().map_or("", |v| v.name.as_str());
             extra_msgs.extend(order::paste_note(board, &variant, name));
+            extra_msgs.extend(order::outline_warning(board));
         }
         let files: Vec<tr_out::OutFile> = match kind {
             OutputKind::Gerber => {
@@ -6816,15 +6937,16 @@ impl TracetiumApp {
             OutputKind::PickPlace if self.outjob_pnp.is_some() => {
                 // OutJob Pick Place output: the reference tool's report layout with the output's own settings
                 let st = self.outjob_pnp.clone().unwrap_or_default();
-                let name = match naming.as_ref().and_then(|n| n.file_stem.as_ref()) {
-                    Some(f) => format!("{f}.csv"),
-                    None => format!("Pick Place for {stem}.csv"),
+                let file = match naming.as_ref().and_then(|n| n.file_stem.as_ref()) {
+                    Some(f) => f.clone(),
+                    None => format!("Pick Place for {stem}"),
                 };
                 let fmt = tr_out::pnp_report::PnpReportFormat {
                     metric: st.metric,
                     show_units: st.show_units,
                     separator: st.separator.clone(),
                     include_no_bom: st.include_standard_no_bom,
+                    y_flip: st.y_flip,
                     columns: st
                         .visible_columns()
                         .iter()
@@ -6839,7 +6961,7 @@ impl TracetiumApp {
                 let now = chrono::Local::now();
                 let header = tr_out::pnp_report::PnpHeader {
                     title: "Tracetium Pick and Place Locations".into(),
-                    path: dir.join(&name).to_string_lossy().to_string(),
+                    path: String::new(),
                     date: now.format("%d.%m.%y").to_string(),
                     time: now.format("%H:%M").to_string(),
                     revision: project::vcs_revision(&board_path).unwrap_or_default(),
@@ -6848,28 +6970,31 @@ impl TracetiumApp {
                         .map(|v| v.name.clone())
                         .unwrap_or_default(),
                 };
-                if st.text {
-                    extra_msgs.push(
-                        "[Warning] Pick Place: the text format is not written yet (CSV only)"
-                            .into(),
-                    );
+                if st.filter_active {
+                    let what = "the filter of the OutJob setup is not applied yet";
+                    extra_msgs.push(format!("[Warning] Pick Place: {what}"));
                 }
-                if st.y_flip || st.filter_active {
-                    extra_msgs.push(
-                        "[Warning] Pick Place: Y flip / filter of the OutJob setup are not applied yet".into(),
-                    );
-                }
-                if !st.csv {
-                    Vec::new()
-                } else {
-                    vec![tr_out::OutFile {
-                        name,
-                        bytes: tr_out::pnp_report::pick_and_place_report_csv(
-                            board, &variant, &fmt, &header,
-                        ),
-                        skipped: Vec::new(),
-                    }]
-                }
+                use tr_out::pnp_report as report;
+                let kinds: [(bool, &str, report::Writer); 2] = [
+                    (st.csv, "csv", report::pick_and_place_report_csv),
+                    (st.text, "txt", report::pick_and_place_report_text),
+                ];
+                let wanted = kinds.into_iter().filter(|(on, ..)| *on);
+                wanted
+                    .map(|(_, extension, write)| {
+                        let name = format!("{file}.{extension}");
+                        let path = dir.join(&name).to_string_lossy().to_string();
+                        let header = report::PnpHeader {
+                            path,
+                            ..header.clone()
+                        };
+                        tr_out::OutFile {
+                            name,
+                            bytes: write(board, &variant, &fmt, &header),
+                            skipped: Vec::new(),
+                        }
+                    })
+                    .collect()
             }
             OutputKind::PickPlace => vec![tr_out::OutFile {
                 name: format!("Pick Place for {stem}.csv"),
@@ -6957,47 +7082,20 @@ impl TracetiumApp {
                 ]
             }
             OutputKind::Step => {
-                // the board's embedded models (stream → zlib STEP text → parsed) keyed by model id
-                let path = &board_path;
-                let mut models = std::collections::BTreeMap::new();
-                let mut skipped: Vec<(&'static str, usize)> = Vec::new();
-                let mut bad = 0usize;
-                for m in board.embedded_models() {
-                    let Some(stream) = m.stream else { continue };
-                    let parsed = tr_io_refeda::pcbdoc::read_embedded_model_raw(path, stream)
-                        .ok()
-                        .and_then(|raw| tr_3d::from_model::embedded_step(&raw).ok())
-                        .and_then(|t| tr_3d::p21::parse(&t).ok());
-                    match parsed {
-                        Some(f) => {
-                            models.insert(m.id.clone(), f);
-                        }
-                        None => bad += 1,
-                    }
-                }
-                if bad > 0 {
-                    skipped.push(("embedded 3D models that could not be read", bad));
-                }
-                let opts = tr_3d::from_model::ModelExportOptions::default();
-                match tr_3d::from_model::export_board_step_bodies(
-                    board,
-                    &models,
-                    &opts,
-                    &format!("{stem}.step"),
-                    "2026-01-01T00:00:00",
-                ) {
-                    Ok((text, rep)) => {
-                        if !rep.skipped.is_empty() {
-                            skipped.push(("bodies without a model", rep.skipped.len()));
-                        }
+                let models =
+                    board_models::BoardModels::of(board, Some(&board_path), kicad_models.as_ref());
+                match models.export(&stem) {
+                    Ok((text, notes)) => {
+                        self.step_live.new_notes(&board_path, &notes);
+                        extra_msgs.extend(notes);
                         vec![tr_out::OutFile {
                             name: format!("{stem}.step"),
                             bytes: text.into_bytes(),
-                            skipped,
+                            skipped: Vec::new(),
                         }]
                     }
                     Err(e) => {
-                        self.messages = vec![format!("[Error] STEP export: {e:?}")];
+                        self.messages = vec![format!("[Error] STEP export: {e}")];
                         return Vec::new();
                     }
                 }
@@ -7081,9 +7179,9 @@ impl TracetiumApp {
             self.messages = vec![format!("[Error] {}: {e}", dir.display())];
             return Vec::new();
         }
-        for f in &files {
+        for f in files {
             let path = dir.join(&f.name);
-            match std::fs::write(&path, &f.bytes) {
+            match std::fs::write(&path, reader.bytes(&f.name, f.bytes)) {
                 Ok(()) => written.push(path),
                 Err(e) => msgs.push(format!("[Error] {}: {e}", path.display())),
             }
@@ -7217,6 +7315,7 @@ impl TracetiumApp {
                         };
                         written.extend(self.generate_outputs(b, k));
                         notes.extend(order::paste_notes_of(&self.messages, &o.name));
+                        order::keep_outline_warnings(&mut notes, &self.messages);
                         self.outjob_pnp = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;
@@ -7281,7 +7380,7 @@ impl TracetiumApp {
         let mut written = Vec::new();
         for v in &names {
             self.variant = v.clone();
-            let files = self.generate_outputs(doc, OutputKind::Bom);
+            let files = self.bom_report(doc);
             // move into BOM/<variant>/
             for f in files {
                 let dir = f
@@ -7773,7 +7872,9 @@ impl TracetiumApp {
             .collect();
         let nl = tr_conn::compile(&ins, &opts);
         let comps = tr_conn::protel::components(&ins, &nl);
-        let text = tr_conn::protel::protel(&nl, &comps);
+        let nets = tr_conn::protel::listed_nets(&nl, opts.single_pin_nets);
+        let left_out = nl.nets.iter().filter(|n| !n.pins.is_empty()).count() - nets.len();
+        let text = tr_conn::protel::protel(&nets, &comps);
         let prj_name = p
             .file
             .file_stem()
@@ -7791,11 +7892,16 @@ impl TracetiumApp {
                 format!(
                     "Netlist {prj_name}: {} components, {} nets → {}",
                     comps.len(),
-                    nl.nets.iter().filter(|n| !n.pins.is_empty()).count(),
+                    nets.len(),
                     path.display()
                 ),
             ),
             Err(e) => msgs.insert(0, format!("[Error] {}: {e}", path.display())),
+        }
+        if left_out > 0 {
+            msgs.push(format!(
+                "[Info] nets of one pin left out of the netlist: {left_out} (the project option Allow Single Pin Nets is off)"
+            ));
         }
         for (_, note) in &nl.placing_notes {
             msgs.push(format!("[Warning] {note}"));
@@ -8110,6 +8216,10 @@ impl TracetiumApp {
                 self.start_open_assembly();
                 ui.close();
             }
+            if fab_view::open_button(ui, "Open Fabrication Files…") {
+                self.open_fab_dialog();
+                ui.close();
+            }
             self.power_open_menu(ui);
             self.recent_menus(ui);
             // QUEUE Q-014: File › Close (Ctrl+F4) – the active document, asking first when it is modified
@@ -8127,7 +8237,7 @@ impl TracetiumApp {
             // Q-215 ph2: so is a focused assembly tab (ph5: or the one whose board Properties is editing)
             let asm = self.edit_assembly();
             let power = self.focused_power_board();
-            let dirty = match (&hlib, &asm) {
+            let can_save = match (&hlib, &asm) {
                 _ if power.is_some() => {
                     let unsaved = self.unsaved_power_setups();
                     power.as_ref().is_some_and(|b| unsaved.contains(b))
@@ -8136,10 +8246,10 @@ impl TracetiumApp {
                 (None, Some(k)) => self.assembly_docs.get(k).is_some_and(|d| d.is_dirty()),
                 (None, None) => doc
                     .as_ref()
-                    .is_some_and(|d| self.project.as_ref().is_some_and(|p| p.is_dirty(d))),
+                    .is_some_and(|d| self.project.as_ref().is_some_and(|p| p.can_save(d))),
             };
             if ui
-                .add_enabled(dirty, egui::Button::new("Save  Ctrl+S"))
+                .add_enabled(can_save, egui::Button::new("Save  Ctrl+S"))
                 .clicked()
             {
                 if let Some(b) = &power {
@@ -8217,7 +8327,7 @@ impl TracetiumApp {
             ui.menu_button("Export", |ui| {
                 if ui
                     .add_enabled(board.is_some(), egui::Button::new(OutputKind::Step.label()))
-                    .on_hover_text("Board assembly as STEP AP214: board solid, embedded component models, extruded bodies")
+                    .on_hover_text("Board assembly as STEP AP214: board solid, component models, extruded bodies")
                     .clicked()
                 {
                     if let Some(b) = board.clone() {
@@ -8235,6 +8345,9 @@ impl TracetiumApp {
                     }
                     ui.close();
                 }
+                self.export_assembly_item(ui, assembly_cmds::AsmCmd::ExportStep, "Assembly STEP");
+                ui.separator();
+                self.step_live_item(ui);
             });
             ui.menu_button("Fabrication Outputs", |ui| {
                 for k in [
@@ -8254,6 +8367,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                 }
+                fab_view::attributes_item(ui, &mut self.fab.gerber_plain);
                 ui.separator();
                 if ui
                     .add_enabled(board.is_some(), egui::Button::new("Order PCB…"))
@@ -8376,6 +8490,7 @@ impl TracetiumApp {
             ui.add_enabled_ui(on_sheet || on_board, |ui| {
                 ui.menu_button("Move", |ui| {
                     self.move_by_menu(ui);
+                    self.flip_selection_menu(ui);
                     for cmd in PickCmd::ORDER {
                         let hover = match (cmd, on_board) {
                             (PickCmd::BringToFrontOf { .. }, false) => "Click the object, then the object it is drawn directly above.",
@@ -8501,7 +8616,7 @@ impl TracetiumApp {
                         .count();
                     let mut new_sel: Option<Vec<tr_model::ObjectId>> = None;
                     // Q-131: Cut / Delete of objects associative dimensions reference ask first (as the Delete key)
-                    let referencing = dim_edit::referencing_unselected(&ed.board, &bsel, &bdims);
+                    let referencing = dim_edit::referencing_unselected(ed, &bsel, &bdims);
                     let ask = |cut: bool| dim_edit::DeleteAsk {
                         doc: d.clone(),
                         objects: bsel.clone(),
@@ -8795,9 +8910,6 @@ impl TracetiumApp {
                 Tab::ViewConfiguration,
                 Tab::PowerAnalysis,
             ] {
-                if tab == Tab::PowerAnalysis && !self.pdn.in_menus {
-                    continue;
-                }
                 let open = self.tab_window(&tab).is_some();
                 if ui
                     .selectable_label(open, format!("Panels › {}", tab.title()))
@@ -8831,6 +8943,7 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            self.assembly_view_items(ui);
             ui.separator();
             // Q-147 (P-env-0136): the zoom commands of the active sheet or board (also the Z menu at the pointer)
             let zdoc = self.active_doc.clone().filter(|d| {
@@ -8838,12 +8951,15 @@ impl TracetiumApp {
                     .as_ref()
                     .is_some_and(|p| p.views.contains_key(d))
             });
-            let has_sel = zdoc.as_ref().is_some_and(|d| {
-                self.project.as_ref().is_some_and(|p| {
-                    p.selection.get(d).is_some_and(|v| !v.is_empty())
-                        || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
-                })
-            });
+            let fab = self.fab_ready(); // Q-357: a fabrication tab in front is meant
+            let zdoc = fab.as_deref().map(fab_view::zoom_key).or(zdoc);
+            let has_sel = self.fab_has_selection()
+                || zdoc.as_ref().is_some_and(|d| {
+                    self.project.as_ref().is_some_and(|p| {
+                        p.selection.get(d).is_some_and(|v| !v.is_empty())
+                            || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
+                    })
+                });
             for cmd in zoom::ZoomCmd::ALL {
                 let on = zdoc.is_some() && (cmd != zoom::ZoomCmd::Selected || has_sel);
                 let b = ui
@@ -9244,29 +9360,32 @@ impl TracetiumApp {
                 ("Bus  P, B", Tool::Bus(Vec::new())),
                 ("Bus Entry  P, U", Tool::BusEntry(0)),
                 ("Net Label  P, N", Tool::NetLabel),
-                ("Power Port  P, O", Tool::PowerPort(1)),
+                ("Power Port  P, O", self.sheet_defaults.power_tool()),
             ] {
                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
                     self.tool = Some(tool);
                     ui.close();
                 }
             }
-            // pre-assigned power ports (RefEDA Wiring toolbar GND / VCC): name, style and direction preset
-            for (label, name, style, orient) in [
-                (
-                    "Power Port GND",
-                    "GND",
-                    tr_render::power::STYLE_POWER_GROUND,
-                    3u8,
-                ),
-                ("Power Port VCC", "VCC", tr_render::power::STYLE_BAR, 1u8),
-            ] {
-                if ui.add_enabled(on, egui::Button::new(label)).clicked() {
-                    self.sheet_defaults.power_port = name.into();
-                    self.sheet_defaults.power_style = style;
-                    self.tool = Some(Tool::PowerPort(orient));
-                    ui.close();
+            // the pre-assigned power ports: the two usual ones here, the others one level down
+            let mut preset = None;
+            for p in &power_presets::PRESETS[..power_presets::IN_MENU] {
+                if ui.add_enabled(on, egui::Button::new(p.label)).clicked() {
+                    preset = Some(p);
                 }
+            }
+            ui.add_enabled_ui(on, |ui| {
+                ui.menu_button("More Power Ports", |ui| {
+                    for p in &power_presets::PRESETS[power_presets::IN_MENU..] {
+                        if ui.button(p.label).clicked() {
+                            preset = Some(p);
+                        }
+                    }
+                });
+            });
+            if let Some(p) = preset {
+                self.tool = Some(p.start(&mut self.sheet_defaults));
+                ui.close();
             }
             for (label, tool) in [
                 ("Port  P, R", Tool::Port),
@@ -9290,7 +9409,7 @@ impl TracetiumApp {
                 .active_sheet
                 .as_deref()
                 .is_some_and(|d| project::lib_component_key(d).is_some());
-            if on && !lib_tab {
+            if on {
                 ui.menu_button("Drawing Tools", |ui| {
                     for (label, tool) in drawing_tools() {
                         if ui.button(label).clicked() {
@@ -9455,6 +9574,7 @@ impl TracetiumApp {
             self.annotation_menu(ui);
             self.param_manager_menu(ui); // Q-410
             self.update_from_libs_menu(ui); // Q-492
+            self.update_footprints_menu(ui);
             ui.separator();
             self.cross_probe_menu(ui); // Q-233
             self.cross_select_menu(ui);
@@ -9505,12 +9625,17 @@ impl TracetiumApp {
             }
             // Q-118: the board against a maker's process
             if ui
-                .add_enabled(board.is_some(), egui::Button::new("DFM Check…"))
-                .on_hover_text("Check the board against what a PCB maker's process can build – offline, nothing is uploaded")
-                .on_disabled_hover_text("Open a board first")
+                .add_enabled(
+                    board.is_some() || self.fab_ready().is_some(),
+                    egui::Button::new("DFM Check…"),
+                )
+                .on_hover_text("Check the board (or the open fabrication files) against what a PCB maker's process can build – offline, nothing is uploaded")
+                .on_disabled_hover_text("Open a board or fabrication files first")
                 .clicked()
             {
-                if let Some(b) = board.clone() {
+                if let Some(k) = self.fab_ready() {
+                    self.open_dfm_dialog_for_files(&k);
+                } else if let Some(b) = board.clone() {
                     self.open_dfm_dialog(&b);
                 }
                 ui.close();
@@ -9859,6 +9984,9 @@ impl TracetiumApp {
                     }
                 }
             });
+            ui.separator();
+            self.solidcraft_live_item(ui);
+            self.fusion_addin_item(ui);
         });
         ui.menu_button("Design", |ui| {
             let board = self.active_board.clone();
@@ -10085,7 +10213,7 @@ impl TracetiumApp {
                 .clicked()
             {
                 if let Some(b) = board.clone() {
-                    self.generate_outputs(&b, OutputKind::Bom);
+                    self.bom_report(&b);
                 }
                 ui.close();
             }
@@ -10101,6 +10229,8 @@ impl TracetiumApp {
                 }
                 ui.close();
             }
+            let bom = assembly_cmds::AsmCmd::ExportBom;
+            self.export_assembly_item(ui, bom, bom.label());
         });
         ui.menu_button("Window", |ui| {
             // Q-147 (P-env-0136): the zoom commands of the active sheet or board (also the Z menu at the pointer)
@@ -10109,12 +10239,15 @@ impl TracetiumApp {
                     .as_ref()
                     .is_some_and(|p| p.views.contains_key(d))
             });
-            let has_sel = zdoc.as_ref().is_some_and(|d| {
-                self.project.as_ref().is_some_and(|p| {
-                    p.selection.get(d).is_some_and(|v| !v.is_empty())
-                        || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
-                })
-            });
+            let fab = self.fab_ready(); // Q-357: a fabrication tab in front is meant
+            let zdoc = fab.as_deref().map(fab_view::zoom_key).or(zdoc);
+            let has_sel = self.fab_has_selection()
+                || zdoc.as_ref().is_some_and(|d| {
+                    self.project.as_ref().is_some_and(|p| {
+                        p.selection.get(d).is_some_and(|v| !v.is_empty())
+                            || p.board_selection.get(d).is_some_and(|v| !v.is_empty())
+                    })
+                });
             for cmd in zoom::ZoomCmd::ALL {
                 let on = zdoc.is_some() && (cmd != zoom::ZoomCmd::Selected || has_sel);
                 let b = ui
@@ -10251,6 +10384,8 @@ struct Viewer<'a> {
     capture_canvas: bool,
     /// The images each sheet embeds.
     sheet_images: &'a sheet_images::LoadedImages,
+    /// The outlines Live Link to SolidCraft offers, by board document.
+    offered_outlines: &'a [(String, tr_model::Contour)],
     /// The current project variant (`=VariantName`).
     variant: Option<&'a str>,
     messages: &'a [String],
@@ -10300,6 +10435,8 @@ struct Viewer<'a> {
     /// Q-216 ph2: open harness libraries and the one whose tab has the keyboard.
     harness_docs: &'a mut std::collections::BTreeMap<String, harness_doc::HarnessDoc>,
     harness_keys: Option<String>,
+    fab: &'a mut fab_view::FabState,
+    fab_keys: Option<String>,
     /// Q-215 ph2: open assemblies and the one whose tab has the keyboard.
     assembly_docs: &'a mut std::collections::BTreeMap<String, assembly_doc::AssemblyDoc>,
     assembly_keys: Option<String>,
@@ -10486,7 +10623,10 @@ fn draw_extra_windows(
 impl TabViewer for Viewer<'_> {
     type Tab = Tab;
     fn id(&mut self, tab: &mut Tab) -> egui::Id {
-        egui::Id::new(tab.title())
+        match tab {
+            Tab::FabView(k) => egui::Id::new(("fab_tab", k)), // the same folder name may be open twice
+            _ => egui::Id::new(tab.title()),
+        }
     }
     fn title(&mut self, tab: &mut Tab) -> egui::WidgetText {
         if let Tab::HarnessLib(k) = &*tab {
@@ -10571,6 +10711,12 @@ impl TabViewer for Viewer<'_> {
                         self.actions.push(Action::OpenAssembly);
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Fabrication files (Gerber, drill):");
+                    if fab_view::open_button(ui, "View Fabrication Files…") {
+                        self.actions.push(Action::OpenFabrication);
+                    }
+                });
                 ui.add_space(8.0);
                 if self.recent.is_empty() {
                     ui.label("Open a project with File › Open Project… (R1).");
@@ -10584,7 +10730,7 @@ impl TabViewer for Viewer<'_> {
                 }
                 let is_setup = |p: &Path| pdn::setup::is_setup_path(&p.to_string_lossy());
                 let setups = self.recent_docs.iter().filter(|e| is_setup(&e.doc));
-                if self.power.in_menus && setups.clone().next().is_some() {
+                if setups.clone().next().is_some() {
                     ui.add_space(8.0);
                     ui.strong("Recent power analysis setups");
                     for e in setups {
@@ -10678,7 +10824,7 @@ impl TabViewer for Viewer<'_> {
                         if let Some(k) = self.project.as_deref().and_then(|p| p.kicad.as_ref()) {
                             kicad::projects_groups(ui, k);
                         }
-                        if let Some(p) = self.project.as_deref().filter(|_| self.power.in_menus) {
+                        if let Some(p) = self.project.as_deref() {
                             let cmd = pdn::app::projects_rows(ui, &p.dir);
                             self.actions.extend(cmd.map(|c| Action::Power(None, c)));
                         }
@@ -10698,6 +10844,12 @@ impl TabViewer for Viewer<'_> {
                     self.document(ui, doc)
                 });
                 route::set_file_unit_for(self.active_doc.as_deref());
+            }
+            Tab::FabView(k) => {
+                let keys = self.fab_keys.as_deref() == Some(k.as_str());
+                for r in fab_view::ui(ui, k, self.fab, keys) {
+                    self.actions.push(Action::FabReply(k.clone(), r));
+                }
             }
             Tab::HarnessLib(k) => match self.harness_docs.get_mut(k.as_str()) {
                 Some(d) => {
@@ -10880,7 +11032,10 @@ impl TabViewer for Viewer<'_> {
         }
         // Q-351: a document of our own format always closes through the close command – it takes a value still being
         // typed, asks when needed and drops the document with its windows
-        if matches!(&*tab, Tab::HarnessLib(_) | Tab::Assembly(_)) {
+        if matches!(
+            &*tab,
+            Tab::HarnessLib(_) | Tab::Assembly(_) | Tab::FabView(_)
+        ) {
             self.actions
                 .push(Action::Close(closecmd::CloseScope::Tabs(vec![tab.clone()])));
             return egui_dock::tab_viewer::OnCloseResponse::Ignore;
@@ -11255,6 +11410,8 @@ impl Viewer<'_> {
             .unwrap_or(0)
             .min(names.len().saturating_sub(1));
         let mut lib_op: Option<bool> = None;
+        let new_name_id = egui::Id::new(("library_new_name", doc));
+        let mut new_name: String = ui.data(|d| d.get_temp(new_name_id)).unwrap_or_default();
         let mut wizard = false;
         let filter = p.lib_filter.entry(doc.to_string()).or_default();
         egui::Panel::left(egui::Id::new(("pcblib_list", doc)))
@@ -11263,6 +11420,10 @@ impl Viewer<'_> {
             .show(ui, |ui| {
                 ui.strong(format!("PCB Library – {} footprints", names.len()));
                 if doc.to_ascii_lowercase().ends_with(".pcblib") {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut new_name)
+                            .hint_text("Name of a new footprint"),
+                    );
                     ui.horizontal(|ui| {
                         if ui.button("Add").clicked() {
                             lib_op = Some(true);
@@ -11293,9 +11454,19 @@ impl Viewer<'_> {
             self.actions.push(Action::FootprintWizard(doc.to_string()));
         }
         // PCB Library › Add / Delete (R5) – Delete asks once, both write the library at once
+        if lib_op != Some(true) {
+            ui.data_mut(|d| d.insert_temp(new_name_id, new_name.clone()));
+        }
         match lib_op {
             Some(true) => {
-                let m = p.add_footprint(doc).unwrap_or_else(|e| e);
+                let m = match p.add_footprint(doc, &new_name) {
+                    Ok(m) => {
+                        new_name.clear();
+                        m
+                    }
+                    Err(e) => e,
+                };
+                ui.data_mut(|d| d.insert_temp(new_name_id, new_name));
                 self.actions.push(Action::Message(m));
                 return;
             }
@@ -11347,6 +11518,12 @@ impl Viewer<'_> {
             // R5: the footprint opens in the board editor as its own tab; File › Save writes it into the PcbLib
             if editable && ui.button("Edit Footprint").clicked() {
                 edit = true;
+            }
+            let model = egui::Button::new(footprint_model::BUTTON);
+            let hint = "The STEP model of this footprint: add, place or remove it";
+            if editable && ui.add(model).on_hover_text(hint).clicked() {
+                let (doc, name) = (doc.to_string(), fp.name.clone());
+                self.actions.push(Action::FootprintModel(doc, name));
             }
         });
         if edit {
@@ -11401,6 +11578,8 @@ impl Viewer<'_> {
             .unwrap_or(0)
             .min(names.len().saturating_sub(1));
         let mut lib_op: Option<bool> = None;
+        let new_name_id = egui::Id::new(("library_new_name", doc));
+        let mut new_name: String = ui.data(|d| d.get_temp(new_name_id)).unwrap_or_default();
         let filter = p.lib_filter.entry(doc.to_string()).or_default();
         egui::Panel::left(egui::Id::new(("schlib_list", doc)))
             .resizable(true)
@@ -11408,6 +11587,10 @@ impl Viewer<'_> {
             .show(ui, |ui| {
                 ui.strong(format!("SCH Library – {} components", names.len()));
                 if doc.to_ascii_lowercase().ends_with(".schlib") {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut new_name)
+                            .hint_text("Name of a new component"),
+                    );
                     ui.horizontal(|ui| {
                         if ui.button("Add").clicked() {
                             lib_op = Some(true);
@@ -11435,9 +11618,19 @@ impl Viewer<'_> {
             });
         p.lib_pick.insert(doc.to_string(), pick);
         // SCH Library › Add / Delete (R5) – Delete asks once ("Confirm Delete"), both write the library at once
+        if lib_op != Some(true) {
+            ui.data_mut(|d| d.insert_temp(new_name_id, new_name.clone()));
+        }
         match lib_op {
             Some(true) => {
-                let m = p.add_lib_component(doc).unwrap_or_else(|e| e);
+                let m = match p.add_lib_component(doc, &new_name) {
+                    Ok(m) => {
+                        new_name.clear();
+                        m
+                    }
+                    Err(e) => e,
+                };
+                ui.data_mut(|d| d.insert_temp(new_name_id, new_name));
                 self.actions.push(Action::Message(m));
                 return;
             }
@@ -11896,7 +12089,6 @@ impl Viewer<'_> {
                     *self.tool = pick;
                 }
             } else if *self.place_prefix
-                && project::lib_component_key(doc).is_none()
                 && ui.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::D))
             {
                 *self.place_prefix = false;
@@ -11928,7 +12120,7 @@ impl Viewer<'_> {
                 *self.tool = Some(match keys[1..].iter().position(|k| *k).unwrap() {
                     0 => Tool::Wire(Vec::new()),
                     1 => Tool::NetLabel,
-                    2 => Tool::PowerPort(1),
+                    2 => self.sheet_defaults.power_tool(),
                     3 => Tool::Port,
                     4 => Tool::Junction,
                     5 => Tool::Bus(Vec::new()),
@@ -12106,15 +12298,15 @@ impl Viewer<'_> {
                         if let Some(c) = cursor {
                             match *start {
                                 None => *start = Some(c),
-                                Some(a) if a.x != c.x && a.y != c.y => {
+                                Some(a) => {
                                     *self.place_count += 1;
                                     let n = *self.place_count;
                                     let (name, file) =
                                         take_sheet_symbol_names(self.sheet_defaults, n);
+                                    let c = place::sheet_symbol_corner(a, c);
                                     place::sheet_symbol(ed, a, c, &name, &file);
                                     *start = None;
                                 }
-                                Some(_) => {}
                             }
                         }
                     }
@@ -12423,7 +12615,7 @@ impl Viewer<'_> {
                     // QUEUE Q-171: X / Y mirror the directive on the cursor (a flag pointing left / right turns
                     // round on X, one pointing up / down on Y – the same rule as Edit › Mirror of a placed one)
                     // (not while a Properties field has the keyboard – Tab pauses for the class names)
-                    if let Tool::Directive(_, o) = &mut *other {
+                    if let Tool::Directive(_, o) | Tool::PowerPort(o) = &mut *other {
                         let (kx, ky) = pin_place::xy_keys(ui);
                         pin_place::mirror_key(o, kx, ky);
                     }
@@ -12438,6 +12630,9 @@ impl Viewer<'_> {
                                     1
                                 }) % 4;
                         }
+                    }
+                    if let Tool::PowerPort(o) = &*other {
+                        self.sheet_defaults.power_direction = *o;
                     }
                     // paused by Tab (gap 17): Properties edits the name / text, clicks place nothing
                     if click && !paused {
@@ -12566,23 +12761,18 @@ impl Viewer<'_> {
                     if sp || kx || ky {
                         // turn / mirror the clipboard copy about its anchor (= the cursor while floating)
                         let mut c = (*st.clip).clone();
-                        for o in c.iter_mut().filter(|o| {
-                            !matches!(
-                                o.kind,
-                                tr_model::sch::SchKind::SheetSymbol
-                                    | tr_model::sch::SchKind::SheetEntry
-                            )
-                        }) {
-                            if sp {
-                                tr_edit::rotate_object_quarters(o, st.anchor, 1);
-                            } else {
-                                tr_edit::mirror_object(o, st.anchor, kx);
-                            }
-                        }
                         // the owners in a clip are positions in it; make the ids say the same (a paste gives new ones)
                         for (k, o) in c.iter_mut().enumerate() {
                             o.id = tr_model::sch::SchId(k as u32);
                         }
+                        let turn = if sp {
+                            tr_edit::Turn::Quarters(1)
+                        } else if kx {
+                            tr_edit::Turn::MirrorX
+                        } else {
+                            tr_edit::Turn::MirrorY
+                        };
+                        tr_edit::turning::turn_objects(&mut c, &ed.sheet.fonts, st.anchor, turn);
                         let turned: Vec<_> = c.iter().collect();
                         for (k, at) in tr_edit::autotext::after_turn(&ed.sheet, &turned) {
                             tr_edit::autotext::put(&mut c[k], at);
@@ -13236,7 +13426,7 @@ impl Viewer<'_> {
                         ("Wire  P, W", Tool::Wire(Vec::new())),
                         ("Bus  P, B", Tool::Bus(Vec::new())),
                         ("Net Label  P, N", Tool::NetLabel),
-                        ("Power Port  P, O", Tool::PowerPort(1)),
+                        ("Power Port  P, O", self.sheet_defaults.power_tool()),
                         ("Port  P, R", Tool::Port),
                         (tr_conn::off_sheet::KIND, Tool::OffSheet(0)),
                         ("Text String  P, T", Tool::Text),
@@ -13589,7 +13779,23 @@ impl Viewer<'_> {
                         ui.memory_mut(|m| m.data.remove::<InPlace>(ip_key));
                         if accept && st.buf != st.orig {
                             let stored = place::stored_text(&st.buf, st.multiline);
-                            place::edit_text(ed, id, &stored);
+                            match propfield::bar_reason(&stored) {
+                                Ok(()) => {
+                                    place::edit_text(ed, id, &stored);
+                                }
+                                Err(why) => {
+                                    let object = sheet_obj_label(&ed.sheet, id);
+                                    let of = ("Text", object.as_str());
+                                    propfield::refuse_on_canvas(
+                                        ui.ctx(),
+                                        doc,
+                                        of,
+                                        &st.buf,
+                                        &st.orig,
+                                        &why,
+                                    );
+                                }
+                            }
                         }
                     } else {
                         ui.memory_mut(|m| m.data.insert_temp(ip_key, st));
@@ -13693,8 +13899,12 @@ impl Viewer<'_> {
             | Tool::SchRect(Some(a))
             | Tool::CompileMask(Some(a)) = t
             {
+                let corner = match t {
+                    Tool::SheetSymbol(_) => view.to_screen(place::sheet_symbol_corner(*a, c)),
+                    _ => cs,
+                };
                 painter.rect_stroke(
-                    egui::Rect::from_two_pos(view.to_screen(*a), cs),
+                    egui::Rect::from_two_pos(view.to_screen(*a), corner),
                     0.0,
                     egui::Stroke::new(1.5, col),
                     egui::StrokeKind::Middle,
@@ -13969,12 +14179,16 @@ impl Viewer<'_> {
                         Err(_) => None,
                     })
                     .unwrap_or(1);
-                let board = self
-                    .active_doc
-                    .as_deref()
-                    .is_some_and(|d| project::footprint_key(d).is_none());
+                // size and hole apply to a board pad and to the first pad of an empty footprint; a later pad of a
+                // footprint copies the last one
+                let sized = self.active_doc.as_deref().is_some_and(|d| {
+                    project::footprint_key(d).is_none()
+                        || self.project.as_deref().is_some_and(|p| {
+                            matches!(p.boards.get(d), Some(Ok(lb)) if lb.board().pads().is_empty())
+                        })
+                });
                 propfield::begin(ui.ctx(), &scope_doc, tool_name, 0);
-                placement_pad_ui(ui, self.board_defaults, next, self.placement_paused, board);
+                placement_pad_ui(ui, self.board_defaults, next, self.placement_paused, sized);
                 return;
             }
             // Place › Work Guides (Q-110): kind, colour and Enabled of the next guides
@@ -14285,9 +14499,7 @@ impl Viewer<'_> {
                     }
                     Some(BoardPropChange::Move(ids, delta)) => {
                         if let Some(ed) = self.project.as_mut().and_then(|p| p.board_editor(&d)) {
-                            let (assoc0, depth0) = (assoc_before(&ed.board), ed.undo_depth());
                             ed.move_by(&ids, delta, "Move");
-                            follow_associative_dims(ed, assoc0.as_ref(), depth0);
                         }
                     }
                     Some(BoardPropChange::Rotate(id, deg)) => {
@@ -14395,20 +14607,22 @@ impl Viewer<'_> {
                     .num_columns(2)
                     .show(ui, |ui| {
                         ui.label("Location X");
-                        let len =
-                            |t: &str| propfield::length_reason(t, tr_model::units::UNITS_PER_MIL);
-                        let x = fmt_mil(o.location.x);
-                        if let Some(v) = prop_value(ui, ("px", o.id.0), &x, "Location X", len) {
-                            let d = tr_model::units::Point::new(v - o.location.x, 0);
-                            ed.move_by(&[o.id], d, "Move");
-                        }
+                        let at = o.anchor();
+                        // a damaged file can hold a place too far away to move from
+                        let mut go = |t: &str, from: i64, along: fn(i64) -> tr_model::Point| {
+                            let v = propfield::length_reason(t, tr_model::units::UNITS_PER_MIL)?;
+                            let d = v.checked_sub(from).map(along);
+                            d.filter(|d| ed.move_by(&[o.id], *d, "Move"))
+                                .ok_or_else(|| "the object is too far away to be moved".to_string())
+                        };
+                        prop_value(ui, ("px", o.id.0), &fmt_mil(at.x), "Location X", |t| {
+                            go(t, at.x, |d| tr_model::Point::new(d, 0))
+                        });
                         ui.end_row();
                         ui.label("Location Y");
-                        let y = fmt_mil(o.location.y);
-                        if let Some(v) = prop_value(ui, ("py", o.id.0), &y, "Location Y", len) {
-                            let d = tr_model::units::Point::new(0, v - o.location.y);
-                            ed.move_by(&[o.id], d, "Move");
-                        }
+                        prop_value(ui, ("py", o.id.0), &fmt_mil(at.y), "Location Y", |t| {
+                            go(t, at.y, |d| tr_model::Point::new(0, d))
+                        });
                         ui.end_row();
                         if o.kind == SchKindAlias::Component {
                             component_properties(ui, ed, &o);
@@ -14448,7 +14662,7 @@ impl Viewer<'_> {
                         };
                         ui.horizontal(|ui| {
                             ui.label(label);
-                            if let Some(t) = prop_text(ui, ("pss", c.id.0), &c.text) {
+                            if let Some(t) = sheet_text(ui, ("pss", c.id.0), &c.text, label) {
                                 ed.modify(c.id, &format!("Change {label}"), |x| x.text = t.clone());
                             }
                         });
@@ -14460,7 +14674,7 @@ impl Viewer<'_> {
                 ) {
                     ui.horizontal(|ui| {
                         ui.label("Text");
-                        if let Some(t) = prop_text(ui, ("ptext", o.id.0), &o.text) {
+                        if let Some(t) = sheet_text(ui, ("ptext", o.id.0), &o.text, "Text") {
                             ed.modify(o.id, "Edit Text", |x| x.text = t.clone());
                         }
                     });
@@ -14490,7 +14704,7 @@ impl Viewer<'_> {
                 if o.kind == SchKindAlias::Port {
                     ui.horizontal(|ui| {
                         ui.label("Name");
-                        if let Some(t) = prop_text(ui, ("pname", o.id.0), &o.name) {
+                        if let Some(t) = sheet_text(ui, ("pname", o.id.0), &o.name, "Name") {
                             place::edit_text(ed, o.id, &t);
                         }
                     });
@@ -14534,7 +14748,9 @@ impl Viewer<'_> {
                         let shown = if same_t { t0.clone() } else { "*".to_string() };
                         if let Some(Some(v)) =
                             prop_value(ui, ("pts_text_many", ids[0].0), &shown, "Text", |t| {
-                                propfield::unless_star(t, |t| text_reason(t, TextLimits::NOT_EMPTY))
+                                propfield::unless_star(t, |t| {
+                                    text_reason(t, TextLimits::NOT_EMPTY.on_sheet())
+                                })
                             })
                         {
                             if !same_t || v != t0 {
@@ -15170,7 +15386,8 @@ pub fn parse_length(
 
 /// A copy of `board` with a project variant's parameter values applied (R4 alternate parts): `Comment` → the
 /// part's comment, `Footprint` → its footprint name, every other value replaces the part's parameter of the same
-/// name (names the part does not have are left out, so the BOM keeps its columns).
+/// name (names the part does not have are left out, so the BOM keeps its columns). The texts on the board stay as they
+/// are, a shown comment too: a variant changes no layer (measured in RefEDA 26).
 pub fn variant_board(
     board: &tr_model::Board,
     v: &tr_io_refeda::project::ProjectVariant,
@@ -15181,6 +15398,13 @@ pub fn variant_board(
         .iter()
         .map(|c| (c.id, c.designator.clone()))
         .collect();
+    for t in board.texts() {
+        let shown = tr_out::font::resolve(board, t);
+        if let Some(text) = b.text_mut(t.id) {
+            text.text = shown;
+            text.role = tr_model::TextRole::Free;
+        }
+    }
     for (id, des) in ids {
         let Some(ps) = v.params.get(&des) else {
             continue;
@@ -15211,6 +15435,7 @@ fn tab_name(path: &str) -> &str {
 pub fn tab_label(tab: &Tab, project: Option<&OpenProject>) -> String {
     match (tab, project) {
         (Tab::Document(d), Some(p)) if p.is_dirty(d) => format!("{} *", tab_name(d)),
+        (Tab::FabView(k), _) => fab_view::title(k),
         (t, _) => t.title().to_string(),
     }
 }
@@ -15327,14 +15552,20 @@ impl Viewer<'_> {
         v3: &mut view3d::View3d,
         board: &tr_model::Board,
         path: PathBuf,
+        kicad: impl FnOnce() -> Option<board_models::KicadModels>,
         rev: u64,
         key: &str,
     ) {
-        v3.update(board, Some(path), rev);
+        v3.update(board, Some(path), kicad, rev);
+        if let Some(scene) = v3.scene.clone() {
+            if board_models::missing_line(ui, &scene.missing) {
+                v3.rev = None;
+            }
+        }
         let size = ui.available_size();
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
-        painter.rect_filled(rect, 0.0, tr_render::palette::PCB_BG);
+        painter.rect_filled(rect, 0.0, tr_render::palette::VIEW3D_BG);
         let Some(scene) = v3.scene.clone() else {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(50));
@@ -15381,7 +15612,7 @@ impl Viewer<'_> {
                     &cam,
                     rect,
                     ui.ctx().pixels_per_point(),
-                    tr_render::palette::PCB_BG,
+                    tr_render::palette::VIEW3D_BG,
                 );
                 painter.image(
                     tex,
@@ -15587,7 +15818,11 @@ impl Viewer<'_> {
             let path = p.dir.join(rel);
             let rev = lb.ed.revision;
             let v3 = p.view3d.entry(doc.to_string()).or_default();
-            Self::board_3d(ui, v3, lb.board(), path, rev, doc);
+            let kicad = || {
+                let file = p.kicad.as_ref()?.boards.get(doc)?;
+                Some(board_models::KicadModels::of(file, &p.dir))
+            };
+            Self::board_3d(ui, v3, lb.board(), path, kicad, rev, doc);
             return;
         }
         let size = ui.available_size();
@@ -16167,24 +16402,30 @@ impl Viewer<'_> {
                                     .max()
                                     .unwrap_or(0)
                                     + 1;
-                                match tpl {
-                                    Some(t) => {
-                                        let name = match self.board_defaults.pad_designator.as_mut()
-                                        {
-                                            Some(nm) => {
-                                                let cur = nm.clone();
-                                                *nm = next_place_name(&cur);
-                                                cur
-                                            }
-                                            None => next.to_string(),
-                                        };
-                                        lb.ed.edit_with("Place Pad", |b| {
-                                            b.add_pad_like(&t, c, &name);
-                                        });
+                                let name = match self.board_defaults.pad_designator.as_mut() {
+                                    Some(nm) => {
+                                        let cur = nm.clone();
+                                        *nm = next_place_name(&cur);
+                                        cur
                                     }
-                                    None => self.actions.push(Action::Message(
-                                        "Place Pad: the footprint has no pad to copy yet".into(),
-                                    )),
+                                    None => next.to_string(),
+                                };
+                                match tpl {
+                                    Some(t) => lb.ed.edit_with("Place Pad", |b| {
+                                        b.add_pad_like(&t, c, &name);
+                                    }),
+                                    // the first pad of an empty footprint: a through-hole pad from the
+                                    // placement defaults, as on a board
+                                    None => {
+                                        place::free_pad(
+                                            &mut lb.ed,
+                                            c,
+                                            &name,
+                                            bdef.pad_size,
+                                            bdef.pad_hole,
+                                            None,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -17028,7 +17269,7 @@ impl Viewer<'_> {
                 .any(|id| lb.board().kind_of(*id) == Some(tr_model::ObjKind::Component));
             // Q-097: right-click › Clear Filter while a Find Similar / Filter result is masked or dimmed (with pours,
             // nets or parts selected the entry heads the menu below)
-            let power_menu = self.power.in_menus && pdn::app::copper_selected(lb.board(), &sel_ids);
+            let power_menu = pdn::app::copper_selected(lb.board(), &sel_ids);
             let selection_menu = !sel.is_empty()
                 || !project::dims_valid(dims_map, doc, lb.board().dimensions().len()).is_empty();
             // a right-click that ends a waiting command opens no menu
@@ -17161,6 +17402,10 @@ impl Viewer<'_> {
                     let cmd = board_select::context_menu(ui, st.current); // Q-385
                     self.actions
                         .extend(cmd.map(|c| Action::Deselect(doc.to_string(), c)));
+                    let on_board = project::footprint_key(doc).is_none();
+                    if on_board && TracetiumApp::flip_selection_item(ui, None) {
+                        self.actions.push(Action::FlipSelection);
+                    }
                     if !pours_selected {
                         return;
                     }
@@ -19070,14 +19315,12 @@ impl Viewer<'_> {
                                 .copied()
                                 .partition(|id| lb.ed.locked_objects(&[*id]).is_empty());
                         let depth = lb.ed.undo_depth();
-                        let assoc0 = assoc_before(lb.board());
                         lb.ed.move_with_dimensions(
                             &free,
                             &mdims,
                             tr_model::Point::new(q(nx * g0.step_x), q(ny * g0.step_y)),
                             "Move",
                         );
-                        follow_associative_dims(&mut lb.ed, assoc0.as_ref(), depth);
                         // Q-043: moved polygon pours are poured again (pours only: one step with the move)
                         let pours: Vec<tr_model::PolygonId> = free
                             .iter()
@@ -19165,7 +19408,7 @@ impl Viewer<'_> {
                 let csel = project::dims_valid(dims_map, doc, lb.ed.board.dimensions().len());
                 // Q-131: Ctrl+X of objects associative dimensions reference asks first (as the Delete key)
                 let cut_refs = if cut && !lb.ed.dragging() {
-                    dim_edit::referencing_unselected(&lb.ed.board, sel, &csel)
+                    dim_edit::referencing_unselected(&lb.ed, sel, &csel)
                 } else {
                     Vec::new()
                 };
@@ -19253,14 +19496,7 @@ impl Viewer<'_> {
                     ));
                 }
                 // Q-113: objects associative dimensions (not themselves deleted) reference – ask first
-                let referencing: Vec<(usize, Vec<usize>)> = if sel.is_empty() {
-                    Vec::new()
-                } else {
-                    tr_io_refeda::pcbdoc::dims_referencing(&lb.ed.board, sel)
-                        .into_iter()
-                        .filter(|(k, _)| !dsel.contains(k))
-                        .collect()
-                };
+                let referencing = dim_edit::referencing_unselected(&lb.ed, sel, &dsel);
                 if ui.input(|i| i.key_pressed(egui::Key::Delete))
                     && !referencing.is_empty()
                     && !lb.ed.dragging()
@@ -19590,7 +19826,8 @@ impl Viewer<'_> {
             &|l| state.is_visible(l),
         );
         // Q-118: markers of the board's last DFM check (dfm.rs)
-        dfm::paint(ui, &painter, view, doc, p.dfm.get(doc), &|l| {
+        let to = |p| view.to_screen(p);
+        dfm::paint(ui, &painter, view.screen, &to, doc, p.dfm.get(doc), &|l| {
             state.is_visible(l)
         });
         // Q-074: a marker under the pointer tells what it marks
@@ -19605,7 +19842,7 @@ impl Viewer<'_> {
             lines.extend(dfm::hover_lines(
                 p.dfm.get(doc),
                 &|l| state.is_visible(l),
-                view,
+                &to,
                 pos,
             ));
             if !lines.is_empty() {
@@ -19622,6 +19859,7 @@ impl Viewer<'_> {
             }
         }
         messages::focus_overlay(ui, &painter, view, &resp, doc, ids.is_empty());
+        solidcraft_back::paint(&painter, view, doc, self.offered_outlines);
         // Q-043 spec §3.2 / §5: handles of the edited outline – the one selected pour's, or the board's while Edit Board
         // Shape is on (drawn green) – corners solid, edge middles hollow; while one is held the live outline is drawn
         // over the copper with the handle's mode next to the pointer
@@ -19677,11 +19915,7 @@ impl Viewer<'_> {
                             let text = if od.refused {
                                 format!("{} – the outline would cross itself", od.drag.mode_label())
                             } else {
-                                format!(
-                                    "{}{}  (Shift+Space: next mode)",
-                                    od.drag.mode_label(),
-                                    region_segments::drag_hint(lb.board(), od.target)
-                                )
+                                format!("{}  (Shift+Space: next mode)", od.drag.mode_label())
                             };
                             painter.text(
                                 h + egui::vec2(14.0, 14.0),
@@ -21511,7 +21745,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
             "Compile Mask · click / Enter = corner · Tab properties · Esc finish".into()
         }
         Tool::SymbolFromSheet(_) => "Sheet Symbol · click places its upper left corner · Esc cancel".into(),
-        Tool::SheetSymbol(_) => "Sheet Symbol · two corner clicks · Tab properties · Esc finish".into(),
+        Tool::SheetSymbol(_) => "Sheet Symbol · click the upper left, then the lower right corner · Tab properties · Esc finish".into(),
         Tool::SheetEntry => {
             "Sheet Entry · click / Enter on a sheet symbol's edge · Tab properties · Esc finish".into()
         }

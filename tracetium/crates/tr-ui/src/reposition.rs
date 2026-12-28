@@ -171,7 +171,6 @@ impl Session {
         if t.delta == Point::ORIGIN && t.turn == 0.0 && !t.flipped {
             return;
         }
-        let before = crate::assoc_before(lb.board());
         let edit = |b: &mut tr_model::BoardBuilder| {
             b.translate(t.id, t.delta);
             if t.flipped {
@@ -193,9 +192,7 @@ impl Session {
         } else {
             lb.ed.edit_with(NAME, edit);
         }
-        let depth = lb.ed.undo_depth();
-        self.step = Some((lb.ed.edit_count(), depth));
-        crate::follow_associative_dims(&mut lb.ed, before.as_ref(), depth - 1);
+        self.step = Some((lb.ed.edit_count(), lb.ed.undo_depth()));
     }
 
     /// Turns the component on the cursor by 90°.
