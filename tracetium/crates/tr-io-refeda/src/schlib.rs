@@ -3,6 +3,7 @@
 //! into the SchDoc text keys so a placed part is written like any sheet object. Keys are upper case in libraries; they
 //! are mapped to the casing observed in SchDocs ([`SCHDOC_KEYS`]). Clean room: layout derived from library files.
 
+use crate::library_name::{is_taken, same_name};
 use crate::records;
 use std::io::Read;
 use tr_model::sch::{Props, SchId, SchObject};
@@ -1077,13 +1078,9 @@ fn finish(
 }
 
 /// A storage name for a new component: the reference names each component's storage by its library reference (all 42
-/// corpus components); compound-file names are at most 31 characters and cannot hold `/ \ : !`.
+/// corpus components).
 fn storage_name(name: &str) -> crate::Result<String> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
-        return Err(crate::Error::Format(format!(
-            "component name {name:?}: 1–31 characters without / \\ : !"
-        )));
-    }
+    crate::library_name::check("component", name)?;
     Ok(format!("/{name}"))
 }
 
@@ -1097,17 +1094,14 @@ pub fn add_schlib_component(
     path: &std::path::Path,
 ) -> crate::Result<()> {
     let lib = read_schlib_bytes(template)?;
-    if lib.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+    if lib.iter().any(|c| same_name(&c.name, name)) {
         return Err(crate::Error::Format(format!(
             "the library already has {name}"
         )));
     }
     let storage = storage_name(name)?;
     let mut streams = lib_streams(template)?;
-    if streams
-        .iter()
-        .any(|(n, _)| n.starts_with(&format!("{storage}/")))
-    {
+    if is_taken(&streams, name) {
         return Err(crate::Error::Format(format!("storage {storage} exists")));
     }
     let mut rec = match lib.first().and_then(|c| c.records.first()) {
@@ -1242,17 +1236,13 @@ fn component_with_objects_bytes(
     let (template_bytes, mut streams, others) = match template {
         Some(bytes) => {
             let lib = read_schlib_bytes(bytes)?;
-            if lib.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+            if lib.iter().any(|c| same_name(&c.name, name)) {
                 return Err(crate::Error::Format(format!(
                     "the library already has {name}"
                 )));
             }
             let streams = lib_streams(bytes)?;
-            let taken = format!("{storage}/").to_ascii_lowercase();
-            if streams
-                .iter()
-                .any(|(n, _)| n.to_ascii_lowercase().starts_with(&taken))
-            {
+            if is_taken(&streams, name) {
                 return Err(crate::Error::Format(format!("storage {storage} exists")));
             }
             (bytes.to_vec(), streams, lib.len())

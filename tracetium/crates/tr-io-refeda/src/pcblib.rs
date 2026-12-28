@@ -6,6 +6,7 @@
 //! The reader regroups the records per kind into an in-memory PcbDoc and decodes it with the PcbDoc reader, so the
 //! two readers cannot disagree. An IntLib stores its PcbLib(s) as `PCBLib/<n>.pcblib` streams: one marker byte (2)
 //! followed by a zlib stream.
+use crate::library_name::is_taken;
 use crate::records::parse_props;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -446,6 +447,24 @@ fn footprint_pcbdoc(
     Ok((name, mem.into_inner().into_inner(), skipped))
 }
 
+/// The document of [`footprint_pcbdoc`] with an empty stream for every kind of primitive the footprint does not hold
+/// yet, as a board file has them all: without one the writer has nowhere to put the first pad, track or text.
+fn with_primitive_streams(mem: Vec<u8>) -> crate::Result<Vec<u8>> {
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(mem))?;
+    for t in [1u8, 2, 3, 4, 5, 6, 11] {
+        let key = kind_stream(t);
+        if c.exists(key) {
+            continue;
+        }
+        if let Some((dir, _)) = key.rsplit_once('/') {
+            c.create_storage_all(dir)?;
+        }
+        c.create_stream(key)?;
+    }
+    c.flush()?;
+    Ok(c.into_inner().into_inner())
+}
+
 /// One embedded model of a library: its `Library/Models/Data` record (the text without the length prefix) and
 /// its data stream `Library/Models/<record index>` (zlib STEP, as a board stores it – corpus: the same record keys
 /// and byte-identical streams in libraries and boards).
@@ -555,6 +574,7 @@ pub fn write_pcblib_footprint(
     let key = format!("{}/Data", fp.storage);
     let data = stream(&mut c, &key).ok_or_else(|| err(format!("{key} not in the library")))?;
     let (name, mem, _) = footprint_pcbdoc(&lib, &data, &LibModels::default())?;
+    let mem = with_primitive_streams(mem)?;
     let tmp_doc = crate::temp::Temp::beside(path, "fp.PcbDoc")?;
     let mut named = edited.clone();
     if named.name() != name {
@@ -965,18 +985,9 @@ pub fn new_pcblib_bytes(name: &str) -> crate::Result<Vec<u8>> {
 
 /// The streams of `template` plus a new, empty footprint `name` ([`add_pcblib_footprint`]).
 fn blank_footprint_streams(template: &[u8], name: &str) -> crate::Result<Vec<(String, Vec<u8>)>> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
-        return Err(err(format!(
-            "footprint name {name:?}: 1–31 characters without / \\ : !"
-        )));
-    }
+    crate::library_name::check_footprint(name)?;
     let mut streams = lib_streams(template)?;
-    if streams.iter().any(|(n, _)| {
-        n.trim_start_matches('/')
-            .split('/')
-            .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case(name))
-    }) {
+    if is_taken(&streams, name) {
         return Err(err(format!("the library already has {name}")));
     }
     let li = streams
@@ -1724,18 +1735,9 @@ pub fn add_pcblib_footprint_with_bodies(
     bodies: &[LibBody],
     path: &std::path::Path,
 ) -> crate::Result<()> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
-        return Err(err(format!(
-            "footprint name {name:?}: 1–31 characters without / \\ : !"
-        )));
-    }
+    crate::library_name::check_footprint(name)?;
     let mut streams = lib_streams(template)?;
-    if streams.iter().any(|(n, _)| {
-        n.trim_start_matches('/')
-            .split('/')
-            .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case(name))
-    }) {
+    if is_taken(&streams, name) {
         return Err(err(format!("the library already has {name}")));
     }
     let li = streams
