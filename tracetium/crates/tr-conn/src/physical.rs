@@ -215,8 +215,10 @@ pub fn boards(a: &Board, b: &Board) -> Vec<PhysDiff> {
                 seen.insert(x.designator.as_str());
                 let mut what: Vec<String> = Vec::new();
                 if c.position != x.position {
-                    let d = tr_model::units::to_mm(c.position.x - x.position.x)
-                        .hypot(tr_model::units::to_mm(c.position.y - x.position.y));
+                    let d = tr_model::units::to_mm(c.position.x.saturating_sub(x.position.x))
+                        .hypot(tr_model::units::to_mm(
+                            c.position.y.saturating_sub(x.position.y),
+                        ));
                     what.push(format!("moved {d:.3} mm"));
                 }
                 if format!("{:?}", c.rotation) != format!("{:?}", x.rotation) {

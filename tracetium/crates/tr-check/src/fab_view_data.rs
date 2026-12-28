@@ -496,7 +496,7 @@ fn read_file(name: &str, bytes: &[u8], jobs: &JobInfo) -> FabFile {
         FabFunction::from_name(name).map_or(nothing, |f| (f, FunctionSource::Name))
     };
     let mut notes = img.notes.lines();
-    drop_far_objects(&mut img, &mut notes);
+    far_note(drop_far_objects(&mut img), &mut notes);
     fab_file(name, FabContent::Gerber(img), identified, notes)
 }
 
@@ -526,12 +526,13 @@ fn drop_far_hits(d: &mut DrillFile, notes: &mut Vec<String>) {
     far_note(before - d.hits.len(), notes);
 }
 
-fn drop_far_objects(img: &mut Image, notes: &mut Vec<String>) {
+/// Drop the objects the area engine cannot reach ([`REACH`]) or whose aperture is missing; how many.
+pub(crate) fn drop_far_objects(img: &mut Image) -> usize {
     let extents = aperture_extents(img);
     let before = img.objects.len();
     img.objects
         .retain(|o| object_box(o, &extents).is_some_and(|r| within_reach(r, 0)));
-    far_note(before - img.objects.len(), notes);
+    before - img.objects.len()
 }
 
 fn hit_box(h: &DrillHit) -> Rect {

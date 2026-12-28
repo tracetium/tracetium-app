@@ -11,6 +11,7 @@ mod batch;
 mod board_edge_regions;
 mod clearance_matrix;
 mod copper_options;
+mod damaged_values;
 mod dfm_sliver_raster;
 mod drc_correctness;
 mod fab_robust;

@@ -20,6 +20,7 @@ mod custom_pad;
 mod degenerate;
 mod degenerate_model;
 mod diag;
+mod far_shapes;
 mod fill_splice;
 mod flip;
 mod hole_kinds;

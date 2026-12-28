@@ -12,6 +12,7 @@ mod assembly_mate;
 mod assembly_part;
 mod assembly_part_connector;
 mod assembly_view;
+mod bounds;
 mod harness;
 mod harness_lib;
 mod harness_lookup;
