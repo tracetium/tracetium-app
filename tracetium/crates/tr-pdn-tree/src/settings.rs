@@ -14,6 +14,8 @@ use std::fmt;
 use tr_model::assembly::pin_order;
 use tr_model::our_id::{self, IdKind, IdSource, OurId};
 
+use crate::impedance::ImpedanceInput;
+
 /// A settings document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PowerNetwork {
@@ -27,6 +29,8 @@ pub struct PowerNetwork {
     pub devices: Vec<PowerDevice>,
     /// Components on a supply net that the user left out on purpose ([`crate::check`] does not ask for them again).
     pub ignored: Vec<ComponentRef>,
+    /// What the user states for the impedance over frequency, one entry per supply net.
+    pub impedance: Vec<ImpedanceInput>,
 }
 
 /// Physical data of the copper that the board does not hold.
@@ -452,7 +456,7 @@ impl DeviceKind {
 }
 
 /// Largest magnitude of a value: every integer up to it is exact as `f64`.
-const MAX_VALUE: i64 = 1 << 53;
+pub(crate) const MAX_VALUE: i64 = 1 << 53;
 
 impl PowerNetwork {
     /// A document without nets and devices; the limits are the estimates.
@@ -466,6 +470,7 @@ impl PowerNetwork {
             nets: Vec::new(),
             devices: Vec::new(),
             ignored: Vec::new(),
+            impedance: Vec::new(),
         }
     }
 
@@ -509,6 +514,7 @@ impl PowerNetwork {
     /// Puts the lists into file order: nets and devices by ID, pins in pin order,
     /// ignored components by designator. The meaning stays the same.
     pub fn normalize(&mut self) {
+        self.normalize_impedance();
         self.nets.sort_by_key(|n| n.id);
         self.devices.sort_by_key(|d| d.id);
         self.ignored
@@ -669,11 +675,11 @@ impl PowerNetwork {
                 return Err(fault(Duplicate, &field, &text));
             }
         }
-        Ok(())
+        self.validate_impedance()
     }
 }
 
-fn not_empty(text: &str, field: &str) -> Result<(), SettingsError> {
+pub(crate) fn not_empty(text: &str, field: &str) -> Result<(), SettingsError> {
     if text.is_empty() {
         return Err(SettingsError::new(
             ErrorKind::Value,
@@ -684,7 +690,7 @@ fn not_empty(text: &str, field: &str) -> Result<(), SettingsError> {
     Ok(())
 }
 
-fn in_range(
+pub(crate) fn in_range(
     value: Option<i64>,
     range: &std::ops::RangeInclusive<i64>,
     field: &str,

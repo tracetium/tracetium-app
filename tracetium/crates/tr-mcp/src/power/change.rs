@@ -84,6 +84,7 @@ pub fn changed(
         }
     }
     doc.nets.retain(|n| !dropped.contains(&n.net.as_str()));
+    doc.release_impedance_nets();
     if let Some(limits) = args.get("limits").and_then(Value::as_object) {
         change_limits(&mut doc.limits, limits)?;
     }
