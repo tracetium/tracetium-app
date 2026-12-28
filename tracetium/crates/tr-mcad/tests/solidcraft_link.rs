@@ -41,6 +41,9 @@ struct Design {
     busy: bool,
     /// Another design is in front.
     other: bool,
+    /// The outline of the board bodies that were cut, mm.
+    cut: Option<Vec<[f64; 2]>>,
+    thickness: f64,
     /// Nothing can be renamed.
     no_names: bool,
     open: Vec<TcpStream>,
@@ -152,7 +155,11 @@ impl Design {
             }
             "component.list" => {
                 let one = |(n, c): (usize, &Component)| {
-                    json!({"id": n + 1, "name": c.name,
+                    let bodies = match c.plugin {
+                        true => vec![format!("PCB ({})", n + 1), "R1".into()],
+                        false => vec!["PCB".to_string()],
+                    };
+                    json!({"id": n + 1, "name": c.name, "bodies": bodies,
                         "occurrences": [{"id": 100 + n, "parent": 0, "transform": columns(&c.matrix)}]})
                 };
                 json!({"components": self.components.iter().enumerate().map(one).collect::<Vec<_>>()})
@@ -173,6 +180,39 @@ impl Design {
                     plugin: command == "component.insert_design",
                 });
                 json!({})
+            }
+            "model.body_features" => {
+                let link = json!({"id": 3, "name": "MB1"});
+                let mut features = vec![link];
+                features.extend(
+                    self.cut
+                        .iter()
+                        .map(|_| json!({"id": 9, "name": "Extrude1"})),
+                );
+                json!({"bodies": [{"body": p["body"], "features": features}]})
+            }
+            "model.edges" => {
+                self.asked.push(format!("edges {}", text("body")));
+                let cut = self.cut.as_ref().unwrap();
+                let m = &self.components[0].matrix;
+                let there = |x: f64, y: f64, z: f64| {
+                    let row = |r: usize| {
+                        m[r * 4] * x + m[r * 4 + 1] * y + m[r * 4 + 2] * z + m[r * 4 + 3]
+                    };
+                    json!([row(0), row(1), row(2)])
+                };
+                let mut edges = Vec::new();
+                for z in [0.0, self.thickness] {
+                    for (i, a) in cut.iter().enumerate() {
+                        let b = cut[(i + 1) % cut.len()];
+                        edges.push(json!({
+                            "start": there(a[0], a[1], z), "end": there(b[0], b[1], z),
+                            "mid": there((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, z),
+                            "length": (a[0] - b[0]).hypot(a[1] - b[1])
+                        }));
+                    }
+                }
+                json!({"body": p["body"], "edges": edges})
             }
             "component.rename" if self.no_names => {
                 self.asked.push("rename refused".into());
@@ -780,6 +820,117 @@ fn moved_on_both_sides_it_is_left_to_the_user() {
 }
 
 #[test]
+fn a_board_moved_there_is_offered_here() {
+    let (dir, doc, p, mut link) = placed("offered");
+    drag(&p, 12.5);
+    let (s, said) = looks(&mut link, &doc);
+    assert!(p.asked().is_empty() && said.is_empty(), "{said:?}");
+    let row = s.docs[&doc].as_ref().unwrap().rows[0].clone();
+    assert_eq!(row.place, Place::Elsewhere);
+    assert_eq!(
+        (row.at.unwrap().origin, row.saved.origin),
+        ([12 * MM + MM / 2, 0, 0], [0; 3])
+    );
+    // taken over and saved: nothing is moved, both have it there
+    edit(&doc, |a| {
+        let id = a.boards().next().unwrap().id();
+        let mut b = a.remove_board(id).unwrap();
+        b.transform = row.at.unwrap();
+        a.restore_board(b).unwrap();
+    });
+    let (s, said) = looks(&mut link, &doc);
+    assert!(p.asked().is_empty() && said.is_empty(), "{said:?}");
+    is(&s, &doc, Place::Same, Place::Same);
+
+    // moved on both sides: said once, nothing is decided for the user
+    drag(&p, 30.0);
+    edit(&doc, |a| shift_board(a, 40));
+    let (s, said) = looks(&mut link, &doc);
+    assert!(p.asked().is_empty());
+    assert!(
+        said.len() == 1 && said[0].contains("MB1 was moved here and"),
+        "{said:?}"
+    );
+    is(&s, &doc, Place::Elsewhere, Place::Same);
+    assert!(looks(&mut link, &doc).1.is_empty());
+    // only that one is put back, and from then on it follows again
+    link.put_back(&doc, "MB1").unwrap();
+    assert_eq!(p.asked(), ["move MB1"]);
+    edit(&doc, |a| shift_board(a, 41));
+    let (s, _) = looks(&mut link, &doc);
+    assert_eq!(p.asked(), ["move MB1"]);
+    is(&s, &doc, Place::Same, Place::Same);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_board_cut_there_is_offered_here() {
+    let (dir, doc, p, mut link) = placed("cut");
+    let bytes = std::fs::read(dir.join("Demo.PcbDoc")).unwrap();
+    let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Demo.PcbDoc", &bytes).unwrap();
+    let old = board.outline().clone();
+    let mm = |v: i64| v as f64 / MM as f64;
+    let mut corners: Vec<[f64; 2]> = old
+        .vertices
+        .iter()
+        .map(|v| [mm(v.p.x), mm(v.p.y)])
+        .collect();
+    assert!(
+        corners.len() == 4 && !old.has_arcs(),
+        "the sample is a rectangle"
+    );
+    {
+        let mut d = p.design.lock().unwrap();
+        d.thickness = board.stackup().thickness() as f64 / MM as f64;
+        d.cut = Some(corners.clone());
+        d.components[0].matrix[3] = 70.0;
+        d.revision += 1;
+    }
+    // a cut that takes nothing off is no change
+    let outline = |s: &Status| s.docs[&doc].as_ref().unwrap().rows[0].outline.clone();
+    let (s, _) = looks(&mut link, &doc);
+    assert_eq!((outline(&s), p.asked().len()), (None, 1));
+
+    // the first corner taken off
+    let [x, y] = corners[0];
+    let towards = |to: [f64; 2]| {
+        [
+            x + (to[0] - x).signum() * f64::from(to[0] != x) * 3.0,
+            y + (to[1] - y).signum() * f64::from(to[1] != y) * 3.0,
+        ]
+    };
+    let (last, next) = (towards(corners[3]), towards(corners[1]));
+    corners.splice(0..1, [last, next]);
+    {
+        let mut d = p.design.lock().unwrap();
+        d.cut = Some(corners.clone());
+        d.revision += 1;
+    }
+    let (s, said) = looks(&mut link, &doc);
+    let new = outline(&s).unwrap().new.unwrap();
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(p.asked(), ["edges PCB (1)"], "asked once for a change");
+    assert_eq!(new.vertices.len(), 5);
+    let kept = old.vertices[1..].iter().all(|v| new.vertices.contains(v));
+    assert!(kept, "what was not cut stays exactly as it was");
+    let taken = (old.signed_area().abs() - new.signed_area().abs()) / (MM as f64).powi(2);
+    assert!((taken - 4.5).abs() < 1e-3, "{taken}");
+    // the board opened alone tells the same
+    let alone = dir.join("Demo.PcbDoc");
+    let (s, _) = looks(&mut link, &alone);
+    assert_eq!(
+        s.docs[&alone].as_ref().unwrap().rows[0]
+            .outline
+            .clone()
+            .unwrap()
+            .new
+            .unwrap(),
+        new
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_refused_name_is_tried_again() {
     let (dir, doc, p, mut link) = placed("noname");
     p.design.lock().unwrap().no_names = true;
@@ -940,4 +1091,61 @@ fn a_new_item_takes_the_designator_of_a_renamed_one() {
     assert_eq!(p.asked(), ["move case"]);
     assert!(places(&s, &doc).iter().all(|(_, p)| *p == Place::Same));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_item_takes_the_designator_of_a_removed_one() {
+    for at_once in [false, true] {
+        let (dir, doc, p, mut link) = placed(if at_once { "taken1" } else { "taken2" });
+        edit(&doc, |s| {
+            for (name, x) in [("a", 1), ("b", 2)] {
+                let mut part = PartUse::new(&mut OsIds, name, "case.step");
+                part.transform.origin[0] = x * MM;
+                s.restore_part(part).unwrap();
+            }
+        });
+        looks(&mut link, &doc);
+        let part = |s: &mut Assembly, name: &str| {
+            let id = s.parts().find(|p| p.designator == name).unwrap().id();
+            s.remove_part(id).unwrap()
+        };
+        let mut removed = None;
+        edit(&doc, |s| removed = Some(part(s, "a")));
+        if !at_once {
+            looks(&mut link, &doc);
+        }
+        edit(&doc, |s| {
+            let mut b = part(s, "b");
+            b.designator = "a".into();
+            s.restore_part(b).unwrap();
+        });
+        p.asked();
+        let (s, said) = looks(&mut link, &doc);
+        assert_eq!(p.asked(), ["rename b"], "{said:?}");
+        assert!(places(&s, &doc).contains(&("a".into(), Place::Same)));
+        edit(&doc, |s| {
+            let mut b = part(s, "a");
+            b.transform.origin[0] = 7 * MM;
+            s.restore_part(b).unwrap();
+        });
+        let (s, said) = looks(&mut link, &doc);
+        assert_eq!(p.asked(), ["move a"], "{said:?}");
+        assert!(places(&s, &doc).contains(&("a".into(), Place::Same)));
+        let there = |p: &Program| -> Vec<(String, f64)> {
+            let d = p.design.lock().unwrap();
+            let new = d.components[2..].iter();
+            new.map(|c| (c.name.clone(), c.matrix[3])).collect()
+        };
+        assert_eq!(there(&p), [("a".into(), 1.0), ("a".into(), 7.0)]);
+
+        // both taken out and the first one back again: it is its own component, nothing is placed twice
+        edit(&doc, |s| drop(part(s, "a")));
+        looks(&mut link, &doc);
+        let mut back = removed.unwrap();
+        back.designator = "a".into();
+        edit(&doc, |s| s.restore_part(back).unwrap());
+        looks(&mut link, &doc);
+        assert_eq!(there(&p).len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
