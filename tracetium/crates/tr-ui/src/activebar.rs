@@ -51,6 +51,13 @@ const PART: BarTool = BarTool {
     active: |_| false,
 };
 
+const POWER_PORT: BarTool = BarTool {
+    label: "Power Port  P, O",
+    glyph: "power",
+    act: |a: &mut TracetiumApp| a.tool = Some(a.sheet_defaults.power_tool()),
+    active: |t: &Option<Tool>| matches!(t, Some(Tool::PowerPort(_))),
+};
+
 /// The groups of one editor kind (only tools the editor has; the rest of the design's groups follow with them).
 pub fn groups(kind: BarKind) -> Vec<Vec<BarTool>> {
     match kind {
@@ -67,12 +74,7 @@ pub fn groups(kind: BarKind) -> Vec<Vec<BarTool>> {
                     Tool::BusEntry(0)
                 ),
             ],
-            vec![tool!(
-                "Power Port  P, O",
-                "power",
-                Tool::PowerPort(_),
-                Tool::PowerPort(1)
-            )],
+            vec![POWER_PORT],
             vec![
                 tool!(
                     "Net Label  P, N",

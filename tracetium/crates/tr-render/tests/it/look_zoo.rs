@@ -524,6 +524,42 @@ fn an_off_sheet_connector_draws_its_chevrons() {
     );
 }
 
+/// The name of a power port was drawn at a distance of our own. Measured with fonts 10 and 20: the text box is
+/// horizontal, centred on the axis of the port, and starts 200 mil from the hot spot of a Power Ground that points down
+/// and 220 mil from one that points right.
+#[test]
+fn the_name_of_a_power_port_starts_at_the_measured_distance() {
+    let port = |id: u32, x: f64, text: &str, orientation: u8| {
+        let mut o = at(id, SchKind::PowerPort, x, 3000.0);
+        o.text = text.into();
+        o.style = 4;
+        o.orientation = orientation;
+        o
+    };
+    let sheet = sheet(vec![
+        port(1, 1000.0, "ZOO_DOWN", 3),
+        port(2, 3000.0, "ZOO_RIGHT", 0),
+    ]);
+    let (texts, _) = painted_texts(&sheet);
+    let place = |t: &str| texts.iter().find(|(s, _)| s == t).unwrap().1;
+    let (down, right) = (place("ZOO_DOWN"), place("ZOO_RIGHT"));
+    // a text is given by the middle of its left edge
+    let box_ = |id: u32| {
+        let o = sheet.objects.iter().find(|o| o.id == SchId(id)).unwrap();
+        tr_render::pick::extent_box(&sheet, o).unwrap()
+    };
+    assert!((right.0 - 3220.0).abs() < 3.0, "{right:?}");
+    assert!((right.1 - 3000.0).abs() < 3.0, "{right:?}");
+    let half = (1000.0 - down.0).abs();
+    assert!(half > 100.0 && down.1 < 2800.0, "{down:?}");
+    // the frame reaches as far below the text's middle as the text's top lies above it
+    let low = box_(1).min.y as f64 / tr_model::units::mil(1.0) as f64;
+    assert!(
+        (down.1 - low - (2800.0 - down.1)).abs() < 6.0,
+        "{down:?} {low}"
+    );
+}
+
 /// Q-428: a sheet whose record has `ReferenceZonesOn=T` was drawn with reference zones; the key switches them off. The
 /// object is the sheet record itself, so it is not a row of `cases()`.
 #[test]
