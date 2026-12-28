@@ -55,13 +55,48 @@ pub(super) fn push_entry(table: &mut Vec<u8>, index: u32, text: &str) {
     }
 }
 
-/// The header counts the entries of the table.
-pub(super) fn count_entries(streams: &mut [(String, Vec<u8>)]) {
+/// After this save changed the table: the header counts its entries. Only the count (the first 4 bytes) is patched,
+/// and only when it differs; the rest of the header stays as read. Entries are counted as they lie in the table (two
+/// entries with the same index count twice). A table whose entries do not fill it exactly, or a header shorter than
+/// the count, is refused, so a damaged table never gets a count that hides it. A missing header is written as a board
+/// made here has it.
+pub(super) fn count_entries(streams: &mut Vec<(String, Vec<u8>)>) -> crate::Result<()> {
     let Some((_, table)) = streams.iter().find(|(n, _)| n == DATA) else {
-        return;
+        return Ok(());
     };
-    let entries = crate::pcbdoc::wide_strings(table).len() as u32;
-    if let Some((_, header)) = streams.iter_mut().find(|(n, _)| n == HEADER) {
-        *header = entries.to_le_bytes().to_vec();
+    let entries = entries_in(table).ok_or_else(|| {
+        super::err("the table of Unicode texts (WideStrings6) is damaged – the board is not saved")
+    })?;
+    let Some((_, header)) = streams.iter_mut().find(|(n, _)| n == HEADER) else {
+        streams.push((HEADER.to_string(), entries.to_le_bytes().to_vec()));
+        return Ok(());
+    };
+    let Some(count) = header.get_mut(..4) else {
+        return Err(super::err(
+            "the header of the Unicode texts (WideStrings6) is too short – the board is not saved",
+        ));
+    };
+    if *count != entries.to_le_bytes() {
+        count.copy_from_slice(&entries.to_le_bytes());
     }
+    Ok(())
+}
+
+/// The number of entries of a table that its entries fill exactly; `None` when the last one is cut off.
+fn entries_in(table: &[u8]) -> Option<u32> {
+    let (mut at, mut entries) = (0usize, 0u32);
+    while at < table.len() {
+        let len = u32::from_le_bytes(table.get(at + 4..at + 8)?.try_into().ok()?);
+        let payload = if len == 2 {
+            0
+        } else {
+            usize::try_from(len).ok()?
+        };
+        at = at.checked_add(8)?.checked_add(payload)?;
+        if at > table.len() {
+            return None;
+        }
+        entries = entries.checked_add(1)?;
+    }
+    Some(entries)
 }

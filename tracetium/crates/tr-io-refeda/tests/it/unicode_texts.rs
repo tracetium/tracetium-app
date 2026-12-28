@@ -149,3 +149,111 @@ fn a_board_with_latin_texts_only_gets_no_table() {
     let saved = save(&t, &with_text(&board, id, "Größe 5 µm"), &source);
     assert!(!streams(&saved).contains_key("/WideStrings6/Data"));
 }
+
+/// `file` with stream `name` replaced by `data` (`None` = removed).
+fn with_stream(tag: &str, file: &[u8], name: &str, data: Option<&[u8]>) -> Vec<u8> {
+    let t = dir(tag);
+    let path = t.0.join("patched.PcbDoc");
+    std::fs::write(&path, file).unwrap();
+    let mut c = cfb::open_rw(&path).unwrap();
+    match data {
+        Some(d) => std::io::Write::write_all(&mut c.create_stream(name).unwrap(), d).unwrap(),
+        None => c.remove_stream(name).unwrap(),
+    }
+    c.flush().unwrap();
+    drop(c);
+    std::fs::read(&path).unwrap()
+}
+
+/// A board that has the table: the sample with one Czech text saved once.
+fn with_table(t: &Dir) -> Vec<u8> {
+    let source = sample(t);
+    let board = read(&source);
+    let id = free_texts_and_comments(&board)[0];
+    let saved = save(t, &with_text(&board, id, "Řízení"), &source);
+    check_table(&saved);
+    saved
+}
+
+fn added_text(board: &Board, text: &str) -> Board {
+    let mut b = BoardBuilder::from_board(board.clone());
+    b.add_text(
+        Layer::Overlay(Side::Top),
+        Point::new(mil(300.0), mil(400.0)),
+        mil(60.0),
+        text,
+    );
+    b.build()
+}
+
+/// Bytes of the header after the count that the model does not hold: an unchanged save keeps them, a save that adds
+/// an entry patches only the count (review tracetium-app#296-r1-1).
+#[test]
+fn the_header_keeps_bytes_after_the_count() {
+    let t = dir("header_tail");
+    let file = with_table(&t);
+    let n = table(&file).len() as u32;
+    let mut header = n.to_le_bytes().to_vec();
+    header.extend(b"UNKNOWN_HEADER_TAIL");
+    let file = with_stream(
+        "header_tail_p",
+        &file,
+        "/WideStrings6/Header",
+        Some(&header),
+    );
+    let unchanged = save(&t, &read(&file), &file);
+    assert_eq!(streams(&unchanged)["/WideStrings6/Header"], header);
+    let added = save(&t, &added_text(&read(&file), "Zkouška"), &file);
+    let mut expected = (n + 1).to_le_bytes().to_vec();
+    expected.extend(b"UNKNOWN_HEADER_TAIL");
+    assert_eq!(streams(&added)["/WideStrings6/Header"], expected);
+    assert_eq!(table(&added).len() as u32, n + 1);
+}
+
+/// Two entries with the same index are two entries: an unchanged save keeps the header's count of them.
+#[test]
+fn an_unchanged_save_keeps_the_count_of_a_table_with_a_repeated_index() {
+    let t = dir("dup_index");
+    let file = with_table(&t);
+    let mut data = streams(&file)["/WideStrings6/Data"].clone();
+    let first_len = 8 + match u32_at(&data, 4) {
+        2 => 0,
+        n => n as usize,
+    };
+    data.extend(data[..first_len].to_vec());
+    let n = table(&file).len() as u32 + 1;
+    let file = with_stream("dup_index_d", &file, "/WideStrings6/Data", Some(&data));
+    let file = with_stream(
+        "dup_index_h",
+        &file,
+        "/WideStrings6/Header",
+        Some(&n.to_le_bytes()),
+    );
+    let saved = save(&t, &read(&file), &file);
+    assert_eq!(streams(&saved)["/WideStrings6/Header"], n.to_le_bytes());
+    assert_eq!(streams(&saved)["/WideStrings6/Data"], data);
+}
+
+/// A table whose last entry is cut off is not given a new count: a save that changes the table is refused.
+#[test]
+fn a_cut_off_table_is_refused_when_the_save_changes_it() {
+    let t = dir("cut_table");
+    let file = with_table(&t);
+    let mut data = streams(&file)["/WideStrings6/Data"].clone();
+    data.pop();
+    let file = with_stream("cut_table_d", &file, "/WideStrings6/Data", Some(&data));
+    let path = t.0.join("refused.PcbDoc");
+    let e = write_pcbdoc(&added_text(&read(&file), "Zkouška"), &file, &path).unwrap_err();
+    assert!(e.to_string().contains("WideStrings6"), "{e}");
+}
+
+/// A table without its header gets the header again when a save changes the table.
+#[test]
+fn a_missing_header_is_written_when_the_save_changes_the_table() {
+    let t = dir("no_header");
+    let file = with_table(&t);
+    let file = with_stream("no_header_p", &file, "/WideStrings6/Header", None);
+    assert!(!streams(&file).contains_key("/WideStrings6/Header"));
+    let saved = save(&t, &added_text(&read(&file), "Zkouška"), &file);
+    check_table(&saved);
+}

@@ -6012,12 +6012,14 @@ fn write_pcbdoc_on(
             .collect()
     };
     let mut wide_done: std::collections::HashSet<u32> = Default::default();
+    let mut wide_edited = false;
     for (name, data) in streams.iter_mut() {
         let key = name.trim_start_matches('/');
         if key == "WideStrings6/Data"
             && !(wide_new.is_empty() && wide_add.is_empty() && clone_wide_add.is_empty())
         {
             *data = with_wide_strings(data, &wide_new, &mut wide_done)?;
+            wide_edited = true;
             // entries of added texts (board Place › String) and copied component texts: appended with the next free
             // indices
             for (ix, t) in wide_add.iter().chain(&clone_wide_add) {
@@ -6387,7 +6389,10 @@ fn write_pcbdoc_on(
         *data = out;
         stats.streams.push(key.to_string());
     }
-    wide::count_entries(&mut streams);
+    // an unchanged table keeps its header as read (bytes the model does not hold are not dropped)
+    if wide_edited {
+        wide::count_entries(&mut streams)?;
+    }
     // an edited text without a Unicode entry is read from its 8-bit string: Latin-1 only
     for (ix, t) in &wide_new {
         if !wide_done.contains(ix) && !t.chars().all(|c| (c as u32) < 256) {
