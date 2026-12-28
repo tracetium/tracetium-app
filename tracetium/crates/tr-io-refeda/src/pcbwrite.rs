@@ -1557,7 +1557,7 @@ enum Tpl {
 }
 
 /// First template record index that means "a record of a library footprint" (see [`CloneSet::parts`]).
-const DONOR_BASE: usize = 1 << 40;
+const DONOR_BASE: usize = 1 << (usize::BITS - 2);
 
 /// A library footprint an added component was placed from: its primitives as the reader sees them (everything
 /// free, footprint origin = board origin) and the records they were read from.

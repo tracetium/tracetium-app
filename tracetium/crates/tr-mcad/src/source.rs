@@ -806,7 +806,7 @@ fn is_board_source(path: &Path) -> bool {
 }
 
 /// The file of the document `doc` as a project in `dir` lists it: below or beside it, or with its full path.
-fn listed_file(dir: &Path, doc: &str) -> PathBuf {
+pub(crate) fn listed_file(dir: &Path, doc: &str) -> PathBuf {
     if Path::new(doc).is_absolute() {
         return PathBuf::from(doc);
     }
@@ -849,12 +849,7 @@ fn assembly_file_boards(
                 .fold(dir.to_path_buf(), |p, s| p.join(s));
             let folder = project.parent().unwrap_or(Path::new(""));
             let file = listed_file(folder, &b.board);
-            let t = &b.transform;
-            let row = |i: usize| {
-                let r = t.rotation[i].map(|v| v as f64 / tr_model::assembly::ROTATION_ONE as f64);
-                [r[0], r[1], r[2], to_mm(t.origin[i])]
-            };
-            let m = [row(0), row(1), row(2), IDENTITY_4X4[3]];
+            let m = matrix(&b.transform);
             AssemblyBoardInput {
                 board_id: b.designator.clone(),
                 project_or_board_path: file,
@@ -862,6 +857,15 @@ fn assembly_file_boards(
             }
         })
         .collect())
+}
+
+/// The placement of a board or a part in its assembly as a matrix.
+pub(crate) fn matrix(t: &tr_model::assembly::Transform) -> Transform4x4 {
+    let row = |i: usize| {
+        let r = t.rotation[i].map(|v| v as f64 / tr_model::assembly::ROTATION_ONE as f64);
+        [r[0], r[1], r[2], to_mm(t.origin[i])]
+    };
+    [row(0), row(1), row(2), IDENTITY_4X4[3]]
 }
 
 fn same_pcblib_path(a: &Path, b: &Path) -> bool {
