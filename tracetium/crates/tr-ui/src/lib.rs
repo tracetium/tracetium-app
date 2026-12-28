@@ -137,6 +137,7 @@ mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod solidcraft_live;
 pub mod step_live;
 pub mod symwizard;
 pub mod syncopts;
@@ -1711,6 +1712,8 @@ pub struct TracetiumApp {
     pub tour: tour::Tour,
     /// The documents whose STEP file is written again after a save.
     pub step_live: step_live::StepLive,
+    /// Tools › Live Link to SolidCraft… (solidcraft_live.rs).
+    pub solidcraft: solidcraft_live::SolidCraftLive,
     show_open: bool,
     /// File › New › Project…: the open Create Project window (QUEUE Q-011).
     pub new_project: Option<newproject::NewProject>,
@@ -2220,6 +2223,7 @@ impl TracetiumApp {
             guides: guides::Guides::default(),
             tour: tour::Tour::default(),
             step_live: step_live::StepLive::default(),
+            solidcraft: solidcraft_live::SolidCraftLive::default(),
             show_open: false,
             new_project: None,
             add_existing: None,
@@ -2426,6 +2430,7 @@ impl TracetiumApp {
         self.recent = recent::load(self.config_dir.as_deref());
         self.recent_docs = recent::load_docs(self.config_dir.as_deref());
         self.step_live = step_live::StepLive::load(self.config_dir.as_deref());
+        self.solidcraft = solidcraft_live::SolidCraftLive::load(self.config_dir.as_deref());
         self.load_prefs();
         self
     }
@@ -4920,6 +4925,7 @@ impl TracetiumApp {
     fn assembly_windows(&mut self, ctx: &egui::Context) {
         self.assembly_export_poll(ctx);
         self.step_live_poll(ctx);
+        self.solidcraft_live_poll(ctx);
         // Q-215 ph3 (b): the Import Connectors window
         if let Some(mut d) = self.assembly_import.take() {
             if self.assembly_docs.contains_key(&d.key) {
@@ -9889,6 +9895,8 @@ impl TracetiumApp {
                     }
                 }
             });
+            ui.separator();
+            self.solidcraft_live_item(ui);
         });
         ui.menu_button("Design", |ui| {
             let board = self.active_board.clone();

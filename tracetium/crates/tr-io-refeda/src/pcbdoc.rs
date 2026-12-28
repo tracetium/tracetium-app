@@ -3012,11 +3012,24 @@ pub fn read_embedded_model_raw(
     path: &std::path::Path,
     stream_index: u32,
 ) -> crate::Result<Vec<u8>> {
-    let bytes = std::fs::read(path)?;
-    let mut comp = cfb::CompoundFile::open(std::io::Cursor::new(&bytes[..]))
-        .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))?;
-    stream(&mut comp, &format!("/Models/{stream_index}"))
-        .ok_or_else(|| crate::Error::Format(format!("no model stream {stream_index}")))
+    EmbeddedModels::of(&std::fs::read(path)?)?.raw(stream_index)
+}
+
+/// The embedded model streams of a PcbDoc that is in memory.
+pub struct EmbeddedModels<'a>(cfb::CompoundFile<std::io::Cursor<&'a [u8]>>);
+
+impl<'a> EmbeddedModels<'a> {
+    pub fn of(bytes: &'a [u8]) -> crate::Result<Self> {
+        cfb::CompoundFile::open(std::io::Cursor::new(bytes))
+            .map(EmbeddedModels)
+            .map_err(|e| crate::Error::Format(format!("not a compound file: {e}")))
+    }
+
+    /// As [`read_embedded_model_raw`].
+    pub fn raw(&mut self, stream_index: u32) -> crate::Result<Vec<u8>> {
+        stream(&mut self.0, &format!("/Models/{stream_index}"))
+            .ok_or_else(|| crate::Error::Format(format!("no model stream {stream_index}")))
+    }
 }
 
 /// Simple scope forms → model scopes; everything else stays a raw query (since tr-model 0.23.0 the code lives in

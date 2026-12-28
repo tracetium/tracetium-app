@@ -85,6 +85,8 @@ jobs:
           CARGO_TARGET_WASM32_WASIP1_RUNNER="$RUNNER_TEMP/$name/wasmtime" cargo test -p tr-tools-wasm --target wasm32-wasip1 --test abi
           cargo build -p tr-tools-wasm --target wasm32-unknown-unknown --release
           ls -l target/wasm32-unknown-unknown/release/*.wasm
+      - name: the SolidCraft plugin builds and packs (Q-237)
+        run: tools/mcad/solidcraft_plugin.sh "$RUNNER_TEMP/tracetium.zip"
   deny:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
