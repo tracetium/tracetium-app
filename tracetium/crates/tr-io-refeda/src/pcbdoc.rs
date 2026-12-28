@@ -1458,11 +1458,13 @@ pub fn read_pcbdoc_mapped(
     // texts: type 5 | u32 len | geometry | u32 len | pascal string (special strings like ".Designator" kept raw)
     let tdata = stream(&mut comp, "/Texts6/Data").unwrap_or_default();
     // Unicode texts (LOUT 26a): the 8-bit pascal string is a stand-in where the text has non-Latin-1 characters
-    let wide = stream(&mut comp, "/WideStrings6/Data").unwrap_or_default();
+    let wide = stream(&mut comp, "/WideStrings6/Data");
     let header = stream(&mut comp, "/WideStrings6/Header").unwrap_or_default();
-    st.repaired_by_save = crate::pcbwrite::wide::wrong_count_of(&wide, &header).is_some()
+    // (a count without a table is left alone by a save)
+    let wrong_count = |table| crate::pcbwrite::wide::wrong_count_of(table, &header);
+    st.repaired_by_save = wide.as_deref().and_then(wrong_count).is_some()
         || crate::pcbwrite::text_place::has_zero_place(&tdata);
-    let wide = wide_strings(&wide);
+    let wide = wide_strings(&wide.unwrap_or_default());
     let mut i = 0usize;
     let mut rec_ix = 0usize;
     while i + 5 <= tdata.len() {

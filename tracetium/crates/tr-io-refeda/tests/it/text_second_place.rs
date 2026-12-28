@@ -132,18 +132,96 @@ fn the_texts_of_a_placed_part_and_of_the_samples_have_no_second_place() {
     assert_eq!(places(&out), [NO_PLACE; 6]);
 }
 
-/// A board saved by an earlier version holds zeros: saving any change of it repairs every text, not only the changed.
-#[test]
-fn zeros_of_an_earlier_version_are_repaired_on_saving() {
-    let old = with_places(&sample(), [0; 8]);
-    let board = read(&old);
+/// `file` saved with a wider track: the new file and what the save says.
+fn with_a_wider_track(file: &[u8]) -> (Vec<u8>, String) {
+    let board = read(file);
     let mut b = BoardBuilder::from_board(board.clone());
     let track = board.tracks().iter().next().unwrap().id;
     b.track_mut(track).unwrap().width += mil(1.0);
-    let out = save(&b.build(), &old);
+    let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
+    let said = write_pcbdoc(&b.build(), file, &p).unwrap().notes_text();
+    let out = std::fs::read(&p).unwrap();
+    let _ = std::fs::remove_file(&p);
+    (out, said)
+}
+
+/// A board saved by an earlier version holds zeros: saving any change of it repairs every text, not only the changed,
+/// and says so once.
+#[test]
+fn zeros_of_an_earlier_version_are_repaired_on_saving() {
+    let old = with_places(&sample(), [0; 8]);
+    let (out, said) = with_a_wider_track(&old);
     assert_eq!(places(&out), [NO_PLACE; 4]);
     let at = |b: &Board| b.texts().iter().map(|t| t.position).collect::<Vec<_>>();
-    assert_eq!(at(&read(&out)), at(&board));
+    assert_eq!(at(&read(&out)), at(&read(&old)));
+    assert!(said.contains("4 texts written by an earlier"), "{said}");
+    // the points are all that changed
+    let (before, mut after) = (texts(&old), texts(&out));
+    for (s, _) in blocks(&after) {
+        after[s + 232..s + 240].fill(0);
+        after[s + 244..s + 252].fill(0);
+    }
+    assert_eq!(after, before);
+    let (again, said) = with_a_wider_track(&out);
+    assert_eq!((texts(&again), said.as_str()), (texts(&out), ""));
+}
+
+/// Only what is surely our own fault is repaired. A text at (0, 0) needs nothing, and zeros in a record with a size or
+/// an alignment come from another program: both stay byte for byte, and the save says nothing about them.
+#[test]
+fn zeros_that_are_not_ours_stay() {
+    let old = with_places(&sample(), [0; 8]);
+    // (offset in the geometry block, its new bytes) of every text
+    let at_zero: (usize, &[u8]) = (13, &[0; 8]);
+    let sized: (usize, &[u8]) = (124, &1_719_483i32.to_le_bytes());
+    for (o, v) in [at_zero, sized, (132, &[3]), (240, &[1]), (244, &[1])] {
+        let mut d = texts(&old);
+        for (s, _) in blocks(&d) {
+            d[s + o..s + o + v.len()].copy_from_slice(v);
+        }
+        let (out, said) = with_a_wider_track(&with_texts(&old, &d));
+        assert!(!repaired_by_save(&out), "{o}: Save offered again and again");
+        assert_eq!((texts(&out), said.as_str()), (d, ""), "{o}");
+    }
+}
+
+/// The reader finds something in the file that a save repairs.
+fn repaired_by_save(file: &[u8]) -> bool {
+    read_pcbdoc_bytes("T", file).unwrap().1.repaired_by_save
+}
+
+/// A damaged file that counts Unicode texts but has no table of them: a save leaves that alone, so it is not offered
+/// again and again (review PR 408 r2-1).
+#[test]
+fn a_count_without_a_table_is_nothing_a_save_repairs() {
+    let changed = |file: Vec<u8>, table: bool| {
+        let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
+        let mut count = c.create_stream("/WideStrings6/Header").unwrap();
+        count.write_all(&7u32.to_le_bytes()).unwrap();
+        drop(count);
+        if !table {
+            c.remove_stream("/WideStrings6/Data").unwrap();
+        }
+        c.into_inner().into_inner()
+    };
+    let file = with_wide_table(&sample());
+    assert!(repaired_by_save(&changed(file.clone(), true)));
+    assert!(!repaired_by_save(&changed(file, false)));
+}
+
+/// One wrong text beside a good one: only that one changes.
+#[test]
+fn only_the_text_without_its_place_is_repaired() {
+    let file = aligned();
+    let mut d = texts(&file);
+    let first = blocks(&d)[0].0;
+    d[first + 232..first + 240].fill(0);
+    d[first + 244..first + 252].fill(0);
+    let wrong = with_texts(&file, &d);
+    let (out, said) = with_a_wider_track(&wrong);
+    assert_eq!(texts(&out), texts(&file));
+    assert!(repaired_by_save(&wrong) && !repaired_by_save(&out));
+    assert!(said.contains("1 text written by an earlier"), "{said}");
 }
 
 /// Opening and saving is enough: the same board saved without any change is repaired in every text.
@@ -250,6 +328,14 @@ fn a_damaged_end_of_the_texts_is_reported() {
         let (first, _) = blocks(&texts(&sample()))[0];
         assert_eq!(out[first + 232..first + 240], NO_PLACE);
         assert_eq!(out.len(), texts(&bytes).len());
+        // the damaged record is not repaired: it stays byte for byte and is not counted (review PR 263 r1-1)
+        let (last, _) = *blocks(&texts(&sample())).last().unwrap();
+        assert_eq!(out[last - 5..], texts(&bytes)[last - 5..]);
+        assert!(
+            stats.notes_text().contains("3 texts written by an earlier"),
+            "{:?}",
+            stats.notes
+        );
     }
     assert!(write(&sample()).0.notes.is_empty());
 }
@@ -274,6 +360,79 @@ fn a_designator_moved_on_its_own_stands_at_its_new_position() {
         assert_eq!(d[s + 232..s + 240], NO_PLACE, "{old:?}");
         assert_eq!(d[s + 244..s + 252], d[s + 13..s + 21], "{old:?}");
         assert_eq!(read(&out).texts().get(id).unwrap().position, to);
+    }
+}
+
+/// A record of another type than a text, with both blocks whole, is not repaired even when its geometry looks like a
+/// text of an earlier version: it stays byte for byte and the save names it (review PR 263 r1-1).
+#[test]
+fn a_record_of_an_unknown_type_stays_and_is_reported() {
+    let old = with_places(&sample(), [0; 8]);
+    let mut d = texts(&old);
+    let (last, _) = *blocks(&d).last().unwrap();
+    d[last - 5] = 99;
+    let file = with_texts(&old, &d);
+    let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
+    let stats = write_pcbdoc(&read(&file), &file, &p).unwrap();
+    let out = texts(&std::fs::read(&p).unwrap());
+    let _ = std::fs::remove_file(&p);
+    assert_eq!(out[last - 5..], d[last - 5..]);
+    let (first, _) = blocks(&d)[0];
+    assert_eq!(out[first + 232..first + 240], NO_PLACE);
+    let said = stats.notes_text();
+    assert!(said.contains("3 texts written by an earlier"), "{said}");
+    assert!(said.contains("unknown type 99"), "{said}");
+}
+
+/// An aligned designator moved on its own, by hand in the file's component or in a copy of it, keeps its alignment: the
+/// alignment point goes with it and the save says nothing.
+#[test]
+fn an_aligned_designator_moved_on_its_own_stays_aligned() {
+    let by = |p: [i32; 2]| [p[0] + 1_000_000, p[1] + 300_000];
+    let designator = |b: &Board, c| {
+        let own = |t: &&tr_model::Text| {
+            t.component == Some(c) && t.role == tr_model::TextRole::Designator
+        };
+        let at = b.texts().iter().position(|t| own(&t)).unwrap();
+        (at, b.texts().iter().find(own).unwrap().id)
+    };
+    let file = sample();
+    let board = read(&file);
+    let r1 = board.component_by_designator("R1").unwrap().clone();
+    let (at, _) = designator(&board, r1.id);
+    let mut d = texts(&file);
+    let (s, _) = blocks(&d)[at];
+    let point = by([int(&d[s..], 13), int(&d[s..], 17)]);
+    d[s + 244..s + 248].copy_from_slice(&point[0].to_le_bytes());
+    d[s + 248..s + 252].copy_from_slice(&point[1].to_le_bytes());
+    (d[s + 132], d[s + 240]) = (8, 1);
+    let file = with_texts(&file, &d);
+    let board = read(&file);
+    for copied in [false, true] {
+        let mut b = BoardBuilder::from_board(board.clone());
+        let mut id = r1.id;
+        if copied {
+            id = b.add_component_copy(&r1, &board.component_parts(r1.id));
+            b.translate(id, Point::new(mil(100.0), mil(900.0)));
+        }
+        let (at, text) = designator(b.board(), id);
+        assert!(b.translate(text, Point::new(mil(35.0), mil(-20.0))));
+        let to = b.board().texts().get(text).unwrap().position;
+        let p = std::env::temp_dir().join(format!("tr_text_place_{}.PcbDoc", nonce()));
+        let stats = write_pcbdoc(&b.build(), &file, &p).unwrap();
+        let d = texts(&std::fs::read(&p).unwrap());
+        let _ = std::fs::remove_file(&p);
+        let g = &d[blocks(&d)[at].0..];
+        let two = |o| [int(g, o), int(g, o + 4)];
+        assert_eq!(
+            i64::from(two(13)[0]),
+            tr_model::units::to_refeda(to.x),
+            "copied {copied}"
+        );
+        assert_eq!(two(244), by(two(13)), "copied {copied}");
+        assert_eq!((g[132], g[240]), (8, 1), "copied {copied}");
+        assert_eq!(g[232..240], NO_PLACE, "copied {copied}");
+        assert!(stats.notes.is_empty(), "{:?}", stats.notes);
     }
 }
 
