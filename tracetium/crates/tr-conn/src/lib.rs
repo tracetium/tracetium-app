@@ -2036,7 +2036,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         .iter()
         .flat_map(|c| c.pins.iter().filter_map(|(_, n)| n.clone()))
         .collect();
-    // Q-487: measured on one sheet; with several every labelled bus is its own class of the nets that exist (UNVERIFIED)
+    // Q-487: measured on one sheet; with several every labelled bus is its own class of the nets that exist
+    // (UNVERIFIED)
     let measured_buses = one_sheet.then(|| {
         let exists = |n: &str| net_names.contains(n);
         bus_class::classes(&bus_raw, opts.class_gen.net_bus_sections, &exists)

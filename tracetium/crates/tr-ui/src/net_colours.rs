@@ -6,8 +6,9 @@
 //!
 //! A colour belongs to the object that was clicked: when an edit gives that object's net another name, the colour
 //! goes along. Separate nets of one name (a local net label on several sheets) are coloured one by one on the sheets; a
-//! board knows a net by its name, so there the name has the colour given last. Objects are named by the compiled sheets ([`crate::project::OpenProject::compiled_design`]), which are
-//! asked only when a sheet or a colour has changed, and not during a drag.
+//! board knows a net by its name, so there the name has the colour given last. Objects are named by the compiled sheets
+//! ([`crate::project::OpenProject::compiled_design`]), which are asked only when a sheet or a colour has changed, and
+//! not during a drag.
 use crate::project::OpenProject;
 use crate::{Action, Tool, TracetiumApp};
 use egui::Color32;

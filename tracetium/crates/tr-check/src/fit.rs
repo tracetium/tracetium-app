@@ -192,10 +192,10 @@ impl Fit {
             .collect()
     }
 
-    /// The poured polygons of `after` whose outline box comes nearer to the objects `ids` on their layer than the widest
-    /// clearance of the board: their copper is out of date once the objects are placed. An object next to a pour takes
-    /// copper from it without lying inside its outline, and which rule holds between the two is not asked here: a pour
-    /// too many is poured again and comes out the same.
+    /// The poured polygons of `after` whose outline box comes nearer to the objects `ids` on their layer than the
+    /// widest clearance of the board: their copper is out of date once the objects are placed. An object next to a pour
+    /// takes copper from it without lying inside its outline, and which rule holds between the two is not asked here: a
+    /// pour too many is poured again and comes out the same.
     pub fn pours_hit(after: &Board, ids: &[ObjectId]) -> Vec<PolygonId> {
         let n = after.copper_count();
         let margin = widest_clearance(after);

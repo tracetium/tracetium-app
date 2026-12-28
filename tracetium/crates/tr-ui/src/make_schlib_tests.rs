@@ -29,7 +29,8 @@ fn props(record: &str) -> Props {
     Props(pairs.map(|(k, v)| (k.to_string(), v.to_string())).collect())
 }
 
-/// A part that looks different in all eight positions: a body, a slanted line, a circle, an arc, two pins and a polyline.
+/// A part that looks different in all eight positions: a body, a slanted line, a circle, an arc, two pins and a
+/// polyline.
 const PART: [&str; 10] = [
     "|RECORD=1|Location.X=300|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=ODD|OwnerPartId=-1",
     "|RECORD=14|OwnerIndex=1|OwnerPartId=1|Location.X=290|Location.Y=280|Corner.X=320|Corner.Y=310|IsSolid=T",

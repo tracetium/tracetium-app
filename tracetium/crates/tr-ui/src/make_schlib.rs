@@ -2,8 +2,8 @@
 //!
 //! OUR choices, UNVERIFIED against the reference tool: components are told apart by their library reference and the
 //! look of the symbol (body graphics and pins of all parts and display modes, in the file's order because a later fill
-//! covers an earlier one); parts that differ only in parameters, comment or footprints are one component, taken from the
-//! first part that is neither turned nor mirrored, with a note when those differ; the same
+//! covers an earlier one); parts that differ only in parameters, comment or footprints are one component, taken from
+//! the first part that is neither turned nor mirrored, with a note when those differ; the same
 //! name with another look gets `_2`, `_3` …; the library stands beside the project file under the project's name, is
 //! written at once, joins the project and opens. The sheets are only read, unsaved edits included.
 use std::collections::BTreeSet;

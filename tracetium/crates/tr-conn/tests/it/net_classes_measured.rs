@@ -316,8 +316,8 @@ fn the_classes_reach_the_board_and_are_no_difference_afterwards() {
     assert_eq!((now.nets.len(), now.absent.len()), (1, 3));
 }
 
-/// Not measured, so nothing new is done: with a second sheet a bus is a class of its nets that exist and a harness gives
-/// none.
+/// Not measured, so nothing new is done: with a second sheet a bus is a class of its nets that exist and a harness
+/// gives none.
 #[test]
 fn a_design_of_two_sheets_keeps_the_classes_it_had() {
     let (first, other) = (first(), S::default().sheet());

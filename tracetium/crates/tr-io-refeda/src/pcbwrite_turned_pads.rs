@@ -19,8 +19,8 @@ pub(super) fn alike(q: &Pad, p: &Pad) -> bool {
 }
 
 /// A pad of the file that `p` is a turned or flipped copy of, and the move of its record. The pads of the file are
-/// compared by their own solder-mask setting (a pad closed by the rule is "from the rules", like `p`). `usable`: may the
-/// record of the pad be copied?
+/// compared by their own solder-mask setting (a pad closed by the rule is "from the rules", like `p`). `usable`: may
+/// the record of the pad be copied?
 pub(super) fn source<'a>(
     p: &Pad,
     orig: &'a Board,

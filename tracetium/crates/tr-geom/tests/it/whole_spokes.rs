@@ -697,7 +697,8 @@ mod geom {
         }
     }
 
-    /// A cut-out across a spoke in the next tile: the tiles kept up to date are the fresh pour (review of PR 143, r1-3).
+    /// A cut-out across a spoke in the next tile: the tiles kept up to date are the fresh pour (review of PR 143,
+    /// r1-3).
     #[test]
     fn a_cut_out_in_the_next_tile_takes_the_whole_spoke() {
         let rule = UniformClearance(m(10.0));

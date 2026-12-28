@@ -60,7 +60,8 @@ impl Hole {
             .any(|s| tr_geom::dist::contains_point(s, p))
     }
 
-    /// Where the copper starts (or, from copper, ends) on the way from `from` in the direction `deg`, at most `far` away.
+    /// Where the copper starts (or, from copper, ends) on the way from `from` in the direction `deg`, at most `far`
+    /// away.
     fn edge(&self, from: (f64, f64), deg: f64, far: f64) -> f64 {
         let (s, c) = deg.to_radians().sin_cos();
         let at = |d: f64| self.copper((from.0 + d * c, from.1 + d * s));

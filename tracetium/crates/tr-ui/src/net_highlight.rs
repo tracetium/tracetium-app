@@ -8,7 +8,8 @@
 //! highlight shows the net the object has now; it ends when the object is gone or has no net any more. An object of a
 //! sheet that is placed more than once has one net per placement – when those differ there is no one net to show, and
 //! the command says so. Separate nets of one name (a local net label on several sheets) stay separate: only the
-//! clicked one is shown, and the message says that there are others. UNVERIFIED against the reference tool: the look, and what happens on a repeated sheet.
+//! clicked one is shown, and the message says that there are others. UNVERIFIED against the reference tool: the look,
+//! and what happens on a repeated sheet.
 use crate::project::OpenProject;
 use crate::toast::{Toast, ToastKind};
 use crate::{Action, Tool, TracetiumApp};
@@ -312,8 +313,8 @@ fn ends(ui: &egui::Ui, resp: &egui::Response) -> bool {
     resp.secondary_clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
-/// Draw the highlight over the `sheet` that was just painted: a veil of the paper's colour and the strength `mask`, then
-/// the net alone, `only`. A dark veil on light paper would hide a dark wire instead of showing it.
+/// Draw the highlight over the `sheet` that was just painted: a veil of the paper's colour and the strength `mask`,
+/// then the net alone, `only`. A dark veil on light paper would hide a dark wire instead of showing it.
 pub(crate) fn paint(
     painter: &egui::Painter,
     view: &tr_render::View,

@@ -135,12 +135,13 @@ fn is_whole(r: &[u8]) -> bool {
 }
 
 /// The parts of a geometry block that Tracetium left zero until 2026-12-24: the size of the string, its alignment, both
-/// points and what lies between. The other bytes hold what a text can have there (the font, the wide string, the layer).
+/// points and what lies between. The other bytes hold what a text can have there (the font, the wide string, the
+/// layer).
 const LEFT_ZERO: [std::ops::Range<usize>; 3] = [111..115, 119..226, 230..252];
 
 /// `g` is a text as Tracetium wrote it until 2026-12-24, and it opens at (0, 0) instead of at its position. The
-/// reference tool fills in the size and the alignment of every text it saves, so a text of its own never looks like this,
-/// even with zeros in the second place. A text that does stand at (0, 0) needs no repair.
+/// reference tool fills in the size and the alignment of every text it saves, so a text of its own never looks like
+/// this, even with zeros in the second place. A text that does stand at (0, 0) needs no repair.
 fn lost_its_place(g: &[u8]) -> bool {
     let zero = |at: &std::ops::Range<usize>| g[at.clone()].iter().all(|b| *b == 0);
     g.len() == 252 && LEFT_ZERO.iter().all(zero) && !is_zero(g, POSITION)

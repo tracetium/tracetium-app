@@ -3,14 +3,14 @@
 //! that a change does not concern stays byte for byte, also keys this program does not know.
 //!
 //! What is written follows measured files of the reference tool: the keys and their order in a new section, a new
-//! `UniqueId` for a new variant and for a copy, a copy in front of its source, numbers without a gap after a removal, the
-//! sections behind the documents, one row for a part of several gates, a `Kind=0` row for a fitted part with other values
-//! (`AlternatePart` = its own Comment, empty without one) with the parameter rows right behind it, and that a part left
-//! out changes only its `Kind`, so its values are back when it is fitted again. Alternate parts (`Kind=2`) are read and
-//! kept, never made or changed.
+//! `UniqueId` for a new variant and for a copy, a copy in front of its source, numbers without a gap after a removal,
+//! the sections behind the documents, one row for a part of several gates, a `Kind=0` row for a fitted part with other
+//! values (`AlternatePart` = its own Comment, empty without one) with the parameter rows right behind it, and that a
+//! part left out changes only its `Kind`, so its values are back when it is fitted again. Alternate parts (`Kind=2`)
+//! are read and kept, never made or changed.
 //!
-//! Our choice: `CurrentVariant` follows a renamed variant (the reference tool drops the line). UNVERIFIED: the link of a
-//! part of a repeated sheet, and of a part of more than two gates.
+//! Our choice: `CurrentVariant` follows a renamed variant (the reference tool drops the line). UNVERIFIED: the link of
+//! a part of a repeated sheet, and of a part of more than two gates.
 
 use crate::project::{line_end, numbered};
 use std::ops::Range;

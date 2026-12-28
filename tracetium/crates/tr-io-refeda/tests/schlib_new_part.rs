@@ -533,6 +533,42 @@ fn a_library_of_many_parts_in_one_write() {
     }
     assert!(schlib_of_parts(&parts[1..2], &[]).is_err());
 
+    // the same parts give the same streams again, and every part is stored as in a library of its own
+    let fonts = [font("Arial", 10), font("Courier New", 14)];
+    let streams = |bytes: &[u8]| {
+        let mut c = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+        let of_file: Vec<_> = c.walk().filter(|e| e.is_stream()).collect();
+        let mut all = std::collections::BTreeMap::new();
+        for e in of_file {
+            let mut d = Vec::new();
+            std::io::Read::read_to_end(&mut c.open_stream(e.path()).unwrap(), &mut d).unwrap();
+            all.insert(e.path().to_string_lossy().replace('\\', "/"), d);
+        }
+        all
+    };
+    // each write makes new unique ids
+    let streams = |bytes: &[u8]| {
+        let mut all = streams(bytes);
+        for d in all.values_mut() {
+            let key = b"|UniqueID=";
+            let at: Vec<_> = (0..d.len()).filter(|i| d[*i..].starts_with(key)).collect();
+            for i in at {
+                d[i + key.len()..][..8].fill(b'?');
+            }
+        }
+        all
+    };
+    let file = streams(&built.bytes);
+    assert_eq!(
+        streams(&schlib_of_parts(&parts, &fonts).unwrap().bytes),
+        file
+    );
+    for p in [&parts[0], &parts[2]] {
+        let one = schlib_of_parts(std::slice::from_ref(p), &fonts).unwrap();
+        let stream = format!("/{}/Data", p.name);
+        assert_eq!(streams(&one.bytes)[&stream], file[&stream], "{stream}");
+    }
+
     // names: what a storage cannot be called, its length, and the streams a library has itself
     let taken = ["Res".to_string()];
     for (name, stored) in [
