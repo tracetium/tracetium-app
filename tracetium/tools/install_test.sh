@@ -4150,12 +4150,13 @@ sheets_ok = sheets_ok and mbstep_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbstep_ok")
 # QUEUE Q-237: mbsolid – the window of the live link to SolidCraft, on a machine without SolidCraft; the package carries
 # the plugin (asserted by the script). Here: the choice to follow every save is kept in the config folder; the Fusion
-# add-in is where Fusion looks for it (TRACETIUM_AUTODESK_DIR) and names this program
+# add-in is where Fusion looks for it (TRACETIUM_AUTODESK_DIR) and names the installed program (compared as text: the
+# package is already removed here)
 umso = json.load(open(os.path.join(sys.argv[6], "ui_script_mbsolid.json")))
 _mso_kept = os.path.exists(os.path.join(sys.argv[6], "mbsolid_cfg", "solidcraft_live.txt"))
 _mso_add = os.path.join(sys.argv[6], "autodesk", "FusionAddins", "tracetium_fusion_live")
 _mso_fusion = (all(os.path.exists(os.path.join(_mso_add, n)) for n in ("tracetium_fusion_live.py", "tracetium_fusion_live.manifest", "link_core.py"))
-               and os.path.isfile(json.load(open(os.path.join(_mso_add, "settings.json")))["program"]))
+               and os.path.realpath(json.load(open(os.path.join(_mso_add, "settings.json")))["program"]) == os.path.realpath(sys.argv[4]))
 mbsolid_ok = (_mso_kept and _mso_fusion and umso.get("ok") is True and umso.get("steps_done") == umso.get("steps_total"))
 print("Q-237 mbsolid", mbsolid_ok, umso.get("steps_done"), "/", umso.get("steps_total"), "kept", _mso_kept, "Fusion add-in", _mso_fusion, file=sys.stderr)
 sheets_ok = sheets_ok and mbsolid_ok
