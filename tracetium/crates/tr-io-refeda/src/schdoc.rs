@@ -12,10 +12,9 @@ pub const UNIT: Coord = 25_400_000;
 /// One `_Frac` step (1e-5 unit) in internal units.
 pub const FRAC: Coord = 254;
 
+/// A length of a record. One beyond the range is 0; the readers refuse a file that holds one (`sheet_range::check`).
 fn num(p: &Props, k: &str) -> Coord {
-    let whole = p.get_i64(k).unwrap_or(0);
-    let frac = p.get_i64(&format!("{k}_Frac")).unwrap_or(0);
-    whole * UNIT + frac * FRAC
+    crate::sheet_range::length(p, k).unwrap_or(0)
 }
 
 fn pt(p: &Props, kx: &str, ky: &str) -> Point {
@@ -156,7 +155,10 @@ fn object(id: u32, p: Props) -> SchObject {
         }
         SchKind::SheetSymbol => {
             let (w, h) = (num(&p, "XSize"), num(&p, "YSize"));
-            o.corner = Some(Point::new(o.location.x + w, o.location.y - h));
+            o.corner = Some(Point::new(
+                o.location.x.saturating_add(w),
+                o.location.y.saturating_sub(h),
+            ));
         }
         SchKind::SheetEntry => {
             o.style = int(&p, "Side") as i32;
@@ -226,6 +228,7 @@ pub fn parse_file_header(file_name: &str, data: &[u8]) -> crate::Result<Sheet> {
             let body = &bytes[4..];
             let p = records::parse_props(body);
             count_key(i, &p, "LocationCount", body.len())?;
+            crate::sheet_range::check(i, &p)?;
             if i == 0 {
                 // the sheet record: its font table (`SchFont::table_from`)
                 count_key(i, &p, "FontIdCount", body.len())?;
@@ -251,7 +254,8 @@ pub fn parse_file_header(file_name: &str, data: &[u8]) -> crate::Result<Sheet> {
 /// objects of a sheet – connectors (record 215), their entries (216) and type labels (217), signal harnesses (218) –
 /// live there, after a header record of their own. Object `i` = record `i` after that header; a child's `OwnerIndex`
 /// counts in this list and is OMITTED when it is 0 (`OwnerIndexAdditionalList=T` marks every child). Binary records
-/// are kept as `RECORD=-<kind>` like in `FileHeader`. A stream without its header record yields nothing.
+/// are kept as `RECORD=-<kind>` like in `FileHeader`. A stream without its header record yields nothing. An object with a
+/// place beyond the coordinate range is marked deleted ([`crate::sheet_range::left_out`]).
 pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
     let raw = records::split_raw_lenient(data)?;
     let mut it = raw.into_iter();
@@ -259,7 +263,8 @@ pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
         Some((0, bytes)) if records::parse_props(&bytes[4..]).get("HEADER").is_some() => {}
         _ => return Ok(Vec::new()),
     }
-    it.enumerate()
+    let mut list = it
+        .enumerate()
         .map(|(i, (kind, bytes))| {
             let p = if kind == 0 {
                 let body = &bytes[4..];
@@ -280,7 +285,9 @@ pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
             o.raw = Some(bytes.to_vec());
             Ok(o)
         })
-        .collect()
+        .collect::<crate::Result<Vec<_>>>()?;
+    crate::sheet_range::leave_out(&mut list);
+    Ok(list)
 }
 
 /// Serialise the `FileHeader` stream: untouched objects (with `raw`) are copied byte for byte, edited ones are written
