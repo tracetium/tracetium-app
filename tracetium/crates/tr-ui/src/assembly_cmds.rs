@@ -410,6 +410,8 @@ impl crate::TracetiumApp {
             if used.is_some() {
                 ui.close();
             }
+            ui.separator();
+            self.solidcraft_live_item(ui);
         });
         if let Some(cmd) = used {
             self.assembly_run(&k, cmd);
