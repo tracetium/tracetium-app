@@ -757,9 +757,9 @@ fn a_via_rule_that_is_not_evaluated_is_named_by_each_check_that_uses_it() {
             assert_eq!(n, if blind { 0 } else { found }, "{types:?} blind={blind}");
         };
         // two vias on four layers; one pair of holes
-        named(&[rings.clone()], &["Ring strict"], 8);
-        named(&[spacing.clone()], &["Holes strict"], 1);
-        let both = [RuleType::Clearance, rings.clone()];
+        named(std::slice::from_ref(&rings), &["Ring strict"], 8);
+        named(std::slice::from_ref(&spacing), &["Holes strict"], 1);
+        let both = [RuleType::Clearance, RuleType::MinimumAnnularRing];
         named(&both, &["Copper", "Ring strict"], 8);
         named(&[RuleType::HoleSize], &[], 0);
     }
