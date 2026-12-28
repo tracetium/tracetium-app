@@ -25,6 +25,7 @@ mod lib_update_scripts;
 mod manage_variant_scripts;
 mod net_colour_scripts;
 mod net_highlight_scripts;
+mod pad_scripts;
 mod pdn_scripts;
 mod port_sheet_scripts;
 mod pour_edge_scripts;
@@ -77,6 +78,7 @@ pub(super) const MODULES: &[Lookup] = &[
     pour_edge_scripts::script,
     port_sheet_scripts::script,
     route_scripts::script,
+    pad_scripts::script,
     save_scripts::script,
     wire_scripts::script,
     sheet_from_scripts::script,

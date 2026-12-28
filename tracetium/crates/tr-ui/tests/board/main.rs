@@ -17,6 +17,7 @@ mod board_component_clipboard;
 mod board_convert;
 mod board_copy_reference;
 mod board_cutouts;
+mod board_delete_pads;
 mod board_dimension_edit;
 mod board_dimension_follow;
 mod board_dimension_handles;
