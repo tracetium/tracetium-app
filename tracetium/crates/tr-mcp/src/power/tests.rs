@@ -272,6 +272,20 @@ fn a_net_in_use_leaves_the_setup_only_with_its_devices() {
 }
 
 #[test]
+fn a_net_that_leaves_takes_its_impedance_input_along() {
+    let mut s = Setup::new();
+    s.set(json!({"rails": [{"net": "VCORE", "role": "supply"}, {"net": "GND", "role": "ground"}]}));
+    let id = |doc: &PowerNetwork, net: &str| doc.nets.iter().find(|n| n.net == net).unwrap().id;
+    let mut z = tr_pdn_tree::impedance::ImpedanceInput::new(id(&s.doc, "VCORE"));
+    z.ret = Some(id(&s.doc, "GND"));
+    s.doc.impedance = vec![z];
+    s.set(json!({"rails": [{"net": "GND", "role": "not_power"}]}));
+    assert_eq!(s.doc.impedance[0].ret, None);
+    s.set(json!({"rails": [{"net": "VCORE", "role": "undecided"}]}));
+    assert!(s.doc.impedance.is_empty());
+}
+
+#[test]
 fn a_net_that_left_the_schematic_is_named_and_can_be_taken_out() {
     let mut s = Setup::new();
     s.set(json!({"rails": [{"net": "VCORE", "role": "supply"}]}));

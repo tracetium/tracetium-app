@@ -16,7 +16,7 @@ use On::*;
 
 #[derive(Default)]
 pub(crate) struct Draw {
-    objects: Vec<SchObject>,
+    pub(crate) objects: Vec<SchObject>,
 }
 
 impl Draw {

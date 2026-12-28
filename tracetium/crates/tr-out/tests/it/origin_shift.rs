@@ -1,4 +1,4 @@
-//! Q-395: the same board with two origins. In the files that count from the relative origin every coordinate differs
+//! The same board with two origins. In the files that count from the relative origin every coordinate differs
 //! by exactly the shift; the files that count from the absolute origin are the same bytes.
 use tr_model::{Board, BoardBuilder, Point};
 use tr_out::assembly::{pick_and_place_csv, PnpOptions, Variant};

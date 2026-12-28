@@ -3,10 +3,11 @@ use super::*;
 
 /// QUEUE Q-250: the sample project with two damaged libraries (test input, `install_steps.json`): the list of
 /// Sample.SchLib names a component the file does not have, a footprint of Sample.PcbLib has a wrong name length. Each
-/// library opens from the Projects panel and Messages says what could not be read. Nothing is saved.
+/// library opens from the Projects panel and Messages says what could not be read. The board holds a rule length that
+/// is no number: it opens and Messages names the rule. Nothing is saved.
 pub(super) fn damaged_libraries(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
-    let open = |doc: &str, says: &str| {
+    let open = |doc: &str, says: String| {
         vec![
             k(
                 &format!("Projects › double-click {doc}"),
@@ -15,9 +16,7 @@ pub(super) fn damaged_libraries(arg: &str) -> Option<Vec<(String, Step)>> {
             k(&format!("{doc} tab open"), Step::WaitTab(c(doc))),
             k(
                 &format!("Messages: {doc} is damaged"),
-                Step::WaitPrefix(format!(
-                    "[Warning] {doc}: damaged, not everything could be read – {says}"
-                )),
+                Step::WaitPrefix(format!("[Warning] {doc}: {says}")),
             ),
         ]
     };
@@ -39,10 +38,15 @@ pub(super) fn damaged_libraries(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::ClickContains(c("Other Documents")),
         ),
     ];
-    v.extend(open("Sample.SchLib", "REX: in the library's list"));
+    let part = |says: &str| format!("damaged, not everything could be read – {says}");
+    v.extend(open("Sample.SchLib", part("REX: in the library's list")));
     v.extend(open(
         "Sample.PcbLib",
-        "/R0603: the length of the name in its data is wrong",
+        part("/R0603: the length of the name in its data is wrong"),
+    ));
+    v.extend(open(
+        "Demo.PcbDoc",
+        c("rule HoleSize: not a usable length, read as 0: MINLIMIT \"xmil\""),
     ));
     Some(v)
 }

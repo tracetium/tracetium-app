@@ -293,3 +293,85 @@ fn wire_width_for_one_and_many_saved() {
     let back = tr_io_refeda::schdoc::read_schdoc(&dir.join(DOC)).unwrap();
     assert!(back.of_kind(SchKind::Wire).all(|w| w.line_width == 2));
 }
+
+#[test]
+fn location_of_a_wire_is_where_it_starts() {
+    let (mut h, dir) = harness();
+    let wire = sheet(&h).of_kind(SchKind::Wire).next().unwrap().clone();
+    let first = wire.points[0];
+    let state = h.state_mut().project.as_mut().unwrap();
+    state.selection.insert(DOC.into(), vec![wire.id]);
+    h.run();
+    let shown = |c: i64| format!("{}mil", tr_model::units::to_mil(c));
+    retype(&mut h, &shown(first.x), "4100mil");
+    let points = sheet(&h).get(wire.id).unwrap().points.clone();
+    assert_eq!(points[0], tr_model::Point::new(mil(4100.0), first.y));
+    assert_eq!(points.len(), wire.points.len());
+    assert!(
+        h.query_all(by().role(Role::TextInput))
+            .any(|n| n.value().as_deref() == Some("4100mil")),
+        "the field keeps showing where the wire starts"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_location_too_far_away_to_move_from_is_said() {
+    let (mut h, dir) = harness();
+    let wire = sheet(&h).of_kind(SchKind::Wire).next().unwrap().clone();
+    let project = h.state_mut().project.as_mut().unwrap();
+    let objects = &mut project.editor(DOC).unwrap().sheet.objects;
+    let o = objects.iter_mut().find(|o| o.id == wire.id).unwrap();
+    o.points[0].x = i64::MIN + mil(100_000.0);
+    let before = o.points.clone();
+    project.selection.insert(DOC.into(), vec![wire.id]);
+    h.run();
+    let shown = format!("{}mil", tr_model::units::to_mil(before[0].x));
+    retype(&mut h, &shown, "300000mil");
+    assert_eq!(sheet(&h).get(wire.id).unwrap().points, before);
+    let said = h.state().messages.join("\n");
+    assert!(said.contains("too far away to be moved"), "{said}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The Messages name a harness object that was left out because its place is out of range; the sheet opens.
+#[test]
+fn a_harness_object_left_out_of_a_sheet_is_said() {
+    use std::io::Write;
+    let dir = std::env::temp_dir().join(format!("tr-ui-far-harness-{}", std::process::id()));
+    let prj = tr_io_refeda::sample::write_harness_project(&dir).unwrap();
+    let mut data = tr_io_refeda::sample::harness_additional_bytes();
+    let bad = b"|RECORD=218|LocationCount=2|X1=100|Y1=240|X2=99999999999999|Y2=240\0";
+    data.extend((bad.len() as u32).to_le_bytes());
+    data.extend(bad);
+    let mut file = cfb::open_rw(prj.with_file_name("Harness.SchDoc")).unwrap();
+    let mut stream = file.create_stream("/Additional").unwrap();
+    stream.write_all(&data).unwrap();
+    drop(stream);
+    drop(file);
+
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document("Harness.SchDoc");
+    let mut h = Harness::builder().build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    let said = h.state().messages.join("\n");
+    let line =
+        "Harness.SchDoc: damaged, not everything could be read – harness object left out: record";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+
+    // a cut-off stream: none of them, and that is said
+    let mut file = cfb::open_rw(prj.with_file_name("Harness.SchDoc")).unwrap();
+    let mut stream = file.create_stream("/Additional").unwrap();
+    stream.write_all(&data[..data.len() - 9]).unwrap();
+    drop(stream);
+    drop(file);
+    h.state_mut().open_project(&prj).unwrap();
+    h.state_mut().open_document("Harness.SchDoc");
+    h.run();
+    let said = h.state().messages.join("\n");
+    let line =
+        "Harness.SchDoc: damaged, not everything could be read – harness objects not loaded: ";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+    let _ = std::fs::remove_dir_all(dir);
+}

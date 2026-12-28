@@ -452,12 +452,16 @@ pub(super) fn net_scope(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::Click(c("Higher Level Names Take Priority")),
         ),
         k(
+            "Append Sheet Numbers to Local Nets on",
+            Step::Click(c("Append Sheet Numbers to Local Nets")),
+        ),
+        k(
             "Allow Single Pin Nets on",
             Step::Click(c("Allow Single Pin Nets")),
         ),
         k(
-            "5 options changed",
-            Step::WaitLabel(c("5 options changed – OK writes the project file"), 1),
+            "6 options changed",
+            Step::WaitLabel(c("6 options changed – OK writes the project file"), 1),
         ),
         k("OK", Step::Click(c("OK"))),
         k("the window is closed", Step::WaitGone(title.clone())),

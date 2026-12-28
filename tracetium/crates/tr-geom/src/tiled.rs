@@ -768,7 +768,7 @@ impl TiledPour {
             if part.hole || !same_net(o.net, self.net) {
                 continue;
             }
-            let mode = connect_mode(o, &self.opts);
+            let mode = connect_mode(o, self.layer, &self.opts);
             let PadConnect::Thermal {
                 gap,
                 spoke_hw,
@@ -819,7 +819,7 @@ impl TiledPour {
                     }
                 }
             }
-            let lines = crate::spokes::land_spokes(o, &part.shape, mode, &self.opts);
+            let lines = crate::spokes::land_spokes(o, self.layer, &part.shape, mode, &self.opts);
             let mut connected = 0u8;
             if !near.is_empty() {
                 // the kept pieces abut along the tile seams: one overlay of

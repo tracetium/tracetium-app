@@ -222,14 +222,16 @@ fn row(family: &str, r: &Row) -> Result<Package, String> {
 
 /// Parse a batch file. Rows that cannot be used come back as `Err("<row n> <name>: <reason>")` next to the good ones.
 pub fn parse_batch_csv(text: &str) -> Result<Vec<Result<BatchRow, String>>, String> {
+    // a spreadsheet saves "CSV UTF-8" with a mark in front of the first field
     let mut lines = text
+        .trim_start_matches('\u{feff}')
         .lines()
         .map(str::trim_end)
         .filter(|l| !l.trim().is_empty());
     let family = lines
         .next()
         .and_then(|l| l.split(',').next())
-        .map(|f| f.trim().trim_start_matches('\u{feff}').to_ascii_uppercase())
+        .map(|f| f.trim().to_ascii_uppercase())
         .filter(|f| !f.is_empty())
         .ok_or("empty file – row 1 must name the package family")?;
     let head: Vec<String> = lines
@@ -263,6 +265,15 @@ pub fn parse_batch_csv(text: &str) -> Result<Vec<Result<BatchRow, String>>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_utf8_mark_of_a_spreadsheet_is_skipped() {
+        let csv = "Chip2PinSM,,\nFootprintName,Lmin\nX1,1.5\n";
+        let plain = parse_batch_csv(csv).unwrap();
+        for marked in [format!("\u{feff}{csv}"), format!("\u{feff}\n{csv}")] {
+            assert_eq!(parse_batch_csv(&marked).unwrap().len(), plain.len());
+        }
+    }
 
     #[test]
     fn chip_and_soic_rows() {
