@@ -241,3 +241,36 @@ fn a_damaged_list_does_not_keep_the_board_from_being_saved() {
         }
     }
 }
+
+/// One record number that is not a number: a deleted via is saved, that number stays as it was and all others follow.
+/// A deleted pad goes in the removal pass, which refuses such a file.
+#[test]
+fn one_unreadable_record_number_does_not_stop_the_others() {
+    let t = Tmp::new("unreadable_number");
+    let file = listed(&t);
+    let b = read(&file);
+    let without = |id: ObjectId| {
+        let mut e = BoardBuilder::from_board(b.clone());
+        e.remove(id);
+        e.build()
+    };
+    let via = without(b.vias().iter().next().unwrap().id.into());
+    let pad = without(b.pads().iter().next().unwrap().id.into());
+    // the first list entry is copied with its first number spoilt
+    let key = "PRIMITIVEINDEX=";
+    let good = texts(&streams(&file)[UNION])[0].clone();
+    let at = good.find(key).unwrap() + key.len();
+    let bad = format!("{}Z{}", &good[..at], &good[at + 1..]);
+    let damaged = with_stream(&file, UNION, |d| d.extend(text(&bad)));
+    let whole = texts(&streams(&t.save(&via, &file).unwrap())[UNION]);
+    let saved = texts(&streams(&t.save(&via, &damaged).unwrap())[UNION]);
+    assert_ne!(
+        whole,
+        texts(&streams(&file)[UNION]),
+        "the deletion moves numbers"
+    );
+    assert_eq!(saved[..whole.len()], whole[..]);
+    assert!(saved[whole.len()].contains("PRIMITIVEINDEX=Z"));
+    let refused = t.save(&pad, &damaged).unwrap_err();
+    assert!(refused.contains("not a record number"), "{refused}");
+}

@@ -25,8 +25,13 @@ pub(crate) fn names(streams: &Streams) -> BTreeSet<String> {
 }
 
 /// Gives the entries of one list their new numbers; the ones of records that are gone go. Nothing is changed when the
-/// list cannot be read.
-pub(crate) fn renumber(streams: &mut Streams, list: &str, moved: Moved) -> crate::Result<()> {
+/// list cannot be read. `strict`: see [`text_side_stream`].
+pub(crate) fn renumber(
+    streams: &mut Streams,
+    list: &str,
+    moved: Moved,
+    strict: bool,
+) -> crate::Result<()> {
     match list {
         "PadViaCacheLibraryLinksSection" => library_links(streams, moved),
         "DrillManager" => drill_table(streams, moved),
@@ -43,6 +48,7 @@ pub(crate) fn renumber(streams: &mut Streams, list: &str, moved: Moved) -> crate
                     .then(|| format!("REF{n}OBJID"))
             },
             None,
+            strict,
         ),
         name => text_side_stream(
             streams,
@@ -53,6 +59,7 @@ pub(crate) fn renumber(streams: &mut Streams, list: &str, moved: Moved) -> crate
                 Some(format!("PRIM{n}ID"))
             },
             None,
+            strict,
         ),
     }
 }
@@ -66,7 +73,8 @@ pub(crate) fn renumber_all(streams: &mut Streams, moved: Moved) -> Vec<String> {
         let own = |n: &str| stem(n) == list;
         let mut work: Vec<_> = streams.iter().filter(|(n, _)| own(n)).cloned().collect();
         let data = format!("{list}/Data");
-        if renumber(&mut work, &list, moved).is_err() || find(&work, &data) == find(streams, &data)
+        if renumber(&mut work, &list, moved, false).is_err()
+            || find(&work, &data) == find(streams, &data)
         {
             continue;
         }
