@@ -15,6 +15,10 @@ const AUTO_ROOM_BRACKET: std::ops::Range<f64> = mils(78.2)..mils(80.4);
 /// Line lengths for which one piece of the line did not follow the rule with a TrueType text on it.
 const SHORT_LINE: std::ops::RangeInclusive<f64> = mils(120.0)..=mils(160.0);
 
+/// Sine of the smallest slope (30 degrees) for which the gap for a horizontal text was measured; a little less, so that
+/// 30 degrees itself counts.
+const STEEP: f64 = 0.5 - 1e-9;
+
 /// Distance between two points along a direction (kind 1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Linear {
@@ -158,7 +162,7 @@ impl LinearDiameter {
     }
 }
 
-fn check_edges(references: &[Reference]) -> Result<(), DimError> {
+pub(crate) fn check_edges(references: &[Reference]) -> Result<(), DimError> {
     references
         .iter()
         .try_for_each(|r| check_sizes(&[r.edge.unwrap_or(0)]))
@@ -221,7 +225,6 @@ fn span(out: &mut Drawing, d: &Span, style: &Style, measure: Measure) -> SpanHan
 
     let label = Label::of_style(style.format.length(len), style, measure);
     style.format.note(out);
-    style.note_line_width(out);
     let first = if points[0].0 <= points[1].0 { 0 } else { 1 };
     let angle = if zero { 0.0 } else { read.angle };
     let line = Frame::new(ends[first], angle);
@@ -312,10 +315,13 @@ fn line_and_text(
             (start, start.max(0.0) + label.w + 2.0 * gap)
         }
         TextPosition::UniDirectional => {
-            if f.u.y != 0.0 {
+            let (before, after) = level_gap(label, f.u, gap);
+            // measured: a level line, and a steep one that leaves the box through its lower and upper edge
+            let steep = f.u.y.abs() >= STEEP;
+            let upright = (before + after) * f.u.y.abs() >= label.h + 2.0 * gap - 1.0;
+            if f.u.y != 0.0 && !(steep && upright) {
                 out.note(Finding::HorizontalTextOnTiltedLine);
             }
-            let (before, after) = level_gap(label, f.u, gap);
             (len / 2.0 - before, len / 2.0 + after)
         }
         // the text stands beside the line: two halves that meet

@@ -1,10 +1,10 @@
-//! Library tools (R14, QUEUE Q-300): `footprint_wizard` = Tools › IPC Compliant Footprint Wizard… › Finish without the
+//! Library tools: `footprint_wizard` = Tools › IPC Compliant Footprint Wizard… › Finish without the
 //! window. The input is typed into the wizard's own fields ([`WizardSpec`]), the window's maths makes the footprint and
 //! the window's Finish writes it ([`OpenProject::add_generated_footprint`]); a project without footprint library gets
 //! a new one ([`OpenProject::new_footprint_library`]). Nothing here computes a pad.
-//! `import_library_items` (Q-301 step 4) = a `.kicad_mod` footprint file imported into a project PcbLib
+//! `import_library_items` = a `.kicad_mod` footprint file imported into a project PcbLib
 //! ([`OpenProject::import_footprint`]); a `.kicad_sym` symbol file goes to [`crate::library_symbol::import_symbols`]
-//! (Q-301 step 7). Every library tool is dispatched from session.rs by ONE arm ([`handles`]).
+//! Every library tool is dispatched from session.rs by ONE arm ([`handles`]).
 use crate::safety;
 use crate::session::{failed, ok, ToolError, ToolResult};
 use serde_json::{json, Map, Value};
@@ -95,7 +95,7 @@ fn pcblibs(p: &OpenProject) -> Vec<String> {
 pub fn handles(name: &str) -> bool {
     matches!(
         name,
-        "footprint_wizard" | "create_symbol" | "import_library_items"
+        "footprint_wizard" | "create_symbol" | "import_library_items" | "set_footprint_model"
     )
 }
 
@@ -104,6 +104,7 @@ pub fn call(app: &mut TracetiumApp, name: &str, args: &Value) -> ToolResult {
     match name {
         "footprint_wizard" => footprint_wizard(app, args),
         "create_symbol" => crate::library_symbol::create_symbol(app, args),
+        "set_footprint_model" => set_footprint_model(app, args),
         _ => import_library_items(app, args),
     }
 }
@@ -259,7 +260,7 @@ pub fn footprint_wizard(app: &mut TracetiumApp, args: &Value) -> ToolResult {
     )
 }
 
-/// The tool `import_library_items` (R14 phase 2; `.kicad_sym` → [`crate::library_symbol::import_symbols`]): the footprint of a `.kicad_mod` file (read only, anywhere, size
+/// The tool `import_library_items` (`.kicad_sym` → [`crate::library_symbol::import_symbols`]): the footprint of a `.kicad_mod` file (read only, anywhere, size
 /// capped by its reader) → a new footprint in a PcbLib of the project (`library`, else the first; none → a new
 /// `<project>.PcbLib`, joined to the project). Never overwrites; what the library cannot take is named in `losses`.
 pub fn import_library_items(app: &mut TracetiumApp, args: &Value) -> ToolResult {
@@ -337,6 +338,63 @@ pub fn import_library_items(app: &mut TracetiumApp, args: &Value) -> ToolResult 
         line,
         json!({"name": r.name, "library": r.library, "created_library": target.is_none(), "pads": r.pads,
             "lines": r.lines, "warnings": warnings, "losses": r.losses}),
+    )
+}
+
+/// The tool `set_footprint_model` = PCB Library › 3D Model… › Save to Library (or Remove 3D Model): the STEP file
+/// `path` becomes the 3D model of a footprint of a PcbLib of the project; `remove` takes its 3D bodies away.
+fn set_footprint_model(app: &mut TracetiumApp, args: &Value) -> ToolResult {
+    use tr_ui::footprint_model::ModelPlace;
+    let Some(p) = app.project.as_mut() else {
+        return Err(
+            ToolError::new("no_project", "No project is open in the window")
+                .hint("open one with the tool open_project"),
+        );
+    };
+    let invalid = |m: String| ToolError::new("invalid", m);
+    let Pick { libs, target, .. } = pick_pcblib(p, args)?;
+    let doc = target.ok_or_else(|| invalid(listed(&libs)))?;
+    writable(p, &doc, &libs)?;
+    let name = args["footprint"].as_str().unwrap_or_default();
+    let axes = |key: &str| {
+        ["x", "y", "z"].map(|k| {
+            args[key][k]
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0)
+        })
+    };
+    // the window's own limits judge the place; only what no length can hold is cut here
+    let offset = axes("offset").map(|v| tr_model::units::mm(v.clamp(-1e6, 1e6)));
+    let place = ModelPlace {
+        offset,
+        rotation: axes("rotation"),
+    };
+    let path = args["path"].as_str().map(str::trim).unwrap_or_default();
+    let remove = args["remove"].as_bool().unwrap_or(false);
+    let model = match (remove, path.is_empty()) {
+        (true, true) => None,
+        (false, false) => {
+            let file = p.dir.join(path);
+            Some(tr_ui::footprint_model::Model::open(&file).map_err(failed)?)
+        }
+        _ => {
+            return Err(invalid(
+                "give path (a STEP file) or remove = true, one of them".into(),
+            ))
+        }
+    };
+    let size = model.as_ref().map(|m| {
+        let (lo, hi) = m.bounds(&place);
+        [0, 1, 2].map(|k| f64::from(hi[k] - lo[k]))
+    });
+    let text = p
+        .set_footprint_model(&doc, name, model.as_ref().map(|m| (m, place)))
+        .map_err(|e| invalid(e).hint("list_footprints shows the names of the footprints"))?;
+    app.messages.push(text.clone());
+    ok(
+        format!("{text} – written to disk at once, no undo step"),
+        json!({"library": doc, "footprint": name, "size_mm": size}),
     )
 }
 

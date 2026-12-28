@@ -35,6 +35,7 @@ pub mod lockfile;
 pub mod num;
 pub mod pcb_lib;
 pub mod pcb_read;
+mod pcb_stack;
 pub mod pcb_write;
 pub mod prl;
 pub mod project;

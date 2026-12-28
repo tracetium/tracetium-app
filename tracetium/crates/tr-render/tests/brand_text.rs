@@ -1,5 +1,5 @@
-//! Sheet entry names and port names use the record's own `TextColor` (View › Theme › Document Colours, default since
-//! the owner's 2026-11-07 rule, and in outputs); with Document Colours off the brand text colour. Synthetic sheet, no private data.
+//! Sheet entry names and port names use the record's own `TextColor` (View › Theme › Document Colours, the default,
+//! and in outputs); with Document Colours off the brand text colour. Synthetic sheet, no private data.
 use egui::{Color32, Context, LayerId, Pos2, Rect};
 use tr_model::sch::{Props, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Point, Rect as WRect};
@@ -72,7 +72,7 @@ fn colour_of(v: &[(String, Color32)], name: &str) -> Color32 {
 #[test]
 fn entry_and_port_names_take_the_brand_text_colour() {
     let sh = sheet();
-    // owner 2026-11-07: documents in their own colours by default – the record's TextColor
+    // documents in their own colours by default – the record's TextColor
     let def = text_colours(&sh);
     assert_eq!(colour_of(&def, "ENTRY_A"), Color32::from_rgb(255, 0, 0));
     assert_eq!(colour_of(&def, "PORT_B"), Color32::from_rgb(255, 0, 0));

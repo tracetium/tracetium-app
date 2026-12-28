@@ -175,14 +175,18 @@ impl Turn {
 }
 
 /// Does the turn `t` about the symbol origin carry the child `cb` of a symbol at `b_origin` onto the child `ce` of
-/// a symbol at `e_origin`? (Anchor, corner box and every point.)
+/// a symbol at `e_origin`? (Anchor, corner box and every point. A line has no anchor: its location only repeats a point,
+/// and the editor leaves one at the sheet origin where it is.)
 fn carried(t: Turn, b_origin: Point, e_origin: Point, cb: &SchObject, ce: &SchObject) -> bool {
     let was = |p: Point| t.apply(p - b_origin);
     let is = |p: Point| p - e_origin;
     let boxed = |p: Point, q: Point| (p.x.min(q.x), p.y.min(q.y), p.x.max(q.x), p.y.max(q.y));
     let anchor = match (cb.corner, ce.corner) {
         (Some(c0), Some(c1)) => boxed(was(cb.location), was(c0)) == boxed(is(ce.location), is(c1)),
-        (None, None) => was(cb.location) == is(ce.location),
+        (None, None) => {
+            (cb.kind.is_drawn_by_points() && !cb.points.is_empty())
+                || was(cb.location) == is(ce.location)
+        }
         _ => false,
     };
     anchor

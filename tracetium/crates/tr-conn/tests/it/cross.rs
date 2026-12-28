@@ -218,7 +218,11 @@ fn every_kind_of_net_object_names_its_net_and_the_net_names_them_back() {
     let vcc = bd.net("VCC");
     let sig = bd.net("SIG");
     let bd = bd.build();
-    let m = map(&[("Main.SchDoc", &sh)], &Options::default(), &bd);
+    let opts = Options {
+        port_names: true,
+        ..Options::default()
+    };
+    let m = map(&[("Main.SchDoc", &sh)], &opts, &bd);
     let (r1_2, r2_2) = (pin(&sh, r1, "2"), pin(&sh, r2, "2"));
     let mut on_vcc = m.objects_of_net("VCC").to_vec();
     on_vcc.sort();

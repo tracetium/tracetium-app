@@ -194,7 +194,7 @@ pub(super) fn off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
     let sch = c("Child.SchDoc");
-    let clash = "[Error] Duplicate nets: SIG: 2 separate nets have this name";
+    let clash = "[Error] Duplicate nets: SIG: 2 separate nets have this name – Child.SchDoc (R1-1), Child.SchDoc (R1-2); an off sheet connector joins";
     let validate = |violations: usize| {
         vec![
             k("Project", Step::Click(c("Project"))),
@@ -344,6 +344,73 @@ pub(super) fn place_off_sheet_connector(arg: &str) -> Option<Vec<(String, Step)>
         ),
         key("close the menu (Escape)", egui::Key::Escape),
         k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
+
+/// QUEUE Q-418: the sheet symbol of Top.SchDoc becomes `Repeat(CH,1,3)` in Properties. Project › Validate finds
+/// four nets, GND and the SIG of each channel, and no fault; before that, with the channels the wrong way round (`Repeat(CH,3,1)`) it says why
+/// the sheet is not repeated.
+pub(super) fn repeated_sheet(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |path: &str, s: Step| (c(path), s);
+    let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
+    let sch = c("Top.SchDoc");
+    let rename = |from: &str, to: &str| {
+        vec![
+            k(
+                "sheet: click the sheet symbol (2000,4500) mil",
+                Step::ClickWorld(sch.clone(), 2000.0, 4500.0),
+            ),
+            k("settle (Properties)", Step::Frames(5)),
+            k(
+                &format!("Properties › Designator field ({from})"),
+                Step::ClickField(c(from)),
+            ),
+            k("settle (field focused)", Step::Frames(5)),
+            k(
+                "select the old designator",
+                Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+            ),
+            k(&format!("type {to}"), Step::Type(c(to))),
+            key("Enter applies the field", egui::Key::Enter),
+            k("settle", Step::Frames(5)),
+            k("Project", Step::Click(c("Project"))),
+            k(
+                "Project › Validate PCB Project",
+                Step::Click(c("Validate PCB Project")),
+            ),
+        ]
+    };
+    let mut v = open_project(arg);
+    v.extend([
+        k(
+            "Projects › double-click Top.SchDoc",
+            Step::DoubleClick(c("Top.SchDoc"), false),
+        ),
+        k("Top.SchDoc tab open", Step::WaitTab(sch.clone())),
+        k("settle (view fitted)", Step::Frames(10)),
+    ]);
+    v.extend(rename("Child", "Repeat(CH,3,1)"));
+    v.extend([
+        k(
+            "Messages: 2 nets, 1 violation",
+            Step::WaitLabel(header(1), 1),
+        ),
+        k(
+            "Messages: why the sheet is not repeated",
+            Step::WaitPrefix(c("[Error] Sheet symbols: Sheet symbol Repeat(CH,3,1) on Top.SchDoc is compiled as one sheet: the last channel comes before the first")),
+        ),
+    ]);
+    v.extend(rename("Repeat(CH,3,1)", "Repeat(CH,1,3)"));
+    v.extend([
+        k(
+            "Messages: GND and the net SIG of each channel, no violation",
+            Step::WaitLabel(c("Validate Demo: 2 sheets, 4 nets, 0 violations"), 1),
+        ),
+        k(
+            "Messages: no finding on the sheet symbol",
+            Step::WaitNoPrefix(c("[Error] Sheet symbols:")),
+        ),
     ]);
     Some(v)
 }

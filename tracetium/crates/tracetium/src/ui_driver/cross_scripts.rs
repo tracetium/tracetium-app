@@ -210,3 +210,111 @@ pub(super) fn cross_select(arg: &str) -> Option<Vec<(String, Step)>> {
 
 /// Objects `xselect` finds selected on the board for R1 and the GND wire: R1, and the pads and tracks of GND.
 const GND_AND_R1: usize = 3;
+
+/// QUEUE Q-233: Child.SchDoc in a window of its own (tab menu › Move to New Window), Demo.PcbDoc in the main window.
+/// Cross Select Mode carries R1 both ways; a Cross Probe click on the sheet leaves its window in front, Ctrl + click
+/// goes to the board in the main window. Nothing was edited: File › Save is disabled.
+pub(super) fn cross_windows(arg: &str) -> Option<Vec<(String, Step)>> {
+    let k = |name: &str, s: Step| (c(name), s);
+    let (pcb, child) = (c("Demo.PcbDoc"), c("Child.SchDoc"));
+    let selected = |label: &str, doc: &String, n| k(label, Step::WaitSelected(doc.clone(), n));
+    let click = |label: &str, doc: &String, x, y| k(label, Step::ClickWorld(doc.clone(), x, y));
+    let into = |label: &str, window: &str| k(label, Step::InWindow(c(window)));
+    let open = |doc: &String| {
+        [
+            k(
+                &format!("Projects › double-click {doc}"),
+                Step::DoubleClick(doc.clone(), false),
+            ),
+            k(&format!("{doc} tab open"), Step::WaitTab(doc.clone())),
+            k("settle (document fitted)", Step::Frames(10)),
+        ]
+    };
+    let tools = |entry: &str| {
+        [
+            k("Tools", Step::Click(c("Tools"))),
+            k(&format!("Tools › {entry}"), Step::Click(c(entry))),
+            k("settle", Step::Frames(5)),
+        ]
+    };
+    let mut v = open_project(arg);
+    v.extend(open(&pcb));
+    v.extend(open(&child));
+    v.extend(tools("Cross Select Mode"));
+    v.extend([
+        k(
+            "right-click the Child.SchDoc tab",
+            Step::RightClick(format!("{child} tab")),
+        ),
+        k(
+            "tab menu › Move to New Window",
+            Step::Click(c("Move to New Window")),
+        ),
+        k("one extra window", Step::WaitWindows(1)),
+        k(
+            "the sheet is in it",
+            Step::WaitTabInWindow(child.clone(), true),
+        ),
+        into("in the sheet's window", &child),
+        k("settle", Step::Frames(10)),
+        // the view keeps the scale it had in the larger window
+        k("V", Step::Key(egui::Key::V, egui::Modifiers::NONE)),
+        k(
+            "V, D: the whole sheet",
+            Step::Key(egui::Key::D, egui::Modifiers::NONE),
+        ),
+        k("settle", Step::Frames(10)),
+        click("sheet: click R1", &child, 3000.0, 3000.0),
+        selected("sheet: R1 selected", &child, 1),
+        selected("board: R1 selected", &pcb, 1),
+        click("sheet: click empty paper", &child, 1000.0, 1000.0),
+        selected("board: nothing selected", &pcb, 0),
+        into("in the main window", ""),
+        click("board: click R1", &pcb, 600.0, 600.0),
+        selected("board: R1 selected", &pcb, 1),
+        selected("sheet: R1 selected", &child, 1),
+    ]);
+    v.extend(tools("Cross Select Mode"));
+    v.push(k(
+        "close the menu (Escape)",
+        Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+    ));
+    v.extend(tools("Cross Probe  T, C"));
+    v.extend([
+        k("the tool runs", Step::WaitTool(c("CrossProbe"))),
+        into("in the sheet's window", &child),
+        click("sheet: click R1", &child, 3000.0, 3000.0),
+        into("in the main window (status bar)", ""),
+        k(
+            "said: shown, and nothing about going there",
+            Step::WaitContains(c("Part R1 – shown in Demo.PcbDoc")),
+        ),
+        k("the tool still runs", Step::WaitTool(c("CrossProbe"))),
+        into("in the sheet's window", &child),
+        k(
+            "sheet: Ctrl + click R1",
+            Step::ClickWorldMods(child.clone(), 3000.0, 3000.0, egui::Modifiers::COMMAND),
+        ),
+        k("the tool has ended", Step::WaitTool(c("None"))),
+        k(
+            "board: the rest is dimmed",
+            Step::WaitJumpFocus(pcb.clone(), true),
+        ),
+        k(
+            "the sheet is still in its own window",
+            Step::WaitTabInWindow(child.clone(), true),
+        ),
+        into("in the main window", ""),
+        k("File", Step::Click(c("File"))),
+        k(
+            "File › Save is disabled: nothing was edited",
+            Step::WaitEnabled(c("Save  Ctrl+S"), false),
+        ),
+        k(
+            "close the menu (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        k("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}

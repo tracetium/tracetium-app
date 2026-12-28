@@ -75,6 +75,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `list_parts` | every part on the schematic sheets, with the component classes the design gives it | the list of Tools › Annotation › Annotate Schematics |
 | `list_nets` | nets of the compiled schematics with their pins, the net classes and the differential pair the directives give them, and what cannot be transferred (`class_warnings`); or the nets of a board | the compilation of Project › Validate |
 | `export_design` | everything a design review needs in one answer: the `design.json` data of `tracetium --export-design` (parts with parameters and DNP variants, every pin with its net, nets, sheets with title-block facts, texts and No-ERC markers); the sheet PNG tiles only from the command line | the compilation of Project › Validate, the sheet painter |
+| `get_mcad_snapshot` | the boards of a project or a multi-board assembly for a mechanical design program, in mm: outline, holes, thickness, place of each board, parts with height and 3D models; read from the saved files, at most 256 KiB per answer (`board` and `offset` ask for the rest); a board outside the allowed folders gives `not_allowed`, a library or 3D model outside them and the KiCad model folders is not opened and named in `warnings` | `tracetium --mcad-snapshot` |
 | `get_rules` | design rules of a board, each with the values of its Constraints form | Design › Rules |
 | `get_messages` | lines of the Messages panel with the objects they point to | Messages panel |
 | `assembly_summary` | a multi-board assembly (`.TrMbd`): boards with their status and placement in space (`origin_mm`, `rotation`, `rotation_deg`, `side_up`), connectors with pins and status, connections with their pin maps – of the assembly open in the window, or of a `.TrMbd` file by path (read from the disk, nothing opens) | the tables of the assembly tab |
@@ -83,6 +84,12 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `connector_family` | the family of a board component of the open project from the board MPN tables of the libraries in use (the open assembly's own list first, then Preferences): MPN and the parameter it came from, family, library, role, positions – or "unknown family" with the reason; `not_read` names listed files that could not be read | Properties › HARNESS of a board component |
 | `mating_parts` | every housing of the libraries in use judged against that connector: verified / suggestion (offered) / incompatible with the first failing condition and the reason | Mating housings in Properties › HARNESS |
 | `contact_options` | the crimp contacts of a housing (by MPN) that take a wire (cross-section in µm², insulation diameter in mm – both required, no default gauge), with a mixed-plating warning against `mate_plating`, and the reason for every contact that does not fit | – (the contact filter of the harness libraries) |
+| `power_get_setup` | the setup of the power analysis of a board: rails with their nominal voltage and the current their loads draw, sources, regulators, loads and series parts with their pins and values, limits (which ones are only estimates, and why), copper data; what is still missing or no longer fits the design; and the nets that look like power nets, each with its reasons | the Power Analysis panel, steps 1 to 3 (not in the menus of this version) |
+| `power_set_setup` | changes that setup: rails, devices, ignored components, limits, copper data, detail. Only what is named changes, one call is one undo step | editing that panel |
+| `power_get_impedance` | the impedance of a supply rail: the input (return, load, regulators, dielectric, target, capacitor values – which come from the board and which from you), what is missing, and the last results: highest value, frequency ranges above the target, resonances, cautions, whether they are outdated | the Impedance part of the Power Analysis panel |
+| `power_set_impedance` | changes that input; only what is named changes, one call is one undo step | editing that part |
+| `power_run_impedance` | reads the planes and capacitors from the board and calculates; a value nobody gave is named and nothing is calculated | Calculate Impedance |
+| `power_propose_capacitors` | searches which capacitors at free places of the board bring the rail below its target, with the reason for each; changes nothing | Propose Capacitors |
 | `validate` | compiles the schematics and runs the electrical rules check | Project › Validate PCB Project |
 | `add_existing_document` | adds a document file that already exists (a sheet, a board, a library) to the project | Projects › Add Existing to Project… |
 | `list_library_parts` | components of a schematic library (.SchLib / .IntLib) | the list of Place › Part… |
@@ -91,6 +98,8 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `set_footprint` | changes the footprint a part goes to the board with; `update_pcb` then exchanges it on the board | Properties › Footprint of a part |
 | `create_symbol` | a new part in a schematic library of the project: body rectangle, pins (number, name, type, side), designator prefix, footprint link; a project without a .SchLib gets `<project>.SchLib` | SCH Library › Add, then drawing the part |
 | `import_library_items` | a footprint file (`.kicad_mod`) becomes a footprint of the project's footprint library, or the symbols of a symbol library file (`.kicad_sym`) become parts of its schematic library; the file can lie anywhere and is only read; a project without the library gets `<project>.PcbLib` / `<project>.SchLib`; what could not be taken over is listed in the answer | – (no menu yet) |
+| `set_footprint_model` | a STEP file becomes the 3D model of a footprint of the project's footprint library, with its offset and turns; or the 3D bodies of the footprint are taken away; written at once | PCB Library › 3D Model… |
+| `update_footprints` | lists the parts of a board whose library footprint has changed (pads, drawing, 3D model) and gives them the new one, one undo step | Tools › Update Footprints From Libraries… |
 | `place_part` | places a library component: position, rotation, mirror, designator, comment; returns its pin points | Place › Part |
 | `place_wire` | one wire through the given vertices | Place › Wire |
 | `place_net_label` | a net label on a wire | Place › Net Label |
@@ -101,7 +110,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `place_bus_entry` | the short 45° line that joins a wire to a bus (four directions) | Place › Bus Entry |
 | `place_text` | one line of free text – a note, it connects nothing | Place › Text String |
 | `place_text_frame` | a rectangle holding a text of several lines; border, colours, fill and alignment can be given at once (not filled unless asked, so it hides nothing under it) | Place › Text Frame |
-| `fill_title_block` | puts the texts `=Title`, `=DocumentNumber`, `=Revision`, `=SheetNumber`, `=SheetTotal` and `=DrawnBy` into the fields of the Standard title block of a sheet (any size but OrCAD B to D; not ANSI), as a sheet template holds them; each shows the sheet or project parameter of that name. Fields that already have a text are left alone, so a second call adds nothing; the answer lists the parameters that have no value yet | Place › Text String, once per field |
+| `fill_title_block` | puts the texts `=Title`, `=DocumentNumber`, `=Revision`, `=SheetNumber`, `=SheetTotal` and `=DrawnBy` into the fields of the Standard title block of a sheet (not ANSI), as a sheet template holds them; each shows the sheet or project parameter of that name. Fields that already have a text are left alone, so a second call adds nothing; the answer lists the parameters that have no value yet | Place › Text String, once per field |
 | `place_sheet_symbol` | a sheet symbol with its designator and the file name of the child sheet; the answer says whether the project has that sheet | Place › Sheet Symbol |
 | `draw_line` | a drawn line through the given vertices, any angle – a picture, not a wire | Place › Drawing Tools › Line |
 | `draw_polygon` | a closed drawn shape, filled or not | Place › Drawing Tools › Polygon |
@@ -113,7 +122,7 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `place_directive` | a Parameter Set directive (net class of the net or bus it stands on) or a Differential Pair directive (two of them, on nets named `…_P` / `…_N`, make a pair; optional pair class); the answer names the net it stands on | Place › Directives › Parameter Set / Differential Pair |
 | `place_compile_mask` | a compile mask: a rectangle that hides what lies wholly inside it from the compiler – such parts, wires and net names are in no net, are not checked and do not reach the board; the answer lists what it hides (`get_sheet` and `list_parts` mark hidden objects with `masked`) | Place › Directives › Compile Mask |
 | `set_compile_mask` | collapses a compile mask (disabled, hides nothing) or makes it active again | Properties › Collapsed of a compile mask |
-| `move_objects` | moves objects of a sheet (mil) or a board (mm) by an offset | dragging the selection |
+| `move_objects` | moves objects of a sheet (mil) or a board (mm) by an offset; a pad of a component moves only with it (`not_moved`) | dragging the selection |
 | `delete_objects` | deletes objects of a document – one undo step brings them back | Delete key |
 | `set_text` | changes a net label, power port, port name, text, or a part's designator / comment / parameter | editing in place (F2) |
 | `set_text_frame` | changes the look of one or more text frames: border on / off, border colour and width, fill on / off and fill colour, text colour, alignment, word wrap, clip to area (a border colour or width alone also turns the border on) | Properties of a text frame (Border, Border Colour, Border Width, Fill, Fill Colour, Text Colour, Alignment, Word Wrap, Clip to Area) |
@@ -152,8 +161,8 @@ are in mm. `document` is the document's path as the project lists it, or simply 
 | `explode_polygons` | the poured copper of polygon pours becomes free regions; the pours are removed | Polygon Actions › Explode Selected Polygons To Free Primitives |
 | `move_board_shape` | moves the board outline with its board cutouts, optionally turned in quarter turns and mirrored; nothing else moves | Design › Board Shape › Move Board Shape |
 | `annotate` | numbers the designators (quiet), resets them, or forces a new numbering; mode update works like the Annotate window: order of processing, per-sheet start index and suffix, a dry run that returns the proposal | Tools › Annotation (the commands and Annotate Schematics…) |
-| `get_project_options` | the project's class generation options (net classes for buses, a net class per component, component classes from `ClassName`, net classes from directives, a component class per sheet), its own differential pair suffixes, its ERC connection matrix (report level per pair of pin / port / sheet entry types) the Error Reporting report mode of each violation type the compile checks, the project parameters and the multi-channel designator format | Project › Project Options… |
-| `set_project_options` | ticks or unticks those options, adds or removes suffix pairs, sets connection matrix cells (All Off / Warning / Error / Fatal, then single cells with their mirror), sets Error Reporting report modes (all, then single types), removes, adds or changes project parameters, sets the multi-channel designator format, presses Set To Installation Defaults on a tab, then OK – written into the project file at once (not an undo step; the answer holds the old values) | Project › Project Options…, OK |
+| `get_project_options` | the project's class generation options (net classes for buses, a net class per component, component classes from `ClassName`, net classes from directives, a component class per sheet), its own differential pair suffixes, its ERC connection matrix (report level per pair of pin / port / sheet entry types) the Error Reporting report mode of each violation type the compile checks, the project parameters and the multi-channel designator format, the net identifier scope, whether ports and sheet entries name nets and whether power ports go before net labels and higher sheets before lower ones, whether local nets get their sheet number | Project › Project Options… |
+| `set_project_options` | ticks or unticks those options, adds or removes suffix pairs, sets connection matrix cells (All Off / Warning / Error / Fatal, then single cells with their mirror), sets Error Reporting report modes (all, then single types), removes, adds or changes project parameters, sets the multi-channel designator format, the net identifier scope, whether ports and sheet entries name nets and whether power ports go before net labels and higher sheets before lower ones, whether local nets get their sheet number, presses Set To Installation Defaults on a tab, then OK – written into the project file at once (not an undo step; the answer holds the old values) | Project › Project Options…, OK |
 | `number_sheets` | reads or sets the sheet number, document number and sheet count of the schematic sheets; numbers them along the hierarchy | Tools › Annotation › Number Schematic Sheets |
 | `run_drc` | batch design rule check of a board: counts per rule type, the first 100 violations with objects and position | Tools › Design Rule Check › Run |
 | `get_violations` | the violations the last check of a board left behind, in pages or for one rule type – nothing runs again | the violation markers and the Messages rows of that check |
@@ -218,7 +227,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   name in the project folder. No tool deletes or renames a file, and an existing file is never overwritten by a first
   save or by creating a project. Creating a project is the one write elsewhere: a new project file in the folder you
   name. Libraries are only read, from wherever they are – except that `create_symbol` and `import_library_items` add parts to a .SchLib and
-  `footprint_wizard` and `import_library_items` add footprints to a library inside the project folder.
+  `footprint_wizard` and `import_library_items` add footprints to a library inside the project folder, and
+  `set_footprint_model` changes the 3D model of one.
 - **New library parts are simple.** `create_symbol` writes a part into a .SchLib inside the project folder at once
   (undo does not take it back): one body rectangle and its pins on the 100-mil grid, the designator, the comment and the
   footprint link – only records known from original library files. A footprint
@@ -242,7 +252,8 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   make pictures for the reader (a box around a block, an arrow, a divider). A drawn line that touches two pins does
   not join them – only `place_wire` does. Line width (smallest, small, medium, large) and fill are those of the
   window's paused tool unless the call names them; a call does not change what your own next drawing gets. An
-  ellipse, and the whole circle an arc is part of, must lie on the sheet.
+  ellipse, and the whole circle an arc is part of, must lie on the sheet. `draw_line` can end in an arrow, a tail, a
+  circle or a square (`start_shape`, `end_shape`, `shape_size`).
 - **What is left to route.** `get_board` with part `connections` lists the connection lines the window draws:
   every pair of points of a net that copper does not join yet, and `to_route` – 0 means the board is routed.
   Hiding lines (`set_net`, `set_connections`) changes the picture only: hidden lines stay in that list, marked,
@@ -339,6 +350,22 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   the last check; it does not know about edits made after that check – run `run_drc` again after changing the board.
   A board file without an options record is checked with the defaults and its options cannot be changed.
 - **You see every call.** After each tool call the status bar shows `Assistant: <tool> – <result>` for five seconds.
+- **The setup of the power analysis asks, it does not guess.** `power_get_setup` proposes nets with the reason for each;
+  `name_only` marks those that only have a telling name. Nothing gets into the setup until `power_set_setup` names it, a
+  value nobody gave is `null` and stands in `missing`, and a rail with an open load has a current of `at_least_a`, never
+  a total. A limit is an `estimate` until you change or confirm it. An unknown net, component or pin is refused by its
+  name and nothing changes. A net that devices are on leaves the setup only together with them. Values are plain numbers
+  in the unit of their name (`current_a`: 0.35, not "350mA"). The setup is a file of its own beside the project
+  (`<board>.TrPdn`); no design file is changed, and its undo steps are its own: `save`, `undo` and `redo` take that name
+  (`setup_document`) as their `document`. `save` without a document saves it too, and `open_project` / `create_project`
+  are refused while it has unsaved changes. These two tools compute nothing: the voltage drop analysis has no tool yet.
+- **The impedance tools show the same numbers as the panel.** `power_run_impedance` never starts with a value missing:
+  the first run reads the board and names what is not there (ESR, ESL, loss tangent …), `null` is "not given". `from_user`
+  tells your values from those of the board, `evidence` why a part was taken as a capacitor. After a change of the board
+  or of a value the old result stays, marked `outdated`. The calculation runs beside the window and Esc or `Cancel`
+  there ends it; the tool then answers with an error. A proposal is a text: package and voltage rating are not checked,
+  and neither the board nor the setup is changed. `model` and `beta` say what the numbers leave out. When
+  `power_set_setup` takes a supply out, its impedance input goes too and `impedance_dropped` names it.
 - **Every change is one undo step.** A tool that changes a document makes exactly one step in that document's undo
   history, with the same name the menu command gives it (annotation: one step per changed sheet). Saving a file cannot be undone – work on a copy of anything
   you cannot recreate.

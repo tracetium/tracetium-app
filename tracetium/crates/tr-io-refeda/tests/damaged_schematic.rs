@@ -7,6 +7,9 @@ mod damaged;
 use damaged::{damage_record, run, stream, walk, with_stream};
 use tr_io_refeda::{sample, schdoc, schlib, storage};
 
+/// Cases per stream in an ordinary run.
+const CASES: usize = 150;
+
 /// The files of our own writers, in a folder of this process.
 fn files() -> Vec<(String, Vec<u8>)> {
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -88,7 +91,13 @@ fn sheet_accounts_for(bytes: &[u8], data: &[u8]) -> Result<(), String> {
 #[test]
 fn a_damaged_sheet_record_is_kept_or_an_error() {
     for (_, file) in of_kind(".SchDoc") {
-        run(&file, "/FileHeader", damage_record, sheet_accounts_for);
+        run(
+            CASES,
+            &file,
+            "/FileHeader",
+            damage_record,
+            sheet_accounts_for,
+        );
     }
 }
 
@@ -121,7 +130,7 @@ fn library_accounts_for(bytes: &[u8], data: &[u8]) -> Result<(), String> {
 fn a_damaged_library_record_is_kept_reported_or_an_error() {
     for (_, file) in of_kind(".SchLib") {
         for s in stream_names(&file, |n| n.ends_with("/Data")) {
-            run(&file, &s, damage_record, library_accounts_for);
+            run(CASES, &file, &s, damage_record, library_accounts_for);
         }
     }
 }
@@ -129,7 +138,7 @@ fn a_damaged_library_record_is_kept_reported_or_an_error() {
 #[test]
 fn a_damaged_library_header_never_stops_the_editor() {
     for (_, file) in of_kind(".SchLib") {
-        run(&file, "/FileHeader", damage_record, |bytes, _| {
+        run(CASES, &file, "/FileHeader", damage_record, |bytes, _| {
             // the header is read when a component is added or removed
             let parts = schlib::read_schlib_bytes(bytes).map_err(|e| e.to_string())?;
             let out = std::env::temp_dir().join(format!(
@@ -158,7 +167,7 @@ fn a_damaged_image_is_read_or_reported() {
             continue;
         }
         with_images += 1;
-        run(&file, "/Storage", damage_record, move |bytes, _| {
+        run(CASES, &file, "/Storage", damage_record, move |bytes, _| {
             let (now, notes) = storage::read_images_reported(bytes);
             if now.len() < before.len() && notes.is_empty() {
                 return Err(format!("{} of {} images", now.len(), before.len()));
@@ -295,6 +304,93 @@ fn a_record_that_takes_in_the_next_one_is_an_error() {
     let data = swallow(&stream(&sheet, "/FileHeader"), 1);
     let e = schdoc::read_schdoc_bytes("t.SchDoc", &with_stream(&sheet, "/FileHeader", &data));
     assert!(e.unwrap_err().to_string().contains("record 1 is too long"));
+}
+
+/// The same for every length: whatever a record takes in, the end mark of the last record and the zeros that may end
+/// the stream included, the file is refused or the loss is reported.
+#[test]
+fn no_length_makes_the_records_after_it_disappear() {
+    let lib = sample_library();
+    for zeros in [0, 3, 4, 5, 12] {
+        let mut data = stream(&lib, "/RES/Data");
+        let recs = walk(&data).unwrap();
+        data.extend(vec![0; zeros]);
+        for (ix, (start, end)) in recs[..recs.len() - 1].iter().enumerate() {
+            for len in end - start - 3..=data.len() - start - 4 {
+                let mut bad = data.clone();
+                bad[*start..start + 3].copy_from_slice(&(len as u32).to_le_bytes()[..3]);
+                let file = with_stream(&lib, "/RES/Data", &bad);
+                let quiet = schlib::read_schlib_reported(&file).is_ok_and(|(_, n)| n.is_empty());
+                assert!(!quiet, "record {ix} with length {len}, {zeros} zeros");
+            }
+        }
+    }
+}
+
+/// A sound pin whose numbers look like the start of a record: length 190 mil, X 2560 mil, Y 20 mil, black.
+#[test]
+fn a_pin_whose_numbers_look_like_a_record_is_read() {
+    let mut pin = vec![2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 4, 56];
+    for v in [19i16, 256, 2] {
+        pin.extend(v.to_le_bytes());
+    }
+    pin.extend([0; 4]);
+    pin.extend(b"\x04NAME\x011\x00\x03|&|\x00");
+    // length and X read as the head of a pin record of 19 bytes, Y and what follows as those bytes
+    assert_eq!(pin[16..24], [19, 0, 0, 1, 2, 0, 0, 0]);
+    assert_eq!(pin.len() - 20, 19);
+    let mut record = ((pin.len() as u32) | 0x0100_0000).to_le_bytes().to_vec();
+    record.extend(&pin);
+    let lib = sample_library();
+    let mut data = stream(&lib, "/RES/Data");
+    data.extend(&record);
+    let (parts, notes) =
+        schlib::read_schlib_reported(&with_stream(&lib, "/RES/Data", &data)).unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    let o = parts[0].objects.last().unwrap();
+    assert_eq!(o.props.get("Location.X"), Some("256"));
+    assert_eq!(o.props.get("Name"), Some("NAME"));
+}
+
+#[test]
+fn a_library_list_cut_short_is_reported() {
+    let lib = sample_library();
+    let list = stream(&lib, "/FileHeader");
+    for len in 0..list.len() {
+        let file = with_stream(&lib, "/FileHeader", &list[..len]);
+        let (parts, notes) = schlib::read_schlib_reported(&file).unwrap();
+        assert_eq!(parts.len(), 1);
+        assert!(
+            notes.iter().any(|n| n.ends_with("list is cut short")),
+            "{len}: {notes:?}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_image_stream_and_a_wrong_record_type_are_reported() {
+    let (_, file) = of_kind(".SchDoc")
+        .into_iter()
+        .find(|(_, f)| !storage::read_images(f).is_empty())
+        .unwrap();
+    let read = |data: &[u8]| storage::read_images_reported(&with_stream(&file, "/Storage", data));
+    let (images, notes) = read(&[]);
+    assert!(images.is_empty() && notes.len() == 1, "{notes:?}");
+    // a sheet without images loses nothing
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(sheet_with(&[]))).unwrap();
+    c.create_stream("/Storage").unwrap();
+    let blank = c.into_inner().into_inner();
+    assert_eq!(storage::read_images_reported(&blank), (vec![], vec![]));
+    let sound = stream(&file, "/Storage");
+    let at = walk(&sound).unwrap()[1].0 + 3;
+    for kind in [0, 2, 255] {
+        let mut bad = sound.clone();
+        bad[at] = kind;
+        let (images, notes) = read(&bad);
+        assert_eq!(images, storage::read_images(&file), "the picture is read");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains(&format!("type {kind} instead of 1")));
+    }
 }
 
 #[test]

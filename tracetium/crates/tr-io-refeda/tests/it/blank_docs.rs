@@ -59,6 +59,22 @@ fn wire_added_to_a_blank_sheet_saves_and_reads_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A new bus is stored with the line width of a new wire, as the reference tool does (measured in 26.10.1).
+#[test]
+fn a_new_bus_is_as_wide_as_the_reference_makes_it() {
+    let dir = tmp("bus");
+    let p = dir.join("Sheet1.SchDoc");
+    let bytes = blank_schdoc_bytes().unwrap();
+    let mut s = tr_io_refeda::schdoc::read_schdoc_bytes("Sheet1.SchDoc", &bytes).unwrap();
+    let ends = [Point::mil(100.0, 100.0), Point::mil(500.0, 100.0)];
+    s.objects.push(tr_io_refeda::schdoc::new::bus(&ends));
+    tr_io_refeda::schdoc::write_schdoc(&s, Some(&bytes), &p).unwrap();
+    let back = tr_io_refeda::schdoc::read_schdoc(&p).unwrap();
+    let bus = back.of_kind(tr_model::sch::SchKind::Bus).next().unwrap();
+    assert_eq!((bus.props.get("LineWidth"), bus.line_width), (Some("1"), 1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// QUEUE Q-428: a new sheet has no `ReferenceZonesOn` key (`T` would switch the zones off) and shows its zones.
 #[test]
 fn blank_sheet_shows_its_reference_zones() {
@@ -398,5 +414,62 @@ fn a_rule_saved_into_a_board_without_the_rules_section_adds_it() {
         file[0].kind,
         tr_model::RuleKind::Clearance { gap: mil(8.0) }
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Q-493: a new board has its layer stack in the newer form, with the keys the reference tool needs (measured: the ids
+/// of the master stack and of its stack, a layer id and thickness each, numbered from 0), and keeps it when saved.
+#[test]
+fn a_blank_board_has_its_layer_stack_and_keeps_it() {
+    let dir = tmp("stack");
+    let p = dir.join("PCB1.PcbDoc");
+    let bytes = blank_pcbdoc_bytes().unwrap();
+    let (board, _) = read_pcbdoc_bytes("PCB1", &bytes).unwrap();
+    let copper = board.stackup().copper_count();
+    let mut b = BoardBuilder::from_board(board);
+    let (from, to) = (Point::mil(1000.0, 1000.0), Point::mil(2000.0, 1000.0));
+    b.add_track(tr_model::Layer::Copper(0), from, to, mil(10.0), None);
+    write_pcbdoc(&b.build(), &bytes, &p).unwrap();
+    for file in [bytes, std::fs::read(&p).unwrap()] {
+        let mut cf = cfb::CompoundFile::open(std::io::Cursor::new(&file)).unwrap();
+        let mut d = Vec::new();
+        std::io::Read::read_to_end(&mut cf.open_stream("/Board6/Data").unwrap(), &mut d).unwrap();
+        let text = String::from_utf8_lossy(&d).into_owned();
+        let value = |key: &str| {
+            let (_, v) = text.split_once(&format!("|{key}="))?;
+            v.split(['|', '\0']).next().map(str::to_string)
+        };
+        assert!(value("LAYERMASTERSTACK_V8ID").is_some_and(|v| v.len() == 38));
+        assert!(value("LAYERSUBSTACK_V8_0ID").is_some_and(|v| v.len() == 38));
+        let layer = |k: usize| {
+            let get = |key: &str| value(&format!("LAYER_V8_{k}{key}"));
+            get("LAYERID").map(|id| {
+                (
+                    id,
+                    get("COPTHICK").or(get("DIELHEIGHT")).unwrap_or_default(),
+                )
+            })
+        };
+        let layers: Vec<_> = (0..12).map_while(layer).collect();
+        let layers: Vec<_> = layers
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        assert_eq!(
+            layers,
+            [
+                ("16973832", ""),
+                ("16973830", ""),
+                ("16973834", "0.4mil"),
+                ("16777217", "1.4mil"),
+                ("17039361", "59mil"),
+                ("16842751", "1.4mil"),
+                ("16973835", "0.4mil"),
+                ("16973831", ""),
+                ("16973833", ""),
+            ]
+        );
+    }
+    assert_eq!(copper, 2);
     let _ = std::fs::remove_dir_all(&dir);
 }

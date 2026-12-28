@@ -1,10 +1,11 @@
 //! The images embedded in the open project's sheets, handed to the sheet painter: textures for the window, pixels for
 //! outputs and for pictures drawn without the window.
 use crate::project::OpenProject;
+use crate::reader_notes::Part;
 use crate::{decode_rgba, TracetiumApp};
 use std::path::Path;
 use std::sync::Arc;
-use tr_render::sheet::{DecodedImage, SheetImages};
+use tr_render::sheet::{with_system_texts, DecodedImage, SheetImages, SystemValues};
 
 /// The images of one loaded sheet; the handles keep the textures alive.
 pub(crate) struct Loaded {
@@ -17,24 +18,32 @@ pub(crate) struct Loaded {
 /// Loaded sheet document → its images.
 pub(crate) type LoadedImages = std::collections::HashMap<String, Loaded>;
 
-/// Run `f`, which paints the sheet `doc`, with the sheet's own images: two sheets can embed different images under one
-/// name.
-pub(crate) fn with_images_of<R>(loaded: &LoadedImages, doc: &str, f: impl FnOnce() -> R) -> R {
-    tr_render::sheet::with_sheet_images(loaded.get(doc).map(|l| l.images.clone()), f)
+/// Run `f`, which paints the sheet `doc`, with the sheet's own images (two sheets can embed different images under one
+/// name) and its own `texts` ([`OpenProject::system_texts`]).
+pub(crate) fn with_images_of<R>(
+    loaded: &LoadedImages,
+    doc: &str,
+    texts: Option<SystemValues>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let images = loaded.get(doc).map(|l| l.images.clone());
+    with_system_texts(texts, || tr_render::sheet::with_sheet_images(images, f))
 }
 
 /// The embedded images (`Storage` stream) of a sheet file. Q-228 (RefEDA "Kind 9"): the alpha-keeping PNG after the
-/// stored bitmap when there is one. Second: the names of the images that cannot be decoded.
-fn decoded(path: &Path) -> (Vec<DecodedImage>, Vec<String>) {
+/// stored bitmap when there is one. Second: the names of the images that cannot be decoded. Third: what
+/// the reader could not use of the stream.
+fn decoded(path: &Path) -> (Vec<DecodedImage>, Vec<String>, Vec<String>) {
     let bytes = std::fs::read(path).unwrap_or_default();
     let (mut images, mut unreadable) = (Vec::new(), Vec::new());
-    for im in tr_io_refeda::storage::read_images(&bytes) {
+    let (read, notes) = tr_io_refeda::storage::read_images_reported(&bytes);
+    for im in read {
         match decode_rgba(im.picture()) {
             Some((w, h, rgba)) => images.push((im.file_name, w, h, rgba)),
             None => unreadable.push(im.file_name),
         }
     }
-    (images, unreadable)
+    (images, unreadable, notes)
 }
 
 impl TracetiumApp {
@@ -55,7 +64,9 @@ impl TracetiumApp {
             .collect();
         for d in todo {
             let (mut handles, mut images) = (Vec::new(), Vec::new());
-            let (readable, unreadable) = decoded(&p.resolve(&d));
+            let path = p.resolve(&d);
+            let (readable, unreadable, notes) = decoded(&path);
+            p.reader_notes.add(&path, Part::Images, notes);
             for image in readable {
                 let (name, w, h, rgba) = &image;
                 // the screen shows the pixels unsmoothed (stair steps when zoomed in); outputs get the same pixels
@@ -78,9 +89,12 @@ impl TracetiumApp {
         }
     }
 
-    /// Run `f`, which paints the open sheet `doc` outside the window's frame, with the sheet's own images.
+    /// Run `f`, which paints the open sheet `doc` outside the window's frame, with the sheet's own images and
+    /// system texts.
     pub fn with_images_of<R>(&self, doc: &str, f: impl FnOnce() -> R) -> R {
-        with_images_of(&self.sheet_images, doc, f)
+        let p = self.project.as_ref();
+        let texts = p.and_then(|p| p.system_texts(doc, self.variant.as_deref()));
+        with_images_of(&self.sheet_images, doc, texts, f)
     }
 }
 

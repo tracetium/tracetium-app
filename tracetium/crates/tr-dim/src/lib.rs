@@ -7,7 +7,7 @@
 //!
 //! Lengths and positions are in internal units ([`tr_model::units`]), angles in degrees counter-clockwise. The text box
 //! depends on the font, so every kind with a text takes a function that measures the words ([`Measure`]);
-//! [`stroke_box`] is that measure for digits in the stroke font.
+//! [`stroke_box`] is that measure for the stroke font.
 //!
 //! Terms: the *text corner* is the lower left corner of the text box in the direction of the text. The *reading
 //! direction* of a line is its angle turned into (-90, 90], so no text stands on its head.
@@ -24,7 +24,7 @@ use tr_model::units::{Angle, Coord, Point, UNITS_PER_MIL};
 pub use angular::Angular;
 pub use fixed::{Center, Standard, StandardStyle};
 pub use linear::{Baseline, BaselineLine, Linear, LinearDiameter};
-pub use pointed::{Datum, DatumItem, Leader, Radial, RadialDiameter};
+pub use pointed::{Datum, DatumItem, Leader, LeaderShape, Radial, RadialDiameter};
 pub use text::{stroke_box, Measure, TextBox, Unit, ValueFormat};
 
 /// Largest position or size a dimension may have (10 km). Up to here `f64` holds every internal unit exactly.
@@ -91,7 +91,7 @@ pub struct Style {
     pub arrow_size: Coord,
     /// `ARROWLENGTH`: length of the line behind an outside head.
     pub arrow_length: Coord,
-    /// `ARROWLINEWIDTH`: width of the heads and of the dimension line.
+    /// `ARROWLINEWIDTH`: width of the heads and of the dimension line or arc.
     pub arrow_line_width: Coord,
     /// `EXTENSIONOFFSET`: how far an extension line runs beyond the dimension line.
     pub extension_offset: Coord,
@@ -133,7 +133,7 @@ pub struct Line {
     pub width: Coord,
 }
 
-/// An arc of an angular dimension, counter-clockwise from `start` over `sweep` degrees.
+/// An arc of an angular dimension or a circle of a leader, counter-clockwise from `start` over `sweep` degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Arc {
     pub center: Point,
@@ -208,34 +208,31 @@ pub enum Finding {
     ShortLineWithTrueType,
     /// The text is wider than the space between the arrows: the gap in the line may be elsewhere.
     TextWiderThanSpace,
-    /// A horizontal text on a line that is not horizontal: the gap in the line was not measured.
+    /// A horizontal text on a line of a slope below 30 degrees, or one so narrow that the line leaves its box
+    /// sideways: the gap in the line was not measured.
     HorizontalTextOnTiltedLine,
     /// A stored text place in a kind where the lines around it were not measured.
     ManualText,
     /// The record asks for a stored text place but holds none: the text is left out.
     ManualTextMissing,
-    /// Arrow and extension lines have different widths; which one the dimension line takes was not measured.
-    DimensionLineWidth,
     /// A text with a prefix was not measured.
     PrefixText,
     /// More decimals than a record can ask for; the text has five.
     Precision,
-    /// The numbering of the four sectors was not measured beyond "neighbours differ by one".
-    SectorNumbering,
-    /// The extension lines of an angular dimension were not measured and are left out.
-    AngularExtensionLines,
+    /// The arc of an angular dimension passes so close to a measured point that the extension line there was not
+    /// measured.
+    ArcNearPoint,
     /// Angular dimensions with a radius below 300 mil were not compared.
     SmallRadius,
     /// The lines behind outside heads are longer than the circle allows.
     ArrowLongerThanCircle,
-    /// The shape around a leader text was not measured and is left out.
-    LeaderShape,
-    /// The dot of a leader was not measured; an arrow head is drawn.
-    LeaderDot,
-    /// A datum value on the negative side of the first point: its sign was not measured.
-    DatumSide,
+    /// An angle between parallel lines: compared once, for upright lines.
+    ParallelLines,
     /// A datum point lies on the text row, so its line has no direction: line and text are left out.
     DatumPointOnRow,
+    /// The head of an attached leader reaches the end of its only line or passes it, so that line gives the way of
+    /// the shape and the text as stored: not measured.
+    LeaderTipAtEnd,
 }
 
 /// Why nothing can be drawn for a record.
@@ -282,11 +279,5 @@ impl Style {
             self.extension_line_width,
             self.extension_pick_gap,
         ])
-    }
-
-    fn note_line_width(&self, out: &mut Drawing) {
-        if self.arrow_line_width != self.extension_line_width {
-            out.note(Finding::DimensionLineWidth);
-        }
     }
 }

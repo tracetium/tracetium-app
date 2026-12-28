@@ -96,7 +96,12 @@ impl Screen {
             renderer: egui_wgpu::Renderer::new(
                 device,
                 format,
-                egui_wgpu::RendererOptions::default(),
+                // egui adds its dither noise to the painter's triangles only: under several see-through
+                // copies the steps add up (Windows software renderer: 2 of 255 on 1816 pixels, none without)
+                egui_wgpu::RendererOptions {
+                    dithering: false,
+                    ..Default::default()
+                },
             ),
             device: device.clone(),
             queue: queue.clone(),
@@ -184,7 +189,7 @@ fn same(screen: &mut Screen, gpu: &Arc<BoardGpu>, at: &str, paint: &dyn Fn(&Pain
     let first = &want[..4];
     let drawn = want.chunks_exact(4).filter(|p| *p != first).count();
     assert!(drawn * 4 > pixels, "{at}: a picture with a board on it");
-    // an edge through the middle of a pixel may fall on either side of it; egui's dither noise is one step
+    // an edge through the middle of a pixel may fall on either side of it; one step is rounding
     let edge = differ(1);
     eprintln!("{at}: {from_card} from the card, {edge} of {pixels} pixels differ");
     assert!(edge * 2000 <= pixels, "{at}: {edge} of {pixels} pixels");

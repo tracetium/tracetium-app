@@ -1,5 +1,5 @@
 //! The `fill_title_block` tool: ordinary free texts `=Title`, `=DocumentNumber`, … in the empty fields of the sheet's
-//! Standard title block, as a sheet template holds them (QUEUE Q-403) – in its own module (code_guidelines G23).
+//! Standard title block, as a sheet template holds them – in its own module (code_guidelines G23).
 //!
 //! The block itself reads no parameters (measured, see `tr_render::sheet`), so its drawing stays as it is and the
 //! sheet file gets nothing but texts.
@@ -124,8 +124,8 @@ pub(super) fn fill_title_block(app: &mut TracetiumApp, args: &Value) -> ToolResu
         let why = if title_block(&ed.sheet) == TitleBlock::Off {
             "shows no Standard title block – there is nothing to fill"
         } else {
-            "has a title block whose field positions are not known: only the Standard block is supported, and not on \
-             OrCAD B, C or D"
+            "has a title block whose field positions are not known: only the Standard block is supported, on \
+             a standard sheet size or a custom one without a stored standard size"
         };
         return Err(ToolError::new("invalid", format!("{doc} {why}"))
             .hint("place_text puts a text such as =Title at a point you choose"));

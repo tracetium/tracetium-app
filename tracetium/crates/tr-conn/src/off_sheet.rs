@@ -2,14 +2,14 @@
 //! reference tool on projects of one-pin parts.
 //!
 //! * A connector joins connectors and ports of its name, upper and lower case being the same. It never joins a net
-//!   label or a power port of that name – those stay two nets ([`clashes`]).
+//!   label or a power port of that name – those stay two nets ([`crate::same_name`]).
 //! * On one sheet it always does; across sheets in Automatic / Flat / Global scope; in Hierarchical scope only between
 //!   the sheets that ONE sheet symbol names (`A.SchDoc;B.SchDoc`), never between two sheet symbols.
 //! * Two ports of different sheets under one such symbol stay apart.
 //!
 //! UNVERIFIED, so nothing is joined there: a sheet entry of the connector's name; sheets that several symbols name.
 
-use crate::{Dsu, Net};
+use crate::Dsu;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The kind of an Off Sheet Connector in [`Net::identifiers`].
@@ -99,30 +99,4 @@ impl Links {
             }
         }
     }
-}
-
-/// Separate nets with one name because a connector does not join what else is called so: (name, the nets). A board
-/// knows a net by its name only, so there they would be one.
-pub fn clashes(nets: &[Net]) -> Vec<(&str, Vec<&Net>)> {
-    let mut by_name: BTreeMap<&str, Vec<&Net>> = BTreeMap::new();
-    for n in nets {
-        by_name.entry(&n.name).or_default().push(n);
-    }
-    by_name
-        .into_iter()
-        .filter(|(_, same)| {
-            same.len() > 1
-                && same
-                    .iter()
-                    .any(|n| n.identifiers.iter().any(|(k, _)| *k == KIND))
-        })
-        .collect()
-}
-
-/// What to tell the user about the `count` nets called `name` of [`clashes`].
-pub(crate) fn clash_text(name: &str, count: usize) -> String {
-    format!(
-        "{name}: {count} separate nets have this name – an off sheet connector joins only connectors and ports, not \
-         net labels or power ports"
-    )
 }

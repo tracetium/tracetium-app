@@ -76,7 +76,7 @@ pub(super) fn order_variant(arg: &str) -> Option<Vec<(String, Step)>> {
     v.push(k(
         "Messages: the paste of R1 is left out",
         Step::WaitLabel(
-            c("[Info] No paste for 1 part the current variant does not fit"),
+            c("[Info] No paste for 1 part the variant \"Without R1\" does not fit"),
             1,
         ),
     ));

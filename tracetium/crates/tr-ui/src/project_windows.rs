@@ -38,7 +38,7 @@ pub struct UnappliedAsk {
     /// The close command that waits for the answer.
     pub tabs: Vec<Tab>,
     pub then: CloseThen,
-    /// Titles of the windows whose changes were given up by an earlier answer for the same command.
+    /// What was given up by earlier answers for the same command, as in `ClosePrompt`.
     pub given_up: Vec<String>,
 }
 
@@ -69,8 +69,10 @@ impl TracetiumApp {
             order_pcb,
             save_as,
             pick_choice,
+            hierarchy_choice,
             locked_ask,
             sheet_align,
+            flip_ask,
             find_similar,
             post_filter,
             pour_net_pick,
@@ -95,12 +97,19 @@ impl TracetiumApp {
             matched,
             autotune,
             pour_manager,
+            board_info,
+            net_lengths,
+            stitching,
             edit_net,
+            place_image,
+            footprint_model,
+            footprint_update,
             drc_run,
             dfm_dialog,
             dfm_run,
             fp_wizard,
             fp_wizard_error,
+            symbol_wizard,
             paste_special,
             kicad_part,
             active_board,
@@ -115,6 +124,7 @@ impl TracetiumApp {
             release_error,
             add_existing,
             pick_cmd,
+            pick_add,
             last_match_docs,
             last_matches,
             find_text,
@@ -145,7 +155,9 @@ impl TracetiumApp {
             replace_text,
             prj_end,
             entry_sync,
+            sheet_choice,
             param_manager,
+            lib_update,
             // what stays: `STAYS` in the test below
             ..
         } = self;
@@ -157,7 +169,9 @@ impl TracetiumApp {
         close_of(order_pcb, gone, |w| &w.doc);
         close_of(save_as, gone, |w| &w.doc);
         close_of(pick_choice, gone, |w| &w.doc);
+        close_of(hierarchy_choice, gone, |w| &w.doc);
         close_of(locked_ask, gone, |w| &w.0);
+        close_of(flip_ask, gone, |w| w);
         close_of(&mut sheet_align.align, gone, |w| &w.0);
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
         close_of(find_similar, gone, |w| &w.doc);
@@ -184,7 +198,17 @@ impl TracetiumApp {
         close_of(matched, gone, |w| &w.doc);
         close_of(autotune, gone, |w| &w.doc);
         close_of(pour_manager, gone, |w| &w.doc);
+        close_of(board_info, gone, |w| &w.doc);
+        close_of(net_lengths, gone, |w| &w.doc);
         close_of(edit_net, gone, |w| &w.doc);
+        close_of(&mut stitching.window, gone, |w| &w.doc);
+        stitching.forget(match gone {
+            Gone::Project => None,
+            Gone::Document(d) => Some(d),
+        });
+        close_of(place_image, gone, |w| &w.doc);
+        close_of(footprint_model, gone, |w| &w.doc);
+        close_of(footprint_update, gone, |w| &w.doc);
         close_of(dfm_dialog, gone, |w| &w.doc);
         close_of(paste_special, gone, |w| w);
         close_of(kicad_part, gone, |w| &w.doc);
@@ -192,6 +216,7 @@ impl TracetiumApp {
         close_of(active_sheet, gone, |w| w);
         close_of(active_doc, gone, |w| w);
         close_of(fp_wizard, gone, |w| &w.doc);
+        close_of(symbol_wizard, gone, |w| &w.doc);
         if fp_wizard.is_none() {
             *fp_wizard_error = None;
         }
@@ -210,6 +235,8 @@ impl TracetiumApp {
         close_of(drc_run, gone, |r| &r.doc);
         close_of(dfm_run, gone, |r| &r.doc);
 
+        // its rows name objects of the dropped edits; it opens again with one click
+        *lib_update = None;
         if gone != Gone::Project {
             return;
         }
@@ -221,6 +248,7 @@ impl TracetiumApp {
         *release_error = None;
         *add_existing = None;
         *pick_cmd = None;
+        *pick_add = false;
         *last_match_docs = 0;
         last_matches.clear();
         find_text.forget_results();
@@ -253,6 +281,7 @@ impl TracetiumApp {
         replace_text.project_changed();
         *prj_end = None;
         *entry_sync = None;
+        *sheet_choice = None;
         *param_manager = None;
     }
 
@@ -311,6 +340,9 @@ impl TracetiumApp {
         if let Some(w) = self.fp_wizard.as_ref().filter(|w| w.typed()) {
             v.push(("IPC Compliant Footprint Wizard", &w.doc));
         }
+        if let Some(w) = self.symbol_wizard.as_ref().filter(|w| w.typed()) {
+            v.push(("Symbol Wizard", &w.doc));
+        }
         let mut out: Vec<String> = v
             .into_iter()
             .filter(|(_, doc)| gone.takes(doc))
@@ -351,10 +383,12 @@ impl TracetiumApp {
         out
     }
 
-    /// Something would be lost without a question when the project closed now: a modified document or a window with
-    /// unapplied changes.
+    /// Something would be lost without a question when the project closed now: a modified document or power
+    /// analysis setup, or a window with unapplied changes.
     pub fn asks_before_leaving(&self) -> bool {
-        !self.dirty_documents().is_empty() || !self.unapplied_windows(Gone::Project).is_empty()
+        !self.dirty_documents().is_empty()
+            || !self.unsaved_power_setups().is_empty()
+            || !self.unapplied_windows(Gone::Project).is_empty()
     }
 
     /// Answer the question about unapplied changes: `true` = Discard (the close command goes on), `false` = Cancel
@@ -431,8 +465,9 @@ mod tests {
         "exit_confirmed",
         "requests",
         // ---- documents and windows of their own, no part of the board project: harness libraries, assemblies,
-        //      a project that is being created, the Preferences, the recent files, Help
+        //      fabrication files, a project that is being created, the Preferences, the recent files, Help
         "harness_docs",
+        "fab",
         "harness_file",
         "harness_libs",
         "close_key",
@@ -448,6 +483,11 @@ mod tests {
         "recent_all",
         "show_about",
         "show_mcp_guide",
+        "guides",
+        "tour",
+        "step_live",
+        "solidcraft",
+        "fusion",
         // ---- the clipboards and the library browser: made to carry objects from one project to another
         "clipboard",
         "board_clipboard",
@@ -504,6 +544,11 @@ mod tests {
         "assembly_picker",
         "was_picker",
         "was_picker_unavailable",
+        "step_picker",
+        "step_picker_unavailable",
+        "image_picker",
+        "part_picker",
+        "image_picker_unavailable",
         "assembly_picker_unavailable",
         "folder_picker_unavailable",
         "save_picker",
@@ -526,7 +571,7 @@ mod tests {
         "outjob_pnp",
         "outjob_naming",
         "outjob_gerber_x2",
-        "outjob_with_x2",
+        "outjob_absolute",
         "outjob_mech",
     ];
 

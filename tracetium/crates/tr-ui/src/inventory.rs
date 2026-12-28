@@ -154,6 +154,18 @@ pub fn board_text(file: &str, inv: &BoardInventory, skipped: &[String]) -> Optio
     Some(format!("[Warning] {file}: {}", parts.join("; ")))
 }
 
+/// The Messages line about values of the board `doc` that its file does not state, or that cannot be used
+/// ([`tr_io_refeda::pcbdoc::PcbReadStats::notes`]). They are no lost objects, so the inventory does not count them.
+pub fn reader_notes(doc: &str, notes: &[String]) -> Option<String> {
+    const SAID: usize = 12;
+    let file = doc.rsplit(['/', '\\']).next().unwrap_or(doc);
+    let mut text = notes[..notes.len().min(SAID)].join("; ");
+    if notes.len() > SAID {
+        text.push_str(&format!("; and {} more", notes.len() - SAID));
+    }
+    (!notes.is_empty()).then(|| format!("[Warning] {file}: {text}"))
+}
+
 /// The Messages line of the board `doc` with its target: the first placeholder, else the first object the 2D view
 /// does not draw (when the model knows where it is), else no target. `placeholders` = those of the board's scene.
 pub fn board_message(

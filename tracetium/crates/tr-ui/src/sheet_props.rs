@@ -1,6 +1,8 @@
 //! Properties panel of the objects on a schematic sheet: lines, directives, texts, pins and components.
 //! A module of its own (G22 / G23 split of lib.rs).
 use super::*;
+use propfield::sheet_lines;
+use tr_edit::annotate::PartLock;
 
 /// Width + Colour of wires / buses / lines (one or many, one undo step per change; mixed values show "*").
 pub(crate) fn line_properties(
@@ -430,7 +432,7 @@ pub(crate) fn text_frame_properties(
     if let [o] = objs {
         ui.label("Text");
         let shown = o.text.replace("~1", "\n");
-        if let Some(t) = prop_field_multi(ui, ("ptf_text", o.id.0), &shown) {
+        if let Some(t) = sheet_lines(ui, ("ptf_text", o.id.0), &shown, "Text") {
             let stored = t.replace("\r\n", "\n").replace('\n', "~1");
             ed.modify(o.id, "Edit Text", |x| {
                 x.text = stored.clone();
@@ -593,34 +595,6 @@ pub(crate) fn text_frame_properties(
     });
 }
 
-/// Multi-line variant of [`prop_text`]: the edited text is applied when the field is left (Enter inserts a line).
-fn prop_field_multi(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    value: &str,
-) -> Option<String> {
-    let id = ui.make_persistent_id(salt);
-    let mut buf = ui
-        .data(|d| d.get_temp::<String>(id))
-        .unwrap_or_else(|| value.to_string());
-    let r = ui.add(
-        egui::TextEdit::multiline(&mut buf)
-            .id(id.with("edit"))
-            .desired_rows(3)
-            .desired_width(180.0),
-    );
-    if r.has_focus() || r.changed() || buf != value {
-        ui.data_mut(|d| d.insert_temp(id, buf.clone()));
-    }
-    if r.lost_focus() {
-        ui.data_mut(|d| d.remove::<String>(id));
-        if buf != value {
-            return Some(buf);
-        }
-    }
-    None
-}
-
 /// Component rows of the schematic Properties grid (owner click-test #4 item 2): Rotation, Mirrored, Designator
 /// (+ visible), Comment (+ visible), Description, Library reference, part of a multi-part component. Each change =
 /// one undo step.
@@ -634,12 +608,12 @@ pub(crate) fn pin_properties(
 ) {
     use tr_model::sch::PinElectrical as E;
     ui.label("Designator");
-    if let Some(t) = prop_text(ui, ("pin_des", o.id.0), &o.text) {
+    if let Some(t) = sheet_text(ui, ("pin_des", o.id.0), &o.text, "Designator") {
         ed.modify(o.id, "Change Pin Designator", |x| x.text = t.clone());
     }
     ui.end_row();
     ui.label("Name");
-    if let Some(t) = prop_text(ui, ("pin_name", o.id.0), &o.name) {
+    if let Some(t) = sheet_text(ui, ("pin_name", o.id.0), &o.name, "Name") {
         ed.modify(o.id, "Change Pin Name", |x| x.name = t.clone());
     }
     ui.end_row();
@@ -749,12 +723,21 @@ pub(crate) fn component_properties(
         ("Comment", child(SchKindAlias::Parameter, Some("Comment"))),
     ];
     for (label, found) in texts {
-        ui.label(label);
+        ui.horizontal(|ui| {
+            ui.label(label);
+            match &found {
+                Some(c) if c.kind == SchKindAlias::Parameter => params_grid::lock_box(ui, ed, c),
+                Some(_) => part_properties::lock_box(ui, ed, o, PartLock::Designator),
+                None => {}
+            }
+        });
         match found {
             Some(c) if c.kind == SchKindAlias::Parameter => params_grid::comment_cell(ui, ed, &c),
             Some(c) => {
                 ui.horizontal(|ui| {
-                    if let Some(t) = prop_text(ui, ("ptxt", c.id.0), &c.text) {
+                    if PartLock::Designator.is_on(o) {
+                        part_properties::locked_text(ui, &c.text);
+                    } else if let Some(t) = sheet_text(ui, ("ptxt", c.id.0), &c.text, label) {
                         ed.modify(c.id, &format!("Change {label}"), |x| x.text = t.clone());
                     }
                     let mut vis = !c.hidden;
@@ -779,7 +762,7 @@ pub(crate) fn component_properties(
         .get("ComponentDescription")
         .unwrap_or("")
         .to_string();
-    if let Some(t) = prop_text(ui, ("pdesc", o.id.0), &desc) {
+    if let Some(t) = sheet_text(ui, ("pdesc", o.id.0), &desc, "Description") {
         ed.modify(o.id, "Change Description", |x| {
             if t.is_empty() {
                 x.props.remove("ComponentDescription");
@@ -793,58 +776,29 @@ pub(crate) fn component_properties(
     ui.label(&o.name);
     ui.end_row();
     // the footprint the part goes to the board with: the name of its current PCB model (Q-050 – the property that
-    // Design › Update Schematics takes back from a board); a part without a PCB model shows "–"
+    // Design › Update Schematics takes back from a board); a part without a PCB model shows an empty field that
+    // gives it one
     ui.label("Footprint");
     // read and written through place.rs – a caller without a pointer (the MCP tool set_footprint) does the same
     match place::current_footprint(&ed.sheet, o.id) {
         Some((_, name)) => {
-            if let Some(t) = prop_text(ui, ("pfoot", o.id.0), &name) {
+            if let Some(t) = sheet_text(ui, ("pfoot", o.id.0), &name, "Footprint") {
                 place::change_footprint(ed, o.id, &t);
             }
         }
-        None => {
+        // the footprint of a .kicad_sch part is a field of the part, not a model
+        None if crate::kicad::is_kicad_document(&ed.sheet.file_name) => {
             ui.label("–")
                 .on_hover_text("The part has no PCB footprint model");
         }
+        None => {
+            if let Some(t) = prop_text(ui, ("pfoot", o.id.0), "") {
+                place::add_footprint(ed, o.id, &t);
+            }
+        }
     }
     ui.end_row();
-    if o.part_count > 2 {
-        // PartCount is stored as parts + 1; Q-015: the drop-down picks the part this symbol shows (one undo step)
-        let (n, cur) = (o.part_count - 1, o.current_part.max(1));
-        ui.label("Part");
-        let pick = part_combo(ui, ("ppart", o.id.0), n, cur);
-        if pick != cur {
-            ed.modify(o.id, "Change Part", |x| x.current_part = pick);
-        }
-        ui.end_row();
-    }
-}
-
-/// Properties › Part: `Part AA` (`Part 27` with a numeric suffix style), then `of Parts 60` (measured, Q-305; the
-/// texts of the open list are UNVERIFIED). Returns the picked part, `cur` when nothing was picked.
-pub(crate) fn part_combo(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    n: i32,
-    cur: i32,
-) -> i32 {
-    let text = |k| {
-        let style = tr_model::sch::part_suffix_style();
-        format!("Part {}", tr_model::sch::part_name_in(k, style))
-    };
-    let mut pick = cur;
-    ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt(id)
-            .width(64.0)
-            .selected_text(text(cur))
-            .show_ui(ui, |ui| {
-                for k in 1..=n {
-                    ui.selectable_value(&mut pick, k, text(k));
-                }
-            });
-        ui.label(format!("of Parts {n}"));
-    });
-    pick
+    part_properties::part_row(ui, ed, o);
 }
 
 /// Properties of a Parameter Set directive (QUEUE Q-054): its Label and what it gives the net it touches – Net

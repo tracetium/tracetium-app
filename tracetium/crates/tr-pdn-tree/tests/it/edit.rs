@@ -1,7 +1,7 @@
 //! Changes of the document and what follows from them: voltages, currents of the rails, texts of the findings.
 use tr_conn::Netlist;
 use tr_model::our_id::{OurId, SeededIds};
-use tr_pdn_tree::check::check;
+use tr_pdn_tree::check::{check, Finding};
 use tr_pdn_tree::edit::{self, component_ref, Part};
 use tr_pdn_tree::problem;
 use tr_pdn_tree::rail::{draws, voltages, Draw};
@@ -681,4 +681,275 @@ fn a_changed_kind_keeps_the_values_of_its_output() {
         "open again"
     );
     assert_eq!(t.device(u1).max_current_ua, Some(3_000_000));
+}
+
+/// A supply net fed by nothing.
+fn net(t: &mut Setup, name: &str) {
+    let id = tr_model::our_id::mint(tr_model::our_id::IdKind::PowerRail, &mut t.ids);
+    let mut n = t.doc.nets[0].clone();
+    (n.id, n.net, n.role) = (id, name.into(), NetRole::Supply);
+    t.doc.nets.push(n);
+}
+
+fn part(t: &mut Setup, name: &str, kind: DeviceKind) -> OurId {
+    let component = ComponentRef {
+        designator: name.into(),
+        source_key: None,
+    };
+    t.doc.add_device(component, kind, &mut t.ids)
+}
+
+fn pins(t: &Setup, net: &str) -> Pins {
+    Pins {
+        net: t.id(net),
+        pins: vec!["1".into()],
+    }
+}
+
+fn load(t: &mut Setup, name: &str, net: &str, ua: i64) -> OurId {
+    let (pos, neg) = (pins(t, net), pins(t, "RET"));
+    let current = LoadCurrent::Total(Some(ua));
+    part(t, name, DeviceKind::Load { current, pos, neg })
+}
+
+/// A switching regulator without losses.
+fn switcher(t: &mut Setup, name: &str, (from, to): (&str, &str), v: i64) -> OurId {
+    let kind = DeviceKind::Regulator {
+        v_out_uv: Some(v),
+        r_out_uohm: Some(0),
+        input: RegulatorInput::Efficiency {
+            ppm: Some(1_000_000),
+        },
+        in_pos: pins(t, from),
+        in_neg: pins(t, "RET"),
+        out_pos: pins(t, to),
+        out_neg: pins(t, "RET"),
+    };
+    part(t, name, kind)
+}
+
+/// Two diodes lead to SCL, from CORE (3.3 V) and from MAIN (5 V); behind it 3 V and 1 A. The current belongs to MAIN,
+/// where the voltage comes from, whichever diode the tree shows first.
+#[test]
+fn the_current_behind_two_diodes_goes_where_the_voltage_comes_from() {
+    for (low, high) in [("D1", "Z2"), ("Z2", "D1")] {
+        let mut t = with_aux();
+        let main = t.draw("MAIN").ua;
+        series(&mut t, low, ("CORE", "SCL"), Some(300_000));
+        series(&mut t, high, ("MAIN", "SCL"), Some(300_000));
+        net(&mut t, "AUX");
+        switcher(&mut t, "U8", ("SCL", "AUX"), 3_000_000);
+        load(&mut t, "U9", "AUX", 1_000_000);
+        assert_eq!(volts(&t, "SCL"), Some(4_700_000));
+        // 3 V · 1 A / 4.7 V
+        assert_eq!(t.draw("SCL").ua, 638_297);
+        assert_eq!(t.draw("CORE").ua, 1_000_000, "{low} {high}");
+        assert_eq!(t.draw("MAIN").ua, main + 638_297, "{low} {high}");
+        // every rail that can carry a part says so
+        for net in ["SCL", "CORE", "MAIN"] {
+            assert!(t.draw(net).shared, "{net}");
+        }
+        assert!(!t.draw("AUX").shared);
+    }
+}
+
+/// The higher of two supplies has a diode without a drop: neither the voltage behind it nor what depends on it is
+/// known. A lower supply cannot change the voltage, so its missing drop leaves it as it is.
+#[test]
+fn a_missing_value_leaves_open_only_what_it_can_change() {
+    for (from, settled) in [("VIN", None), ("CORE", Some(4_500_000))] {
+        let mut t = with_aux();
+        series(&mut t, "D1", (from, "SCL"), None);
+        series(&mut t, "D2", ("MAIN", "SCL"), Some(500_000));
+        net(&mut t, "AUX");
+        let u8 = switcher(&mut t, "U8", ("SCL", "AUX"), 3_000_000);
+        load(&mut t, "U9", "AUX", 1_000_000);
+        assert_eq!(volts(&t, "SCL"), settled, "{from}");
+        assert_eq!(t.draw("SCL").unknown.contains(&u8), settled.is_none());
+        assert_eq!(volts(&t, "AUX"), Some(3_000_000));
+    }
+    // a source without a voltage may be the higher one
+    let mut t = with_aux();
+    series(&mut t, "D2", ("MAIN", "SCL"), Some(500_000));
+    net(&mut t, "EXT");
+    series(&mut t, "D1", ("EXT", "SCL"), Some(500_000));
+    assert_eq!(volts(&t, "SCL"), Some(4_500_000), "nothing feeds EXT");
+    let (pos, neg) = (pins(&t, "EXT"), pins(&t, "RET"));
+    let kind = DeviceKind::Source {
+        v_uv: None,
+        r_out_uohm: Some(0),
+        pos,
+        neg,
+    };
+    part(&mut t, "J8", kind);
+    assert_eq!((volts(&t, "SCL"), volts(&t, "EXT")), (None, None));
+}
+
+/// A diode in a negative rail: the anode is the load side, 0.7 V nearer to the return.
+#[test]
+fn a_diode_brings_a_negative_rail_on() {
+    let mut t = with_aux();
+    net(&mut t, "NEG");
+    let (pos, neg) = (pins(&t, "NEG"), pins(&t, "RET"));
+    let kind = DeviceKind::Source {
+        v_uv: Some(-5_000_000),
+        r_out_uohm: Some(0),
+        pos,
+        neg,
+    };
+    part(&mut t, "J8", kind);
+    let d1 = series(&mut t, "D1", ("SCL", "NEG"), Some(700_000));
+    let u9 = load(&mut t, "U9", "SCL", 250_000);
+    assert_eq!(volts(&t, "SCL"), Some(-4_300_000));
+    assert_eq!((t.draw("SCL").ua, t.draw("NEG").ua), (250_000, 250_000));
+    let unfed = tree::build(&t.doc).unfed;
+    assert!(!unfed.contains(&d1) && !unfed.contains(&u9));
+    // a load on another return has no way back
+    let lost = Finding::NoReturn { device: u9 };
+    assert!(!check(&t.doc, t.netlist()).contains(&lost));
+    net(&mut t, "RET2");
+    t.doc.nets.last_mut().unwrap().role = NetRole::Ground;
+    let other = pins(&t, "RET2");
+    if let DeviceKind::Load { neg, .. } = &mut t.device(u9).kind {
+        *neg = other;
+    }
+    assert!(check(&t.doc, t.netlist()).contains(&lost));
+    // the other way round it conducts nothing
+    if let DeviceKind::Series { a, b, .. } = &mut t.device(d1).kind {
+        std::mem::swap(a, b);
+    }
+    assert_eq!(volts(&t, "SCL"), None);
+}
+
+/// A drop below zero would give 5.7 V behind 5 V: it is no value.
+#[test]
+fn a_drop_below_zero_makes_no_voltage() {
+    let mut t = with_aux();
+    series(&mut t, "D1", ("MAIN", "SCL"), Some(-700_000));
+    assert_eq!(volts(&t, "SCL"), None);
+}
+
+/// Networks made at random with missing values: whatever the user fills in, a voltage that was settled before stays,
+/// and the order of the devices makes no difference.
+#[test]
+fn a_settled_voltage_does_not_depend_on_a_missing_value() {
+    let mut seed = 7u64;
+    let mut roll = move |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let names = ["N0", "N1", "N2", "N3", "N4", "N5"];
+    let (mut settled, mut left_open) = (0, 0);
+    for round in 0..400 {
+        let mut t = Setup::new();
+        t.take("RET", NetRole::Ground);
+        t.doc.devices.clear();
+        for n in names {
+            net(&mut t, n);
+        }
+        // one direction a round: rails of both signs joined by parts are no supply
+        let sign = [1, -1][round % 2];
+        for (i, at) in names.iter().take(2).enumerate() {
+            let kind = DeviceKind::Source {
+                v_uv: (roll(4) > 0).then(|| sign * (1 + roll(12) as i64) * 1_000_000),
+                r_out_uohm: Some(0),
+                pos: pins(&t, at),
+                neg: pins(&t, "RET"),
+            };
+            part(&mut t, &format!("J{i}"), kind);
+        }
+        for i in 0..6 {
+            let (a, b) = (names[roll(6) as usize], names[roll(6) as usize]);
+            let drop = (roll(4) > 0).then(|| roll(4) as i64 * 400_000);
+            if a != b {
+                series(&mut t, &format!("D{i}"), (a, b), drop);
+            }
+        }
+        let before = voltages(&t.doc).nets;
+        settled += before.len();
+        left_open += names.len() + 1 - before.len();
+        t.doc.devices.reverse();
+        assert_eq!(voltages(&t.doc).nets, before, "round {round}");
+        for _ in 0..4 {
+            let mut full = t.doc.clone();
+            for d in &mut full.devices {
+                match &mut d.kind {
+                    DeviceKind::Source { v_uv, .. } if v_uv.is_none() => {
+                        *v_uv = Some(sign * roll(20) as i64 * 1_000_000);
+                    }
+                    DeviceKind::Series { v_drop_uv, .. } if v_drop_uv.is_none() => {
+                        *v_drop_uv = Some(roll(5) as i64 * 500_000);
+                    }
+                    _ => {}
+                }
+            }
+            let after = voltages(&full).nets;
+            for (net, v) in &before {
+                assert_eq!(after.get(net), Some(v), "round {round}");
+            }
+        }
+    }
+    assert!(settled > 800 && left_open > 400, "{settled} {left_open}");
+}
+
+/// A source of `v` µV on `hot` against RET.
+fn source(t: &mut Setup, name: &str, hot: &str, v: Option<i64>) -> OurId {
+    let kind = DeviceKind::Source {
+        v_uv: v,
+        r_out_uohm: Some(0),
+        pos: pins(t, hot),
+        neg: pins(t, "RET"),
+    };
+    part(t, name, kind)
+}
+
+/// Two negative supplies with a diode each: the direction of both follows from the polarity of the rails, not from
+/// which of them wins, and not from a voltage that is still missing.
+#[test]
+fn two_negative_supplies_carry_their_own_loads() {
+    for negb in [Some(-3_000_000), None] {
+        let mut t = with_aux();
+        for n in ["NEGA", "NEGB"] {
+            net(&mut t, n);
+        }
+        source(&mut t, "J8", "NEGA", Some(-5_000_000));
+        source(&mut t, "J9", "NEGB", negb);
+        series(&mut t, "D1", ("SCL", "NEGA"), Some(700_000));
+        series(&mut t, "D2", ("SCL", "NEGB"), Some(700_000));
+        load(&mut t, "U8", "SCL", 100_000);
+        load(&mut t, "U9", "NEGB", 1_000_000);
+        assert_eq!(volts(&t, "SCL"), negb.map(|_| -4_300_000));
+        assert_eq!(tree::build(&t.doc).unfed, [], "{negb:?}");
+        let (a, b) = (t.draw("NEGA"), t.draw("NEGB"));
+        assert_eq!((a.ua, b.ua), (100_000, 1_000_000), "{negb:?}");
+        assert!(a.shared && b.shared, "either can carry SCL");
+    }
+}
+
+/// SYS is held by a regulator on BAT, or by a source; USB leads to it through a diode as well. The current belongs to
+/// what holds the voltage.
+#[test]
+fn a_held_net_draws_from_what_holds_it() {
+    for (by_regulator, diode) in [(true, "D1"), (true, "Z9"), (false, "D1"), (false, "Z9")] {
+        let mut t = with_aux();
+        for n in ["USB", "BAT", "SYS"] {
+            net(&mut t, n);
+        }
+        source(&mut t, "J7", "USB", Some(5_000_000));
+        source(&mut t, "J8", "BAT", Some(4_000_000));
+        series(&mut t, diode, ("USB", "SYS"), Some(300_000));
+        match by_regulator {
+            true => switcher(&mut t, "U8", ("BAT", "SYS"), 5_000_000),
+            false => source(&mut t, "J9", "SYS", Some(5_000_000)),
+        };
+        load(&mut t, "U9", "SYS", 1_000_000);
+        let (usb, bat) = (t.draw("USB"), t.draw("BAT"));
+        // 5 V · 1 A / 4 V
+        let expected = if by_regulator { 1_250_000 } else { 0 };
+        assert_eq!((usb.ua, bat.ua), (0, expected), "{diode}");
+        assert_eq!((usb.shared, bat.shared), (true, by_regulator));
+        assert_eq!(t.draw("SYS").ua, 1_000_000);
+    }
 }

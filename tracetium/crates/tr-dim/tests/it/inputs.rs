@@ -67,8 +67,10 @@ fn extreme_values_in_every_kind_never_panic() {
                         points: vec![zero, far],
                         attached: true,
                         words: String::new(),
-                        shape: true,
-                        dot: true,
+                        stored_text: None,
+                        shape: Some(tr_dim::LeaderShape::Square),
+                        shape_size: size,
+                        dot: Some(size),
                         style: style.clone(),
                     }
                     .draw(&huge),
@@ -100,7 +102,15 @@ fn extreme_values_in_every_kind_never_panic() {
                     }
                     .draw(&huge),
                     Angular {
-                        references: [zero, far, Point::new(1, 5), Point::new(3, size)],
+                        references: [
+                            Reference::free(zero),
+                            r,
+                            Reference::free(Point::new(1, 5)),
+                            Reference {
+                                point: Point::new(3, size),
+                                edge: Some(size),
+                            },
+                        ],
                         radius: size,
                         sector: 2,
                         stored_text,

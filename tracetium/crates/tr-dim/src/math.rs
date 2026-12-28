@@ -1,6 +1,6 @@
 //! Vectors and local frames in `f64` internal units, and the range checks that keep them exact.
 
-use crate::{DimError, Drawing, Head, Line, StoredText, Style, MAX_COORD};
+use crate::{Arc, DimError, Drawing, Head, Line, StoredText, Style, MAX_COORD};
 use tr_model::units::{Angle, Coord, Point};
 
 /// Cosines below this count as zero: a direction of 90 degrees has no part along x.
@@ -179,6 +179,19 @@ impl Drawing {
             wings: [(back + side).point(), (back - side).point()],
             width,
         });
+    }
+
+    /// Adds a full circle; one without a radius is left out.
+    pub(crate) fn circle(&mut self, center: V, radius: Coord, width: Coord) {
+        if radius > 0 {
+            self.arcs.push(Arc {
+                center: center.point(),
+                radius,
+                start: 0.0,
+                sweep: 360.0,
+                width,
+            });
+        }
     }
 
     pub(crate) fn style_head(&mut self, tip: V, dir: V, style: &Style) {
