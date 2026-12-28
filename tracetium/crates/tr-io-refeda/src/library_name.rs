@@ -1,6 +1,22 @@
 //! Which names a component or a footprint of a library file can have.
 use crate::{Error, Result};
 
+/// Do two names stand for one storage of the compound file? It tells no case apart, in letters with accents as well.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.to_uppercase() == b.to_uppercase() || a.to_lowercase() == b.to_lowercase()
+}
+
+/// Names of the compound file itself, and those the library keeps for other storages and streams.
+const KEPT: [&str; 7] = [
+    ".",
+    "..",
+    "FileHeader",
+    "FileVersionInfo",
+    "Library",
+    "SectionKeys",
+    "Storage",
+];
+
 /// Checks the name of a new library item. It is the name of a storage of the compound file, which has at most 31
 /// characters without `/ \\ : !`, and a value of a text record, which ends at `|` or NUL.
 pub(crate) fn check(kind: &str, name: &str) -> Result<()> {
@@ -8,6 +24,11 @@ pub(crate) fn check(kind: &str, name: &str) -> Result<()> {
     if name.is_empty() || name.encode_utf16().count() > 31 || name.contains(refused) {
         return Err(Error::Format(format!(
             "{kind} name {name:?}: 1–31 characters without / \\ : ! | or control characters"
+        )));
+    }
+    if KEPT.iter().any(|k| same_name(k, name)) {
+        return Err(Error::Format(format!(
+            "{kind} name {name:?}: the library file uses this name itself"
         )));
     }
     Ok(())

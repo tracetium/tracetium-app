@@ -3,6 +3,7 @@
 //! into the SchDoc text keys so a placed part is written like any sheet object. Keys are upper case in libraries; they
 //! are mapped to the casing observed in SchDocs ([`SCHDOC_KEYS`]). Clean room: layout derived from library files.
 
+use crate::library_name::same_name;
 use crate::records;
 use std::io::Read;
 use tr_model::sch::{Props, SchId, SchObject};
@@ -1080,7 +1081,7 @@ pub fn add_schlib_component(
     path: &std::path::Path,
 ) -> crate::Result<()> {
     let lib = read_schlib_bytes(template)?;
-    if lib.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+    if lib.iter().any(|c| same_name(&c.name, name)) {
         return Err(crate::Error::Format(format!(
             "the library already has {name}"
         )));
@@ -1222,7 +1223,7 @@ fn component_with_objects_bytes(
     let (template_bytes, mut streams, others) = match template {
         Some(bytes) => {
             let lib = read_schlib_bytes(bytes)?;
-            if lib.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
+            if lib.iter().any(|c| same_name(&c.name, name)) {
                 return Err(crate::Error::Format(format!(
                     "the library already has {name}"
                 )));

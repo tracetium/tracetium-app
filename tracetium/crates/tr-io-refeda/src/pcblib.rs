@@ -6,6 +6,7 @@
 //! The reader regroups the records per kind into an in-memory PcbDoc and decodes it with the PcbDoc reader, so the
 //! two readers cannot disagree. An IntLib stores its PcbLib(s) as `PCBLib/<n>.pcblib` streams: one marker byte (2)
 //! followed by a zlib stream.
+use crate::library_name::same_name;
 use crate::records::parse_props;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -990,7 +991,7 @@ fn blank_footprint_streams(template: &[u8], name: &str) -> crate::Result<Vec<(St
         n.trim_start_matches('/')
             .split('/')
             .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            .is_some_and(|s| same_name(s, name))
     }) {
         return Err(err(format!("the library already has {name}")));
     }
@@ -1742,7 +1743,7 @@ pub fn add_pcblib_footprint_with_bodies(
         n.trim_start_matches('/')
             .split('/')
             .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            .is_some_and(|s| same_name(s, name))
     }) {
         return Err(err(format!("the library already has {name}")));
     }

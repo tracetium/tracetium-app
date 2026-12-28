@@ -8,7 +8,7 @@
 //! * [`schdoc`] – SchDoc (OLE compound file, stream `FileHeader`) → [`tr_model::sch::Sheet`].
 
 pub mod blank;
-mod library_name;
+pub mod library_name;
 mod model_checksum;
 pub mod outjob;
 pub mod pcbdoc;

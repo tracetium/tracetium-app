@@ -1,5 +1,6 @@
 //! Open project state: document list, loaded sheets, per-document views.
 
+use tr_io_refeda::library_name::same_name;
 use tr_model::sch::{DocKind, Project, SchKind, Sheet};
 use tr_render::View;
 
@@ -792,7 +793,7 @@ impl OpenProject {
 /// The name of a new item of a library that holds `names`: `typed` when it is free, else `<stem><n>` with the first
 /// free n.
 fn new_item_name(typed: &str, stem: &str, names: &[String]) -> Result<String, String> {
-    let taken = |n: &str| names.iter().any(|x| x.eq_ignore_ascii_case(n));
+    let taken = |n: &str| names.iter().any(|x| same_name(x, n));
     let typed = typed.trim();
     if typed.is_empty() {
         return (1..)
@@ -1109,7 +1110,7 @@ impl OpenProject {
                 Ok(l) => l.iter().map(|c| c.name.clone()).collect(),
                 Err(e) => return Err(Failed(e.clone())),
             };
-            if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            if names.iter().any(|n| same_name(n, name)) {
                 return Err(Invalid(format!("{d} already has a part {name}")));
             }
         }
