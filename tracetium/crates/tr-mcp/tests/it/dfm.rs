@@ -1,5 +1,5 @@
-//! QUEUE Q-118: the DFM tools – list_dfm_profiles and dfm_check return what the window's run lists in Messages
-//! (acceptance 6), keep the result for the markers and change nothing on the board.
+//! The DFM tools – list_dfm_profiles and dfm_check return what the window's run lists in Messages
+//! keep the result for the markers and change nothing on the board.
 
 use serde_json::{json, Value};
 use tr_mcp::Server;
@@ -63,7 +63,7 @@ fn the_profiles_are_listed_with_their_limits_and_trust() {
     assert_eq!(a["id"], "jlcpcb-2l");
     assert_eq!(a["title"], "JLCPCB – standard 2-layer");
     assert_eq!(a["copper_layers"], json!([1, 2]));
-    // Q-160 (D-077): the maker's real name and its capability page
+    // the maker's real name and its capability page
     assert_eq!(a["name"], "JLCPCB");
     assert_eq!(
         a["capability_page"],
@@ -90,7 +90,7 @@ fn the_profiles_are_listed_with_their_limits_and_trust() {
         json!({"check": "Track width", "key": "track_width", "checked": true, "minimum": "0.100 mm",
             "recommended": null, "unverified": false})
     );
-    // Q-214 (D-106): a check the maker's page does not state is not in the profile – listed, not checked
+    // a check the maker's page does not state is not in the profile – listed, not checked
     assert_eq!(
         limits.iter().find(|l| l["key"] == "copper_sliver").unwrap(),
         &json!({"check": "Copper sliver", "key": "copper_sliver", "checked": false})
@@ -99,7 +99,7 @@ fn the_profiles_are_listed_with_their_limits_and_trust() {
     assert!(ps.iter().any(|p| p["id"] == "aisler-4l"));
 }
 
-/// Acceptance 6: the tool's findings are the rows the Messages panel lists – same count, same messages, same order.
+/// The tool's findings are the rows the Messages panel lists – same count, same messages, same order.
 #[test]
 fn dfm_check_returns_the_findings_messages_lists_and_keeps_the_result() {
     let mut c = Client::open("run");
@@ -108,7 +108,7 @@ fn dfm_check_returns_the_findings_messages_lists_and_keeps_the_result() {
         Some(Ok(lb)) => (lb.board().clone(), lb.ed.revision),
         _ => panic!("{PCB} is not loaded"),
     };
-    // Q-161: the profile with the widest checked track width (0.2 mm), so the sample's thin track is a finding
+    // the profile with the widest checked track width (0.2 mm), so the sample's thin track is a finding
     let r = c.ok("dfm_check", json!({"profile": "aisler-2l"}));
     assert_eq!(r["document"], PCB);
     assert_eq!(r["profile"]["id"], "aisler-2l");
@@ -152,7 +152,7 @@ fn dfm_check_returns_the_findings_messages_lists_and_keeps_the_result() {
     assert_eq!(f["objects"].as_array().unwrap().len(), 1);
     assert!(f["at"].is_object() || f["at"].is_array());
     // one row per check; twelve ran with this profile – aspect ratio, copper sliver and acid trap have no limit on
-    // the maker's page (Q-214, D-106)
+    // the maker's page
     let checks = r["checks"].as_array().unwrap();
     assert_eq!(checks.len(), 15);
     let off: Vec<&str> = checks
@@ -167,7 +167,7 @@ fn dfm_check_returns_the_findings_messages_lists_and_keeps_the_result() {
         .map(|k| k["errors"].as_u64().unwrap() + k["warnings"].as_u64().unwrap())
         .sum();
     assert_eq!(total, errors + warnings);
-    // every limit is verified (Q-214): no trust note
+    // every limit is verified: no trust note
     let notes = r["notes"].as_array().unwrap();
     assert!(
         !notes
@@ -212,7 +212,7 @@ fn an_unknown_profile_is_refused_with_the_ids() {
     assert!(c.app.project.as_ref().unwrap().dfm.is_empty());
 }
 
-/// Q-151: files_folder checks the board's fabrication files read back: the same findings as the engine on those
+/// files_folder checks the board's fabrication files read back: the same findings as the engine on those
 /// files, no objects to select, what each file was read as, the copper balance; a missing folder is refused.
 #[test]
 fn dfm_check_of_the_fabrication_files_of_a_folder() {
@@ -273,7 +273,7 @@ fn dfm_check_of_the_fabrication_files_of_a_folder() {
     assert_eq!(e["code"], "not_found", "{e}");
 }
 
-/// Q-151: in the window (the pump) the check runs on its worker and answers from a later frame; a request sent
+/// In the window (the pump) the check runs on its worker and answers from a later frame; a request sent
 /// behind it waits for it (answers keep the order).
 #[test]
 fn in_the_window_the_dfm_check_answers_from_a_later_frame_and_keeps_the_order() {

@@ -28,6 +28,8 @@ tr-pdn-tree = { path = "../tr-pdn-tree" }
 tr-route = { path = "../tr-route" }
 # L3D lane STEP export (path dependency)
 tr-3d = { path = "../tr-3d" }
+# the component models a KiCad board file names
+tr-mcad = { path = "../tr-mcad" }
 # geometry / DRC from the LGEO lane (crates/tr-geom)
 tr-geom = { path = "../tr-geom" }
 tr-out = { path = "../tr-out" }

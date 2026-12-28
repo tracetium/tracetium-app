@@ -1,5 +1,5 @@
-//! The direction symbols of a pin by its electrical type (record 2 `Electrical`; QUEUE Q-228, owner click-through
-//! 2026-11-21: sheet objects must look like the reference).
+//! The direction symbols of a pin by its electrical type (record 2 `Electrical`; sheet objects must look like
+//! the reference).
 //!
 //! Measured in the reference (scratch sheet of four parts with one pin of each of the eight types on every side, read
 //! from its vector export ±0.3 mil; the screen captures at three zoom levels agree and all four orientations turn the

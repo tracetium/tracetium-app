@@ -47,6 +47,7 @@ mod refeda_probes;
 mod refeda_probes_relief;
 mod relief_shape;
 mod routed_degenerate;
+mod same_net_pours;
 mod stored;
 mod text;
 mod text_box;

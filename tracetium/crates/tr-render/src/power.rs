@@ -1,9 +1,9 @@
-//! Power port symbols (QUEUE Q-056, P-schematic-0060): the 11 styles of the reference's Power Port › Style list.
+//! Power port symbols: the 11 styles of the reference's Power Port › Style list.
 //!
 //! Stored `Style` ordinals 0…6 follow the scripting API's `TPowerObjectStyle` order (Circle, Arrow, Bar, Wave, Power
 //! Ground, Signal Ground, Earth – reference notes); the corpus holds 2, 4 and 6 (Bar, Power Ground, Earth) and a
 //! record without `Style` is 0. The GOST ordinals 7…10 are UNVERIFIED (no sample file holds them yet).
-//! Proportions of the glyphs are UNVERIFIED against the reference drawings (no oracle lane, QUEUE Q-030): the
+//! Proportions of the glyphs are UNVERIFIED against the reference drawings: the
 //! stem is 100 mil long (the old single glyph), symbols stay within ±50 mil of the axis.
 //!
 //! Glyph coordinates are in mil, `u` along the port's direction from its hot spot, `v` to the left of it.

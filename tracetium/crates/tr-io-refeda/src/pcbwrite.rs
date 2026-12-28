@@ -46,7 +46,7 @@
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
 use std::collections::HashMap;
 use std::io::Read;
-use tr_model::units::{from_refeda, norm_deg, to_refeda};
+use tr_model::units::{from_refeda, mirrored_arc, norm_deg, to_refeda, turned_arc};
 use tr_model::{Angle, Board, BoardBuilder, Coord, Point};
 
 /// What the writer did.
@@ -60,9 +60,15 @@ pub struct PcbWriteStats {
     pub added: usize,
     /// Records dropped (tracks, vias) – since writer v1.
     pub deleted: usize,
+    /// Damaged parts of the file that were kept as they are, one sentence each.
+    pub notes: Vec<String>,
 }
 
 impl PcbWriteStats {
+    /// [`PcbWriteStats::notes`] as the end of a "Saved …" message.
+    pub fn notes_text(&self) -> String {
+        self.notes.iter().map(|n| format!(" – {n}")).collect()
+    }
     /// The file got new / fewer records: object ids of a re-read differ from the editor's (reload after saving).
     pub fn structural(&self) -> bool {
         self.added + self.deleted > 0
@@ -333,12 +339,14 @@ fn template_record<'a>(recs: &[&'a [u8]], prefer_len: Option<usize>) -> Option<&
         .copied()
 }
 
+#[path = "pcbwrite_reliefs.rs"]
+mod reliefs;
 // Q-121: the Polygons6 record patching (Pour Over, shelved, pour settings) lives in its own file (G23 ceiling)
 #[path = "pcbwrite_polygons.rs"]
 mod polygons;
 use polygons::{
-    hatch_fill_as_tracks, hatch_keys, patch_polygon_records, pour_over_style, pour_track_head,
-    pour_track_leaves, pour_track_ok, write_restore_nets,
+    fills_as_written, hatch_fill_as_tracks, hatch_keys, patch_polygon_records, pour_over_style,
+    pour_track_head, pour_track_leaves, pour_track_ok, write_restore_nets,
 };
 
 fn net_index(net: Option<tr_model::NetId>, map: &crate::pcbdoc::SourceMap) -> crate::Result<u16> {
@@ -710,9 +718,10 @@ fn new_polygon_record(
 /// there is one, else the corpus form (type 11, head flags 0x000C, props `V7_LAYER=…|NAME= |KIND=0|SUBPOLYINDEX=-1|
 /// UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil` + NUL – identical in both streams on
 /// every corpus board); layer byte + `V7_LAYER`, net, hole count, `KIND` and `SUBPOLYINDEX=-1` set from the region.
-/// `KIND` = 0 solid copper, 1 polygon pour cutout, 3 board cutout (QUEUE Q-053; the corpus records of kind 1 and 3
-/// have the key set and the head of a free copper region). A board cutout also gets RefEDA's own keys and layer byte
-/// (Q-224, measured: byte 56, `V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE`; `KIND` 0 or 3).
+/// `KIND` = 0 solid copper, 1 polygon pour cutout (QUEUE Q-053; the corpus records of kind 1 have the key set and the
+/// head of a free copper region). A board cutout is `KIND=0` with RefEDA's own keys and layer byte (Q-224, Q-520,
+/// measured: byte 56, `V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE`). RefEDA reads `KIND=3` as
+/// a cutout too, but stores it again in this form.
 /// The locked flag is the region's.
 fn new_free_region_record(
     rg: &tr_model::Region,
@@ -789,9 +798,9 @@ fn new_free_region_record(
         None => set_or_add_key(&mut props, "V7_LAYER", &lname),
     }
     let kind = match rg.kind {
-        tr_model::RegionKind::Copper => "0",
+        // a board cutout is told by ISBOARDCUTOUT, set below
+        tr_model::RegionKind::Copper | tr_model::RegionKind::BoardCutout => "0",
         tr_model::RegionKind::PolygonCutout => "1",
-        tr_model::RegionKind::BoardCutout => "3",
         // Q-143 (RefEDA 26 measured, refeda-session Item 6h): Cavity = KIND=4 with its depth in CAVITYHEIGHT
         tr_model::RegionKind::Cavity => "4",
     };
@@ -1185,11 +1194,12 @@ fn new_text_record(
     // writer takes only free stroke-font strings as added texts)
     let blank = blank_text_record();
     let tpl = template_record(recs, None).unwrap_or(blank.as_slice());
-    let g_len = u32_at(tpl, 1)?;
+    let mut r = tpl.to_vec();
+    // the length the record states, held against the bytes it has (a damaged file)
+    let g_len = text_place::geometry(&mut r)?.len();
     if g_len < 230 {
         return Err(err("text template record too short"));
     }
-    let mut r = tpl.to_vec();
     let layer = crate::pcbdoc::layer_id(t.layer, &map.copper)
         .ok_or_else(|| err(format!("layer {:?} cannot be written", t.layer)))?;
     head_into(&mut r, layer, 0xffff);
@@ -1218,6 +1228,7 @@ fn new_text_record(
         _ => r[5 + 43] = 0,
     }
     r[5 + 110] = 0;
+    text_place::stands_at_position(&mut r[5..5 + g_len]);
     if let Some(w) = wide_ix {
         r[5 + 115..5 + 119].copy_from_slice(&w.to_le_bytes());
     }
@@ -1948,20 +1959,6 @@ fn shape_based_from_plain(r: &[u8]) -> crate::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// A `Texts6` record to start a new stroke text from when the file has none to copy: the 252-byte geometry block of
-/// the reference files with every field zero (stroke font, not inverted, no barcode) and an empty string.
-fn blank_text_record() -> Vec<u8> {
-    let mut r = vec![5u8];
-    r.extend(252u32.to_le_bytes());
-    let mut g = vec![0u8; 252];
-    g[1..3].copy_from_slice(&0x000cu16.to_le_bytes());
-    g[3..13].copy_from_slice(&[0xff; 10]);
-    r.extend(g);
-    r.extend(1u32.to_le_bytes());
-    r.push(0);
-    r
-}
-
 /// The designator / comment string `t` of added component number `index` as a new stroke `Texts6` record (see
 /// [`new_text_record`]; `tpl` = a text record of the file to start from, else the blank record).
 fn own_text_record(
@@ -2664,10 +2661,14 @@ impl Xf {
     }
     /// An arc's (start, end) angles: mirrored arcs run the other way, so start and end swap.
     fn arc(&self, s: Angle, e: Angle) -> (Angle, Angle) {
-        if self.mirror.is_some() {
-            (self.a(180.0 + e), self.a(180.0 + s))
+        let (s, e) = match self.mirror {
+            Some(_) => mirrored_arc(s, e),
+            None => (s, e),
+        };
+        if self.theta == 0.0 {
+            (s, e)
         } else {
-            (self.a(s), self.a(e))
+            turned_arc(s, e, self.theta)
         }
     }
     /// The same transform on RefEDA i32 units.
@@ -3337,8 +3338,9 @@ fn patch_grids(
 /// Board shape (QUEUE Q-043 phase 7, spec §2.3 / §11a): an edited outline is written twice, as the file holds it
 /// twice – the vertex series of the board record (`Board6/Data`: replaced in place, every other key and the key
 /// order kept) and the ring of the ONE `BoardRegions/Data` record (the same outline flattened within the record's
-/// `ARCRESOLUTION`, round corners from outside: checks measure to it; head and properties kept). A file with more than one board region (rigid-flex) is
-/// refused – its regions are not ours to guess. A file without the `BoardRegions` stream gets the board record only.
+/// `ARCRESOLUTION`, round corners from outside: checks measure to it; head and properties kept). A file with more
+/// than one board region (rigid-flex) is refused – its regions are not ours to guess. A file without a
+/// `BoardRegions` record gets the board record only.
 fn patch_outline(
     streams: &mut [(String, Vec<u8>)],
     orig: &Board,
@@ -3361,8 +3363,7 @@ fn patch_outline(
         .iter()
         .position(|(n, _)| n.trim_start_matches('/') == REGIONS)
     {
-        None => None,
-        Some(pos) => {
+        Some(pos) if !streams[pos].1.is_empty() => {
             let data = &streams[pos].1;
             let fr = frames(data, Framing::Bin);
             if !crate::pcbdoc::records_whole(data) {
@@ -3409,6 +3410,7 @@ fn patch_outline(
             new.extend_from_slice(&data[fr[0].1..]);
             Some((pos, new))
         }
+        _ => None,
     };
     let Some(pos) = streams
         .iter()
@@ -5284,6 +5286,7 @@ fn patch_record(
         }
         Rec::Texts => {
             xf_i32(r, 5 + 13, xf)?;
+            text_place::move_other_points(r, xf)?;
             xf_angle(r, 5 + 27, xf)?;
             if xf.mirror.is_some() {
                 flip_head_layer_v7(r, 5, v7_offset(Rec::Texts), xf, lf)?;
@@ -5364,7 +5367,10 @@ use text_flags::TextFlags;
 mod bodies;
 #[path = "pcbwrite_masks.rs"]
 mod masks;
+#[path = "pcbwrite_text_place.rs"]
+pub(crate) mod text_place;
 use bodies::{finish_extruded_body, old_form_to_board};
+use text_place::blank_text_record;
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
 pub fn write_pcbdoc(
@@ -5373,6 +5379,8 @@ pub fn write_pcbdoc(
     path: &std::path::Path,
 ) -> crate::Result<PcbWriteStats> {
     let (orig, _, map) = read_pcbdoc_mapped(edited.name(), template)?;
+    let snapped = crate::pcbwrite_snap::file_form(edited, &orig)?;
+    let edited = snapped.as_ref().unwrap_or(edited);
     // writer v9 (QUEUE Q-096): components and nets the edited board no longer has are taken out of the raw streams
     // first (`pcbwrite_remove`); everything below then works on a file that never held them
     let removal = crate::pcbwrite_remove::Removal::find(&orig, edited, &map)?;
@@ -5535,6 +5543,7 @@ fn write_pcbdoc_on(
         deleted: removed,
         ..Default::default()
     };
+    text_place::repair_zero_places(&mut streams, &mut stats);
     let mut classes_added = 0usize;
     {
         let mut uids = crate::pcbwrite_nets::all_uids(&streams);
@@ -6216,7 +6225,9 @@ fn write_pcbdoc_on(
                 Rec::Vias => {
                     for id in &structure.add_vias {
                         let v = edited.vias().get(*id).expect("added via");
-                        tail.push((v.id.0, new_via_record(v, &recs, &map)?));
+                        let mut r = new_via_record(v, &recs, &map)?;
+                        masks::new_via_masks(&mut r, v, edited)?;
+                        tail.push((v.id.0, r));
                     }
                 }
                 Rec::Arcs => {
@@ -6616,6 +6627,7 @@ fn write_pcbdoc_on(
                 .sum::<usize>();
         }
         renumber_side_streams(&mut streams, &structure, &mut stats)?;
+        reliefs::renumber(&mut streams, &structure, &mut stats)?;
     }
     // SmartUnions (type 9 parametric rectangles): RefEDA rebuilds the members from the union on load, so an edited member
     // must either move the union (pure translation of all members) or leave it (docs/smartunion.md)
@@ -6695,6 +6707,9 @@ fn write_pcbdoc_on(
         expected_board = b.build();
         &expected_board
     };
+    let poured = structure.fills.values().chain(&structure.add_polys);
+    let expected_fills = fills_as_written(edited, poured);
+    let edited = expected_fills.as_ref().unwrap_or(edited);
     let expected_unions = crate::smartunion::fixed_unions(orig.smart_unions(), &fixes);
     let rules_structural = stats.added + stats.deleted;
     patch_rules(&mut streams, &orig, edited, &map, &mut stats)?;

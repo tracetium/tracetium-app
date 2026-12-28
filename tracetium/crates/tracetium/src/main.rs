@@ -21,6 +21,10 @@
 //!                            blocks, texts and No-ERC markers) and PNG tiles of every sheet (sheets/*.png, 150 dpi)
 //!                            into <folder> for an AI review; never saves a document; exit code 2 on an error
 //!                            (Q-225, D-111)
+//!   tracetium --mcad-snapshot <project> [--out <file.json>] [--models-dir <folder>]  headless: the boards of a project,
+//!                            a board file or a multi-board assembly for a mechanical design program – outline, holes,
+//!                            parts and 3D models in mm as JSON (stdout, or the file --out) and, with --models-dir, one
+//!                            STEP file per board and model; only reads the design; exit code 2 on an error (Q-237)
 //!   tracetium --mcp [project]  the main window AND a Model Context Protocol server on stdin / stdout in the same process
 //!                            (crate tr-mcp): a chat client starts the program and calls tools that run the commands
 //!                            the menus run; the user sees every change. Never a listening port; stdout carries only
@@ -42,6 +46,7 @@ mod nofocus;
 mod portal;
 mod smoke;
 mod ui_driver;
+mod web_guides;
 
 use smoke::Smoke;
 use std::time::Instant;
@@ -423,13 +428,55 @@ fn native_assembly_dialog(
 
 /// Tools › Annotation › Back Annotate Schematics › Browse… (QUEUE Q-106): the platform's own open dialog with RefEDA's
 /// filters (`tr_ui::backannot::FILTERS`), starting in the project folder. Same hosts as [`native_open_dialog`].
-#[cfg(any(windows, target_os = "macos"))]
 fn native_was_dialog(
     start: Option<&std::path::Path>,
 ) -> Result<Option<std::path::PathBuf>, String> {
-    let mut d = rfd::FileDialog::new().set_title(tr_ui::backannot::TITLE);
-    for (name, exts) in tr_ui::backannot::FILTERS {
-        d = d.add_filter(name, exts);
+    native_filter_dialog(tr_ui::backannot::TITLE, &tr_ui::backannot::FILTERS, start)
+}
+
+/// Place › Image… › Browse… (Q-504): pictures, starting in the project folder.
+fn native_image_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    native_filter_dialog(
+        tr_ui::place_image::NAME,
+        &tr_ui::place_image::FILTERS,
+        start,
+    )
+}
+
+/// Assembly › Add Mechanical Part… › Browse….
+fn native_part_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    native_filter_dialog(
+        tr_ui::assembly_parts::NAME,
+        &tr_ui::assembly_parts::FILTERS,
+        start,
+    )
+}
+
+/// PCB Library › 3D Model… › Browse…: STEP files, starting in the project folder.
+fn native_step_dialog(
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    native_filter_dialog(
+        tr_ui::footprint_model::NAME,
+        &tr_ui::footprint_model::FILTERS,
+        start,
+    )
+}
+
+/// The platform's file dialog with these file kinds (description, extensions).
+#[cfg(any(windows, target_os = "macos"))]
+fn native_filter_dialog(
+    title: &str,
+    filters: &[(&str, &[&str])],
+    start: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let mut d = rfd::FileDialog::new().set_title(title);
+    for (name, exts) in filters {
+        d = d.add_filter(*name, exts);
     }
     if let Some(s) = start {
         d = d.set_directory(s);
@@ -438,10 +485,12 @@ fn native_was_dialog(
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn native_was_dialog(
+fn native_filter_dialog(
+    title: &str,
+    filters: &[(&str, &[&str])],
     start: Option<&std::path::Path>,
 ) -> Result<Option<std::path::PathBuf>, String> {
-    let pats: Vec<Vec<String>> = tr_ui::backannot::FILTERS
+    let pats: Vec<Vec<String>> = filters
         .iter()
         .map(|(_, exts)| exts.iter().map(|e| format!("*.{e}")).collect())
         .collect();
@@ -453,12 +502,12 @@ fn native_was_dialog(
                 .collect()
         })
         .collect();
-    let filters: Vec<(&str, &[&str])> = tr_ui::backannot::FILTERS
+    let filters: Vec<(&str, &[&str])> = filters
         .iter()
         .zip(&pats)
         .map(|((n, _), p)| (*n, p.as_slice()))
         .collect();
-    portal::open_file(tr_ui::backannot::TITLE, &filters, start)
+    portal::open_file(title, &filters, start)
 }
 
 /// A ui-script never opens a system dialog (it would wait for a person): Add Board Project › Browse… goes off with
@@ -720,6 +769,20 @@ fn main() -> eframe::Result {
             }
         }
     }
+    // Q-237: the boards for a mechanical design program – no window; exit code 2 on a usage / read / write error
+    if let Some(i) = args.iter().position(|a| a == "--mcad-snapshot") {
+        attach_parent_console();
+        match tr_mcp::mcad::command_line(&args[i + 1..]) {
+            Ok(text) => {
+                println!("{text}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("mcad-snapshot: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
     let mcp = args.iter().any(|a| a == "--mcp");
     let mut smoke = args.iter().position(|a| a == "--smoke").map(|i| {
         Smoke::new(
@@ -893,6 +956,15 @@ fn main() -> eframe::Result {
     if own_window || driver.as_ref().is_some_and(|d| d.name.starts_with("tour")) {
         app.first_start_tour();
     }
+    // the guides window may read newer texts from the web: only in a person's own window, never for an assistant
+    // (docs/mcp.md: no network), a test or --smoke
+    if !mcp && !test_window {
+        let config_dir = app.config_dir.clone();
+        app.guides
+            .load_from_web(web_guides::fetch, config_dir.as_deref());
+    } else if driver.as_ref().is_some_and(|d| d.name.starts_with("tour")) {
+        app.guides.load_from_web(web_guides::stand_in, None);
+    }
     app.file_picker = Some(native_open_dialog);
     let folder_picker: tr_ui::FilePicker = if driver.is_some() {
         no_folder_dialog_in_scripts
@@ -918,6 +990,24 @@ fn main() -> eframe::Result {
         native_was_dialog
     };
     app.was_picker = Some(was_picker);
+    let image_picker: tr_ui::FilePicker = if driver.is_some() {
+        no_file_dialog_in_scripts
+    } else {
+        native_image_dialog
+    };
+    app.image_picker = Some(image_picker);
+    let part_picker: tr_ui::FilePicker = if driver.is_some() {
+        no_file_dialog_in_scripts
+    } else {
+        native_part_dialog
+    };
+    app.part_picker = Some(part_picker);
+    let step_picker: tr_ui::FilePicker = if driver.is_some() {
+        no_file_dialog_in_scripts
+    } else {
+        native_step_dialog
+    };
+    app.step_picker = Some(step_picker);
     let save_picker: tr_ui::SavePicker = if driver.is_some() {
         no_save_dialog_in_scripts
     } else {

@@ -593,6 +593,11 @@ pub fn set_clearance_cell(raw: &mut Vec<(String, String)>, a: &str, b: &str, gap
     write_cells(raw, &cells)
 }
 
+/// Drop every stored pair: all object kinds use the generic clearance. A record without the key is not changed.
+pub fn clear_clearance_cells(raw: &mut Vec<(String, String)>) -> bool {
+    !clearance_cells(raw).is_empty() && write_cells(raw, &[])
+}
+
 /// Set the rule's minimum clearance: `GAP` and (when the record has it) `GENERICCLEARANCE`, each in its own stored
 /// form. Stored pairs keep their values; one that now equals the new value is dropped (see [`set_clearance_cell`]).
 pub fn set_clearance_generic(raw: &mut Vec<(String, String)>, gap: Coord) -> bool {
@@ -750,8 +755,12 @@ mod tests {
             get(&r, "OBJECTCLEARANCES").unwrap(),
             "ClearanceObj_Arc-ClearanceObj_Hole:120000"
         );
+        assert!(clear_clearance_cells(&mut r) && !clear_clearance_cells(&mut r));
+        assert_eq!(get(&r, "OBJECTCLEARANCES"), Some(""));
+        assert_eq!(clearance_cell(&r, "Arc", "Hole"), mil(10.0));
         // a record without the key is never given one
         let mut b = rec("RULEKIND=Clearance|GAP=6mil");
+        assert!(!clear_clearance_cells(&mut b));
         assert!(!set_clearance_cell(&mut b, "Track", "Via", mil(8.0)));
         assert!(set_clearance_generic(&mut b, mil(7.0)));
         assert_eq!(b.len(), 2);

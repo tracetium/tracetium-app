@@ -9,7 +9,7 @@ use tr_ui::TracetiumApp;
 
 const DOC: &str = "Demo.PcbDoc";
 
-fn harness(tag: &str) -> (Harness<'static, TracetiumApp>, std::path::PathBuf) {
+pub(super) fn harness(tag: &str) -> (Harness<'static, TracetiumApp>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!(
         "tr-ui-arrange-{tag}-{}-{:?}",
         std::process::id(),
@@ -27,20 +27,22 @@ fn harness(tag: &str) -> (Harness<'static, TracetiumApp>, std::path::PathBuf) {
     (h, dir)
 }
 
-fn lb<'a>(h: &'a mut Harness<'static, TracetiumApp>) -> &'a mut tr_ui::project::LoadedBoard {
+pub(super) fn lb<'a>(
+    h: &'a mut Harness<'static, TracetiumApp>,
+) -> &'a mut tr_ui::project::LoadedBoard {
     match h.state_mut().project.as_mut().unwrap().boards.get_mut(DOC) {
         Some(Ok(lb)) => lb,
         _ => panic!("board"),
     }
 }
 
-fn select(h: &mut Harness<'static, TracetiumApp>, ids: &[ObjectId]) {
+pub(super) fn select(h: &mut Harness<'static, TracetiumApp>, ids: &[ObjectId]) {
     let p = h.state_mut().project.as_mut().unwrap();
     p.board_selection.insert(DOC.into(), ids.to_vec());
     h.run();
 }
 
-fn click(h: &mut Harness<'static, TracetiumApp>, q: Point) {
+pub(super) fn click(h: &mut Harness<'static, TracetiumApp>, q: Point) {
     let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
     let pos = view.to_screen(q);
     h.hover_at(pos);
@@ -59,7 +61,7 @@ fn click(h: &mut Harness<'static, TracetiumApp>, q: Point) {
 }
 
 /// Tools › Component Placement ⏵ open.
-fn open_menu(h: &mut Harness<'static, TracetiumApp>) {
+pub(super) fn open_menu(h: &mut Harness<'static, TracetiumApp>) {
     h.get_by_label("Tools").click();
     h.run();
     h.get_by_label("Component Placement ⏵").click();
@@ -67,7 +69,7 @@ fn open_menu(h: &mut Harness<'static, TracetiumApp>) {
 }
 
 /// Components with one rectangular pad each: (width, height) in mil, on `side`, all piled up at (200, 200) mil.
-fn add_parts(
+pub(super) fn add_parts(
     h: &mut Harness<'static, TracetiumApp>,
     prefix: &str,
     sizes: &[(f64, f64)],
@@ -131,7 +133,7 @@ fn assert_inside(outer: &Rect, r: &[Rect]) {
     }
 }
 
-fn pt(x: f64, y: f64) -> Point {
+pub(super) fn pt(x: f64, y: f64) -> Point {
     Point::new(mil(x), mil(y))
 }
 
@@ -397,10 +399,13 @@ fn add_dense_field(h: &mut Harness<'static, TracetiumApp>, n: usize) -> Vec<Obje
     ids
 }
 
-/// 2000 components among 2000 that stay: a place is found, nothing overlaps, and the window does not hang (the time
-/// limit is wide: the first version needed minutes).
-#[test]
-fn thousands_of_components_go_around_thousands_in_a_short_time() {
+/// Arrange 2000 components among 2000 that stay: the window, the first one that stays, the number placed and the time.
+fn arrange_among_thousands() -> (
+    Harness<'static, TracetiumApp>,
+    ObjectId,
+    usize,
+    std::time::Duration,
+) {
     let (mut h, _dir) = harness("dense");
     let field = add_dense_field(&mut h, 2000);
     let sizes: Vec<(f64, f64)> = (0..2000)
@@ -409,13 +414,19 @@ fn thousands_of_components_go_around_thousands_in_a_short_time() {
     let ids = add_parts(&mut h, "R", &sizes, Side::Top);
     let t = std::time::Instant::now();
     let done = arrange(lb(&mut h), &ids, pt(100.0, 1090.0), pt(110.0, 1100.0)).unwrap();
-    let took = t.elapsed();
-    assert_eq!(done.count, 2000);
+    (h, field[0], done.count, t.elapsed())
+}
+
+/// 2000 components among 2000 that stay: a place is found and nothing overlaps.
+#[test]
+fn thousands_of_components_go_around_thousands() {
+    let (mut h, first, count, _) = arrange_among_thousands();
+    assert_eq!(count, 2000);
     let b = lb(&mut h).board();
     let mut all: Vec<Rect> = Vec::new();
     for p in b.pads().iter() {
         let id = p.component.map(ObjectId::from);
-        if id.is_some_and(|i| i.0 >= field[0].0) {
+        if id.is_some_and(|i| i.0 >= first.0) {
             all.push(p.bbox());
         }
     }
@@ -426,6 +437,13 @@ fn thousands_of_components_go_around_thousands_in_a_short_time() {
             assert!(space(a, c) >= -300, "{a:?} {c:?}");
         }
     }
+}
+
+/// The window does not hang meanwhile (the time limit is wide: the first version needed minutes).
+#[test]
+fn timing_thousands_of_components_go_around_thousands_in_a_short_time() {
+    let (_, _, count, took) = arrange_among_thousands();
+    assert_eq!(count, 2000);
     assert!(took < std::time::Duration::from_secs(30), "{took:?}");
 }
 
