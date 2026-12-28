@@ -398,8 +398,9 @@ fn a_copy_keeps_the_sheet_path_of_the_component_it_was_copied_from() {
     }
 }
 
-/// Text of a record is Windows-1252, what that cannot hold has a `%UTF8%` copy beside it. A copy of a component from
-/// such a sheet or library keeps the bytes; one whose twin comes from another sheet gets them in the same form.
+/// Text of a record is Windows-1252, what that cannot hold can have a `%UTF8%` copy beside it. A copy of a component
+/// from such a sheet or library keeps the bytes; one whose twin comes from another sheet gets the real text in the
+/// `UNICODE__` keys of the record.
 #[test]
 fn a_copy_from_a_sheet_or_library_with_accented_letters_is_saved() {
     const AE: &[u8] = b"Netzger\xe4t";
@@ -468,8 +469,12 @@ fn a_copy_from_a_sheet_or_library_with_accented_letters_is_saved() {
                 assert_eq!(link.component_library, want.component_library, "{tag}");
                 let count = |file: &[u8]| {
                     let data = stream(file, "/Components6/Data").unwrap();
-                    let v = field(of);
-                    data.windows(v.len()).filter(|w| *w == v).count()
+                    let plain = of.0.split(|b| *b == b'|').next().unwrap();
+                    let kept = field(of);
+                    let mut forms = vec![kept.clone(), field((plain, of.1))];
+                    forms.dedup();
+                    let of = |v: &Vec<u8>| data.windows(v.len()).filter(|w| w == v).count();
+                    forms.iter().map(of).sum::<usize>()
                 };
                 assert_eq!(count(&file), count(&bytes) + 1, "{tag}: bytes of the names");
             }
@@ -558,4 +563,33 @@ fn a_copy_without_a_link_does_not_take_the_library_of_a_linked_twin() {
     let recs = text_recs(&stream(&file, "/Components6/Data").unwrap());
     let new = recs.last().unwrap();
     assert_eq!(key(new, "SOURCECOMPONENTLIBRARY"), None, "{new}");
+}
+
+/// A schematic designator with a letter outside Windows-1252 stands in the `UNICODE__` key of the component record.
+#[test]
+fn a_pasted_component_can_have_a_schematic_designator_with_accents() {
+    let dir = std::env::temp_dir().join(format!("tr_compcopy_u_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    tr_io_refeda::sample::write_sample_pcbdoc(&dir.join("Demo.PcbDoc")).unwrap();
+    let bytes = std::fs::read(dir.join("Demo.PcbDoc")).unwrap();
+    let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    let src = board.components().iter().next().unwrap().id;
+    let (edited, nid) = paste_copy(&board, src, "R9", Point::new(tr_model::mil(200.0), 0));
+    let mut b = BoardBuilder::from_board(edited);
+    let params = &mut b.component_mut(nid).unwrap().parameters;
+    params.insert("SourceDesignator".into(), "Ř9".into());
+    let out = dir.join("x.PcbDoc");
+    write_pcbdoc(&b.build(), &bytes, &out).unwrap_or_else(|e| panic!("{e}"));
+    let written = std::fs::read(&out).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let comps = text_recs(&stream(&written, "/Components6/Data").unwrap());
+    let last = comps.last().unwrap();
+    assert!(
+        last.contains("|UNICODE__SOURCEDESIGNATOR=344,57|"),
+        "{last}"
+    );
+    let (back, _) = read_pcbdoc_bytes("t", &written).unwrap();
+    let copy = back.components().iter().last().unwrap();
+    assert_eq!(copy.parameters["SourceDesignator"], "Ř9");
+    assert_eq!(copy.designator, "R9");
 }
