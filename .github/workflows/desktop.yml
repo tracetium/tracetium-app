@@ -69,7 +69,23 @@ jobs:
         env:
           TR_SKIP_GPU_TESTS: ""
         run: env -u TR_SKIP_GPU_TESTS cargo test -p tr-ui --test gpu3d -- --nocapture --skip timing_
+  solidcraft-plugin:   # WebAssembly, the same for every system: built once, every program carries it
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: build the SolidCraft plugin
+        run: |
+          (cd tracetium && rustup target add wasm32-unknown-unknown)   # the toolchain of rust-toolchain.toml
+          tracetium/tools/mcad/solidcraft_plugin.sh solidcraft/tracetium.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: solidcraft-plugin
+          retention-days: 7   # `package` can be run again later
+          if-no-files-found: error
+          path: solidcraft/
   package:
+    needs: solidcraft-plugin
     strategy:
       fail-fast: false
       matrix:
@@ -110,8 +126,14 @@ jobs:
       - name: cargo-packager (pinned)
         if: steps.packager.outputs.cache-hit != 'true'
         run: cargo install --locked --version 0.11.8 --root "$RUNNER_TEMP/cargo-packager" cargo-packager
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: solidcraft-plugin
+          path: solidcraft
       - name: package
         working-directory: tracetium/crates/tracetium
+        env:
+          TRACETIUM_SOLIDCRAFT_PLUGIN: ${{ github.workspace }}/solidcraft/tracetium.zip
         run: |
           # cargo-packager gives its AppRun mode 0764, which today's appimagetool refuses: put the file there first, 0755
           if [ "$RUNNER_OS" = Linux ]; then

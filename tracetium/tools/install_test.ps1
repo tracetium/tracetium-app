@@ -5398,6 +5398,13 @@ $mstKept = $false; if (Test-Path $mstCfg) { $mstKept = [System.Text.Encoding]::U
 $mbstepOk = $mstFile -and $mstKept -and ($umst.ok -eq $true) -and ($umst.steps_done -eq $umst.steps_total)
 Write-Host "Q-237 mbstep $mbstepOk $($umst.steps_done) / $($umst.steps_total) file $mstFile $($mstText.Length) kept $mstKept"
 $sheetsOk = $sheetsOk -and $mbstepOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbstepOk'
+# QUEUE Q-237: mbsolid - the window of the live link to SolidCraft, on a machine without SolidCraft; the package carries
+# the plugin (asserted by the script). Here: the choice to follow every save is kept in the config folder
+$umso = Read-Json (Join-Path $Out "ui_script_mbsolid.json")
+$msoKept = Test-Path (Join-Path (Join-Path $Out "mbsolid_cfg") "solidcraft_live.txt")
+$mbsolidOk = $msoKept -and ($umso.ok -eq $true) -and ($umso.steps_done -eq $umso.steps_total)
+Write-Host "Q-237 mbsolid $mbsolidOk $($umso.steps_done) / $($umso.steps_total) kept $msoKept"
+$sheetsOk = $sheetsOk -and $mbsolidOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbsolidOk'
 # QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
 # 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read - MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a

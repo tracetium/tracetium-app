@@ -4146,6 +4146,14 @@ mbstep_ok = (_mst_file and _mst_kept and umst.get("ok") is True and umst.get("st
 print("Q-237 mbstep", mbstep_ok, umst.get("steps_done"), "/", umst.get("steps_total"), "file", _mst_file, len(_mst_text), "kept", _mst_kept, file=sys.stderr)
 sheets_ok = sheets_ok and mbstep_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbstep_ok")
+# QUEUE Q-237: mbsolid – the window of the live link to SolidCraft, on a machine without SolidCraft; the package carries
+# the plugin (asserted by the script). Here: the choice to follow every save is kept in the config folder
+umso = json.load(open(os.path.join(sys.argv[6], "ui_script_mbsolid.json")))
+_mso_kept = os.path.exists(os.path.join(sys.argv[6], "mbsolid_cfg", "solidcraft_live.txt"))
+mbsolid_ok = (_mso_kept and umso.get("ok") is True and umso.get("steps_done") == umso.get("steps_total"))
+print("Q-237 mbsolid", mbsolid_ok, umso.get("steps_done"), "/", umso.get("steps_total"), "kept", _mso_kept, file=sys.stderr)
+sheets_ok = sheets_ok and mbsolid_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbsolid_ok")
 # QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
 # up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a

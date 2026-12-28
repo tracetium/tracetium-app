@@ -486,6 +486,7 @@ mod tests {
         "guides",
         "tour",
         "step_live",
+        "solidcraft",
         // ---- the clipboards and the library browser: made to carry objects from one project to another
         "clipboard",
         "board_clipboard",
