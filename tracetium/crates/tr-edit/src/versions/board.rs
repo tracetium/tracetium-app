@@ -8,8 +8,8 @@ use super::{apart, moved, sorted, Change, Detail, Difference, ObjRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tr_model::units::{to_mm, to_refeda};
 use tr_model::{
-    Angle, Board, Component, ComponentId, Contour, Coord, Layer, NetId, ObjectId, Point, PrimFlags,
-    Shape, StackEntry,
+    bounds, Angle, Board, BoardBuilder, Component, ComponentId, Contour, Coord, Layer, NetId,
+    ObjectId, Point, PrimFlags, Rect, Shape, StackEntry,
 };
 
 /// Largest offset (internal units, 10 nm) between two places inside a component that still count as one: each version
@@ -109,11 +109,48 @@ fn contour_points(c: &Contour) -> Vec<Point> {
     v
 }
 
+/// Can lengths, areas and boxes of the contour be computed with whole numbers? (A damaged file can name any place.)
+fn computable(c: &Contour) -> bool {
+    const FAR: u64 = 1 << 50;
+    contour_points(c)
+        .iter()
+        .all(|p| p.x.unsigned_abs() < FAR && p.y.unsigned_abs() < FAR)
+}
+
+fn clockwise(c: &Contour) -> bool {
+    if computable(c) {
+        return c.signed_area2() < 0;
+    }
+    let n = c.vertices.len();
+    let at = |i: usize| c.vertices[i % n].p;
+    let edge = |i| {
+        let (p, q) = (at(i), at(i + 1));
+        p.x as f64 * q.y as f64 - p.y as f64 * q.x as f64
+    };
+    (0..n).map(edge).sum::<f64>() < 0.0
+}
+
+/// The box of a contour; of its corners alone when they are too far to compute with its arcs.
+fn extent(c: &Contour) -> Rect {
+    if computable(c) {
+        return c.bbox();
+    }
+    let mut r = Rect::EMPTY;
+    c.vertices.iter().for_each(|v| r.include(v.p));
+    r
+}
+
+/// The point halfway between two others.
+fn halfway(p: Point, q: Point) -> Point {
+    let mid = |a: Coord, b: Coord| ((i128::from(a) + i128::from(b)) / 2) as Coord;
+    Point::new(mid(p.x, q.x), mid(p.y, q.y))
+}
+
 /// The same closed outline in one way of writing it: counter-clockwise from its lowest left corner. Programs write a
 /// ring from another corner or the other way round without changing it.
 fn ring(c: &Contour) -> Contour {
     let mut v = c.vertices.clone();
-    if c.signed_area2() < 0 {
+    if clockwise(c) {
         // the arc of a vertex belongs to the edge behind it: reversed, it moves on to the next vertex
         let n = v.len();
         v = (0..n)
@@ -142,7 +179,7 @@ fn expansion(e: tr_model::Expansion) -> String {
     }
 }
 
-/// The land of a pad in words; a free-form land is told apart by its corners.
+/// The land of a pad in words; what a free-form land looks like is in [`free_lands`].
 fn land(s: &tr_model::PadShape) -> String {
     match s {
         tr_model::PadShape::Simple {
@@ -162,8 +199,7 @@ fn land(s: &tr_model::PadShape) -> String {
             t
         }
         tr_model::PadShape::Custom { shape } => {
-            let p = shape_points(shape);
-            format!("custom, {} corners, {:08x}", p.len(), digest(&p) as u32)
+            format!("custom, {} corners", shape.outer.len())
         }
     }
 }
@@ -215,11 +251,73 @@ fn pad_shape(s: &tr_model::PadStack) -> String {
     }
 }
 
-/// A number that tells two lists of corners apart.
-fn digest(p: &[Point]) -> u64 {
+/// The free-form lands of a pad: every ring with its corners and arcs, whichever way it was written.
+fn free_lands(s: &tr_model::PadStack) -> String {
+    use tr_model::{PadShape, PadStack as P};
+    let one = |s: &PadShape| {
+        let PadShape::Custom { shape } = s else {
+            return String::new();
+        };
+        let of = |c: &Contour| {
+            let p: Vec<_> = contour_points(c).into_iter().map(near).collect();
+            format!("{}{p:?}", turns(c))
+        };
+        let shape = written_one_way(shape);
+        let holes: Vec<String> = shape.holes.iter().map(of).collect();
+        format!("{} {}", of(&shape.outer), holes.join(" "))
+    };
+    match s {
+        P::Smd { shape, .. } => one(shape),
+        P::Through {
+            top,
+            mid,
+            bottom,
+            per_layer,
+            ..
+        } => {
+            let inner = per_layer.iter().map(|(k, s)| (*k, one(s)));
+            let inner: String = inner
+                .filter(|(_, s)| !s.is_empty())
+                .map(|(k, s)| format!("/{k} {s}"))
+                .collect();
+            let v = [one(top), one(mid), one(bottom)];
+            if v.iter().all(String::is_empty) {
+                inner
+            } else {
+                format!("{}{inner}", v.join("/"))
+            }
+        }
+    }
+}
+
+/// A shape with every ring written one way and its holes in one order.
+fn written_one_way(s: &Shape) -> Shape {
+    let mut holes: Vec<Contour> = s.holes.iter().map(ring).collect();
+    let key = |c: &Contour| -> Vec<_> { contour_points(c).into_iter().map(near).collect() };
+    holes.sort_by_cached_key(|c| (key(c), turns(c)));
+    Shape {
+        outer: ring(&s.outer),
+        holes,
+    }
+}
+
+/// The arcs of every ring of a shape; one character per corner, so it also tells which corner is of which ring.
+fn ring_turns(s: &Shape) -> String {
+    let all = std::iter::once(&s.outer).chain(&s.holes).map(turns);
+    all.collect::<Vec<_>>().join("|")
+}
+
+/// A number that tells poured copper apart: its corners, arcs and rings. Copper has too many corners to keep them as
+/// text.
+fn digest(copper: &[Shape]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    p.iter().for_each(|q| near(*q).hash(&mut h));
+    for s in copper {
+        ring_turns(s).hash(&mut h);
+        shape_points(s)
+            .into_iter()
+            .for_each(|q| near(q).hash(&mut h));
+    }
     h.finish()
 }
 
@@ -287,6 +385,7 @@ impl<'a> Side<'a> {
                 },
             );
             i.field("shape", pad_shape(&x.stack));
+            i.field("land outline", free_lands(&x.stack));
             let hole = |h: &tr_model::Hole| {
                 let kind = match h.kind {
                     tr_model::HoleKind::Round => String::new(),
@@ -362,14 +461,19 @@ impl<'a> Side<'a> {
             push(x.component, i);
         }
         for x in b.fills() {
-            let r = x.contour().bbox();
-            let mut i = Item::new("Fill", x.id, r.min);
+            // its corners say everything; one too far to turn keeps its angle beside them
+            let whole = Contour::rect(Rect::new(x.corner1, x.corner2));
+            let (c, angle) = if computable(&whole) {
+                (ring(&x.contour()), None)
+            } else {
+                (whole, Some(x.rotation))
+            };
+            let mut i = Item::new("Fill", x.id, extent(&c).min);
             i.name = self.layer(x.layer);
-            i.places = vec![r.min, r.max];
+            i.places = contour_points(&c);
             i.field("layer", self.layer(x.layer));
             i.field("net", self.net(x.net));
-            // a square turn is the same rectangle
-            i.angles = vec![x.rotation.rem_euclid(90.0)];
+            i.angles.extend(angle);
             i.flags(x.flags);
             push(x.component, i);
         }
@@ -381,21 +485,18 @@ impl<'a> Side<'a> {
                 tr_model::RegionKind::Cavity => "Cavity",
                 tr_model::RegionKind::Named => "Named Region",
             };
-            let mut i = Item::new(kind, x.id, x.shape.bbox().min);
+            let mut i = Item::new(kind, x.id, extent(&x.shape.outer).min);
             // the corners of a part turn with it: its rings stay as they are written
             let shape = if x.component.is_some() {
                 x.shape.clone()
             } else {
-                Shape {
-                    outer: ring(&x.shape.outer),
-                    holes: x.shape.holes.iter().map(ring).collect(),
-                }
+                written_one_way(&x.shape)
             };
             i.name = self.layer(x.layer);
             i.places = shape_points(&shape);
             i.field("layer", self.layer(x.layer));
             i.field("net", self.net(x.net));
-            i.field("arcs", turns(&shape.outer));
+            i.field("arcs", ring_turns(&shape));
             i.field("holes", x.shape.holes.len().to_string());
             i.len("cavity height", x.cavity_height);
             i.flags(x.flags);
@@ -426,12 +527,9 @@ impl<'a> Side<'a> {
         }
         for x in b.keepouts() {
             use tr_model::KeepoutGeom as G;
+            let mut angles = Vec::new();
             let (kind, places, more) = match &x.geom {
-                G::Area(s) => (
-                    "Keep-out Area",
-                    shape_points(s),
-                    format!("{}{}", turns(&s.outer), s.holes.len()),
-                ),
+                G::Area(s) => ("Keep-out Area", shape_points(s), ring_turns(s)),
                 G::Track { start, end, width } => {
                     ("Keep-out Track", vec![*start, *end], mm_text(*width))
                 }
@@ -441,19 +539,21 @@ impl<'a> Side<'a> {
                     start_angle,
                     end_angle,
                     width,
-                } => (
-                    "Keep-out Arc",
-                    vec![*center],
-                    format!(
-                        "{} {} {start_angle:.2} {end_angle:.2}",
+                } => {
+                    angles.push(*start_angle);
+                    let more = format!(
+                        "{} {} {:.2}",
                         mm_text(*radius),
-                        mm_text(*width)
-                    ),
-                ),
+                        mm_text(*width),
+                        end_angle - start_angle
+                    );
+                    ("Keep-out Arc", vec![*center], more)
+                }
             };
             let at = places.first().copied().unwrap_or_default();
             let mut i = Item::new(kind, x.id, at);
             i.places = places;
+            i.angles = angles;
             i.field("size", more);
             i.field("layers", format!("{:?}", x.layers));
             i.field("restrictions", format!("{:?}", x.restrict));
@@ -462,6 +562,7 @@ impl<'a> Side<'a> {
         for x in b.bodies() {
             let mut i = Item::new("3D Body", x.id, x.position);
             i.places.extend(contour_points(&x.outline));
+            i.field("arcs", turns(&x.outline));
             i.angles = vec![x.rotation[2]];
             i.field("layer", self.layer(x.layer));
             i.field("side", format!("{:?}", x.side));
@@ -489,7 +590,7 @@ impl<'a> Side<'a> {
         }
         let mut out = Vec::new();
         for x in b.polygons() {
-            let mut i = Item::new("Polygon", x.id, x.outline.bbox().min);
+            let mut i = Item::new("Polygon", x.id, extent(&x.outline).min);
             i.name = x.name.clone();
             let outline = ring(&x.outline);
             i.places = contour_points(&outline);
@@ -520,7 +621,7 @@ impl<'a> Side<'a> {
             if b.regions().iter().any(|r| ObjectId::from(r.id) == id) {
                 continue;
             }
-            let mut i = Item::new("Board Cutout", id, c.bbox().min);
+            let mut i = Item::new("Board Cutout", id, extent(c).min);
             let c = ring(c);
             i.places = contour_points(&c);
             i.field("arcs", turns(&c));
@@ -557,6 +658,7 @@ const POURED: &str = "poured copper";
 const OPAQUE: &[&str] = &[
     POURED,
     "arcs",
+    "land outline",
     "size",
     "restrictions",
     "connection",
@@ -576,8 +678,7 @@ fn poured(p: &tr_model::Polygon, hatch: usize) -> String {
     let Some(f) = &p.fill else {
         return format!("none {hatch}");
     };
-    let corners: Vec<Point> = f.iter().flat_map(shape_points).collect();
-    format!("{} {hatch} {:x}", f.len(), digest(&corners))
+    format!("{} {hatch} {:x}", f.len(), digest(f))
 }
 
 /// The fields that differ; a value that means nothing to a reader is only said to have changed.
@@ -618,8 +719,24 @@ fn place_details(a: &Item, b: &Item) -> Vec<Detail> {
     } else if a.place_key() != b.place_key() {
         let d = apart(b.at, a.at);
         let whole = (a.places.iter().zip(&b.places)).all(|(p, q)| close(apart(*q, *p), d));
+        // the lengths of two edges beside each other: a rectangle that keeps them was turned
+        let edges = |i: &Item| {
+            let len = |k: usize| {
+                let d = apart(i.places[k + 1], i.places[k]);
+                to_mm(d.x).hypot(to_mm(d.y))
+            };
+            let (p, q) = (len(0), len(1));
+            (p.min(q), p.max(q))
+        };
+        let turned = || {
+            let ((p, q), (r, s)) = (edges(a), edges(b));
+            let tol = to_mm(2 * TOL);
+            (p - r).abs() <= tol && (q - s).abs() <= tol
+        };
         if whole {
             out.push(moved(a.at, b.at));
+        } else if a.kind == "Fill" && a.places.len() == 4 && turned() {
+            out.push(Detail::said("rotated"));
         } else if a.ends.len() == 2 {
             out.push(Detail::said("end moved"));
         } else {
@@ -837,39 +954,31 @@ fn renamed_nets(a: &Board, b: &Board, pairs: &[(ComponentId, ComponentId)]) -> V
     out
 }
 
-/// The parts of a component: which differ, told by kind. `place` = where a point of the old part has to be now;
-/// `None` = the component changed sides, so places are not compared.
+/// The parts of a component: which differ, told by kind. `place` = where a point of the old part has to be now, `turn`
+/// = how much its angles have grown.
 fn compare_parts(
     a: &[Item],
     b: &[Item],
-    place: Option<&dyn Fn(Point) -> Point>,
+    place: &dyn Fn(Point) -> Point,
     turn: Angle,
 ) -> Vec<Detail> {
     let at_place = |x: &Item, y: &Item| {
-        let Some(place) = place else { return true };
-        x.places.len() == y.places.len()
-            && x.places
-                .iter()
-                .zip(&y.places)
-                .all(|(p, q)| close(place(*p), *q))
+        let n = x.places.len();
+        // the corners of a rectangle count from another one when it was turned
+        let from = if x.kind == "Fill" { n.max(1) } else { 1 };
+        n == y.places.len()
+            && (0..from).any(|k| {
+                let there = y.places.iter().cycle().skip(k);
+                (x.places.iter().zip(there)).all(|(p, q)| close(place(*p), *q))
+            })
             && x.angles.len() == y.angles.len()
             && x.angles.iter().zip(&y.angles).all(|(p, q)| {
-                let square = if x.kind == "Fill" { 90.0 } else { 360.0 };
-                let d = (p + turn - q).rem_euclid(square);
-                d.min(square - d) <= ANGLE_TOL
+                let d = (p + turn - q).rem_euclid(360.0);
+                d.min(360.0 - d) <= ANGLE_TOL
             })
     };
-    // on the other side: every layer and mirror flag is the other one, which the component says once
-    let flipped = |k: &str| {
-        place.is_none() && matches!(k, "layer" | "mirrored" | "side" | "shape" | "mask sides")
-    };
-    let differ = |x: &Item, y: &Item| {
-        let mut d = differing(x, y);
-        d.retain(|d| !flipped(d.what.strip_suffix(" changed").unwrap_or(&d.what)));
-        d
-    };
     let same =
-        |x: &Item, y: &Item| at_place(x, y) && (x.fields == y.fields || differ(x, y).is_empty());
+        |x: &Item, y: &Item| at_place(x, y) && (x.fields == y.fields || differing(x, y).is_empty());
 
     type Group<'x> = (Vec<&'x Item>, Vec<&'x Item>);
     let mut groups: BTreeMap<(&str, &str), Group> = BTreeMap::new();
@@ -890,40 +999,27 @@ fn compare_parts(
         .for_each(|x| groups.entry(key(x)).or_default().1.push(x));
     let mut out = Vec::new();
     // A logo has thousands of nameless parts, so each looks only at the parts that can be the same: those in its cell
-    // of the plane or a cell beside it, or on the other side those with its values.
-    type Cell<'x> = (i64, i64, Vec<(&'x str, &'x str)>);
+    // of the plane or a cell beside it.
     let cell = |i: &Item, old: bool| -> (i64, i64) {
-        let p = i.places.first().copied().unwrap_or_default();
-        let p = place.filter(|_| old).map_or(p, |place| place(p));
+        let p = match &i.places[..] {
+            [p, _, q, _] if i.kind == "Fill" => halfway(*p, *q),
+            v => v.first().copied().unwrap_or_default(),
+        };
+        let p = if old { place(p) } else { p };
         const SIZE: Coord = 2 * TOL;
         (p.x.div_euclid(SIZE), p.y.div_euclid(SIZE))
     };
-    fn values(i: &Item, flipped: impl Fn(&str) -> bool) -> Vec<(&str, &str)> {
-        let v = i.fields.iter().map(|(k, v)| (*k, v.as_str()));
-        v.filter(|(k, v)| !v.is_empty() && !flipped(k)).collect()
-    }
     for ((kind, name), (va, vb)) in groups {
-        let mut cells: HashMap<Cell, Vec<usize>> = HashMap::new();
+        let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
         for (k, y) in vb.iter().enumerate() {
-            let (cx, cy) = cell(y, false);
-            let key = match place {
-                Some(_) => (cx, cy, Vec::new()),
-                None => (0, 0, values(y, flipped)),
-            };
-            cells.entry(key).or_default().push(k);
+            cells.entry(cell(y, false)).or_default().push(k);
         }
         let mut left = vec![true; vb.len()];
         let mut rest: Vec<&Item> = Vec::new();
         for x in va {
-            let keys: Vec<Cell> = match place {
-                Some(_) => {
-                    let (cx, cy) = cell(x, true);
-                    let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy)));
-                    near.map(|(dx, dy)| (cx + dx, cy + dy, Vec::new()))
-                        .collect()
-                }
-                None => vec![(0, 0, values(x, flipped))],
-            };
+            let (cx, cy) = cell(x, true);
+            let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy)));
+            let keys: Vec<(i64, i64)> = near.collect();
             let hit = (keys.iter())
                 .filter_map(|c| cells.get(c)?.iter().find(|k| same(x, vb[**k])).copied())
                 .min();
@@ -960,7 +1056,7 @@ fn compare_parts(
             if !at_place(x, y) {
                 out.push(Detail::said(format!("{part} moved")));
             }
-            for mut d in differ(x, y) {
+            for mut d in differing(x, y) {
                 d.what = format!("{part} {}", d.what);
                 out.push(d);
             }
@@ -1065,11 +1161,12 @@ fn settings(a: &Side, b: &Side, renamed: &[(NetId, NetId)], out: &mut Vec<Differ
     };
     if ends(a) != ends(b) {
         let size = |s: &Side| {
-            let r = s.b.outline().bbox();
+            let r = extent(s.b.outline());
             if r.is_empty() {
                 "none".to_string()
             } else {
-                format!("{:.3} × {:.3} mm", to_mm(r.width()), to_mm(r.height()))
+                let d = apart(r.max, r.min);
+                format!("{:.3} × {:.3} mm", to_mm(d.x), to_mm(d.y))
             }
         };
         let (x, y) = (size(a), size(b));
@@ -1078,11 +1175,11 @@ fn settings(a: &Side, b: &Side, renamed: &[(NetId, NetId)], out: &mut Vec<Differ
         } else {
             Detail::of("size", x, y)
         };
-        let at = b.b.outline().bbox();
+        let at = extent(b.b.outline());
         out.push(row(
             "Board Outline",
             vec![d],
-            (!at.is_empty()).then(|| at.center()),
+            (!at.is_empty()).then(|| halfway(at.min, at.max)),
             Some(ObjRef::Board(Board::OUTLINE_ID)),
         ));
     }
@@ -1304,6 +1401,43 @@ fn stack(a: &Board, b: &Board, out: &mut Vec<Difference>) {
     });
 }
 
+/// The pairs whose component changed sides.
+fn crossed<'a>(
+    a: &'a Board,
+    b: &'a Board,
+    pairs: &'a [(ComponentId, ComponentId)],
+) -> impl Iterator<Item = (&'a Component, &'a Component)> {
+    let of = |(x, y): &(ComponentId, ComponentId)| Some((a.component(*x)?, b.component(*y)?));
+    pairs
+        .iter()
+        .filter_map(of)
+        .filter(|(x, y)| x.side != y.side)
+}
+
+/// The old board with every component that changed sides flipped, turned and moved to where it is now (`None`: there
+/// is none), and the components that lie too far away for that.
+fn turned_over(
+    a: &Board,
+    b: &Board,
+    pairs: &[(ComponentId, ComponentId)],
+) -> (Option<Board>, BTreeSet<ComponentId>) {
+    let mut unknown = BTreeSet::new();
+    let mut over: Option<BoardBuilder> = None;
+    for (x, y) in crossed(a, b, pairs) {
+        let parts = a.component_parts(x.id);
+        if !(bounds::fits(x) && bounds::fits(y) && bounds::fits(&parts)) {
+            unknown.insert(x.id);
+            continue;
+        }
+        let over = over.get_or_insert_with(|| BoardBuilder::from_board(a.clone()));
+        over.flip_component(x.id, x.position.x);
+        let turn = y.rotation - over.board().component(x.id).map_or(0.0, |c| c.rotation);
+        over.rotate_component(x.id, x.position, turn);
+        over.translate(x.id, y.position - x.position);
+    }
+    (over.map(BoardBuilder::build), unknown)
+}
+
 /// Compare the version `a` (old) of a board with the version `b` (new).
 pub fn boards(a: &Board, b: &Board) -> Vec<Difference> {
     let mut out = Vec::new();
@@ -1314,6 +1448,16 @@ pub fn boards(a: &Board, b: &Board) -> Vec<Difference> {
         sa.net_names.insert(*old, sb.net(Some(*new)));
     }
     let (mut ia, mut ib) = (sa.items(), sb.items());
+    let (over, unknown) = turned_over(a, b, &pairs);
+    if let Some(over) = &over {
+        // a part that went to the other side is compared as it looks there
+        let mut s = Side::new(over);
+        s.net_names = sa.net_names.clone();
+        let mut there = s.items();
+        for x in crossed(a, b, &pairs).map(|(x, _)| x.id) {
+            ia.insert(Some(x), there.remove(&Some(x)).unwrap_or_default());
+        }
+    }
 
     let mut done: (BTreeSet<ComponentId>, BTreeSet<ComponentId>) = Default::default();
     for (x, y) in pairs {
@@ -1323,23 +1467,26 @@ pub fn boards(a: &Board, b: &Board) -> Vec<Difference> {
             continue;
         };
         let mut details = component_details(cx, cy);
-        let turn = cy.rotation - cx.rotation;
-        let place = |p: Point| {
-            if turn == 0.0 && cx.position == cy.position {
-                return p;
-            }
-            let d = apart(p, cx.position).rotated(Point::ORIGIN, turn);
-            let (x, y) = (cy.position.x, cy.position.y);
-            Point::new(d.x.saturating_add(x), d.y.saturating_add(y))
-        };
-        let place: Option<&dyn Fn(Point) -> Point> = (cx.side == cy.side).then_some(&place);
         let (px, py) = (ia.remove(&Some(x)), ib.remove(&Some(y)));
-        details.extend(compare_parts(
-            &px.unwrap_or_default(),
-            &py.unwrap_or_default(),
-            place,
-            turn,
-        ));
+        let (px, py) = (px.unwrap_or_default(), py.unwrap_or_default());
+        if unknown.contains(&x) {
+            details.push(Detail::said(
+                "its parts are not compared: a place is outside the coordinate range",
+            ));
+        } else if cx.side != cy.side {
+            details.extend(compare_parts(&px, &py, &|p| p, 0.0));
+        } else {
+            let turn = cy.rotation - cx.rotation;
+            let place = |p: Point| {
+                if turn == 0.0 && cx.position == cy.position {
+                    return p;
+                }
+                let d = apart(p, cx.position).rotated(Point::ORIGIN, turn);
+                let (x, y) = (cy.position.x, cy.position.y);
+                Point::new(d.x.saturating_add(x), d.y.saturating_add(y))
+            };
+            details.extend(compare_parts(&px, &py, &place, turn));
+        }
         if !details.is_empty() {
             out.push(Difference {
                 change: Change::Changed,

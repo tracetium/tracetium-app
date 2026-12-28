@@ -3153,7 +3153,7 @@ print("Q-104 syncopts", f'{uq104.get("steps_done")}/{uq104.get("steps_total")}',
 # picture (its last steps check that the board still waits to be saved)
 ucv505 = json.load(open(os.path.join(sys.argv[6], "ui_script_comparever.json")))
 _cv505 = os.path.join(sys.argv[6], "sample_comparever")
-_cvp505 = os.path.join(_cv505, "Project Outputs for Demo", "Version Comparison - Demo.html")
+_cvp505 = os.path.join(_cv505, "Project Outputs for Demo", "Version Comparison - Demo.PcbDoc.html")
 _cvh505 = open(_cvp505, encoding="utf-8").read() if os.path.isfile(_cvp505) else ""
 comparever_saved = [_cvh505.count("<td>Component R1</td>") == 1, "data:image/png;base64,iVBOR" in _cvh505]
 comparever_ok = comparever_saved == [True] * 2 and ucv505.get("ok") is True and ucv505.get("steps_done") == ucv505.get("steps_total")

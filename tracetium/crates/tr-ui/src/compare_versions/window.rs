@@ -143,8 +143,11 @@ impl CompareWindow {
             ui.strong("New:");
             ui.label(&c.new.name);
             ui.add_space(10.0);
-            ui.weak(super::counted(&c.rows));
+            ui.weak(c.counted());
         });
+        for gap in c.incomplete() {
+            ui.colored_label(ui.visuals().warn_fg_color, gap);
+        }
         ui.horizontal_wrapped(|ui| {
             for (name, fade) in [("Old", 0.0), ("Both", 0.5), ("New", 1.0)] {
                 let on = self.look.fade == fade;
@@ -236,7 +239,11 @@ impl CompareWindow {
         let shown = self.shown();
         if self.comparison.rows.is_empty() {
             ui.add_space(8.0);
-            ui.label("No differences. The two versions are the same.");
+            ui.label(if self.comparison.incomplete().is_empty() {
+                "No differences. The two versions are the same."
+            } else {
+                "No differences in what could be read. The versions may still differ, see above."
+            });
             return None;
         }
         if shown.is_empty() {
@@ -386,10 +393,7 @@ impl CompareWindow {
             self.selected,
             false,
         );
-        let said = format!(
-            "Comparison picture, {}",
-            super::counted(&self.comparison.rows)
-        );
+        let said = format!("Comparison picture, {}", self.comparison.counted());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &said));
     }
 

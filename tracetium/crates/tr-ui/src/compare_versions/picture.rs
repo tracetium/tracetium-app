@@ -169,6 +169,13 @@ impl Picture {
         }
     }
 
+    /// The pictures of both sheets together, for whoever looks up what [`Picture::paint`] has drawn: the two sheets
+    /// may use one name for different pictures.
+    pub(super) fn all_images(&self) -> Option<std::sync::Arc<SheetImages>> {
+        let all = self.images.iter().flatten().map(std::sync::Arc::as_ref);
+        Some(std::sync::Arc::new(SheetImages::together(all)))
+    }
+
     /// Draw the comparison. `selected`: the row whose frame stands out; `numbers`: the signs carry the number of the
     /// row (the picture of the report, its table has the same numbers).
     pub(super) fn paint(
@@ -204,6 +211,11 @@ impl Picture {
                 continue;
             }
             for (change, m) in side {
+                // a replaced picture covers the old one: it is as strong as the slider says
+                let picture = match (i, change) {
+                    (1, Change::Changed) => look.fade,
+                    _ => alpha,
+                };
                 let before = i == 0 && *change == Change::Changed;
                 let alpha = if before {
                     alpha * before_share(look)
@@ -220,7 +232,7 @@ impl Picture {
                             tr_render::sheet::with_sheet_images(self.images[i].clone(), || {
                                 tr_render::sheet::object_shapes(painter, view, s).0
                             });
-                        shapes.iter_mut().for_each(|s| tint(s, col));
+                        shapes.iter_mut().for_each(|s| tint(s, col, picture));
                         painter.extend(shapes);
                     }
                 }
@@ -297,7 +309,8 @@ fn marked(v: &Content, refs: &[ObjRef]) -> Option<Marked> {
 
 /// The lines, texts and glyphs of a sheet shape in one colour. An area takes a breath of it, so that the text in a
 /// component body stays readable.
-fn tint(s: &mut Shape, col: Color32) {
+/// Draw a shape in the colour of its change. An embedded picture keeps its colours and gets the opacity `picture`.
+fn tint(s: &mut Shape, col: Color32, picture: f32) {
     let area = |fill: &mut Color32| {
         if fill.a() != 0 {
             *fill = col.gamma_multiply(AREA);
@@ -309,7 +322,7 @@ fn tint(s: &mut Shape, col: Color32) {
         }
     };
     match s {
-        Shape::Vec(v) => v.iter_mut().for_each(|s| tint(s, col)),
+        Shape::Vec(v) => v.iter_mut().for_each(|s| tint(s, col, picture)),
         Shape::LineSegment { stroke, .. } => line(stroke),
         Shape::Circle(c) => {
             area(&mut c.fill);
@@ -328,7 +341,7 @@ fn tint(s: &mut Shape, col: Color32) {
             p.stroke.color = egui::epaint::ColorMode::Solid(col);
         }
         Shape::Text(t) => t.override_text_color = Some(col),
-        // glyphs; an embedded picture keeps its colours
+        // glyphs
         Shape::Mesh(m) if m.texture_id == egui::TextureId::default() => {
             for v in &mut std::sync::Arc::make_mut(m).vertices {
                 v.color = col.gamma_multiply(f32::from(v.color.a()) / 255.0);
@@ -336,7 +349,12 @@ fn tint(s: &mut Shape, col: Color32) {
         }
         Shape::QuadraticBezier(b) => b.stroke.color = egui::epaint::ColorMode::Solid(col),
         Shape::CubicBezier(b) => b.stroke.color = egui::epaint::ColorMode::Solid(col),
-        Shape::Noop | Shape::Mesh(_) | Shape::Callback(_) => {}
+        Shape::Mesh(m) => {
+            for v in &mut std::sync::Arc::make_mut(m).vertices {
+                v.color = v.color.gamma_multiply(picture);
+            }
+        }
+        Shape::Noop | Shape::Callback(_) => {}
     }
 }
 

@@ -5,9 +5,11 @@
 //! edited sheet back from its written form). Not compared: the bytes of embedded pictures.
 
 use super::{apart, moved, sorted, Change, Detail, Difference, ObjRef};
+use crate::autotext::placed_by_hand;
+use crate::turning::{turn_objects, Turn};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
-use tr_model::units::{to_mil, to_refeda};
+use tr_model::units::{norm_deg, to_mil, to_refeda};
 use tr_model::Point;
 
 /// Properties that say nothing of their own: record bookkeeping, and values the typed fields below already hold.
@@ -110,9 +112,36 @@ enum Value {
 
 type Fields = Vec<(String, Value)>;
 
-/// The place an object is moved by: its first vertex, else its location.
+/// The points of an object in one order: a line is the same line from its other end, unless its ends look different.
+fn path(o: &SchObject) -> Vec<Point> {
+    use SchKind as K;
+    let mut v = match o.kind {
+        // drawn from the location to the corner
+        K::BusEntry | K::Line => std::iter::once(o.location).chain(o.corner).collect(),
+        _ => o.points.clone(),
+    };
+    let line = matches!(
+        o.kind,
+        K::Wire | K::Bus | K::BusEntry | K::Line | K::Polyline | K::Bezier
+    );
+    let pointed = ["StartLineShape", "EndLineShape"]
+        .iter()
+        .any(|k| o.props.get(k).is_some_and(|v| !matches!(v, "" | "0")));
+    let key = |p: &Point| near(*p);
+    if line && !pointed && v.iter().rev().map(key).lt(v.iter().map(key)) {
+        v.reverse();
+    }
+    v
+}
+
+/// The place an object is moved by: the first point of its line, else its location.
 fn anchor(o: &SchObject) -> Point {
-    o.points.first().copied().unwrap_or(o.location)
+    path(o).first().copied().unwrap_or(o.location)
+}
+
+/// Is the corner the other end of a line, not of a box?
+fn ends_at_corner(o: &SchObject) -> bool {
+    matches!(o.kind, SchKind::BusEntry | SchKind::Line)
 }
 
 /// A child whose stored location means nothing (its place follows from the owner).
@@ -138,9 +167,9 @@ fn has_font(o: &SchObject) -> bool {
     o.props.get("FontID").is_some()
 }
 
-/// Everything about one object except where it is. `turned` = its component was turned or mirrored between the
-/// versions: then the values that turn with it are left out.
-fn fields(sheet: &Sheet, o: &SchObject, turned: bool) -> Fields {
+/// Everything about one object except where it is. `free_text` = without how a text stands that is placed
+/// automatically.
+fn fields(sheet: &Sheet, o: &SchObject, free_text: bool) -> Fields {
     let mut v: Fields = Vec::new();
     let mut add = |k: &str, s: String| v.push((k.to_string(), Value::Shown(s)));
     let yes = |b: bool| if b { "yes" } else { "no" }.to_string();
@@ -225,7 +254,7 @@ fn fields(sheet: &Sheet, o: &SchObject, turned: bool) -> Fields {
         add("part of the component", o.owner_part.to_string());
         add("mode of the component", o.owner_display_mode.to_string());
     }
-    if !turned {
+    if !free_text {
         add("orientation", format!("{}°", i32::from(o.orientation) * 90));
         add("mirrored", yes(o.mirrored));
         add("justification", o.justification.to_string());
@@ -234,9 +263,10 @@ fn fields(sheet: &Sheet, o: &SchObject, turned: bool) -> Fields {
         let a = anchor(o);
         let shape: Vec<_> = o
             .corner
-            .iter()
-            .chain(o.points.iter())
-            .map(|p| near(apart(*p, a)))
+            .filter(|_| !ends_at_corner(o))
+            .into_iter()
+            .chain(path(o))
+            .map(|p| near(apart(p, a)))
             .collect();
         v.push(("shape".into(), Value::Opaque(format!("{shape:?}"))));
     }
@@ -305,8 +335,13 @@ fn units(sheet: &Sheet) -> Vec<Unit<'_>> {
     };
     let mut seen: HashSet<SchId> = HashSet::new();
     let mut out = Vec::new();
-    for root in sheet.live().filter(|o| is_root(o)) {
-        seen.insert(root.id);
+    // Objects that own each other (a damaged file) have no top: the first one of the circle takes its place, so
+    // that they are compared too. They come last, when everything with a real owner was reached.
+    let circles = sheet.live().filter(|o| o.kind != SchKind::Sheet);
+    for root in sheet.live().filter(|o| is_root(o)).chain(circles) {
+        if !seen.insert(root.id) {
+            continue;
+        }
         let mut parts = Vec::new();
         let mut open = vec![root.id];
         while let Some(w) = open.pop() {
@@ -414,30 +449,128 @@ fn is_drawing(o: &SchObject) -> bool {
         )
 }
 
+/// The place of `p` from `from`, held where turning it cannot overflow.
+fn beside(p: Point, from: Point) -> Point {
+    let d = apart(p, from);
+    let hold = |v: i64| v.clamp(-i64::MAX / 4, i64::MAX / 4);
+    Point::new(hold(d.x), hold(d.y))
+}
+
+/// The parts of a unit with their places counted from the anchor of its root, which comes first.
+fn from_anchor(u: &Unit) -> Vec<SchObject> {
+    let from = anchor(u.root);
+    let of = |o: &&SchObject| {
+        let mut o = SchObject::clone(o);
+        o.location = beside(o.location, from);
+        o.corner = o.corner.map(|p| beside(p, from));
+        o.points.iter_mut().for_each(|p| *p = beside(*p, from));
+        o
+    };
+    std::iter::once(&u.root).chain(&u.parts).map(of).collect()
+}
+
+/// The parts of the old unit as they are when it is turned and mirrored like the new one, with their places from the
+/// anchor. Two ways lead to a mirrored part, and a text can stand differently after each; none: no turn leads there.
+fn turned_parts(sheet: &Sheet, a: &Unit, b: &Unit) -> Vec<Vec<SchObject>> {
+    let old = from_anchor(a);
+    let mut out = Vec::new();
+    for mirror in [None, Some(Turn::MirrorX), Some(Turn::MirrorY)] {
+        for quarters in 0..4 {
+            let turn = |v: &mut [SchObject]| {
+                for t in mirror.into_iter().chain([Turn::Quarters(quarters)]) {
+                    turn_objects(v, &sheet.fonts, Point::ORIGIN, t);
+                }
+            };
+            let mut root = [old[0].clone()];
+            turn(&mut root);
+            let new = b.root;
+            if (root[0].orientation, root[0].mirrored) == (new.orientation, new.mirrored) {
+                let mut v = old.clone();
+                turn(&mut v);
+                out.push(v.split_off(1));
+            }
+        }
+    }
+    out
+}
+
+/// A box is the same box from any of its corners, and a full circle the same circle from any angle.
+fn plain_form(o: &mut SchObject) {
+    if let (Some(c), false) = (o.corner, ends_at_corner(o)) {
+        let p = o.location;
+        o.location = Point::new(p.x.min(c.x), p.y.min(c.y));
+        o.corner = Some(Point::new(p.x.max(c.x), p.y.max(c.y)));
+    }
+    let sweep = o.end_angle - o.start_angle;
+    (o.start_angle, o.end_angle) = if sweep != 0.0 && norm_deg(sweep) == 0.0 {
+        (0.0, 360.0)
+    } else {
+        (norm_deg(o.start_angle), norm_deg(o.end_angle))
+    };
+}
+
 fn compare_units(sa: &Sheet, a: &Unit, sb: &Sheet, b: &Unit) -> Vec<Detail> {
     let (ra, rb) = (a.root, b.root);
     let mut out = Vec::new();
     let turned = ra.orientation != rb.orientation || ra.mirrored != rb.mirrored;
     let own = differing(&fields(sa, ra, false), &fields(sb, rb, false));
     // the first vertex was dragged: the vertices after it moved against it, the wire did not move as a whole
-    let reshaped = own.iter().any(|d| d.what == "shape changed") && !ra.points.is_empty();
+    let reshaped = own.iter().any(|d| d.what == "shape changed") && !path(ra).is_empty();
     if near(anchor(ra)) != near(anchor(rb)) && !reshaped {
         out.push(moved(anchor(ra), anchor(rb)));
     }
     out.extend(own);
 
-    let rel = |r: &SchObject, c: &SchObject| near(apart(anchor(c), anchor(r)));
-    let same = |x: &SchObject, y: &SchObject| {
-        fields(sa, x, turned) == fields(sb, y, turned)
-            && (turned || placeless(x) || rel(ra, x) == rel(rb, y))
+    // a turned part is compared as it looks turned
+    let mut now = from_anchor(b).split_off(1);
+    let mut was = match turned {
+        true => turned_parts(sa, a, b),
+        false => Vec::new(),
     };
+    if was.is_empty() {
+        was.push(from_anchor(a).split_off(1));
+    } else {
+        was.iter_mut()
+            .flatten()
+            .chain(&mut now)
+            .for_each(plain_form);
+    }
+    let ways = was
+        .iter()
+        .map(|was| part_details(sa, was, sb, &now, turned));
+    out.extend(ways.min_by_key(Vec::len).unwrap_or_default());
+    out
+}
+
+/// How the parts of a unit differ, their places counted from its anchor.
+fn part_details(
+    sa: &Sheet,
+    pa: &[SchObject],
+    sb: &Sheet,
+    pb: &[SchObject],
+    turned: bool,
+) -> Vec<Detail> {
+    let mut out = Vec::new();
+    // the texts of a turned part that are placed automatically go where they find room (KiCad sheets have no such texts)
+    let sheet_format = sa.header.get("HEADER").is_some();
+    let auto = |o: &SchObject| {
+        turned
+            && sheet_format
+            && matches!(o.kind, SchKind::Designator | SchKind::Parameter)
+            && !placed_by_hand(o)
+    };
+    let of = |s: &Sheet, o: &SchObject| fields(s, o, auto(o));
+    let at_place = |x: &SchObject, y: &SchObject| {
+        placeless(x) || (auto(x) && auto(y)) || near(anchor(x)) == near(anchor(y))
+    };
+    let same = |x: &SchObject, y: &SchObject| of(sa, x) == of(sb, y) && at_place(x, y);
     // the parts of both versions that share a key
     type Parts<'p> = (Vec<&'p SchObject>, Vec<&'p SchObject>);
     let mut left: BTreeMap<(u32, String), Parts> = BTreeMap::new();
-    for c in &a.parts {
+    for c in pa {
         left.entry(part_key(c)).or_default().0.push(c);
     }
-    for c in &b.parts {
+    for c in pb {
         left.entry(part_key(c)).or_default().1.push(c);
     }
     let mut drawing = false;
@@ -459,7 +592,7 @@ fn compare_units(sa: &Sheet, a: &Unit, sb: &Sheet, b: &Unit) -> Vec<Detail> {
         }
         let both = rest.len().min(vb.len());
         for (x, y) in rest.iter().zip(&vb) {
-            for mut d in differing(&fields(sa, x, turned), &fields(sb, y, turned)) {
+            for mut d in differing(&of(sa, x), &of(sb, y)) {
                 let part = part_name(x);
                 d.what = match d.what.as_str() {
                     "value" | "text" => part,
@@ -467,7 +600,7 @@ fn compare_units(sa: &Sheet, a: &Unit, sb: &Sheet, b: &Unit) -> Vec<Detail> {
                 };
                 out.push(d);
             }
-            if !turned && !placeless(x) && rel(ra, x) != rel(rb, y) {
+            if !at_place(x, y) {
                 out.push(Detail::said(format!("{} moved", part_name(x))));
             }
         }

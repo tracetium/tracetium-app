@@ -38,7 +38,9 @@ impl CompareWindow {
             self.picture.paint(&painter, &view, c, &look, None, true);
             let shapes = ctx.graphics_mut(|g| std::mem::take(g.entry(layer)));
             let shapes = shapes.all_entries().cloned().collect();
-            tr_render::raster::picture(ctx, shapes, px, picture::ground(&c.new))
+            tr_render::sheet::with_sheet_images(self.picture.all_images(), || {
+                tr_render::raster::picture(ctx, shapes, px, picture::ground(&c.new))
+            })
         });
         let mut out = Vec::new();
         image::write_buffer_with_format(
@@ -69,6 +71,20 @@ fn esc(s: &str) -> String {
 
 fn css(c: Color32) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+/// What tells the page of this comparison from the page of another one. A number made from the two paths (FNV-1a):
+/// the page is handed on, so it does not say where the files are.
+fn mark(c: &Comparison) -> String {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    for v in [&c.old, &c.new] {
+        for part in [v.path.to_string_lossy().as_ref(), v.name.as_str()] {
+            for b in part.bytes().chain([0]) {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    format!("<meta name=\"comparison\" content=\"{h:016x}\">")
 }
 
 fn html(c: &Comparison, picture: &str) -> String {
@@ -103,7 +119,12 @@ fn html(c: &Comparison, picture: &str) -> String {
             details.join("<br>")
         ));
     }
-    let table = if c.rows.is_empty() {
+    let gaps: String = (c.incomplete().iter())
+        .map(|g| format!("<p><b>Not compared:</b> {}</p>\n", esc(g)))
+        .collect();
+    let table = if c.rows.is_empty() && !gaps.is_empty() {
+        "<p>No differences in what could be read. The versions may still differ.</p>".to_string()
+    } else if c.rows.is_empty() {
         "<p>The two versions are the same.</p>".to_string()
     } else {
         format!(
@@ -111,9 +132,10 @@ fn html(c: &Comparison, picture: &str) -> String {
              <tbody>\n{rows}</tbody></table>"
         )
     };
-    let said = super::counted(&c.rows);
+    let said = c.counted();
+    let mark = mark(c);
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n\
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">{mark}\n\
          <title>Version Comparison: {new}</title>\n<style>\n\
          body{{font:14px/1.45 sans-serif;margin:24px;max-width:1400px}}\n\
          img{{width:100%;border:1px solid;margin:12px 0}}\n\
@@ -121,7 +143,7 @@ fn html(c: &Comparison, picture: &str) -> String {
          th,td{{border-bottom:1px solid;padding:4px 8px;text-align:left;vertical-align:top}}\n\
          .k{{display:inline-block;padding:2px 8px;margin-right:12px}}\n\
          </style></head><body>\n<h1>Version Comparison</h1>\n\
-         <p><b>Old:</b> {old}<br><b>New:</b> {new}<br>{said}</p>\n<p>{legend}</p>\n\
+         <p><b>Old:</b> {old}<br><b>New:</b> {new}<br>{said}</p>\n<p>{legend}</p>\n{gaps}\
          <img alt=\"Both versions with the differences marked\" src=\"data:image/png;base64,{picture}\">\n\
          {table}\n</body></html>\n"
     )
@@ -129,7 +151,8 @@ fn html(c: &Comparison, picture: &str) -> String {
 
 impl crate::TracetiumApp {
     /// Export Report…: `Project Outputs for <project>/Version Comparison - <document>.html`; without a project the
-    /// page goes beside the new version.
+    /// page goes beside the new version. The page of another comparison is never written over
+    /// ([`Self::compare_report_path`]).
     pub(super) fn compare_export(&mut self, ctx: &egui::Context, w: &CompareWindow) {
         let what = "Version Comparison";
         let path = self.compare_report_path(w);
@@ -151,7 +174,8 @@ impl crate::TracetiumApp {
         }
     }
 
-    /// Where Export Report… writes.
+    /// Where Export Report… writes: the same comparison into its own page again, another one (a document of the same
+    /// name in another folder, another old version) into `… (2).html` and so on.
     pub fn compare_report_path(&self, w: &CompareWindow) -> PathBuf {
         let file = &w.comparison.new.path;
         let stem = |p: &std::path::Path| {
@@ -159,13 +183,23 @@ impl crate::TracetiumApp {
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default()
         };
-        let name = format!("Version Comparison - {}.html", stem(file));
-        match &self.project {
+        let base = format!("Version Comparison - {}", super::file_name(file));
+        let place = |name: String| match &self.project {
             Some(p) => {
                 let outputs = format!("Project Outputs for {}", stem(&p.file));
                 p.dir.join(outputs).join(name)
             }
             None => file.with_file_name(name),
-        }
+        };
+        let mark = mark(&w.comparison);
+        let free = |p: &PathBuf| match std::fs::read(p) {
+            Ok(page) => page.windows(mark.len()).any(|w| w == mark.as_bytes()),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        };
+        let mut names = std::iter::once(format!("{base}.html"))
+            .chain((2..).map(|n| format!("{base} ({n}).html")))
+            .map(place);
+        // the numbers do not end, so there is always a free one
+        names.find(free).unwrap_or_default()
     }
 }

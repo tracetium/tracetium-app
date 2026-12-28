@@ -290,6 +290,20 @@ pub struct SheetImages {
     unreadable: Vec<String>,
 }
 
+impl SheetImages {
+    /// The images of several sheets at once. Two of one name stay two: a stand-in that was drawn is looked up by its
+    /// number ([`output_image`]).
+    pub fn together<'a>(sheets: impl Iterator<Item = &'a SheetImages>) -> SheetImages {
+        let mut all = SheetImages::default();
+        for s in sheets {
+            all.textures.extend(s.textures.iter().cloned());
+            all.pixels.extend(s.pixels.iter().cloned());
+            all.unreadable.extend(s.unreadable.iter().cloned());
+        }
+        all
+    }
+}
+
 /// The painted sheet embeds an image under this lower-case name, but it cannot be decoded.
 fn unreadable(key: &str) -> bool {
     let of = |s: &SheetImages| s.unreadable.iter().any(|k| k == key);

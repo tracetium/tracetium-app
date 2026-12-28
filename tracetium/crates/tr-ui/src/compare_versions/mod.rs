@@ -2,6 +2,7 @@
 //! against its saved file, drawn over each other with the differences marked, listed and exported.
 //!
 //! * This module: the choice of the two versions, reading and comparing them on a worker thread, and the commands.
+//! * [`read`]: reading a version from its file, with what the reader could not use of it.
 //! * [`picture`]: how the two versions and the marks are drawn (the window and the report).
 //! * [`window`]: the list, the fade between the versions, the way from difference to difference.
 //! * [`report`]: Export Report….
@@ -13,10 +14,12 @@
 //! Licence: MIT OR Apache-2.0.
 
 mod picture;
+mod read;
 mod report;
 mod window;
 
 pub use picture::Look;
+pub(crate) use read::{gaps_of, said as said_gaps, Gap};
 pub use window::CompareWindow;
 
 use std::path::{Path, PathBuf};
@@ -81,6 +84,8 @@ pub(crate) struct Version {
     pub content: Content,
     images: Vec<DecodedImage>,
     unreadable: Vec<String>,
+    /// What of its file could not be read, so it is not compared.
+    pub gaps: Vec<Gap>,
 }
 
 /// A difference and the boxes of its object in both versions.
@@ -95,6 +100,22 @@ pub struct Comparison {
     pub(crate) old: Version,
     pub(crate) new: Version,
     pub rows: Vec<Row>,
+}
+
+impl Comparison {
+    /// One line for each version whose file could not be read as a whole.
+    pub fn incomplete(&self) -> Vec<String> {
+        let of = |v: &Version| read::said(&v.name, &v.gaps);
+        [&self.old, &self.new].into_iter().filter_map(of).collect()
+    }
+
+    /// "3 differences (1 removed, 2 changed)"; without one, "no differences" only when everything could be compared.
+    fn counted(&self) -> String {
+        if self.rows.is_empty() && !self.incomplete().is_empty() {
+            return "no differences in what could be read".to_string();
+        }
+        counted(&self.rows)
+    }
 }
 
 /// Project › Compare Versions…: which two versions.
@@ -166,51 +187,41 @@ pub(crate) fn stored_sheet(sheet: &Sheet) -> Result<(Sheet, Vec<SchId>), String>
     Ok((stored, live.collect()))
 }
 
-/// The pictures embedded in a sheet file and the names of those that cannot be decoded.
-fn images_of(side: &Side) -> (Vec<DecodedImage>, Vec<String>) {
-    let (images, unreadable, _) = crate::sheet_images::decoded(&side.path);
-    (images, unreadable)
-}
-
 fn load(side: Side) -> Result<Version, String> {
-    let text = side.path.to_string_lossy().to_string();
     let kicad = crate::kicad::is_kicad_file(&side.path);
-    let failed = |e: String| format!("{}: {e}", side.path.display());
-    let content = match (&side.source, Kind::of(&text)) {
-        (Source::Sheet(s), _) if kicad => Content::Sheet(s.clone()),
-        (Source::Sheet(s), _) => Content::Sheet(Box::new(stored_sheet(s)?.0)),
+    let mut gaps = Vec::new();
+    let content = match (&side.source, kicad) {
+        (Source::Sheet(s), true) => Content::Sheet(s.clone()),
+        (Source::Sheet(s), false) => Content::Sheet(Box::new(stored_sheet(s)?.0)),
         (Source::Board(b), _) => board_content(Board::clone(b)),
-        (Source::File, Some(kind)) => {
-            let bytes = std::fs::read(&side.path)
-                .map_err(|e| crate::open_input::readable_io_error(&e, &side.path))?;
-            let name = file_name(&side.path);
-            match (kind, kicad) {
-                (Kind::Sheet, true) => tr_io_kicad::sch_read::read_sch_bytes(&name, bytes)
-                    .map(|f| Content::Sheet(Box::new(f.sheet)))
-                    .map_err(|e| failed(e.to_string()))?,
-                (Kind::Sheet, false) => tr_io_refeda::schdoc::read_schdoc_bytes(&name, &bytes)
-                    .map(|s| Content::Sheet(Box::new(s)))
-                    .map_err(|e| failed(e.to_string()))?,
-                (Kind::Board, true) => tr_io_kicad::pcb_read::read_pcb_bytes(&name, bytes)
-                    .map(|f| board_content(f.board))
-                    .map_err(|e| failed(e.to_string()))?,
-                (Kind::Board, false) => tr_io_refeda::pcbdoc::read_pcbdoc(&side.path)
-                    .map(|(b, _)| board_content(b))
-                    .map_err(|e| failed(e.to_string()))?,
+        (Source::File, _) => {
+            let (model, not_read) = read::file(&side.path)?;
+            gaps = not_read;
+            match model {
+                read::Model::Sheet(s) => Content::Sheet(s),
+                read::Model::Board(b) => board_content(*b),
             }
         }
-        (Source::File, None) => return Err(failed("no schematic sheet or board".to_string())),
     };
-    let (images, unreadable) = match content {
-        Content::Sheet(_) if !kicad => images_of(&side),
-        _ => Default::default(),
-    };
+    if !matches!(side.source, Source::File) {
+        // the open document has the same gaps as the file it was read from
+        gaps = gaps_of(&side.path);
+    }
+    let (mut images, mut unreadable) = Default::default();
+    if matches!(content, Content::Sheet(_)) && !kicad {
+        let notes;
+        (images, unreadable, notes) = crate::sheet_images::decoded(&side.path);
+        gaps.extend(notes.into_iter().map(Gap::from));
+        let lost = |n: &String| format!("the embedded picture {n} cannot be decoded");
+        gaps.extend(unreadable.iter().map(lost).map(Gap::from));
+    }
     Ok(Version {
         name: side.name,
         path: side.path,
         content,
         images,
         unreadable,
+        gaps,
     })
 }
 
@@ -221,7 +232,8 @@ fn board_content(board: Board) -> Content {
 
 /// Read both sides and compare them (on the worker thread).
 fn compare(old: Side, new: Side) -> Result<Comparison, String> {
-    let (old, new) = (load(old)?, load(new)?);
+    let (mut old, mut new) = (load(old)?, load(new)?);
+    read::drop_same(&mut old.gaps, &mut new.gaps);
     let diffs = match (&old.content, &new.content) {
         (Content::Sheet(a), Content::Sheet(b)) => {
             let mut v = tr_edit::versions::sheets(a, b);
@@ -469,8 +481,11 @@ impl crate::TracetiumApp {
                     "Compare Versions: {} and {}: {}",
                     c.old.name,
                     c.new.name,
-                    counted(&c.rows)
+                    c.counted()
                 ));
+                let gaps = c.incomplete().into_iter();
+                self.messages
+                    .extend(gaps.map(|g| format!("[Warning] Compare Versions: {g}")));
                 self.compare_versions.window = Some(CompareWindow::new(c, job.chooser));
             }
             Err(e) => {
@@ -673,6 +688,7 @@ mod tests {
             content: Content::Sheet(Box::new(sheet)),
             images: vec![("LOGO.png".to_string(), 1, 1, pixel.to_vec())],
             unreadable: Vec::new(),
+            gaps: Vec::new(),
         }
     }
 

@@ -212,6 +212,8 @@ pub struct PhysicalData {
     pub other: String,
     /// Name of the second version ("<file> (saved)" or another file's name).
     pub second: String,
+    /// The versions whose files could not be read as a whole, one line each.
+    pub incomplete: Vec<String>,
     /// The second version is the old one, the document in the editor the new one.
     pub items: Vec<Difference>,
     pub collapsed: BTreeSet<Change>,
@@ -553,6 +555,7 @@ impl crate::TracetiumApp {
                 .unwrap_or_default()
         };
         let lower = doc.to_ascii_lowercase();
+        let gaps: Vec<String>;
         let (items, revision) = if lower.ends_with(".pcbdoc") {
             if !path
                 .to_string_lossy()
@@ -561,8 +564,9 @@ impl crate::TracetiumApp {
             {
                 return Err(format!("{} is no PCB document", path.display()));
             }
-            let (b2, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
+            let (b2, stats) = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
+            gaps = stats.skipped.into_iter().chain(stats.notes).collect();
             let lb = p.load_board(doc).as_ref().map_err(|e| e.clone())?;
             (tr_edit::versions::boards(&b2, lb.board()), lb.ed.revision)
         } else {
@@ -573,8 +577,13 @@ impl crate::TracetiumApp {
             {
                 return Err(format!("{} is no schematic document", path.display()));
             }
-            let s2 = tr_io_refeda::schdoc::read_schdoc(&path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let (s2, notes) = std::fs::read(&path)
+                .map_err(|e| crate::open_input::readable_io_error(&e, &path))
+                .and_then(|bytes| {
+                    tr_io_refeda::schdoc::read_schdoc_bytes_reported(&second, &bytes)
+                        .map_err(|e| format!("{}: {e}", path.display()))
+                })?;
+            gaps = notes;
             p.load(doc)?;
             let ed = p.editor(doc).ok_or("the sheet is not open for editing")?;
             // the sheet as its file would hold it: the values a record carries are set when it is written
@@ -590,11 +599,23 @@ impl crate::TracetiumApp {
             (items, ed.revision)
         };
         let n = items.len();
+        let gaps: Vec<_> = gaps.into_iter().map(Into::into).collect();
+        let own = crate::compare_versions::gaps_of(&p.resolve(doc));
+        let incomplete: Vec<String> = [
+            crate::compare_versions::said_gaps(&second, &gaps),
+            crate::compare_versions::said_gaps(file_name(doc), &own),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         self.messages.push(format!(
             "Show Physical Differences: {} and {second} – {n} difference(s)",
             file_name(doc)
         ));
+        let warn = |g: &String| format!("[Warning] Show Physical Differences: {g}");
+        self.messages.extend(incomplete.iter().map(warn));
         self.physical_panel = Some(PhysicalData {
+            incomplete,
             doc: doc.to_string(),
             other: other.to_string(),
             second,
@@ -729,8 +750,15 @@ pub(crate) fn physical_panel_ui(ui: &mut egui::Ui, pd: &mut PhysicalData) -> Opt
             ));
         }
     });
+    for gap in &pd.incomplete {
+        ui.colored_label(ui.visuals().warn_fg_color, gap);
+    }
     if pd.items.is_empty() {
-        ui.weak("No differences.");
+        ui.weak(if pd.incomplete.is_empty() {
+            "No differences."
+        } else {
+            "No differences in what could be read."
+        });
     }
     ui.separator();
     egui::ScrollArea::vertical()

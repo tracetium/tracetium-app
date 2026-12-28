@@ -230,3 +230,137 @@ fn places_at_the_end_of_the_range_are_compared() {
         }
     }
 }
+
+/// A line is the same line written from its other end; one with an arrow at an end is not.
+#[test]
+fn a_line_written_from_its_other_end_is_no_difference() {
+    let with = |r: &str| {
+        let mut v = records();
+        v.push(r.to_string());
+        sheet(&v)
+    };
+    for record in [26, 27, 6] {
+        let line = |p: [(i32, i32); 3], more: &str| {
+            let p = p.iter().enumerate();
+            let p: String = p
+                .map(|(i, (x, y))| format!("|X{0}={x}|Y{0}={y}", i + 1))
+                .collect();
+            with(&format!(
+                "|RECORD={record}|UniqueID=LINEAAAA|LocationCount=3{p}{more}"
+            ))
+        };
+        let (there, back) = (
+            [(100, 100), (200, 100), (200, 150)],
+            [(200, 150), (200, 100), (100, 100)],
+        );
+        assert_eq!(sheets(&line(there, ""), &line(back, "")), [], "{record}");
+        let bent = [(200, 160), (200, 100), (100, 100)];
+        let d = one(sheets(&line(there, ""), &line(bent, "")));
+        assert!(d.summary().ends_with("shape changed"), "{}", d.summary());
+        let moved = [(210, 150), (210, 100), (110, 100)];
+        let d = one(sheets(&line(there, ""), &line(moved, "")));
+        assert!(d.summary().ends_with("moved 2.540 mm"), "{}", d.summary());
+        let arrow = "|EndLineShape=1";
+        assert_eq!(sheets(&line(there, arrow), &line(back, arrow)).len(), 1);
+    }
+    let entry = |a: (i32, i32), b: (i32, i32)| {
+        with(&format!(
+            "|RECORD=37|UniqueID=ENTRYAAA|Location.X={}|Location.Y={}|Corner.X={}|Corner.Y={}",
+            a.0, a.1, b.0, b.1
+        ))
+    };
+    let (a, b) = ((100, 100), (110, 110));
+    assert_eq!(sheets(&entry(a, b), &entry(b, a)), []);
+    assert_eq!(
+        sheets(&entry(a, b), &entry((100, 110), (110, 100))).len(),
+        1
+    );
+}
+
+/// The part of [`records`] with an arc and an uneven body, turned and mirrored in every way.
+#[test]
+fn an_edit_made_along_with_a_turn_is_in_the_details() {
+    let mut r = records();
+    r.push("|RECORD=12|OwnerIndex=1|OwnerPartId=1|Location.X=305|Location.Y=290|Radius=5|StartAngle=30|EndAngle=100".into());
+    r.push("|RECORD=6|OwnerIndex=1|OwnerPartId=1|LocationCount=3|X1=290|Y1=280|X2=295|Y2=300|X3=310|Y3=310".into());
+    let before = sheet(&r);
+    let part = before.of_kind(SchKind::Component).next().unwrap().id;
+    let center = Point::new(mil(2000.0), mil(2500.0));
+    let gone = |mirror: Option<bool>, quarters: u8, edit: &dyn Fn(&mut Sheet)| {
+        let mut ed = tr_edit::SheetEditor::new(before.clone());
+        if let Some(horizontal) = mirror {
+            ed.mirror(&[part], center, horizontal, "Mirror");
+        }
+        ed.rotate_quarters(&[part], center, quarters, "Turn");
+        let mut after = ed.sheet.clone();
+        edit(&mut after);
+        let d = one(sheets(&before, &after));
+        let what: Vec<String> = d.details.iter().map(|d| d.what.clone()).collect();
+        let own = |w: &String| w != "orientation" && w != "mirrored" && !w.starts_with("moved ");
+        what.into_iter().filter(own).collect::<Vec<_>>()
+    };
+    let pin = |s: &mut Sheet| -> usize {
+        s.objects
+            .iter()
+            .position(|o| o.kind == SchKind::Pin && o.text == "1")
+            .unwrap()
+    };
+    type Edit<'e> = (&'e str, &'e dyn Fn(&mut Sheet));
+    let edits: [Edit; 4] = [
+        ("pin 1 moved", &|s| {
+            let i = pin(s);
+            s.objects[i].location.x += mil(100.0);
+        }),
+        ("pin 1 orientation", &|s| {
+            let i = pin(s);
+            s.objects[i].orientation = (s.objects[i].orientation + 2) % 4;
+        }),
+        ("drawing changed", &|s| {
+            let o = s
+                .objects
+                .iter_mut()
+                .find(|o| o.kind == SchKind::Arc)
+                .unwrap();
+            o.end_angle += 20.0;
+        }),
+        ("Comment", &|s| {
+            let mut all = s.objects.iter_mut();
+            let o = all.find(|o| o.kind == SchKind::Parameter).unwrap();
+            o.text = "22k".into();
+        }),
+    ];
+    for mirror in [None, Some(true), Some(false)] {
+        for quarters in 0..4 {
+            if mirror.is_none() && quarters == 0 {
+                continue;
+            }
+            assert_eq!(
+                gone(mirror, quarters, &|_| {}),
+                [""; 0],
+                "{mirror:?} {quarters}"
+            );
+            for (said, edit) in edits {
+                assert_eq!(
+                    gone(mirror, quarters, edit),
+                    [said],
+                    "{mirror:?} {quarters}"
+                );
+            }
+        }
+    }
+}
+
+/// Objects that own each other are compared like the others.
+#[test]
+fn objects_that_own_each_other_are_compared() {
+    let with = |value: &str| {
+        let mut r = records();
+        r[1] = r[1].replace("|UniqueID", "|OwnerIndex=5|UniqueID");
+        let i = r.iter().position(|r| r.contains("Text=10k")).unwrap();
+        r[i] = r[i].replace("10k", value);
+        sheet(&r)
+    };
+    assert_eq!(sheets(&with("10k"), &with("10k")), []);
+    let d = one(sheets(&with("10k"), &with("22k")));
+    assert_eq!(d.summary(), "R1 Comment 10k → 22k");
+}
