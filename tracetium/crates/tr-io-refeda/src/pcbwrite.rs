@@ -4126,17 +4126,17 @@ fn frames(data: &[u8], kind: Framing) -> Vec<(usize, usize)> {
         match kind {
             Framing::Text => {
                 let Some(n) = len(i) else { break };
-                i = (i + 4 + n).min(data.len());
+                i = (i + 4).saturating_add(n).min(data.len());
             }
             Framing::Bin => {
                 let Some(n) = len(i + 1) else { break };
-                i = (i + 5 + n).min(data.len());
+                i = (i + 5).saturating_add(n).min(data.len());
             }
             Framing::Blocks(k) => {
                 i += 1;
                 for _ in 0..k {
                     let Some(n) = len(i) else { break };
-                    i = (i + 4 + n).min(data.len());
+                    i = (i + 4).saturating_add(n).min(data.len());
                 }
             }
         }
@@ -4670,10 +4670,10 @@ pub fn removal_refusal(template: &[u8]) -> Option<String> {
     crate::pcbwrite_remove::removal_refusal(template)
 }
 
-/// The writer proper. `orig` / `map` = the board and the source map of `template`; `before` = the file before the removal
-/// pass: its board has the classes and differential pairs that the template's `Classes6` / `DifferentialPairs6` records
-/// spell (those streams name nets and components by NAME and are not touched by the pass); `removed` = records the
-/// removal pass dropped.
+/// The writer proper. `orig` / `map` = the board and the source map of `template`; `before` = the file before the
+/// removal pass: its board has the classes and differential pairs that the template's `Classes6` /
+/// `DifferentialPairs6` records spell (those streams name nets and components by NAME and are not touched by the
+/// pass); `removed` = records the removal pass dropped.
 fn write_pcbdoc_on(
     edited: &Board,
     template: &[u8],
