@@ -306,6 +306,45 @@ fn a_net_left_off_the_board_does_not_block_another_net_of_its_name() {
     assert_eq!([net("R1"), net("R2"), net("U1")], [sig.clone(), sig, None]);
 }
 
+#[test]
+fn a_net_left_off_the_board_stays_left_off_when_the_board_renames_its_part() {
+    // review PR 317 r2-1: the board annotation file renames U1 to U99 after the net was left off the board
+    let mut p = beside_sig(hidden(Draw::default(), "U1", "SIG"));
+    let objects = &mut p.0[1].1.objects;
+    let u1 = objects.iter_mut().find(|o| o.kind == SchKind::Component);
+    let u1 = u1.unwrap();
+    u1.props.set("UniqueID", "UUUUUUUU");
+    let before = compile(&p, Scope::Automatic, false);
+    assert!(tr_conn::same_name::nets_of_one_name(&before).is_empty());
+    let uid = before
+        .components
+        .iter()
+        .find(|c| c.designator == "U1")
+        .unwrap();
+    let nl = p.compile_with(&Options {
+        board_designators: [(uid.uid_path.clone(), "U99".to_string())].into(),
+        ..Options::default()
+    });
+    assert!(nl.net_of("U99", "1").is_some());
+    assert!(nl
+        .not_on_board
+        .contains(&("U99".to_string(), "1".to_string())));
+    assert!(tr_conn::same_name::nets_of_one_name(&nl).is_empty());
+    // Update PCB puts R1 and R2 on SIG
+    let mut b = super::sync::board();
+    for (i, c) in nl.components.iter().enumerate() {
+        let at = (5.0 * i as f64, 5.0);
+        super::sync::bcomp(&mut b, &c.designator, &c.uid_path, "", at, &[("1", None)]);
+    }
+    let mut list = tr_conn::sync::diff(&nl, b.board(), &Default::default());
+    tr_conn::sync::execute(&mut list, &nl, &mut b, &NoLibrary, &Default::default());
+    for des in ["R1", "R2"] {
+        let c = b.board().component_by_designator(des).unwrap().id;
+        let pad = b.board().pads_of(c).next().unwrap();
+        assert_eq!(b.board().net_name(pad.net), Some("SIG"), "{des}");
+    }
+}
+
 struct NoLibrary;
 impl tr_conn::sync::FootprintSource for NoLibrary {
     fn find(&self, name: &str, _: &str) -> Result<tr_conn::sync::Footprint, String> {

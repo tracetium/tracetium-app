@@ -292,7 +292,8 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
             .iter()
             .filter(|p| p.electrical == Some(PinElectrical::Input))
             .count();
-        // MEASURED: nothing about its one pin when that is a hidden pin
+        // MEASURED for hidden power pins (the only kind measured): nothing about its one pin when that is a hidden
+        // pin. UNVERIFIED for a hidden pin of another electrical type; it is treated the same.
         let hidden = |p: &crate::PinRef| {
             let sheet = sheets.iter().find(|(doc, _)| *doc == p.sheet);
             let pin = sheet.zip(p.object).and_then(|((_, sh), o)| sh.get(o));

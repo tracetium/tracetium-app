@@ -654,6 +654,14 @@ pub fn apply_board_designators(nl: &mut Netlist, map: &BTreeMap<String, String>)
             }
         }
     }
+    // the nets left off the board are known by their first pin: it is renamed too (else such a net counts again)
+    nl.not_on_board = std::mem::take(&mut nl.not_on_board)
+        .into_iter()
+        .map(|(d, pin)| match to.get(d.as_str()) {
+            Some(b) => (b.to_string(), pin),
+            None => (d, pin),
+        })
+        .collect();
 }
 
 /// The board-level designators of an annotation file of ours (`<project>.tr-annotation`, QUEUE Q-104): lines

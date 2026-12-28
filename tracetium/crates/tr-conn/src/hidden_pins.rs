@@ -5,8 +5,8 @@
 //! * A hidden pin joins by that name only, never by its place: a wire, pin or power port drawn over it is another net.
 //!   Without a net name it is on no net.
 //! * It joins like a power port: every hidden pin and power port of the name, in Strict Hierarchical scope only those
-//!   of its sheet. It also joins the net labels of the name on its sheet, in Global scope on every sheet. It never joins a
-//!   port. Upper and lower case are the same; the net is written like the power port or label.
+//!   of its sheet. It also joins the net labels of the name on its sheet, in Global scope on every sheet. It never
+//!   joins a port. Upper and lower case are the same; the net is written like the power port or label.
 //!
 //! UNVERIFIED: sheets placed several times (each placement counts as a sheet of its own).
 
