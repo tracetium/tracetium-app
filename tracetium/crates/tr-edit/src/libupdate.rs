@@ -51,6 +51,8 @@ pub struct Difference {
 pub struct Change {
     pub changed: Vec<SchObject>,
     pub added: Vec<SchObject>,
+    /// Those of `added` that the sheet had before under another ID: they keep their `UniqueID`.
+    pub moved: BTreeSet<SchId>,
 }
 
 /// Why graphics with a picture are left alone.
@@ -668,11 +670,36 @@ fn body_of(lib: &[SchObject]) -> impl Iterator<Item = &SchObject> {
         .filter(|o| is_body(o.kind) && o.owner == Some(SchId(0)))
 }
 
+/// The pins of `part` with a filled shape of the same symbol part and display mode after them.
+fn covered_pins<'a>(
+    objects: impl DoubleEndedIterator<Item = &'a SchObject>,
+    part: SchId,
+) -> BTreeSet<SchId> {
+    let mut out = BTreeSet::new();
+    let mut shapes: Vec<(i32, i32)> = Vec::new();
+    for o in objects.rev() {
+        if o.deleted || o.owner != Some(part) {
+            continue;
+        }
+        let view = (o.owner_part, o.owner_display_mode);
+        // part 0 and below: drawn in every part
+        let together = |s: &(i32, i32)| s.1 == view.1 && (s.0 == view.0 || s.0 <= 0 || view.0 <= 0);
+        if is_closed(o.kind) {
+            shapes.push(view);
+        } else if o.kind == SchKind::Pin && shapes.iter().any(together) {
+            out.insert(o.id);
+        }
+    }
+    out
+}
+
 /// Collects the objects of one change of `sheet`.
 struct Making<'a> {
     sheet: &'a Sheet,
     changed: BTreeMap<SchId, SchObject>,
     added: Vec<SchObject>,
+    /// See [`Change::moved`].
+    moved: BTreeSet<SchId>,
 }
 
 impl Making<'_> {
@@ -756,19 +783,16 @@ impl Making<'_> {
         }
     }
 
-    /// The library's graphics in the records of the old ones. The sheet draws in record order, so a filled box that
-    /// came after the pins would cover their names. When the library has more objects than the part had, the closed
-    /// shapes get the old records first; the others follow at the end of the sheet.
+    /// The library's graphics in the records of the old ones, in the order of the library.
     fn take_body(&mut self, part: SchId, lib: &[SchObject]) {
         let sheet = self.sheet;
-        let old: Vec<&SchObject> = sheet.children(part).filter(|o| is_body(o.kind)).collect();
-        let new: Vec<&SchObject> = body_of(lib).collect();
-        let mut first: Vec<usize> = (0..new.len()).collect();
-        first.sort_by_key(|&i| !is_closed(new[i].kind));
-        first.truncate(old.len());
-        first.sort_unstable();
-        for (o, &i) in old.iter().zip(&first) {
-            let mut n = new[i].clone();
+        let mut old = sheet.children(part).filter(|o| is_body(o.kind));
+        for new in body_of(lib) {
+            let Some(o) = old.next() else {
+                self.add(new, part);
+                continue;
+            };
+            let mut n = new.clone();
             (n.id, n.owner, n.deleted) = (o.id, Some(part), false);
             match o.props.get("UniqueID") {
                 Some(u) => n.props.set("UniqueID", u.to_string()),
@@ -776,12 +800,46 @@ impl Making<'_> {
             }
             self.changed.insert(o.id, n);
         }
-        for o in old.iter().skip(first.len()) {
+        for o in old {
             self.delete(o.id);
         }
-        for (i, o) in new.iter().enumerate() {
-            if !first.contains(&i) {
-                self.add(o, part);
+    }
+
+    /// The sheet draws in record order, so a filled shape that comes after a pin covers its name. When the update put
+    /// one there, the graphics and pins of the part share their records out again: the graphics first, then the pins
+    /// with what they own. A pin that had one after it before keeps its place, as in a library drawn that way.
+    fn pins_after_body(&mut self, part: SchId) {
+        let now = (self.sheet.objects.iter())
+            .map(|o| self.changed.get(&o.id).unwrap_or(o))
+            .chain(&self.added);
+        let before = covered_pins(self.sheet.objects.iter(), part);
+        if covered_pins(now.clone(), part).is_subset(&before) {
+            return;
+        }
+        let now: Vec<SchObject> = now.filter(|o| !o.deleted).cloned().collect();
+        let children = |of: fn(SchKind) -> bool| {
+            (now.iter()).filter(move |o| o.owner == Some(part) && of(o.kind))
+        };
+        let (body, pins) = (children(is_body), children(|k| k == SchKind::Pin));
+        let order: Vec<&SchObject> = body.chain(pins).flat_map(|o| family(&now, o)).collect();
+        let mut places: Vec<SchId> = order.iter().map(|o| o.id).collect();
+        places.sort_unstable();
+        let place: BTreeMap<SchId, SchId> = order.iter().map(|o| o.id).zip(places).collect();
+        let first_added = self.sheet.objects.len();
+        for o in order {
+            let mut n = o.clone();
+            n.id = place[&o.id];
+            n.owner = o.owner.map(|w| place.get(&w).copied().unwrap_or(w));
+            match (n.id.0 as usize).checked_sub(first_added) {
+                Some(i) => {
+                    if (o.id.0 as usize) < first_added {
+                        self.moved.insert(n.id);
+                    }
+                    self.added[i] = n;
+                }
+                None => {
+                    self.changed.insert(n.id, n);
+                }
             }
         }
     }
@@ -837,6 +895,7 @@ pub fn take(sheet: &Sheet, picked: &[(SchId, &[SchObject], Vec<What>)]) -> Chang
         sheet,
         changed: BTreeMap::new(),
         added: Vec::new(),
+        moved: BTreeSet::new(),
     };
     for (part, lib, what) in picked {
         let Ok(differences) = compare(sheet, *part, lib) else {
@@ -845,14 +904,20 @@ pub fn take(sheet: &Sheet, picked: &[(SchId, &[SchObject], Vec<What>)]) -> Chang
         let Ok((c, lib)) = both(sheet, *part, lib) else {
             continue;
         };
+        let mut body = false;
         for d in differences {
             if d.blocked.is_none() && what.contains(&d.what) {
                 m.take(c, &lib, &d.what);
+                body |= d.what == What::Graphics;
             }
+        }
+        if body {
+            m.pins_after_body(*part);
         }
     }
     Change {
         changed: m.changed.into_values().collect(),
         added: m.added,
+        moved: m.moved,
     }
 }

@@ -354,6 +354,71 @@ fn a_taken_box_stays_below_the_pin_names() {
     }
 }
 
+/// A second update after one that put a line behind the pins, and a library symbol with one filled shape more than the
+/// placed one. The pin moves behind the shapes with its own parameter and keeps its `UniqueID`.
+#[test]
+fn a_filled_shape_never_comes_after_a_pin_it_was_not_after_before() {
+    const HEAD: &str = "|RECORD=1|LibReference=BOX|PartCount=2|DisplayModeCount=1|CurrentPartId=1";
+    const PIN: &str = "|RECORD=2|OwnerIndex=0|OwnerPartId=1|Location.X=-10|PinLength=10|PinConglomerate=58|Name=IN|Designator=1|Electrical=0|UniqueID=ABCDEFGH";
+    const OF_PIN: &str =
+        "|RECORD=41|OwnerIndex=2|OwnerPartId=-1|Name=PinUniqueId|Text=XYZ|IsHidden=T";
+    const LINE: &str = "|RECORD=13|OwnerIndex=0|OwnerPartId=1|Location.X=0|Location.Y=0|Corner.X=3|Corner.Y=5|Color=128";
+    let filled = |right: i32| {
+        format!("|RECORD=14|OwnerIndex=0|OwnerPartId=1|Location.X=-10|Location.Y=-6|Corner.X={right}|Corner.Y=9|Color=128|AreaColor=11599871|IsSolid=T")
+    };
+    let (small, wide, wider) = (filled(10), filled(30), filled(40));
+    let symbol = |r: &[&str]| {
+        let mut v = objects(r);
+        v[0].owner = None;
+        v
+    };
+    let rounds: [&[&[&str]]; 3] = [
+        &[&[HEAD, LINE, &wide, PIN], &[HEAD, LINE, &wider, PIN]],
+        &[&[HEAD, &wide, &wider, PIN]],
+        &[
+            &[HEAD, LINE, &wide, &wider, LINE, PIN],
+            &[HEAD, &wider, PIN],
+        ],
+    ];
+    for libraries in rounds {
+        let mut ed = SheetEditor::new(empty_sheet());
+        let placed = symbol(&[HEAD, &small, PIN, OF_PIN]);
+        let id = ed.paste(&placed, at(300, 200), "Place Part")[0];
+        let before = ed.sheet.objects.clone();
+        for records in libraries {
+            let new = symbol(records);
+            let what: Vec<What> = (differences(&ed, id, &new).into_iter())
+                .map(|d| d.what)
+                .collect();
+            let c = take(&ed.sheet, &[(id, &new, what)]);
+            let moved_pins = |o: &&SchObject| c.moved.contains(&o.id) && o.kind == SchKind::Pin;
+            let new_pins = c.added.iter().filter(|o| o.kind == SchKind::Pin).count();
+            assert_eq!(c.added.iter().filter(moved_pins).count(), new_pins);
+            ed.change_and_add(c.changed, c.added, "Update From Libraries");
+            assert_eq!(differences(&ed, id, &new), []);
+            let pins: Vec<_> = (ed.sheet.children(id))
+                .filter(|o| o.kind == SchKind::Pin)
+                .collect();
+            assert_eq!(pins.len(), 1);
+            assert_eq!(pins[0].props.get("UniqueID"), Some("ABCDEFGH"));
+            let own: Vec<_> = ed.sheet.children(pins[0].id).collect();
+            assert_eq!(own.len(), 1);
+            assert!(own[0].id > pins[0].id && own[0].text == "XYZ");
+            let boxes: Vec<_> = (ed.sheet.children(id))
+                .filter(|o| o.kind == SchKind::Rectangle)
+                .collect();
+            let wanted = records.iter().filter(|r| r.contains("RECORD=14")).count();
+            assert_eq!(boxes.len(), wanted);
+            assert!(boxes.iter().all(|b| b.id < pins[0].id));
+        }
+        for _ in libraries {
+            ed.undo();
+        }
+        let live: Vec<_> = ed.sheet.live().cloned().collect();
+        assert_eq!(live, before);
+    }
+}
+
 #[test]
 fn a_picture_is_left_alone() {
     let (ed, id) = placed(1);
