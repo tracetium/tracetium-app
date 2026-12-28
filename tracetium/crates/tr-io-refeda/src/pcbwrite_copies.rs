@@ -2,6 +2,7 @@
 //! footprint: the component record itself, its parts and their entries in the side streams, unique ids.
 //! A child module of `pcbwrite` (G23 split); it uses the writer's record helpers.
 
+use super::source::{copy_source_keys, set_text_key, source_link_keys};
 use super::*;
 
 /// RefEDA's number of a component type (see `ComponentKind::from_code`).
@@ -23,11 +24,6 @@ fn kind_code(k: tr_model::ComponentKind) -> u8 {
 /// show designator / comment switches. `SOURCEDESCRIPTION` exists only while the component has a description (the
 /// reader makes the `Description` parameter from the key's presence).
 fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, e: &Board) {
-    let src = comp
-        .parameters
-        .get("SourceDesignator")
-        .cloned()
-        .unwrap_or_else(|| comp.designator.clone());
     let link = comp.source.clone().unwrap_or_default();
     let shown = |role: tr_model::TextRole| {
         !e.texts()
@@ -35,17 +31,15 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
             .any(|x| x.component == Some(comp.id) && x.role == role && x.hidden)
     };
     let tf = |b: bool| if b { "TRUE" } else { "FALSE" };
-    set_or_add_key(t, "PATTERN", &comp.footprint);
+    set_text_key(t, "PATTERN", &comp.footprint);
     set_or_add_key(t, "HEIGHT", &mil_text(comp.height));
     set_or_add_key(t, "LOCKED", tf(comp.locked));
     set_or_add_key(t, "NAMEON", tf(shown(tr_model::TextRole::Designator)));
     set_or_add_key(t, "COMMENTON", tf(shown(tr_model::TextRole::Comment)));
-    set_or_add_key(t, "SOURCEDESIGNATOR", &src);
-    set_or_add_key(t, "SOURCEUNIQUEID", &link.unique_id);
-    set_or_add_key(t, "SOURCEHIERARCHICALPATH", &link.hierarchical_path);
-    set_or_add_key(t, "SOURCEFOOTPRINTLIBRARY", &comp.library);
-    set_or_add_key(t, "SOURCECOMPONENTLIBRARY", &link.component_library);
-    set_or_add_key(
+    source_link_keys(t, comp);
+    set_text_key(t, "SOURCEFOOTPRINTLIBRARY", &comp.library);
+    set_text_key(t, "SOURCECOMPONENTLIBRARY", &link.component_library);
+    set_text_key(
         t,
         "SOURCELIBREFERENCE",
         comp.parameters
@@ -53,8 +47,11 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
             .map_or("", |s| s.as_str()),
     );
     match comp.parameters.get("Description") {
-        Some(d) => set_or_add_key(t, "SOURCEDESCRIPTION", d),
-        None => remove_key_any_case(t, "SOURCEDESCRIPTION"),
+        Some(d) => set_text_key(t, "SOURCEDESCRIPTION", d),
+        None => {
+            remove_key_any_case(t, "SOURCEDESCRIPTION");
+            remove_key_any_case(t, "%UTF8%SOURCEDESCRIPTION");
+        }
     }
     let code = kind_code(comp.kind);
     set_or_add_key(
@@ -68,7 +65,7 @@ fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, 
 }
 
 /// Drop `|KEY=value` from a `|K=V|…` record text, whatever the case of the key.
-fn remove_key_any_case(text: &mut Vec<u8>, key: &str) {
+pub(super) fn remove_key_any_case(text: &mut Vec<u8>, key: &str) {
     let pat = format!("|{key}=");
     let Some(at) = text
         .windows(pat.len())
@@ -387,18 +384,10 @@ pub(super) fn clone_component_record(
     let comp = e
         .component(c.id)
         .ok_or_else(|| err("copied component missing"))?;
-    let src = comp
-        .parameters
-        .get("SourceDesignator")
-        .cloned()
-        .unwrap_or_else(|| comp.designator.clone());
     let mut t = r[4..].to_vec();
     set_or_add_key(&mut t, "UNIQUEID", &c.uid);
-    set_or_add_key(&mut t, "SOURCEDESIGNATOR", &src);
+    copy_source_keys(&mut t, comp);
     let text = String::from_utf8_lossy(&t).to_string();
-    if text.contains("|SOURCEUNIQUEID=") {
-        set_or_add_key(&mut t, "SOURCEUNIQUEID", "");
-    }
     if text.contains("|UNIONINDEX=") {
         set_or_add_key(&mut t, "UNIONINDEX", "0");
     }
