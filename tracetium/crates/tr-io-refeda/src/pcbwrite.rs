@@ -3496,7 +3496,7 @@ fn plan(
     let n_oc = orig.components().len();
     let mut added_owner: std::collections::HashSet<tr_model::ComponentId> = Default::default();
     for c in e.components().iter().skip(n_oc) {
-        let ep = e.component_parts(c.id);
+        let ep = masks::own_parts(e, &e.component_parts(c.id));
         let same_fields = |t: &tr_model::Component| {
             let strip = |x: &tr_model::Component| {
                 let mut x = x.clone();
@@ -3524,7 +3524,7 @@ fn plan(
             if linked || !same_fields(t) {
                 continue;
             }
-            let tp = orig.component_parts(t.id);
+            let tp = masks::own_parts(orig, &orig.component_parts(t.id));
             if let Some(xf) = clone_xf(t, &tp, c, &ep, orig.copper_count()) {
                 found = Some((Tpl::File(ti), xf, None));
                 break;
@@ -3550,7 +3550,7 @@ fn plan(
                 {
                     continue;
                 }
-                let (tp, _) = split_own_texts(&orig.component_parts(t.id));
+                let (tp, _) = split_own_texts(&masks::own_parts(orig, &orig.component_parts(t.id)));
                 if let Some(xf) = clone_xf(t, &tp, c, &ep_fp, orig.copper_count()) {
                     found = Some((Tpl::File(ti), xf, Some(own.clone())));
                     break;

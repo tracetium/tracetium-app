@@ -94,6 +94,16 @@ pub(super) fn own_pad(b: &Board, p: &tr_model::Pad) -> tr_model::Pad {
     p
 }
 
+/// `p` with the own solder-mask setting of every pad ([`own_solder`]): a component and its copy are alike when their
+/// pads differ only in which side's tenting rule closes them (review PR 189 r2-1: a copy flipped with L).
+pub(super) fn own_parts(b: &Board, p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
+    let mut p = p.clone();
+    for x in &mut p.pads {
+        x.solder_mask = own_solder(b, x);
+    }
+    p
+}
+
 /// Mask changes of the pads and vias of the file: `edited` against `expect`, the file's board with every other change
 /// (moves, flips, rules) already made. Records them in `props` and makes them in `expect`.
 pub(super) fn plan_masks(

@@ -266,3 +266,88 @@ fn edited_copy_is_refused() {
     assert!(!out.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Review PR 189 r2-1: a component whose SMD pads follow a one-sided tenting rule (closed on one side only), copied
+/// (the editor's copy keeps such a pad "from the rules"), flipped to the other side and saved, is a copy of the file
+/// component – before the fix the writer compared the template's closed pad (no opening) with the copy's "from the
+/// rules" pad and refused the save. The file reads back with the masks the rule gives each side.
+#[test]
+fn a_flipped_copy_with_rule_tented_pads_is_saved() {
+    use tr_model::{Expansion, PadStack};
+    let dir = std::env::temp_dir().join(format!("tr_compcopy_tent_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("t.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&f).unwrap();
+    let sample = std::fs::read(&f).unwrap();
+    let read = |bytes: &[u8]| read_pcbdoc_bytes("t", bytes).unwrap().0;
+    let save = |b: &Board, over: &[u8]| -> Vec<u8> {
+        std::fs::write(&f, over).unwrap();
+        write_pcbdoc(b, over, &f).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::read(&f).unwrap()
+    };
+    for (top, bottom) in [(true, false), (false, true)] {
+        let mut b = BoardBuilder::from_board(read(&sample));
+        let raw = format!(
+            "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
+            SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=0|EXPANSION=4mil|\
+            ISTENTINGTOP={}|ISTENTINGBOTTOM={}",
+            if top { "TRUE" } else { "FALSE" },
+            if bottom { "TRUE" } else { "FALSE" }
+        );
+        let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
+        b.add_rule_record(Some(13), kv.map(|(k, v)| (k.into(), v.into())).collect());
+        b.refresh_rule_tenting();
+        let file = save(&b.build(), &sample);
+        let board = read(&file);
+        let src = board
+            .components()
+            .iter()
+            .find(|c| {
+                let pads = board.component_parts(c.id).pads;
+                !pads.is_empty() && pads.iter().all(|p| matches!(p.stack, PadStack::Smd { .. }))
+            })
+            .expect("an SMD component")
+            .clone();
+        let mut parts = board.component_parts(src.id);
+        let tented = |p: &tr_model::Pad| board.rule_tented_pads().contains(&p.id);
+        assert_eq!(parts.pads.iter().all(tented), top, "top {top}");
+        for p in &mut parts.pads {
+            if p.solder_mask == Expansion::None && tented(p) {
+                p.solder_mask = Expansion::FromRules;
+            }
+        }
+        for t in &mut parts.texts {
+            if t.role == TextRole::Designator && t.text == src.designator {
+                t.text = "R99".into();
+            }
+        }
+        let mut nc = src.clone();
+        nc.designator = "R99".into();
+        let mut b = BoardBuilder::from_board(board.clone());
+        let id = b.add_component_copy(&nc, &parts);
+        assert!(b.flip_component(id, src.position.x));
+        let q = tr_model::units::file_len;
+        b.translate(id, Point::new(q(mm(5.0)), q(mm(3.0))));
+        b.refresh_rule_tenting();
+        let edited = b.build();
+        let flipped = edited.component_parts(id).pads;
+        let closed = |p: &tr_model::Pad| edited.rule_tented_pads().contains(&p.id);
+        assert!(flipped.iter().all(|p| closed(p) == bottom), "top {top}");
+        let back = read(&save(&edited, &file));
+        // the reader numbers the objects anew: pads compared by place
+        let masks = |b: &Board| -> Vec<String> {
+            let mut v: Vec<String> = b
+                .pads()
+                .iter()
+                .map(|p| {
+                    let t = b.rule_tented_pads().contains(&p.id);
+                    format!("{:?} {:?} {:?} {t}", p.position, p.stack, p.solder_mask)
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(masks(&back), masks(&edited), "top {top}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
