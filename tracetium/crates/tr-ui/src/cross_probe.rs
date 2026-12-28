@@ -108,7 +108,10 @@ pub(crate) fn pick_board(
     if let Some(id) = pad(0) {
         return Some(id);
     }
-    tr_render::board_pick::pick_board_where(b, p, tol, visible, allow)
+    // a string has no counterpart: what it lies on is meant
+    let not_text = |id: ObjectId| b.kind_of(id) != Some(ObjKind::Text) && allow(id);
+    tr_render::board_pick::pick_board_where(b, p, tol, visible, &not_text)
+        .or_else(|| tr_render::board_pick::pick_board_where(b, p, tol, visible, allow))
         .or_else(|| pad(tol))
         .or_else(|| {
             tr_render::board_pick::polygon_at(b, p, visible)

@@ -62,6 +62,7 @@ mod board_save_twice;
 mod board_select;
 mod board_shape;
 mod board_string_inplace;
+mod board_string_over_track;
 mod board_string_props;
 mod board_via_stitching;
 mod gerber_x2_origin;
