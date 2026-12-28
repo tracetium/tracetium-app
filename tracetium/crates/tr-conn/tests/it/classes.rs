@@ -736,3 +736,33 @@ fn a_rule_parameter_without_a_rule_kind_is_remembered_as_left_out() {
     assert!(nl.rules.is_empty());
     assert_eq!(nl.rules_left_out, ["NOTARULE"]);
 }
+
+/// PR 200 r1-2: a second section of the bus of [`bus_sheet`] makes one class `D[0..3]` of both (sections off); the rule
+/// of the directive on section `D[0..1]` stays and is given to that class (its scope there is UNVERIFIED).
+#[test]
+fn a_rule_on_a_bus_section_goes_to_the_class_of_its_sections() {
+    let mut sh = bus_sheet();
+    let mut line = B::obj(SchKind::Bus, -1000.0, 3000.0);
+    line.points = vec![Point::mil(-1000.0, 3000.0), Point::mil(1000.0, 3000.0)];
+    line.id = SchId(sh.objects.len() as u32);
+    sh.objects.push(line);
+    let mut label = B::obj(SchKind::NetLabel, -500.0, 3000.0);
+    label.text = "D[2..3]".into();
+    label.id = SchId(sh.objects.len() as u32);
+    sh.objects.push(label);
+    let d = run(&[("Main.SchDoc", &sh)], PRJ);
+    let names: Vec<_> = d
+        .classes
+        .net_classes
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert!(names.contains(&"D[0..3]"), "{names:?}");
+    assert_eq!(d.rules.len(), 1, "{:?}", d.classes.warnings);
+    assert_eq!(d.rules[0].net_class.as_deref(), Some("D[0..3]"));
+    assert!(!d
+        .classes
+        .warnings
+        .iter()
+        .any(|w| w.contains("no net class")));
+}

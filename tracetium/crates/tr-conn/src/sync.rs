@@ -1668,9 +1668,9 @@ fn class_rows(design: &Netlist, board: &Board, kinds: &mut Vec<(ChangeKind, Opti
         let on_board = board.net_classes().iter().find(|b| b.name == c.name);
         let have =
             on_board.map(|b| crate::net_members::after_the_rows(board, b, c, &net_gone, &net_name));
-        // a member without a net is nothing on the board to take out of the class
-        let live = |m: &str| !on_board.is_some_and(|b| b.absent.iter().any(|a| a == m));
-        members(ClassKind::Net, c, have, &live, kinds);
+        // a member without a net stays in the class by its name (NetClass::absent): taking it out of the design's class
+        // is a change too, or a later net of that name would join the class (PR 200 r1-1)
+        members(ClassKind::Net, c, have, &|_| true, kinds);
     }
     // differential pairs: by nets, then by name
     let mut pair_name: HashMap<&str, String> = HashMap::new(); // design pair → its name on the board
@@ -2761,8 +2761,10 @@ fn run(
                                 .iter()
                                 .find(|c| c.name == *class)
                                 .map(|c| c.id);
-                            if let (Some(n), Some(c)) = (n, id.and_then(|id| b.net_class_mut(id))) {
-                                c.nets.retain(|x| *x != n);
+                            if let Some(c) = id.and_then(|id| b.net_class_mut(id)) {
+                                c.nets.retain(|x| Some(*x) != n);
+                                // a member without a net is kept by its name
+                                c.absent.retain(|a| a != member);
                             }
                         }
                         ClassKind::DiffPair => {

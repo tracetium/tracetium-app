@@ -1384,6 +1384,12 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     } else if h.nested {
                         "of a harness that holds another harness"
                     } else {
+                        // the class keeps the entries that are there; the damaged ones are said (G12, PR 200 r1-3)
+                        if h.out_of_range > 0 {
+                            let n = h.out_of_range;
+                            out_of_range
+                                .push(format!("{}: {n} harness connector(s) or entries", s.doc));
+                        }
                         let nodes = h.entries.iter().filter_map(|e| node_at(e.1)).collect();
                         harness_raw.push((l.text.trim().to_string(), nodes));
                         continue;
@@ -1402,7 +1408,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     .iter()
                     .position(|b| on_obj(b, p))
                     .and_then(|bi| bus_of_group.get(&grp[bi]).copied());
-                let params = sh
+                let params: Vec<(String, String)> = sh
                     .children(o.id)
                     .filter(|c| c.kind == SchKind::Parameter)
                     .map(|c| (c.name.clone(), c.text.clone()))
@@ -1425,7 +1431,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     None
                 } else {
                     harness::at(sh, p, &on_obj).map(|h| {
-                        if h.out_of_range > 0 && !rules.is_empty() {
+                        // a rule or a parameter (ClassName …) of the directive uses the entries (PR 200 r1-3)
+                        if h.out_of_range > 0 && !(rules.is_empty() && params.is_empty()) {
                             let n = h.out_of_range;
                             out_of_range
                                 .push(format!("{}: {n} harness connector(s) or entries", s.doc));
@@ -2037,9 +2044,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             let targets: Result<Vec<Target>, &str> = match (&dir.net, &dir.bus, on_harness) {
                 (Some(net), _, _) => Ok(vec![(net.clone(), None, false)]),
                 (None, Some((label, members)), _) => {
-                    let made = bus_classes.iter().any(|(name, _)| name == label);
-                    if gen.net_bus && made && !classes::bad_name(label) && !members.is_empty() {
-                        Ok(vec![(String::new(), Some(label.clone()), false)])
+                    // the class of the bus: its own, or the one its section went into (PR 200 r1-2)
+                    let class = bus_class::class_of(label, &bus_classes);
+                    let made = class.filter(|c| !classes::bad_name(c));
+                    if let (true, Some(class), false) = (gen.net_bus, made, members.is_empty()) {
+                        Ok(vec![(String::new(), Some(class.to_string()), false)])
                     } else {
                         Err("is on a bus that has no net class")
                     }

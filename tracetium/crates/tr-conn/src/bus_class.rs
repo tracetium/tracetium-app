@@ -61,3 +61,16 @@ pub(crate) fn classes(
     out.retain(|(_, members)| members.iter().any(|m| exists(m)));
     out
 }
+
+/// The class among `classes` that holds the bus labelled `label`: the class of that name, else (sections of one base
+/// name made one class) the class of the same base name whose range holds the label's range. Which class the reference
+/// tool scopes a directive rule of such a section to is not measured: UNVERIFIED (PR 200 r1-2).
+pub(crate) fn class_of<'a>(label: &str, classes: &'a [BusIn]) -> Option<&'a str> {
+    if let Some((name, _)) = classes.iter().find(|(name, _)| name == label) {
+        return Some(name);
+    }
+    let (base, a, b) = range(label)?;
+    classes.iter().map(|(name, _)| name.as_str()).find(|name| {
+        range(name).is_some_and(|(other, low, high)| other == base && low <= a && b <= high)
+    })
+}
