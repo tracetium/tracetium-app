@@ -302,3 +302,61 @@ fn the_board_shape_and_outer_edge_commands_refuse_what_is_too_far() {
     };
     assert!(why.contains("reach farther than 1.07 m"), "{why}");
 }
+
+#[test]
+fn saving_a_poured_hatched_pour_on_a_far_board_shape_refuses_with_the_reason() {
+    for (tag, fill) in [
+        (
+            "save-hatched",
+            PourFill::Hatched {
+                track_width: mm(0.3),
+                grid: mm(1.0),
+                hatch_45: false,
+                lines: Default::default(),
+            },
+        ),
+        ("save-outline", PourFill::None),
+    ] {
+        let a = app(tag, |b| {
+            let id = pour(b, "NEAR", 0.0);
+            let p = b.polygon_mut(id).unwrap();
+            p.settings.fill = fill;
+            p.fill = Some(vec![Shape::new(square(1.0, 8.0))]);
+            b.outline(square(0.0, 1500.0));
+        });
+        let why = tr_ui::polyops::file_form(board(&a)).unwrap_err();
+        assert!(why.contains("NEAR"), "{why}");
+        assert!(why.contains("reaches farther than"), "{why}");
+    }
+}
+
+#[test]
+fn a_flat_keepout_arc_on_the_board_is_not_taken_for_a_far_object() {
+    let a = app("flat-keepout-arc", |b| {
+        pour(b, "NEAR", 0.0);
+        let geom = KeepoutGeom::Arc {
+            center: Point::new(mm(-2000.0), mm(10.0)),
+            radius: mm(2005.0),
+            start_angle: -0.2,
+            end_angle: 0.2,
+            width: mm(0.2),
+        };
+        b.add_keepout(LayerSet::AllCopper, geom, Default::default());
+    });
+    let p = tr_geom::reach::pourable(board(&a));
+    assert!(p.left.is_empty(), "{:?}", p.left);
+    assert_eq!(p.board.keepouts().iter().count(), 1);
+}
+
+#[test]
+fn a_far_board_shape_leaves_the_far_objects_out_of_the_plane_board() {
+    let a = app("plane-board-far", |b| {
+        with_plane(b);
+        b.outline(square(0.0, 1500.0));
+        track(b, (1400.0, 1.0), (1450.0, 1.0));
+    });
+    let (near, what) = tr_geom::reach::plane_board(board(&a));
+    assert!(what.unwrap().contains("the board shape reaches farther"));
+    let far = |t: &&Track| t.start.x > mm(1100.0);
+    assert_eq!(near.tracks().iter().filter(far).count(), 0);
+}

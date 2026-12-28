@@ -536,8 +536,8 @@ impl Arc {
     }
 }
 
-/// See [`Arc::drawn_bbox`].
-pub(crate) fn arc_bbox(c: Point, radius: Coord, (from, to): (Angle, Angle), width: Coord) -> Rect {
+/// See [`Arc::drawn_bbox`]; a keep-out arc has the same box.
+pub fn arc_bbox(c: Point, radius: Coord, (from, to): (Angle, Angle), width: Coord) -> Rect {
     let at = |deg: Angle| {
         let (s, co) = deg.to_radians().sin_cos();
         let q = |v: f64| (radius as f64 * v).round() as Coord;

@@ -103,9 +103,10 @@ fn far_objects(b: &Board) -> Vec<Far> {
             KeepoutGeom::Arc {
                 center,
                 radius,
+                start_angle,
+                end_angle,
                 width,
-                ..
-            } => Rect::new(*center, *center).inflate(radius.saturating_add(*width)),
+            } => tr_model::pcb::arc_bbox(*center, *radius, (*start_angle, *end_angle), *width),
             KeepoutGeom::Area(s) => s.bbox_with_holes(),
         };
         add(k.id.into(), "keep-out", None, bbox);
@@ -218,7 +219,7 @@ pub fn plane_board(b: &Board) -> (Cow<'_, Board>, Option<String>) {
                 *kind = tr_model::CopperKind::Signal;
             }
         }
-        let mut e = BoardBuilder::from_board(b.clone());
+        let mut e = BoardBuilder::from_board(near);
         e.stackup(stack);
         near = e.build();
         format!("the board shape reaches farther than {REACH_TEXT}: the copper of the plane layers is not computed, their nets look open")
