@@ -6,8 +6,7 @@
 //! and the row order (board component order) are equal; `Center-X/Y` = the centre of the box around the pads' centre
 //! points ([`PlacePoint::PadCentres`], as in the Pick and Place command) snapped to the reference's internal unit (1/10000 mil, half away from zero), parts without pads at the placement origin.
 //! UNPROVEN (no reference file): imperial units (written as mil with 4 decimals), `ShowUnits=False`, the text format
-//! (not written – the caller reports it), `YFlip`, the columns Pad-X/Y (first pad named "1", else the first pad),
-//! Footprint Description and Variation.
+//! (not written – the caller reports it), `YFlip`, the columns Footprint Description and Variation.
 use crate::assembly::{pad_center, PlacePoint, Variant};
 use tr_model::units::{Coord, UNITS_PER_MIL};
 use tr_model::{Board, Component, Point, Side};
@@ -115,6 +114,22 @@ fn kind_name(c: &Component) -> &'static str {
     }
 }
 
+/// The pad the columns Pad-X/Y tell, measured on 76 parts of three boards: one named exactly `1`, `A` or `A1` (no
+/// priority among the three), of several the last in the board file; without any the first pad of the part in the
+/// file. The board keeps the order of the file.
+fn reported_pad(board: &Board, c: &Component) -> Option<Point> {
+    let mut first = None;
+    let mut named = None;
+    for p in board.pads_of(c.id) {
+        first.get_or_insert(p.position);
+        if matches!(p.name.as_str(), "1" | "A" | "A1") {
+            named = Some(p.position);
+        }
+    }
+    // the position of a pad is the centre of its hole, also under copper that stands beside it
+    named.or(first)
+}
+
 fn quote(out: &mut String, s: &str) {
     out.push('"');
     out.push_str(&s.replace('"', "\"\""));
@@ -189,15 +204,8 @@ pub fn pick_and_place_report_csv(
         let rel = |p: Point| (snap(p.x - origin.x), snap(p.y - origin.y));
         let (cx, cy) = rel(center);
         let (rx, ry) = rel(c.position);
-        let pad1 = {
-            let pads: Vec<_> = board.pads_of(c.id).collect();
-            pads.iter()
-                .find(|p| p.name == "1")
-                .or(pads.first())
-                .map(|p| p.position)
-                .unwrap_or(c.position)
-        };
-        let (px, py) = rel(pad1);
+        // a part without pads: 0 / 0, like its centre
+        let (px, py) = rel(reported_pad(board, c).unwrap_or(origin));
         for (i, col) in f.columns.iter().enumerate() {
             if i > 0 {
                 s.push(',');
