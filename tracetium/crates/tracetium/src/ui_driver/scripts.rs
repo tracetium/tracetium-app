@@ -14,6 +14,7 @@ mod cursor_scripts;
 mod dimension_scripts;
 mod footprint_model_scripts;
 mod footprint_update_scripts;
+mod flip_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
@@ -49,6 +50,7 @@ pub(super) const MODULES: &[Lookup] = &[
     dimension_scripts::script,
     eco_scripts::script,
     footprint_model_scripts::script,
+    flip_scripts::script,
     guide_scripts::script,
     hierarchy_scripts::script,
     image_scripts::script,
