@@ -146,6 +146,14 @@ fn zeros_of_an_earlier_version_are_repaired_on_saving() {
     assert_eq!(at(&read(&out)), at(&board));
 }
 
+/// Opening and saving is enough: the same board saved without any change is repaired in every text.
+#[test]
+fn zeros_of_an_earlier_version_are_repaired_by_a_save_without_an_edit() {
+    let old = with_places(&sample(), [0; 8]);
+    let out = save(&read(&old), &old);
+    assert_eq!(places(&out), [NO_PLACE; 4]);
+}
+
 #[test]
 fn a_second_place_goes_with_its_text_and_is_not_copied_to_a_new_one() {
     // the sample's texts at (600, 640) and (600, 560) mil, their second place at (500, 700) mil
