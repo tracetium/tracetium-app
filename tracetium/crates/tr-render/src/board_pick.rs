@@ -315,8 +315,8 @@ fn under_copper(
 }
 
 /// The string `p` lies on, for a pick before the copper: a string drawn over the copper it crosses is what the pointer
-/// is on; one below it ([`under_copper`]) waits for its turn. Only the string itself, without the pick tolerance: beside
-/// it the copper is taken. The strings of a component stay behind a component they lie on.
+/// is on; one below it ([`under_copper`]) waits for its turn. Only the string itself, without the pick tolerance:
+/// beside it the copper is taken. The strings of a component stay behind a component they lie on.
 fn string_on_top(
     board: &Board,
     p: Point,

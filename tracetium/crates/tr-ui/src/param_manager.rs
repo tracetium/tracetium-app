@@ -14,7 +14,8 @@
 //! The Footprint of the parts is a column of its own beside the Comment: the name of the PCB model a part goes to the
 //! board with, as Properties › Footprint shows it. It is neither renamed nor removed and never left empty; a parameter
 //! that happens to have the name keeps its own column, "Footprint (parameter)".
-//! In a KiCad project the footprint is one of the parts' fields, and only the values of existing fields can be edited: the sheet writer saves nothing else of them.
+//! In a KiCad project the footprint is one of the parts' fields, and only the values of existing fields can be edited:
+//! the sheet writer saves nothing else of them.
 
 mod table;
 

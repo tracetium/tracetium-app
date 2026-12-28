@@ -283,8 +283,9 @@ pub fn keepout_layers(
 }
 
 /// Router net of a keep-out primitive with `flags`: which of the router's copper it forbids. `None` =
-/// neither tracks nor vias, no obstacle at all. Measured in the reference tool: interactive routing goes around a keep-out only when it
-/// restricts tracks (arcs count as tracks), a via is reported only against one that restricts vias.
+/// neither tracks nor vias, no obstacle at all. Measured in the reference tool: interactive routing goes around a
+/// keep-out only when it restricts tracks (arcs count as tracks), a via is reported only against one that restricts
+/// vias.
 fn keepout_net(flags: &tr_model::PrimFlags) -> Option<NetId> {
     use tr_model::PrimFlags as F;
     let mask = flags.keepout_restrictions();

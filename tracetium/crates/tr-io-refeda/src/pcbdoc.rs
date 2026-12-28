@@ -9,7 +9,7 @@
 pub use crate::pcbdoc_follow::{
     detach_dimension_refs, dims_referencing, follow_associative, follow_edit, FollowedDimension,
 };
-use crate::records::{parse_props, PropsView};
+use crate::records::parse_props;
 use std::collections::HashMap;
 use tr_model::layer::{CopperKind, DielectricKind, Layer, Side, StackEntry, Stackup};
 use tr_model::pcb::*;
@@ -27,6 +27,7 @@ mod source;
 
 pub use crate::dimension_words::dimension_affix;
 use crate::dimension_words::value_format;
+use crate::unicode_keys::{text_records, text_views};
 use board_regions::{board_region_ring, wider_than};
 pub(crate) use pad_sides::flip_copper_shift;
 use pad_sides::{copper_shift, mask_sides, through_hole_paste};
@@ -107,31 +108,6 @@ fn pour_settings(p: &Props) -> PourSettings {
         // corpus: the key is `TRUE` or absent (Q-099 spec §2)
         neck_from_rule: p.flag("NECKWIDTHFROMRULE"),
     }
-}
-
-fn text_records(data: &[u8]) -> Vec<Props> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 4 <= data.len() {
-        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
-        let end = (i + 4 + n).min(data.len());
-        out.push(crate::unicode_keys::props(&data[i + 4..end]));
-        i = end;
-    }
-    out
-}
-
-/// [`text_records`] borrowed from `data`, for streams whose records are only looked up.
-fn text_views(data: &[u8]) -> Vec<PropsView<'_>> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 4 <= data.len() {
-        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
-        let end = (i + 4).saturating_add(n).min(data.len());
-        out.push(crate::unicode_keys::view(&data[i + 4..end]));
-        i = end;
-    }
-    out
 }
 
 /// The outer ring of a `ShapeBasedRegions6` record body (`head 18 | u32 pl | props | u32 n | (n + 1) × 37 B`):

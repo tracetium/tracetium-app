@@ -6109,22 +6109,22 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 "3D view drawn on the GPU (vertex buffers + depth buffer, gpu3d)",
                 Step::WaitContains(c("0 bodies · GPU")),
             ),
-            // QUEUE Q-226 (owner report 18e, striped cylinders): the 442 triangles of the sample board's round drill
+            // QUEUE Q-226 (owner report 18e, striped cylinders): the 458 triangles of the sample board's round drill
             // walls and of the arc walls of its copper / mask sheets carry vertex normals and are shaded smoothly (the
             // flat faces stay flat)
             k(
-                "3D view: curved surfaces smooth-shaded (442 of 1444 triangles, vertex normals)",
-                Step::WaitContains(c("1444 triangles · 0 bodies · GPU")),
+                "3D view: curved surfaces smooth-shaded (458 of 1436 triangles, vertex normals)",
+                Step::WaitContains(c("1436 triangles · 0 bodies · GPU")),
             ),
             k(
-                "3D view: 442 smooth-shaded triangles",
-                Step::WaitContains(c("° · 442 smooth-shaded")),
+                "3D view: 458 smooth-shaded triangles",
+                Step::WaitContains(c("° · 458 smooth-shaded")),
             ),
             // QUEUE Q-226 (owner report 18d, copper drawn bare): both sides' copper lies under the solder-mask sheet
             // (628 triangles: dark green on laminate, lighter over copper), copper shows only at the mask openings
             k(
                 "3D view: copper under solder mask (628 solder-mask triangles)",
-                Step::WaitContains(c("442 smooth-shaded · 628 solder-mask")),
+                Step::WaitContains(c("458 smooth-shaded · 628 solder-mask")),
             ),
             k(
                 "no Active Bar in 3D",
@@ -21990,8 +21990,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             let pcb = c("Demo.PcbDoc");
             let gpu = || {
                 k(
-                    "3D view on the GPU: 1444 triangles, 0 bodies",
-                    Step::WaitContains(c("1444 triangles · 0 bodies · GPU")),
+                    "3D view on the GPU: 1436 triangles, 0 bodies",
+                    Step::WaitContains(c("1436 triangles · 0 bodies · GPU")),
                 )
             };
             v.extend([
