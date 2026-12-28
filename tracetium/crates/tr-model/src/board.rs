@@ -179,6 +179,9 @@ pub struct Board {
     /// back when the rules change.
     #[serde(default)]
     pub(crate) rule_tented_pads: std::collections::BTreeSet<PadId>,
+    /// See [`Board::hand_placed_strings`].
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(crate) hand_placed_strings: std::collections::BTreeSet<TextId>,
     /// See [`Board::pours_pass_edge`].
     #[serde(default)]
     pub(crate) pours_pass_edge: bool,
@@ -1336,6 +1339,7 @@ impl BoardBuilder {
                 dimension_file_records: Vec::new(),
                 smart_unions: Vec::new(),
                 rule_tented_pads: Default::default(),
+                hand_placed_strings: Default::default(),
                 component_classes: Vec::new(),
                 diff_pair_classes: Vec::new(),
                 polygon_classes: Vec::new(),
@@ -2509,7 +2513,16 @@ impl BoardBuilder {
     /// (since Q-043; the copper is stale at the new place until the pour is poured again – the editor does that).
     /// Returns false for unknown IDs / kinds that cannot move.
     pub fn translate(&mut self, id: impl Into<ObjectId>, d: Point) -> bool {
-        let raw = id.into().0;
+        let id = id.into();
+        if d != Point::ORIGIN {
+            self.note_hand_placed(TextId(id.0));
+        }
+        self.shift(id, d)
+    }
+
+    /// [`BoardBuilder::translate`] of an object or of a part that goes along with its owner.
+    fn shift(&mut self, id: ObjectId, d: Point) -> bool {
+        let raw = id.0;
         let Some(k) = self.b.kinds.get(&raw).copied() else {
             return false;
         };
@@ -2542,7 +2555,7 @@ impl BoardBuilder {
                     x.position = x.position + d;
                 }
                 for p in parts {
-                    self.translate(p, d);
+                    self.shift(p, d);
                 }
             }
             ObjKind::Pad => {
@@ -2593,7 +2606,7 @@ impl BoardBuilder {
                     .map(|t| t.id)
                     .collect();
                 for t in owned {
-                    self.translate(t, d);
+                    self.shift(t.into(), d);
                 }
             }
             ObjKind::Text => {
@@ -2846,6 +2859,7 @@ pub fn rotate_fill(c1: Point, c2: Point, center: Point, deg: Angle) -> (Point, P
 }
 
 mod flip;
+mod hand_placed;
 
 #[cfg(test)]
 #[path = "board_plane_tests.rs"]

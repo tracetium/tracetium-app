@@ -16,7 +16,8 @@ fn auto_key(role: TextRole) -> Option<&'static str> {
 }
 
 /// Patches the place of such a string, after the component's own change, in its text record. The component no longer
-/// places it (`…AUTOPOSITION` 0 = manual), unless only the rounding of the component's turns moved the string.
+/// places it (`…AUTOPOSITION` 0 = manual) when it was placed by hand, however near that is to where the component would
+/// have it. A place that differs without such a note counts when it is more than the rounding of the component's turns.
 pub(super) fn plan_string_moves(
     expect: &mut BoardBuilder,
     e: &Board,
@@ -35,7 +36,8 @@ pub(super) fn plan_string_moves(
             from_refeda(to_refeda(x.position.y)),
         );
         let turned = x.rotation != y.rotation;
-        if at == y.position && !turned {
+        let by_hand = e.hand_placed_strings().contains(&x.id);
+        if at == y.position && !turned && !by_hand {
             continue;
         }
         let recs = (
@@ -52,7 +54,7 @@ pub(super) fn plan_string_moves(
         if turned {
             pp.f64s.push((27, x.rotation));
         }
-        if !same_place(at, y.position) || !same_turn(x.rotation, y.rotation) {
+        if by_hand || !same_place(at, y.position) || !same_turn(x.rotation, y.rotation) {
             let keys = st.comp_keys.entry(comp_ix).or_default();
             keys.push((auto_key, "0".to_string()));
         }
@@ -90,7 +92,15 @@ pub(super) fn manual_strings(orig: &Board, e: &Board, a: &AddComp) -> Vec<&'stat
             .map(|x| (x.position, x.rotation))
             .collect()
     };
+    let by_hand = |role: TextRole| {
+        let own = |x: &tr_model::Text| x.component == Some(a.id) && x.role == role;
+        let noted = |x: &tr_model::Text| e.hand_placed_strings().contains(&x.id);
+        e.texts().iter().any(|x| own(x) && noted(x))
+    };
     let stays = |role: &TextRole| {
+        if by_hand(*role) {
+            return false;
+        }
         let mut left = places(e, a.id, *role);
         let found = places(m.board(), id, *role).into_iter().all(|p| {
             let same = |q: &(Point, f64)| same_place(p.0, q.0) && same_turn(p.1, q.1);
