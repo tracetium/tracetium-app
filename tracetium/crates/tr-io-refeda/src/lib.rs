@@ -8,6 +8,7 @@
 //! * [`schdoc`] – SchDoc (OLE compound file, stream `FileHeader`) → [`tr_model::sch::Sheet`].
 
 pub mod blank;
+mod dimension_words;
 mod model_checksum;
 pub mod outjob;
 mod own_connect;
