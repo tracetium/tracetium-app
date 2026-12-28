@@ -23,8 +23,9 @@ const TOUCH: Coord = 100 * NM;
 /// Where behind the gap, on the axis, a removed neck shows.
 const BEHIND: f64 = UM as f64;
 
-/// Longest spoke, corner to corner from the land to the end of its sides, that is judged: a spoke through a corner of the relief is shorter. A
-/// longer one (it runs along the edge of a custom land) is left as it is, which bounds how far an edit is felt.
+/// Longest spoke, corner to corner from the land to the end of its sides, that is judged: a spoke through a corner of
+/// the relief is shorter. A longer one (it runs along the edge of a custom land, or out of a turned long land at a
+/// slant) is left as it is, which bounds how far an edit is felt.
 fn longest_spoke(gap: Coord, spoke_hw: Coord) -> Coord {
     gap.saturating_mul(3) / 2 + spoke_hw.saturating_mul(3)
 }
@@ -207,10 +208,15 @@ impl SpokeBlock<'_> {
         if copper.is_empty() {
             return false;
         }
-        // the neck removal gives back all but the rim of a strip a hair too narrow behind a round gap: the rim tells
+        // the neck removal gives back all but the rim of a strip a hair too narrow behind a round gap: the rim tells.
+        // Without a neck removal nothing is given back, and copper that starts behind a cut-out or a hole right at
+        // the gap is judged by the lines along the spoke alone. With one, such a spoke still goes: the final neck
+        // removal would narrow it beside the cut-out (review of PR 143, r1-1).
         let rim = sp.at(sp.end + BEHIND, 0.0);
-        let left = core_of_shapes(&copper).area_contains(rim);
-        left && sp.covered(&boolean::intersection(&copper, &strip))
+        if o.min_width > 0 && !core_of_shapes(&copper).area_contains(rim) {
+            return false;
+        }
+        sp.covered(&boolean::intersection(&copper, &strip))
     }
 
     /// Everything the pour keeps clear of whose clearance reaches `bb`.

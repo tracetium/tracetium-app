@@ -365,6 +365,28 @@ fn a_cut_out_of_the_polygon_takes_whole_spokes() {
             let what = format!("round {round}, {what}");
             assert_eq!(pour(&case, &what), want, "{what}");
         }
+        // copper starts behind a slot right at the gap, within half the width, on every line: without a neck limit
+        // the spoke stands; with one it goes, as the final neck removal would narrow it beside the slot (review of
+        // PR 143, r1-1). Square land only: a round gap is drawn up to 0.04 mil (the arc tolerance) farther out, into
+        // the slot, which then reaches into the spoke.
+        if round {
+            continue;
+        }
+        for (what, cutout) in [(
+            "a slot right behind the gap",
+            [end + 0.02, -1.0, end + 0.5, 1.0],
+        )] {
+            for (neck, want) in [(0.0, ALL), (5.0, RIGHT_GONE)] {
+                let case = Case {
+                    round,
+                    neck,
+                    cutout: Some(cutout),
+                    ..Case::default()
+                };
+                let what = format!("round {round}, neck {neck}, {what}");
+                assert_eq!(pour(&case, &what), want, "{what}");
+            }
+        }
     }
 }
 
@@ -514,4 +536,149 @@ fn random_boards_have_whole_spokes_only() {
         }
     }
     assert!(gone > 300 && there > 3000, "{gone} gone, {there} there");
+}
+
+mod geom {
+    //! The same rule straight on the geometry: lands and edits the board model does not make.
+    use tr_geom::board::{GeomBoard, Kind, Obj};
+    use tr_geom::boolean;
+    use tr_geom::dist::{distance, point_in_rings};
+    use tr_geom::drc::UniformClearance;
+    use tr_geom::index::LayerMask;
+    use tr_geom::pour::{pour, PadConnect, PourOpts, ReliefAngles, SpokeFrame, Zone};
+    use tr_geom::shape::{BBox, Coord, Corner, Poly, Pt, Shape, UM};
+    use tr_geom::tiled::TiledPour;
+    use tr_model::NetId;
+
+    const GND: NetId = NetId(1);
+
+    fn m(x: f64) -> Coord {
+        (x * 25.4 * UM as f64).round() as Coord
+    }
+
+    fn square(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Pt> {
+        [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            .map(|(x, y)| Pt::new(m(x), m(y)))
+            .to_vec()
+    }
+
+    fn zone(hole: Option<[f64; 4]>) -> Zone {
+        let holes = hole.map(|[x0, y0, x1, y1]| square(x0, y0, x1, y1).into_iter().rev().collect());
+        let area = Poly {
+            outer: square(-400.0, -400.0, 400.0, 400.0),
+            holes: holes.into_iter().collect(),
+        };
+        Zone::from_poly(&area, UM)
+    }
+
+    fn opts() -> PourOpts {
+        PourOpts {
+            tol: UM,
+            min_width: m(5.0),
+            remove_islands: true,
+            relief_angles: ReliefAngles::all(0.0),
+            spoke_frame: SpokeFrame::Board,
+            ..PourOpts::default()
+        }
+    }
+
+    fn land(id: u64, shape: Shape, rot: f64, gap: f64) -> Obj {
+        let mut o = Obj::single(id, Kind::Pad, LayerMask::single(0), Some(GND), shape);
+        o.smd = true;
+        o.rot_deg = rot;
+        o.connect = Some(PadConnect::Thermal {
+            gap: m(gap),
+            spoke_hw: m(5.0),
+            spokes: 4,
+            angle_deg: 0.0,
+        });
+        o
+    }
+
+    fn board(objs: Vec<Obj>) -> GeomBoard {
+        GeomBoard::new(1, BBox::around(Pt::new(0, 0), m(500.0), m(500.0)), objs)
+    }
+
+    /// A long land turned by about 25° with spokes in the board frame: the gap ends at a slant across the upper and
+    /// lower spoke, which are judged (about 21 mil corner to corner). A track along a side of one of them leaves it
+    /// whole or takes all of it. (Review of PR 143, r1-2: the left and right spoke run 35 mil and more along the
+    /// slanted edge and are left as they are, also without the half width the old length check added.)
+    #[test]
+    fn a_slanted_spoke_of_a_turned_land_stays_whole() {
+        let rule = UniformClearance(m(10.0));
+        for rot in [20.0, 25.0, 30.0] {
+            for (uy, into, side) in [
+                (1.0, 3.0, 1.0),
+                (-1.0, 3.0, 1.0),
+                (-1.0, 3.0, -1.0),
+                (1.0, 1.0, -1.0),
+                (-1.0, 4.5, 1.0),
+            ] {
+                let pad = Shape::Rect {
+                    c: Pt::new(0, 0),
+                    hx: m(60.0),
+                    hy: m(10.0),
+                    rot_deg: rot,
+                    corner: Corner::Sharp,
+                };
+                // a track beside the spoke along -x..+x side, its isolation `into` mil inside the spoke
+                let x = side * (5.0 - into + 10.0 + 3.0);
+                let track = Shape::Capsule {
+                    a: Pt::new(m(x), m(uy * 18.0)),
+                    b: Pt::new(m(x), m(uy * 120.0)),
+                    hw: m(3.0),
+                };
+                let t = Obj::single(2, Kind::Track, LayerMask::single(0), Some(NetId(2)), track);
+                let b = board(vec![land(1, pad.clone(), rot, 10.0), t]);
+                let res = pour(&b, 0, Some(GND), &zone(None), &rule, &opts());
+                let rings: Vec<Vec<Pt>> = res
+                    .copper
+                    .iter()
+                    .flatten()
+                    .map(|c| c.iter().map(|p| boolean::pt(*p)).collect())
+                    .collect();
+                // points in the gap on three lines along the spoke
+                let (mut all, mut hit) = (0, 0);
+                for s in [-4.7, 0.0, 4.7] {
+                    for k in 0..400 {
+                        let p = Pt::new(m(s), m(uy * f64::from(k) * 0.15));
+                        let d = distance(&pad, &Shape::Circle { c: p, r: 0 });
+                        if d > m(0.5) as f64 && d < m(9.5) as f64 {
+                            all += 1;
+                            hit += usize::from(point_in_rings(p, &rings));
+                        }
+                    }
+                }
+                let what = format!("rot {rot}, spoke {uy}, {into} mil inside on side {side}");
+                assert!(all > 20, "{what}: {all}");
+                assert!(
+                    hit == 0 || hit == all,
+                    "{what}: {hit} of {all} points of the spoke"
+                );
+            }
+        }
+    }
+
+    /// A cut-out across a spoke in the next tile: the tiles kept up to date are the fresh pour (review of PR 143, r1-3).
+    #[test]
+    fn a_cut_out_in_the_next_tile_takes_the_whole_spoke() {
+        let rule = UniformClearance(m(10.0));
+        for dx in (0..96).map(f64::from) {
+            let pad = Shape::Rect {
+                c: Pt::new(m(dx), 0),
+                hx: m(20.0),
+                hy: m(20.0),
+                rot_deg: 0.0,
+                corner: Corner::Sharp,
+            };
+            let b = board(vec![land(1, pad, 0.0, 30.0)]);
+            let mut t = TiledPour::new(&b, 0, Some(GND), &zone(None), &rule, &opts(), m(47.0));
+            // copper 2 mil behind the gap is a neck: the right spoke goes
+            let end = dx + 50.0;
+            let cut = zone(Some([end + 2.0, -40.0, end + 60.0, 40.0]));
+            t.rezone(&b, &rule, &cut);
+            let fresh = TiledPour::new(&b, 0, Some(GND), &cut, &rule, &opts(), m(47.0));
+            assert_eq!(t.merged(), fresh.merged(), "land at {dx} mil");
+        }
+    }
 }
