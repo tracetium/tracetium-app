@@ -25,5 +25,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# a board region record put into the sample board (compound-file container, MIT) – tests only
+cfb = "0.15"
 # sample boards read from their files
 tr-io-refeda = { path = "../tr-io-refeda" }

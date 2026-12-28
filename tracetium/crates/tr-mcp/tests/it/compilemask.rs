@@ -1,4 +1,4 @@
-//! Phase 20 (spec R3 §11, after Q-092): `place_compile_mask` = Place › Directives › Compile Mask and
+//! `place_compile_mask` = Place › Directives › Compile Mask and
 //! `set_compile_mask` = Properties › Collapsed. The tools make what the menu command and the Properties box make
 //! (one undo step each), say what the compiler no longer sees, and the reading tools mark hidden objects.
 

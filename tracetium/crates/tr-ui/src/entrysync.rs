@@ -40,7 +40,7 @@ pub const IO_TYPES: [&str; 5] = [
 ];
 
 impl Key {
-    fn of(o: &SchObject) -> Key {
+    pub(crate) fn of(o: &SchObject) -> Key {
         let io_type = match o.props.get("KiCadShape") {
             Some("output") => 1,
             Some("input") => 2,

@@ -117,7 +117,7 @@ fn renaming_every_net_changes_no_confidence_and_no_role() {
 #[test]
 fn control_signals_of_a_supply_get_no_name_hint() {
     let mut d = Draw::new();
-    for (i, net) in ["VCC_EN", "PWR_GOOD", "VOUT_FB", "I2C_SDA"]
+    for (i, net) in ["VCC_EN", "PWR_GOOD", "VOUT_FB", "I2C_SDA", "P3", "NRST"]
         .iter()
         .enumerate()
     {
@@ -127,7 +127,10 @@ fn control_signals_of_a_supply_get_no_name_hint() {
             &[("1", PASSIVE, Label(net)), ("2", PASSIVE, Open)],
         );
     }
-    for (i, net) in ["+3V3", "3.3V", "VDD_IO", "3P3V"].iter().enumerate() {
+    for (i, net) in ["+3V3", "3.3V", "VDD_IO", "3P3V", "P1V8", "N5V"]
+        .iter()
+        .enumerate()
+    {
         d.part(
             &format!("C{i}"),
             "1u",
@@ -137,7 +140,7 @@ fn control_signals_of_a_supply_get_no_name_hint() {
     let p = run(&Sample::of(vec![d]));
     let mut names: Vec<&str> = p.nets.iter().map(|n| n.net.as_str()).collect();
     names.sort();
-    assert_eq!(names, ["+3V3", "3.3V", "3P3V", "VDD_IO"]);
+    assert_eq!(names, ["+3V3", "3.3V", "3P3V", "N5V", "P1V8", "VDD_IO"]);
 }
 
 #[test]

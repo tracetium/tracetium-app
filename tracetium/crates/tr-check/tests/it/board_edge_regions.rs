@@ -188,6 +188,26 @@ fn a_cut_out_counts_with_one_region_and_with_two() {
     }
 }
 
+/// Give the sample board, which has none, one board region record as RefEDA writes it; saving replaces its ring.
+fn add_region_record(file: &std::path::Path) {
+    let props = b"V7_LAYER=MULTILAYER|KIND=0|ARCRESOLUTION=0.5mil|OBJECTKIND=BoardRegion\0";
+    let mut body = vec![0u8; 18];
+    body.extend((props.len() as u32).to_le_bytes());
+    body.extend(props);
+    body.extend(3u32.to_le_bytes());
+    for v in [0.0, 0.0, 9e6, 0.0, 0.0, 9e6] {
+        body.extend(f64::to_le_bytes(v));
+    }
+    let mut record = vec![11u8];
+    record.extend((body.len() as u32).to_le_bytes());
+    record.extend(body);
+    let mut c = cfb::open_rw(file).unwrap();
+    let mut s = c.create_stream("/BoardRegions/Data").unwrap();
+    std::io::Write::write_all(&mut s, &record).unwrap();
+    drop(s);
+    c.flush().unwrap();
+}
+
 /// The stored polygon of a round edge lies outside the arc, so copper at the limit does not become a violation when
 /// the board is saved and opened. Inward and outward round corners, both ways round.
 #[test]
@@ -219,6 +239,7 @@ fn a_round_board_edge_keeps_its_clearance_after_save_and_open() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("Round.PcbDoc");
     tr_io_refeda::sample::write_sample_pcbdoc(&file).unwrap();
+    add_region_record(&file);
     let sample = std::fs::read(&file).unwrap();
     for vertices in [there, back] {
         let (template, _) = read_pcbdoc_bytes("Round", &sample).unwrap();

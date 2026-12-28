@@ -125,3 +125,88 @@ fn pad_mask_settings_survive_library_save_and_reopen() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The value at 54, the one at 242 (bottom), the mode at 66 and the tenting bits of the last `Vias6` record.
+fn last_via(file: &[u8]) -> ([i32; 2], u8, u8) {
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(file)).unwrap();
+    let mut d = Vec::new();
+    std::io::Read::read_to_end(&mut c.open_stream("/Vias6/Data").unwrap(), &mut d).unwrap();
+    let g = &d[d.len() - 321..];
+    let value = |o: usize| i32::from_le_bytes(g[o..o + 4].try_into().unwrap());
+    assert_eq!(
+        (g[241], g[258]),
+        (0, 0),
+        "one value for both sides, from the land"
+    );
+    ([value(54), value(242)], g[66], g[1] & 0x60)
+}
+
+/// Give the last via of the file a mask of its own at the bottom, counted from the edge of the hole.
+fn set_side_and_hole_switches(path: &std::path::Path) {
+    let mut c = cfb::open_rw(path).unwrap();
+    let mut s = c.open_stream("/Vias6/Data").unwrap();
+    let mut d = Vec::new();
+    std::io::Read::read_to_end(&mut s, &mut d).unwrap();
+    let start = d.len() - 321;
+    let g = &mut d[start..];
+    (g[241], g[258]) = (1, 1);
+    g[242..246].copy_from_slice(&70_000i32.to_le_bytes());
+    std::io::Seek::rewind(&mut s).unwrap();
+    std::io::Write::write_all(&mut s, &d).unwrap();
+}
+
+/// A new via is copied from a via of the file and gets its own mask. Before, the save of the whole board was refused
+/// ("vias: …") whenever the two differed, also for a plain new via beside one with a manual mask.
+#[test]
+fn a_new_via_has_its_own_mask_beside_any_via_of_the_file() {
+    let dir = tmp("new_via");
+    let out = dir.join("v.PcbDoc");
+    let sample = dir.join("s.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&sample).unwrap();
+    let sample = std::fs::read(&sample).unwrap();
+    let mut settings = vec![(Expansion::FromRules, false, false)];
+    settings.extend(via_manual());
+    let set = |b: &mut BoardBuilder, id, (mask, top, bottom): (Expansion, bool, bool)| {
+        if mask != Expansion::FromRules {
+            let v = b.via_mut(id).unwrap();
+            (v.solder_mask, v.tented_top, v.tented_bottom) = (mask, top, bottom);
+        }
+    };
+    for old in &settings {
+        let (board, _) = read_pcbdoc_bytes("s", &sample).unwrap();
+        let id = board.vias().iter().next().unwrap().id;
+        let mut b = BoardBuilder::from_board(board);
+        set(&mut b, id, *old);
+        write_pcbdoc(&b.build(), &sample, &out).unwrap();
+        if matches!(old.0, Expansion::Manual(_)) {
+            set_side_and_hole_switches(&out);
+        }
+        let file = std::fs::read(&out).unwrap();
+        for new in &settings {
+            let (board, _) = read_pcbdoc_bytes("s", &file).unwrap();
+            let before = masks(&board).1;
+            let mut b = BoardBuilder::from_board(board);
+            let at = tr_model::Point::new(mil(700.0), mil(300.0));
+            let id = b.add_via(at, mil(40.0), mil(20.0), None);
+            set(&mut b, id, *new);
+            let edited = b.build();
+            write_pcbdoc(&edited, &file, &out).unwrap_or_else(|e| panic!("{old:?} {new:?}: {e}"));
+            let saved = std::fs::read(&out).unwrap();
+            let (back, _) = read_pcbdoc_bytes("s", &saved).unwrap();
+            assert_eq!(masks(&back).1, masks(&edited).1);
+            assert!(masks(&back).1.starts_with(&before));
+            let (values, mode, tented) = last_via(&saved);
+            let bits = u8::from(new.1) * 0x20 + u8::from(new.2) * 0x40;
+            match new.0 {
+                // the bits of a mask that follows the rules say nothing
+                Expansion::FromRules => assert_ne!(mode, 2),
+                Expansion::Manual(v) => {
+                    let v = (v / mil(0.0001)) as i32;
+                    assert_eq!((values, mode, tented), ([v; 2], 2, bits), "{new:?}");
+                }
+                _ => assert_eq!((mode, tented), (2, bits), "{new:?}"),
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

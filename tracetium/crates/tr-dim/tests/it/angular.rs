@@ -275,9 +275,43 @@ fn an_angle_is_cut_not_rounded() {
 }
 
 #[test]
-fn parallel_lines_have_no_angle() {
+fn parallel_lines_in_opposite_directions_have_no_angle() {
     let mut a = right_angle(500.0, style(P::Center));
-    a.references[2] = free(400.0, 50.0);
-    a.references[3] = free(100.0, 50.0);
+    a.references[2] = free(100.0, 50.0);
+    a.references[3] = free(400.0, 50.0);
+    assert_eq!(a.draw(&hundred_by_thirty), Err(DimError::NoDirection));
+}
+
+#[test]
+fn an_angle_between_parallel_lines_is_zero_at_the_first_point() {
+    // measured: tracks 10 wide, pick gap 11, extension offset 15, arrow length 90, text gap 12
+    let on_track = |x: f64, y: f64| Reference {
+        point: Point::mil(x, y),
+        edge: Some(mil(5.0)),
+    };
+    let mut a = right_angle(350.0, style(P::Auto));
+    a.references = [
+        on_track(800.0, 900.0),
+        on_track(800.0, 400.0),
+        on_track(400.0, 900.0),
+        on_track(400.0, 400.0),
+    ];
+    a.style.extension_pick_gap = mil(11.0);
+    a.style.extension_offset = mil(15.0);
+    a.style.arrow_length = mil(90.0);
+    a.style.text_gap = mil(12.0);
+    let d = draw(&a);
+    assert_eq!(d.texts[0].words, "0");
+    // half of the 40 high box below the point
+    assert_text(&d, (902.0, 1230.0), 0.0);
+    assert_line(&d.lines[0], (800.0, 416.0), (800.0, 1265.0));
+    assert_line(&d.lines[1], (406.8128, 414.4771), (806.387, 1263.5723));
+    let tips: Vec<Point> = d.heads.iter().map(|h| h.tip).collect();
+    assert_eq!(tips, [Point::mil(800.0, 1250.0); 2]);
+    assert!(d.heads[0].wings[0].x > mil(800.0) && d.heads[1].wings[0].x < mil(800.0));
+    assert_eq!(d.findings, [Finding::ParallelLines]);
+
+    // opposite directions were not measured
+    a.references.swap(2, 3);
     assert_eq!(a.draw(&hundred_by_thirty), Err(DimError::NoDirection));
 }

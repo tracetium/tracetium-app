@@ -8,7 +8,7 @@ Bug reports and small pull requests are welcome. For anything larger open an iss
 - **No private data:** no names of people, customers or companies you work for, no private design files, no screenshots of them. Everything here is public at once. Use a small synthetic file.
 
 ## Build and test
-Linux needs these packages (Ubuntu names): `libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev`. The compiler version comes from `rust-toolchain.toml`.
+Linux needs these packages (Ubuntu names): `libxkbcommon-dev libssl-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev`. The compiler version comes from `rust-toolchain.toml`.
 ```
 cd tracetium
 cargo run --release -p tracetium
@@ -16,6 +16,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 tools/ci_cargo_test.sh      # all tests except timing_*, which need a quiet machine
 ```
+Kinds of tests, where a new one goes, how to run one and what `timing_*` means: [docs/testing.md](docs/testing.md).
 
 ## Pull requests
 - One change per pull request, with a test that fails without it. Never skip or weaken a failing test.

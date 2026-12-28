@@ -10,9 +10,9 @@ use tr_model::sch::ProjectDoc;
 /// Name of the folder.
 pub(crate) const FOLDER: &str = "Free Documents";
 
-/// A tab the close commands work on: a project document, an assembly or a harness library.
+/// A tab the close commands work on: a project document, an assembly, a harness library or fabrication files.
 pub(crate) fn is_closable(tab: &Tab) -> bool {
-    matches!(tab, Tab::Document(_)) || is_free(tab)
+    matches!(tab, Tab::Document(_) | Tab::FabView(_)) || is_free(tab)
 }
 
 /// A document without a project.
@@ -163,15 +163,32 @@ fn board_rows(ui: &mut egui::Ui, key: &str, d: &AssemblyDoc, actions: &mut Vec<A
         }
         let full = clean_path(&d.project_path(&b.project));
         let hover = if st.is_ok() {
-            format!("{} › {} (read only)", full.display(), b.board)
+            format!(
+                "{} › {}\nDouble-click to open the project",
+                full.display(),
+                b.board
+            )
         } else {
             format!("{}\n{}", st.text(), full.display())
         };
-        if ui
+        let row = ui
             .selectable_label(d.selected == Some(id), text)
-            .on_hover_text(hover)
-            .clicked()
-        {
+            .on_hover_text(hover);
+        let open = || {
+            let c = crate::assembly_doc::MenuCmd::OpenBoard(id);
+            Action::AssemblyMenu(key.to_string(), c)
+        };
+        if row.double_clicked() {
+            actions.push(open());
+        }
+        row.context_menu(|ui| {
+            let c = crate::assembly_cmds::AsmCmd::OpenBoard;
+            if ui.button(c.label()).on_hover_text(c.hover()).clicked() {
+                actions.push(open());
+                ui.close();
+            }
+        });
+        if row.clicked() && !row.double_clicked() {
             actions.push(Action::AssemblyProjects(ProjectsClick {
                 key: key.to_string(),
                 board: Some(id),

@@ -19,6 +19,8 @@ pub enum ToastAction {
     ShowMessages,
     /// open this folder in the system file manager
     OpenFolder(PathBuf),
+    /// open Live Link to SolidCraft for this document
+    SolidCraft(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq)]
