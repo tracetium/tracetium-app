@@ -15,6 +15,7 @@ mod dimension_scripts;
 mod flip_scripts;
 mod footprint_model_scripts;
 mod footprint_update_scripts;
+mod footprints_scripts;
 mod guide_scripts;
 mod hierarchy_scripts;
 mod image_scripts;
@@ -60,6 +61,7 @@ pub(super) const MODULES: &[Lookup] = &[
     net_colour_scripts::script,
     lib_update_scripts::script,
     footprint_update_scripts::script,
+    footprints_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     report_scripts::script,

@@ -2679,6 +2679,16 @@ q410_ok = parammgr_saved == [True] * 4 and uq410.get("ok") is True and uq410.get
 sheets_ok = sheets_ok and q410_ok
 note_sheets("install_test.sh Q-410 q410_ok")
 print("Q-410 parammgr", parammgr_saved, f'{uq410.get("steps_done")}/{uq410.get("steps_total")}', file=sys.stderr)
+# footprints – Properties of three selected parts gave them one footprint, a cell of the Parameter Manager changed the
+# one of R3: two models R0805 and one R0603, each still the current PCB model of its part
+ufps = json.load(open(os.path.join(sys.argv[6], "ui_script_footprints.json")))
+_fps = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=45\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_footprints", "Child.SchDoc"), "rb").read())]
+footprints_saved = [len(_fps) == 3, sum("|ModelName=R0805|" in x for x in _fps) == 2, sum("|ModelName=R0603|" in x for x in _fps) == 1,
+                    all("|ModelType=PCBLIB|" in x and "|IsCurrent=T|" in x for x in _fps)]
+fps_ok = footprints_saved == [True] * 4 and ufps.get("ok") is True and ufps.get("steps_done") == ufps.get("steps_total")
+sheets_ok = sheets_ok and fps_ok
+note_sheets("install_test.sh footprints fps_ok")
+print("footprints", footprints_saved, f'{ufps.get("steps_done")}/{ufps.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-492: libupdate – Tools › Update From Libraries… gave R1 the body and the pins of the library component; the part
 # itself (place, unique ID, designator, Comment) is as it was
 uq492 = json.load(open(os.path.join(sys.argv[6], "ui_script_libupdate.json")))

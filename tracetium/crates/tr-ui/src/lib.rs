@@ -14708,6 +14708,8 @@ impl Viewer<'_> {
                 if !objs.is_empty() && objs.iter().all(|o| is_line_kind(o.kind)) {
                     line_properties(ui, ed, &objs);
                 }
+                // the parts of a frame selection share their Footprint, whatever else the frame took
+                part_properties::many_parts(ui, ed, &objs);
                 if !objs.is_empty() && objs.iter().all(|o| o.kind == SchKindAlias::TextFrame) {
                     text_frame_properties(ui, ed, &objs);
                 }
