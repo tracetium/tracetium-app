@@ -154,6 +154,8 @@ pub struct OpenProject {
     pub cross: crate::cross_map::CrossCache,
     /// What Cross Select Mode has carried over ([`crate::cross_select`]). Session state.
     pub(crate) cross_seen: Option<crate::cross_select::Seen>,
+    /// Boards read again after a save, for what the application itself keeps by id ([`crate::new_ids`]).
+    pub(crate) moved_ids: Vec<(String, std::sync::Arc<crate::new_ids::NewIds>)>,
     /// The colours of nets set with View › Set Net Colors ([`crate::net_colours`]). Session state, never in a file.
     pub net_colours: crate::net_colours::NetColours,
     /// The net highlighted on the sheets ([`crate::net_highlight`]).
@@ -390,6 +392,7 @@ impl OpenProject {
             conn_ui: Default::default(),
             conn_defaults: Default::default(),
             loads: 0,
+            moved_ids: Vec::new(),
             cross: Default::default(),
             cross_seen: None,
             net_colours: Default::default(),
@@ -531,14 +534,9 @@ impl OpenProject {
             let (board, rs) =
                 tr_io_refeda::pcbdoc::read_pcbdoc_bytes(lb.ed.board.name(), &bytes)
                     .map_err(|e| format!("re-read after save – {}: {e}", path.display()))?;
-            let rev = lb.ed.revision + 1;
-            let pads_stay = lb.ed.pads_stay.take();
-            lb.ed = tr_edit::BoardEditor::new(board);
-            (lb.ed.revision, lb.ed.pads_stay) = (rev, pads_stay);
+            let ids = crate::new_ids::read_again(lb, board);
             lb.stats = rs;
-            if let Some(sel) = self.board_selection.get_mut(doc) {
-                sel.clear();
-            }
+            self.follow_new_ids(doc, ids);
             return Ok(format!(
                 "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting){}",
                 path.display(),

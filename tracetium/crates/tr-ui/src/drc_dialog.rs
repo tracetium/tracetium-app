@@ -74,6 +74,8 @@ pub struct DrcRun {
     board: Arc<tr_model::Board>,
     markers: bool,
     report: bool,
+    /// Set when the board was read again while the check ran.
+    pub(crate) moved: Vec<Arc<crate::new_ids::NewIds>>,
 }
 
 impl DrcRun {
@@ -399,6 +401,7 @@ impl crate::TracetiumApp {
     /// touched; edits made while it runs are not in the result). A run that is still going is dropped first.
     /// Returns false when the board does not load.
     pub fn drc_start(&mut self, doc: &str) -> bool {
+        self.follow_moved_ids();
         self.drc_cancel();
         let Some(p) = self.project.as_mut() else {
             return false;
@@ -456,6 +459,7 @@ impl crate::TracetiumApp {
             board,
             markers,
             report,
+            moved: Vec::new(),
         });
         true
     }
@@ -500,6 +504,7 @@ impl crate::TracetiumApp {
     }
 
     fn drc_take(&mut self, block: bool) {
+        self.follow_moved_ids();
         let Some(run) = self.drc_run.as_ref() else {
             return;
         };
@@ -524,6 +529,7 @@ impl crate::TracetiumApp {
                     run.markers,
                     run.report,
                 );
+                self.finished_follows(crate::new_ids::Finished::Drc, &run.doc, &run.moved);
             }
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => {
