@@ -837,9 +837,15 @@ pub(super) fn placetabl(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         k("settle", Step::Frames(3)),
     ]);
-    v.extend(retype("3", "P5"));
+    // the designator is typed without Enter: the click on Resume placement ends the typing and resumes
+    let mut typed = retype("3", "P5");
+    typed.truncate(typed.len() - 2);
+    v.extend(typed);
     v.extend([
-        key("Tab resumes", egui::Key::Tab),
+        k(
+            "Properties › Resume placement",
+            Step::Click(c("Resume placement")),
+        ),
         k("resumed", Step::WaitGone(paused.clone())),
         k(
             "footprint: click places pad P5",

@@ -659,7 +659,10 @@ pub fn placement_board_ui(
         d.track_width.is_some()
     };
     ui.add_space(4.0);
-    if overridden && ui.button("Use rule").clicked() {
+    // always there: a button that appeared when a typed value is taken would move the one below it away from the click
+    // that ends the typing
+    let from_rule = egui::Button::new("Use rule");
+    if ui.add_enabled(overridden, from_rule).clicked() {
         if via {
             d.via_diameter = None;
             d.via_hole = None;
@@ -799,7 +802,9 @@ pub fn placement_pad_ui(
             }
         });
     ui.add_space(4.0);
-    if d.pad_designator.is_some() && ui.button("Use next free number").clicked() {
+    // (always there: see `placement_board_ui`)
+    let next_free = egui::Button::new("Use next free number");
+    if (ui.add_enabled(d.pad_designator.is_some(), next_free)).clicked() {
         d.pad_designator = None;
     }
     ui.add_space(6.0);

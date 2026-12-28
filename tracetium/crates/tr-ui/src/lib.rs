@@ -5703,122 +5703,11 @@ impl TracetiumApp {
             .frame(chrome)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(format!("Tracetium {VERSION} ({COMMIT})"));
-                    ui.separator();
-                    match &self.project {
-                        Some(p) => ui.label(format!(
-                            "Project {} – {} documents{}",
-                            p.project.name,
-                            p.project.documents.len(),
-                            p.kicad
-                                .as_ref()
-                                .map(|k| format!(" · {}", k.format_label()))
-                                .unwrap_or_default()
-                        )),
-                        None => ui.label("No project open"),
-                    };
-                    self.drc_status(ui);
-                    self.dfm_status(ui);
-                    self.power_status(ui);
-                    self.online_status(ui);
-                    self.connections_status(ui);
-                    // a routing command says what it is doing (the text of its heads-up display, Q-042)
-                    if let Some(t) = route::hud::published(ui.ctx()) {
-                        ui.separator();
-                        ui.label(t);
-                    }
-                    let asm = self.focused_assembly();
-                    if let Some(t) =
-                        assembly_canvas::status(asm.and_then(|k| self.assembly_docs.get(&k)))
-                    {
-                        ui.separator();
-                        ui.label(t);
-                    }
-                    assembly_props::status_bar(
-                        ui,
-                        self.props_assembly.as_deref(),
-                        &self.assembly_docs,
-                    );
-                    // cursor position of the active document (board: mm or mil – Q toggles; sheet: mil)
                     let ctx = ui.ctx().clone();
                     // a fabrication tab in front shows its own line (Q-357)
                     let doc = self.active_doc.is_some() && self.focused_fab().is_none();
                     let board = doc && self.active_doc == self.active_board;
                     let sheet = doc && self.active_doc == self.active_sheet;
-                    let key = if board {
-                        "cursor_board"
-                    } else {
-                        "cursor_sheet"
-                    };
-                    if board || sheet {
-                        if let Some([x, y]) =
-                            ctx.memory(|m| m.data.get_temp::<[i64; 2]>(egui::Id::new(key)))
-                        {
-                            ui.separator();
-                            let (fx, fy) = (x as f64, y as f64);
-                            let mil = tr_model::units::mil(1.0) as f64;
-                            if board && !board_units_mil(&ctx) {
-                                let mm = tr_model::units::mm(1.0) as f64;
-                                ui.label(format!("X:{:.3}mm Y:{:.3}mm", fx / mm, fy / mm));
-                            } else if board {
-                                ui.label(format!("X:{:.1}mil Y:{:.1}mil", fx / mil, fy / mil));
-                            } else {
-                                ui.label(format!("X:{:.0}mil Y:{:.0}mil", fx / mil, fy / mil));
-                            }
-                        }
-                    }
-                    // brand slice 4 (BRAND.md §6): mode hint left, Grid / Snap / Units / Zoom right (monospace values)
-                    ui.separator();
-                    // Q-128: the snap guide under the pointer
-                    if board {
-                        if let Some(h) = self.active_doc.as_ref().and_then(|d| {
-                            ctx.memory(|m| {
-                                m.data
-                                    .get_temp::<String>(egui::Id::new(("bguide_hint", d.as_str())))
-                            })
-                        }) {
-                            ui.label(h);
-                            ui.separator();
-                        }
-                    }
-                    // Q-110: a component dragged over a polar grid – the turn the drop gives it
-                    if board {
-                        if let Some(h) = self.active_doc.as_ref().and_then(|d| {
-                            ctx.memory(|m| {
-                                m.data.get_temp::<String>(egui::Id::new((
-                                    "board_drag_hint",
-                                    d.as_str(),
-                                )))
-                            })
-                        }) {
-                            ui.label(h);
-                            ui.separator();
-                        }
-                    }
-                    // Q-394: a command waiting for a click says so here for as long as it waits
-                    let mut hint = match self.pick_cmd {
-                        Some(c) if self.tool.is_none() && (board || sheet) => c.status_hint(board),
-                        _ => mode_hint(self.tool.as_ref(), board),
-                    };
-                    if let Some(said) = cross_probe::status(&ctx, self.tool.as_ref()) {
-                        hint = said;
-                    }
-                    if let Some(waits) = board_select::status(self.area_mode, self.pick_cmd) {
-                        hint = waits;
-                    }
-                    if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
-                        // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
-                        let d = &self.sheet_defaults;
-                        hint = format!("{} · {hint}", d.wire_mode.label(d.wire_corner_end));
-                    }
-                    if self.focused_fab().is_none() {
-                        ui.label(hint);
-                    }
-                    // `tracetium --mcp`: the last tool call of the chat assistant, so the user sees every call
-                    if let Some(line) = &self.assistant_line {
-                        ui.separator();
-                        ui.add(egui::Label::new(format!("Assistant: {line}")).truncate());
-                    }
                     let zoom = self
                         .active_doc
                         .as_ref()
@@ -5853,6 +5742,7 @@ impl TracetiumApp {
                         None
                     };
                     let mut add_click = false;
+                    // the values at the right have their place first; what does not fit beside them is cut off
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mono = |t: String| egui::RichText::new(t).monospace();
                         // Q-394: the add-to-the-selection switch of a waiting copper selection command
@@ -5879,7 +5769,136 @@ impl TracetiumApp {
                         }
                         if let Some(g) = grid {
                             ui.label(mono(format!("Grid {g}")));
+                            ui.separator();
                         }
+                        let rest = egui::Layout::left_to_right(egui::Align::Center);
+                        ui.with_layout(rest, |ui| {
+                            ui.shrink_clip_rect(ui.max_rect());
+                            ui.label(format!("Tracetium {VERSION} ({COMMIT})"));
+                            ui.separator();
+                            match &self.project {
+                                Some(p) => ui.label(format!(
+                                    "Project {} – {} documents{}",
+                                    p.project.name,
+                                    p.project.documents.len(),
+                                    p.kicad
+                                        .as_ref()
+                                        .map(|k| format!(" · {}", k.format_label()))
+                                        .unwrap_or_default()
+                                )),
+                                None => ui.label("No project open"),
+                            };
+                            self.drc_status(ui);
+                            self.dfm_status(ui);
+                            self.power_status(ui);
+                            self.online_status(ui);
+                            self.connections_status(ui);
+                            // a routing command says what it is doing (the text of its heads-up display, Q-042)
+                            if let Some(t) = route::hud::published(ui.ctx()) {
+                                ui.separator();
+                                ui.label(t);
+                            }
+                            let asm = self.focused_assembly();
+                            if let Some(t) = assembly_canvas::status(
+                                asm.and_then(|k| self.assembly_docs.get(&k)),
+                            ) {
+                                ui.separator();
+                                ui.label(t);
+                            }
+                            assembly_props::status_bar(
+                                ui,
+                                self.props_assembly.as_deref(),
+                                &self.assembly_docs,
+                            );
+                            // cursor position of the active document (board: mm or mil – Q toggles; sheet: mil)
+                            let key = if board {
+                                "cursor_board"
+                            } else {
+                                "cursor_sheet"
+                            };
+                            if board || sheet {
+                                if let Some([x, y]) =
+                                    ctx.memory(|m| m.data.get_temp::<[i64; 2]>(egui::Id::new(key)))
+                                {
+                                    ui.separator();
+                                    let (fx, fy) = (x as f64, y as f64);
+                                    let mil = tr_model::units::mil(1.0) as f64;
+                                    if board && !board_units_mil(&ctx) {
+                                        let mm = tr_model::units::mm(1.0) as f64;
+                                        ui.label(format!("X:{:.3}mm Y:{:.3}mm", fx / mm, fy / mm));
+                                    } else if board {
+                                        ui.label(format!(
+                                            "X:{:.1}mil Y:{:.1}mil",
+                                            fx / mil,
+                                            fy / mil
+                                        ));
+                                    } else {
+                                        ui.label(format!(
+                                            "X:{:.0}mil Y:{:.0}mil",
+                                            fx / mil,
+                                            fy / mil
+                                        ));
+                                    }
+                                }
+                            }
+                            // brand slice 4 (BRAND.md §6): mode hint left, Grid / Snap / Units / Zoom right (monospace values)
+                            ui.separator();
+                            // Q-128: the snap guide under the pointer
+                            if board {
+                                if let Some(h) = self.active_doc.as_ref().and_then(|d| {
+                                    ctx.memory(|m| {
+                                        m.data.get_temp::<String>(egui::Id::new((
+                                            "bguide_hint",
+                                            d.as_str(),
+                                        )))
+                                    })
+                                }) {
+                                    ui.label(h);
+                                    ui.separator();
+                                }
+                            }
+                            // Q-110: a component dragged over a polar grid – the turn the drop gives it
+                            if board {
+                                if let Some(h) = self.active_doc.as_ref().and_then(|d| {
+                                    ctx.memory(|m| {
+                                        m.data.get_temp::<String>(egui::Id::new((
+                                            "board_drag_hint",
+                                            d.as_str(),
+                                        )))
+                                    })
+                                }) {
+                                    ui.label(h);
+                                    ui.separator();
+                                }
+                            }
+                            // Q-394: a command waiting for a click says so here for as long as it waits
+                            let mut hint = match self.pick_cmd {
+                                Some(c) if self.tool.is_none() && (board || sheet) => {
+                                    c.status_hint(board)
+                                }
+                                _ => mode_hint(self.tool.as_ref(), board),
+                            };
+                            if let Some(said) = cross_probe::status(&ctx, self.tool.as_ref()) {
+                                hint = said;
+                            }
+                            if let Some(waits) = board_select::status(self.area_mode, self.pick_cmd)
+                            {
+                                hint = waits;
+                            }
+                            if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
+                                // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
+                                let d = &self.sheet_defaults;
+                                hint = format!("{} · {hint}", d.wire_mode.label(d.wire_corner_end));
+                            }
+                            if self.focused_fab().is_none() {
+                                ui.add(egui::Label::new(hint).truncate());
+                            }
+                            // `tracetium --mcp`: the last tool call of the chat assistant, so the user sees every call
+                            if let Some(line) = &self.assistant_line {
+                                ui.separator();
+                                ui.add(egui::Label::new(format!("Assistant: {line}")).truncate());
+                            }
+                        });
                     });
                     if add_click {
                         self.toggle_pick_add();
@@ -9346,7 +9365,8 @@ impl TracetiumApp {
                 }
                 ui.separator();
             }
-            let on = self.active_sheet.is_some();
+            // the commands of a sheet or symbol work in the document in front only
+            let on = self.active_sheet.is_some() && self.active_doc == self.active_sheet;
             for (label, tool) in [
                 ("Wire  P, W", Tool::Wire(Vec::new())),
                 ("Bus  P, B", Tool::Bus(Vec::new())),
@@ -9397,9 +9417,8 @@ impl TracetiumApp {
                     ui.close();
                 }
             }
-            let lib_tab = self
-                .active_sheet
-                .as_deref()
+            let lib_tab = (self.active_sheet.as_deref())
+                .filter(|_| on)
                 .is_some_and(|d| project::lib_component_key(d).is_some());
             if on {
                 ui.menu_button("Drawing Tools", |ui| {
@@ -14296,9 +14315,10 @@ impl Viewer<'_> {
                         if typed {
                             pp.pick = None;
                         }
-                        if (pp.width.is_some() || pp.gap.is_some() || picked.is_some())
-                            && ui
-                                .button("Width / Gap From Rule")
+                        // (always there: see `placement_board_ui`)
+                        let typed = pp.width.is_some() || pp.gap.is_some() || picked.is_some();
+                        if ui
+                                .add_enabled(typed, egui::Button::new("Width / Gap From Rule"))
                                 .on_hover_text("Route with the preferred width and gap of the Differential Pairs Routing rule again.")
                                 .clicked()
                         {

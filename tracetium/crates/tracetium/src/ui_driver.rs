@@ -19537,7 +19537,9 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // (245,315) (700,315) (700,700) (245,700) mil – the first one on the top pad P1, so the pour takes its net –
             // Esc closes the outline and pours it, Esc leaves; Edit › Undo Place Polygon Pour offered; P, G, corners
             // (900,400) (1100,400) (1100,600) (900,600), Esc, Esc; a click on a free spot inside the first pour selects
-            // it (Properties › Polygon Pour), Tools › Polygon Pours › Repour Selected, File › Save (install_test checks
+            // it (Properties › Polygon Pour), Tools › Polygon Pours › Repour Selected, File › Save.
+            // Before that, a sheet open in another tab leaves the schematic commands of Place off on the board, and the
+            // second pour (no net, so no copper) shows its placeholder and the area 0.000 mm² (install_test checks
             // three Polygons6 records incl. the two new names and their fill records in both region streams)
             let pcb = c("Demo.PcbDoc");
             let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
@@ -19555,12 +19557,21 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitLabel(c("Demo.PrjPcb"), 1),
                 ),
                 k(
+                    "Projects › double-click Top.SchDoc",
+                    Step::DoubleClick(c("Top.SchDoc"), false),
+                ),
+                k("Top.SchDoc tab open", Step::WaitTab(c("Top.SchDoc"))),
+                k(
                     "Projects › double-click Demo.PcbDoc",
                     Step::DoubleClick(c("Demo.PcbDoc"), false),
                 ),
                 k("Demo.PcbDoc tab open", Step::WaitTab(pcb.clone())),
                 k("settle (view fitted)", Step::Frames(10)),
                 k("Place", Step::Click(c("Place"))),
+                k(
+                    "Place › Wire is off on a board",
+                    Step::WaitEnabled(c("Wire  P, W"), false),
+                ),
                 k("Place › Polygon Pour", Step::Click(c("Polygon Pour  P, G"))),
             ];
             for (x, y) in [
@@ -19598,6 +19609,18 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             v.extend([
                 key("Esc closes the second outline", egui::Key::Escape),
                 key("Esc leaves the tool", egui::Key::Escape),
+                k(
+                    "the second pour (no net) shows its placeholder",
+                    Step::WaitUnsupported(pcb.clone(), 1),
+                ),
+                k(
+                    "click inside the second pour (1000,500) mil",
+                    Step::ClickWorld(pcb.clone(), 1000.0, 500.0),
+                ),
+                k(
+                    "Properties: no copper area",
+                    Step::WaitLabel(c("0.000 mm²"), 1),
+                ),
                 k("Edit", Step::Click(c("Edit"))),
                 k(
                     "Edit shows Undo Place Polygon Pour",
@@ -19605,8 +19628,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 key("close the menu (Escape)", egui::Key::Escape),
                 k(
-                    "click a free spot inside the first pour (600,650) mil",
-                    Step::ClickWorld(pcb.clone(), 600.0, 650.0),
+                    "click a free spot inside the first pour (670,560) mil",
+                    Step::ClickWorld(pcb.clone(), 670.0, 560.0),
                 ),
                 k(
                     "Properties shows the polygon pour",
