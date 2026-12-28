@@ -1294,3 +1294,51 @@ fn pair_tune_shoves_neighbours_past_drills() {
     assert_eq!(commits, cases);
     assert!(shoved >= cases / 2, "{shoved}/{cases} shoved");
 }
+
+/// Board Outline Clearance with values per object kind: a track keeps its own distance from the board edge, a via
+/// another one, both the larger of the outline and the cut-out value (a wall does not tell which of them it is).
+#[test]
+fn the_board_edge_has_a_distance_per_object_kind() {
+    let cells = "ClearanceObj_Track-ClearanceObj_OutlineEdge:100000;\
+                 ClearanceObj_Track-ClearanceObj_CutoutEdge:200000;\
+                 ClearanceObj_Via-ClearanceObj_OutlineEdge:300000;\
+                 ClearanceObj_Poly-ClearanceObj_OutlineEdge:900000";
+    let keys = [
+        ("RULEKIND", "BoardOutlineClearance"),
+        ("SCOPE1EXPRESSION", "All"),
+        ("SCOPE2EXPRESSION", "All"),
+        ("NAME", "Edge"),
+        ("ENABLED", "TRUE"),
+        ("PRIORITY", "1"),
+        ("GAP", "50mil"),
+        ("GENERICCLEARANCE", "5mil"),
+        ("OBJECTCLEARANCES", cells),
+    ];
+    let mut b = base_builder();
+    let net = b.net("N1");
+    b.add_rule_record(None, keys.map(|(k, v)| (k.into(), v.into())).to_vec());
+    let board = b.build();
+    let rules = BoardRules::new(&board).new_tracks_may_be_arcs(false);
+    let item = |net, shape| Item {
+        id: 0,
+        net,
+        shape,
+        locked: false,
+    };
+    let track = Shape::Track {
+        a: Pt::new(0, 0),
+        b: Pt::new(mm(1.0), 0),
+        width: mm(0.2),
+        layer: 0,
+    };
+    let via = Shape::Via {
+        p: Pt::new(0, 0),
+        diameter: mm(0.6),
+        layers: (0, 1),
+    };
+    let wall = item(tr_route::item::FIXED_NET, track.clone());
+    let mil = tr_model::units::mil;
+    let gap = |shape: &Shape| rules.clearance(&item(net, shape.clone()), &wall);
+    assert_eq!((gap(&track), gap(&via)), (mil(20.0), mil(30.0)));
+    assert!(rules.max_clearance() >= mil(30.0));
+}

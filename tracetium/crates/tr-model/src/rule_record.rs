@@ -326,7 +326,10 @@ pub fn kind_of(raw: &[(String, String)], layer_keys: &[(String, u8)]) -> RuleKin
         "MinimumAnnularRing" => RuleKind::MinAnnularRing {
             ring: p.len("MINIMUMRING"),
         },
-        "BoardOutlineClearance" => RuleKind::BoardOutlineClearance { gap: p.len("GAP") },
+        // GAP has no effect in RefEDA; the values per object kind stay in the record ([`crate::edge_clearance`])
+        "BoardOutlineClearance" => RuleKind::BoardOutlineClearance {
+            gap: crate::rule_fields::clearance_generic(raw),
+        },
         "SilkToSolderMaskClearance" => RuleKind::SilkToSolderMask {
             gap: p.len("MINSILKSCREENTOMASKGAP"),
         },

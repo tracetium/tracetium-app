@@ -4,6 +4,7 @@
 //! Every ticked type is always evaluated and counted; [`BatchOptions::stop_after`] limits only how many violations
 //! are listed ([`BatchResult::violations`]) – the summary keeps the full count per type and never hides one.
 
+use crate::copper_text::geometry_with_texts;
 use crate::facts::BoardFacts;
 use crate::ruleset::RuleSet;
 use crate::violation::{f64_against_limit, mm_pair, mm_text, Severity, Violation, ViolationKind};
@@ -13,8 +14,8 @@ use tr_geom::check::{
     check_all, chord_slack, CheckOpts, Finding, FindingKind, GAP_SLACK, WIDTH_SLACK,
 };
 use tr_model::{
-    Board, Coord, Layer, ObjKind, ObjectId, Point, PolygonId, Rect, RuleKind, RuleType, RuleUse,
-    RULE_TYPES,
+    Board, Coord, Layer, ObjDesc, ObjKind, ObjectId, Point, PolygonId, Rect, RuleKind, RuleType,
+    RuleUse, RULE_TYPES,
 };
 
 #[derive(Debug, Clone)]
@@ -250,7 +251,7 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
         return Vec::new();
     }
     let view = pour_view(board);
-    let mut g = tr_geom::model::from_model(&view);
+    let mut g = geometry_with_texts(&view);
     let rule = tr_geom::model::ModelClearance::new(&view);
     let mut scratch = tr_model::BoardBuilder::from_board(view);
     let mut cache = tr_geom::model::PourCache::new(tr_geom::model::PourCache::RECOMMENDED_TILE);
@@ -282,7 +283,7 @@ pub fn drc_violations(
     Vec<tr_geom::drc::Violation>,
 ) {
     let (poured, _) = poured_board(board);
-    let g = tr_geom::model::from_model(&poured);
+    let g = geometry_with_texts(&poured);
     let (v, edge) = clearance_and_edge(board, &poured, &g, true, true, false);
     (poured, v, edge)
 }
@@ -297,14 +298,14 @@ fn clearance_and_edge(
     parallel: bool,
 ) -> (Vec<tr_geom::drc::Violation>, Vec<tr_geom::drc::Violation>) {
     let b = poured;
+    // the regions `poured_board` added are poured copper
+    let pieces = b.regions().iter().map(|r| r.id);
+    let added = pieces.filter(|id| board.region(*id).is_none()).min();
+    let pour_from = added.map_or(u64::MAX, |id| id.0);
     let mut v = Vec::new();
     if clearance {
         let mut rule = tr_geom::model::ModelClearance::new(b);
-        // the regions `poured_board` added are poured copper
-        let pieces = b.regions().iter().map(|r| r.id);
-        if let Some(id) = pieces.filter(|id| board.region(*id).is_none()).min() {
-            rule.pour_pieces_from(id.0);
-        }
+        rule.pour_pieces_from(pour_from);
         // tolerance: pour-arc resolution for poured copper, `pair_slack` for other pairs
         let arc_tol = pour_tolerance(board);
         let is_pour = |id: u64| matches!(b.kind_of(ObjectId(id)), Some(ObjKind::Region));
@@ -316,6 +317,12 @@ fn clearance_and_edge(
         v = all
             .into_iter()
             .filter(|x| {
+                !free_of_text(
+                    &ObjDesc::of(b, ObjectId(x.a)),
+                    &ObjDesc::of(b, ObjectId(x.b)),
+                )
+            })
+            .filter(|x| {
                 // the rule the reference tool applies to THIS pair (queries such as InComponent / IsPad evaluated)
                 let need =
                     b.clearance_between(ObjectId(x.a), ObjectId(x.b), Layer::Copper(x.layer));
@@ -325,11 +332,20 @@ fn clearance_and_edge(
             .collect();
     }
     let e = if edge {
-        tr_geom::model::check_board_edge(g, b)
+        // texts are checked by their ink instead (surface.rs)
+        let mut all = tr_geom::model::check_board_edge_poured(g, b, pour_from);
+        all.retain(|v| b.kind_of(ObjectId(v.a)) != Some(ObjKind::Text));
+        all
     } else {
         Vec::new()
     };
     (v, e)
+}
+
+/// A text on a copper layer has no net, and RefEDA lets it touch another text and any copper without a net (measured).
+pub(crate) fn free_of_text(a: &ObjDesc, b: &ObjDesc) -> bool {
+    let text = a.kind == ObjKind::Text || b.kind == ObjKind::Text;
+    text && a.net.is_none() && b.net.is_none()
 }
 
 /// The clearance a pair needs (Q-439): `Board::clearance_between` knows the base value of a rule only, so on a board
@@ -743,6 +759,44 @@ pub(crate) fn scans(
     out
 }
 
+/// What the copper clearance check leaves out: rules for objects of the same net, `ExistsOnLayer` of vias on a board
+/// with blind ones, and rules beyond the number the geometry takes.
+fn clearance_warnings(board: &Board) -> Vec<String> {
+    use tr_geom::model::MAX_CLEARANCE_RULES;
+    let (same, rest): (Vec<_>, Vec<_>) = board
+        .rules()
+        .iter()
+        .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
+        .partition(|r| r.net_scope == tr_model::NetScope::SameNet);
+    let mut out: Vec<String> = same
+        .iter()
+        .map(|r| {
+            format!(
+                "Rule \"{}\" is for objects of the same net: not checked in this version",
+                r.name
+            )
+        })
+        .collect();
+    // on such a board the look-up does not know which layers a via is on
+    if !board.vias_span_all() {
+        let asks = |s: &tr_model::Scope| matches!(s, tr_model::Scope::Query(q) if q.to_ascii_lowercase().contains("existsonlayer"));
+        let of = rest.iter().filter(|r| asks(&r.scope1) || asks(&r.scope2));
+        out.extend(of.map(|r| {
+            format!(
+                "Rule \"{}\": ExistsOnLayer is not evaluated for vias, the board has blind or buried ones",
+                r.name
+            )
+        }));
+    }
+    if rest.len() > MAX_CLEARANCE_RULES {
+        out.push(format!(
+            "Clearance: {} rules are enabled, only the {MAX_CLEARANCE_RULES} with the highest priority are checked",
+            rest.len()
+        ));
+    }
+    out
+}
+
 /// The smaller land size of a pad: the smaller side of its top shape (a surface-mount pad: its one shape).
 fn pad_land(p: &tr_model::Pad) -> Option<Coord> {
     let shape = match &p.stack {
@@ -1125,7 +1179,7 @@ pub fn run_batch(
         has(RuleType::BoardOutlineClearance),
     );
     // the geometry of the poured board; the next step makes the one of `board` out of it
-    let geometry = (clearance || outline).then(|| tr_geom::model::from_model(&poured));
+    let geometry = (clearance || outline).then(|| geometry_with_texts(&poured));
     let (clr, edge) = geometry.as_ref().map_or_else(Default::default, |g| {
         clearance_and_edge(board, &poured, g, clearance, outline, opts.parallel)
     });
@@ -1166,15 +1220,33 @@ pub fn run_batch(
         || geo.widths
         || geo.necks;
     if any_geo {
-        let g = match geometry {
+        let mut g = match geometry {
             Some(g) => {
                 let regions = owner.keys().map(|id| ObjectId(*id));
                 let pours = board.polygons().iter().filter(|p| p.fill.is_some());
                 tr_geom::model::with_other_objects(g, board, regions, pours.map(|p| p.id.into()))
             }
-            None => tr_geom::model::from_model(board),
+            None => geometry_with_texts(board),
         };
-        let found = check_all(&g, board, None, &geo);
+        let texts: Vec<u64> = board.texts().iter().map(|t| t.id.0).collect();
+        let texts: Vec<u64> = texts.into_iter().filter(|t| g.get(*t).is_some()).collect();
+        let mut geo = geo;
+        let opens = geo.opens && !texts.is_empty();
+        geo.opens &= !opens;
+        let mut found = check_all(&g, board, None, &geo);
+        if opens {
+            // the box around a text is no copper that joins the pieces of a net
+            for t in texts {
+                g.remove(t);
+            }
+            let parallel = opts.parallel;
+            let opens = CheckOpts {
+                opens,
+                parallel,
+                ..CheckOpts::none()
+            };
+            found.extend(check_all(&g, board, None, &opens));
+        }
         all.extend(found.iter().filter_map(|f| ctx.finding(f)));
     }
     if let Some(percent) = opts.starved_thermals {
@@ -1184,6 +1256,9 @@ pub fn run_batch(
 
     stop_if_cancelled!("Object limits");
     all.extend(scans(&ctx, &opts.types, &mut res.warnings));
+    if has(RuleType::Clearance) {
+        res.warnings.extend(clearance_warnings(board));
+    }
     all.extend(pad_hole_options(&ctx, opts));
     all.extend(crate::copper::copper_options(
         &ctx,
