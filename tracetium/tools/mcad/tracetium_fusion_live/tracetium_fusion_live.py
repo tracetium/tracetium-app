@@ -57,7 +57,10 @@ def store_program(program):
 
 
 def active_design():
-    return adsk.fusion.Design.cast(app.activeProduct)
+    try:
+        return adsk.fusion.Design.cast(app.activeProduct)
+    except RuntimeError:  # nothing is open, or Fusion is still starting
+        return None
 
 
 def linked_project(design):
@@ -141,6 +144,11 @@ class OnSnapshot(adsk.core.CustomEventHandler):
 class OnActivated(adsk.core.DocumentEventHandler):
     def notify(self, args):
         guarded(link.show_active)
+
+
+class OnStarted(adsk.core.ApplicationEventHandler):
+    def notify(self, args):
+        guarded(ready)
 
 
 class OnCreated(adsk.core.CommandCreatedEventHandler):
@@ -301,7 +309,20 @@ def start():
     event = app.registerCustomEvent(EVENT)
     connect(event, OnSnapshot())
     connect(app.documentActivated, OnActivated())
+    connect(app.startupCompleted, OnStarted())
+    # first of all: whatever fails below, a design that is opened later is followed
+    link.thread.start()
+    # started together with Fusion, there are no panels and no design yet; `OnStarted` goes on
+    if app.isStartupComplete:
+        ready()
+
+
+def ready():
+    """What needs a Fusion that has started: the design in front and the buttons."""
+    link.show_active()
     panel = ui.allToolbarPanels.itemById(PANEL)
+    if not panel:
+        raise core.LinkError("Fusion has no panel {}, so the buttons are missing".format(PANEL))
     for (name, title, tip), action in zip(BUTTONS, [link_boards, update_boards, unlink_boards]):
         old = ui.commandDefinitions.itemById(name)
         if old:
@@ -309,8 +330,6 @@ def start():
         button = ui.commandDefinitions.addButtonDefinition(name, title, tip)
         connect(button.commandCreated, OnCreated(action))
         panel.controls.addCommand(button)
-    link.show_active()
-    link.thread.start()
 
 
 def connect(event, handler):
@@ -335,6 +354,6 @@ def finish():
     app.unregisterCustomEvent(EVENT)
     panel = ui.allToolbarPanels.itemById(PANEL)
     for name, _, _ in BUTTONS:
-        for thing in (panel.controls.itemById(name), ui.commandDefinitions.itemById(name)):
+        for thing in (panel and panel.controls.itemById(name), ui.commandDefinitions.itemById(name)):
             if thing:
                 thing.deleteMe()

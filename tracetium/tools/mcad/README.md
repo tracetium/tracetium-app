@@ -4,7 +4,7 @@
   `crates/tr-solidcraft-plugin` into SolidCraft, places boards and assemblies in the open design and updates them after a
   save. `solidcraft_plugin.sh` builds the plugin package; a program built with `TRACETIUM_SOLIDCRAFT_PLUGIN=<package>`
   carries it.
-- **Fusion:** the add-in below.
+- **Fusion:** Tools › Live Link to Fusion… installs the add-in below.
 
 # Boards from Tracetium in Fusion
 
@@ -16,12 +16,8 @@ updates them after every save. The project is only read; changes made in Fusion 
 
 ## Install
 
-1. Install a Tracetium that has the option `--mcad-snapshot`. Older Nightly builds do not have it.
-2. Download this repository (Code › Download ZIP) and keep the folder `tracetium/tools/mcad/tracetium_fusion_live` where
-   it can stay.
-3. In Fusion open Utilities › Add-Ins › Scripts and Add-Ins, choose **+** › Script or add-in from device, and pick that
-   folder.
-4. Select `tracetium_fusion_live` in the list and run it. Turn on Run on Startup if you want it every time.
+In Tracetium choose Tools › Live Link to Fusion… › **Install Add-In**, then start Fusion again. The same window updates
+and removes it. It is put into the folder `Autodesk/FusionAddins` of the user, which Fusion searches at its start.
 
 ## Use
 
