@@ -1125,9 +1125,7 @@ pub(crate) fn board_properties(
                                             change = Some(BoardPropChange::edit(
                                                 "Change String Rotation",
                                                 move |b| {
-                                                    if let Some(x) = b.text_mut(tid) {
-                                                        x.rotation = a;
-                                                    }
+                                                    b.turn_string(tid, a);
                                                 },
                                             ));
                                         }
@@ -1790,9 +1788,7 @@ pub(crate) fn board_properties(
                             change =
                                 Some(BoardPropChange::edit("Change String Rotation", move |b| {
                                     for t in &x2 {
-                                        if let Some(x) = b.text_mut(*t) {
-                                            x.rotation = a;
-                                        }
+                                        b.turn_string(*t, a);
                                     }
                                 }));
                         }

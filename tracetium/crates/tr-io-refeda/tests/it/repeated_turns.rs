@@ -312,6 +312,48 @@ fn a_designator_that_turned_many_times_with_its_component_keeps_its_automatic_pl
     assert_eq!(marked(&saved), marked(&bytes) + 1);
 }
 
+/// A move by hand counts however small it is and whatever the rounding of the turns did before or after it: the string
+/// moved by 0.001 mil in each direction, before and after 40 turns, also where the two cancel out.
+#[test]
+fn a_designator_moved_by_hand_between_many_turns_is_manual() {
+    let (bytes, id) = sample();
+    let start = read(&bytes);
+    let text = start.component_parts(id).texts[0].id;
+    let turns = |mut board: Board| {
+        for _ in 0..40 {
+            board = turn(board, id, 1.7);
+        }
+        board
+    };
+    let step = |board: Board, x: i64, y: i64| {
+        let mut b = BoardBuilder::from_board(board);
+        assert!(b.translate(text, Point::new(x * UNIT, y * UNIT)));
+        b.build()
+    };
+    let place = |b: &Board| b.texts().get(text).unwrap().position;
+    for (x, y) in [(-10, 0), (10, 0), (0, -10), (0, 10), (-1, 0), (1, 1)] {
+        for board in [
+            step(turns(start.clone()), x, y),
+            turns(step(start.clone(), x, y)),
+        ] {
+            let saved = save("by_hand", &board, &bytes);
+            assert_eq!(place(&read(&saved)), place(&board), "{x} {y}");
+            assert!(is_manual(&saved), "{x} {y}");
+        }
+    }
+    // the place the file would have it: the difference is gone, the move was still made
+    let auto = turns(start.clone());
+    let mut once = BoardBuilder::from_board(start);
+    let at = once.board().component(id).unwrap().position;
+    once.rotate_component(id, at, 40.0 * 1.7);
+    snap_component_to_file_grid(&mut once, id);
+    let d = place(once.board()) - place(&auto);
+    let mut b = BoardBuilder::from_board(auto);
+    b.translate(text, Point::new(UNIT, 0));
+    b.translate(text, d - Point::new(UNIT, 0));
+    assert!(is_manual(&save("by_hand", &b.build(), &bytes)));
+}
+
 #[test]
 fn a_free_object_moved_by_one_unit_is_saved_there() {
     let bytes = with_circle();
