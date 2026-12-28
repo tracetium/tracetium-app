@@ -984,11 +984,7 @@ pub fn new_pcblib_bytes(name: &str) -> crate::Result<Vec<u8>> {
 
 /// The streams of `template` plus a new, empty footprint `name` ([`add_pcblib_footprint`]).
 fn blank_footprint_streams(template: &[u8], name: &str) -> crate::Result<Vec<(String, Vec<u8>)>> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
-        return Err(err(format!(
-            "footprint name {name:?}: 1–31 characters without / \\ : !"
-        )));
-    }
+    crate::library_name::check_footprint(name)?;
     let mut streams = lib_streams(template)?;
     if streams.iter().any(|(n, _)| {
         n.trim_start_matches('/')
@@ -1740,11 +1736,7 @@ pub fn add_pcblib_footprint_with_bodies(
     bodies: &[LibBody],
     path: &std::path::Path,
 ) -> crate::Result<()> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
-        return Err(err(format!(
-            "footprint name {name:?}: 1–31 characters without / \\ : !"
-        )));
-    }
+    crate::library_name::check_footprint(name)?;
     let mut streams = lib_streams(template)?;
     if streams.iter().any(|(n, _)| {
         n.trim_start_matches('/')

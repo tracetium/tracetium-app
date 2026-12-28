@@ -1064,13 +1064,9 @@ fn finish(
 }
 
 /// A storage name for a new component: the reference names each component's storage by its library reference (all 42
-/// corpus components); compound-file names are at most 31 characters and cannot hold `/ \ : !`.
+/// corpus components).
 fn storage_name(name: &str) -> crate::Result<String> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
-        return Err(crate::Error::Format(format!(
-            "component name {name:?}: 1–31 characters without / \\ : !"
-        )));
-    }
+    crate::library_name::check("component", name)?;
     Ok(format!("/{name}"))
 }
 

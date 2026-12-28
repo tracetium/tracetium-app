@@ -66,5 +66,13 @@ fn a_library_takes_the_typed_name_of_a_new_item() {
     add(&mut h, "Name of a new component", "THERMISTOR");
     assert_eq!(symbols().len(), sym0 + 1, "{:?}", h.state().messages);
     assert!(symbols().contains(&"THERMISTOR".to_string()));
+    // a name the file would cut at the bar is refused, and stays in the field
+    add(&mut h, "Name of a new component", "A|B");
+    assert_eq!(symbols().len(), sym0 + 1, "a name with a bar adds nothing");
+    let last = h.state().messages.last().cloned().unwrap_or_default();
+    assert!(
+        last.starts_with("Not added – ") && last.contains("without"),
+        "{last}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
