@@ -13,10 +13,11 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
-use crate::{connection_points, on_segment};
+use crate::connection_points;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::time::{Duration, Instant};
+use tr_model::line_dots::on_segment;
 use tr_model::sch::{SchKind, SchObject, Sheet};
 use tr_model::units::{Coord, Point, Rect};
 
@@ -288,20 +289,11 @@ pub fn auto_route(sheet: &Sheet, from: Point, to: Point, timeout: Duration) -> O
                 .collect::<Vec<_>>()
         })
         .collect();
-    let on_seg = |p: Point, a: Point, b: Point| -> bool {
-        let cross =
-            (b.x - a.x) as i128 * (p.y - a.y) as i128 - (b.y - a.y) as i128 * (p.x - a.x) as i128;
-        cross == 0
-            && p.x >= a.x.min(b.x)
-            && p.x <= a.x.max(b.x)
-            && p.y >= a.y.min(b.y)
-            && p.y <= a.y.max(b.y)
-    };
     // moving p → q: forbidden when both lie on one existing segment (overlap = connection); a crossing costs extra
     let move_cost = |p: Point, q: Point| -> Option<u64> {
         let mut c = 0;
         for (a, b) in &segs {
-            let (pp, qq) = (on_seg(p, *a, *b), on_seg(q, *a, *b));
+            let (pp, qq) = (on_segment(p, *a, *b), on_segment(q, *a, *b));
             if pp && qq {
                 return None;
             }
