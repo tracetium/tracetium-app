@@ -357,6 +357,36 @@ fn a_library_in_an_intlib_cut_short_is_an_error() {
     }
 }
 
+/// Q-468: a text record whose geometry length says u32::MAX (read from what is left of the stream) and whose string
+/// is edited: saving the board is refused with an error, it never panics and leaves no file.
+#[test]
+fn saving_an_edited_text_with_a_damaged_geometry_length_is_an_error() {
+    let name = "/Texts6/Data";
+    let sound = board();
+    let mut data = stream(&sound, name);
+    let last = walk_framed(&data, Framing::Blocks).unwrap().pop().unwrap();
+    assert_eq!(data[(last.0).0], 5, "a text record");
+    let (from, _) = last.1[0];
+    data[from - 4..from].copy_from_slice(&u32::MAX.to_le_bytes());
+    let damaged = with_stream(&sound, name, &data);
+    let (b, _) = pcbdoc::read_pcbdoc_bytes("damaged", &damaged).unwrap();
+    let mut edit = BoardBuilder::from_board(b.clone());
+    for t in b.texts().iter() {
+        edit.text_mut(t.id).unwrap().text = format!("{}B", t.text);
+    }
+    let edited = edit.build();
+    let path = std::env::temp_dir().join(format!("tr_damaged_text_{}.PcbDoc", std::process::id()));
+    let r = std::panic::catch_unwind(|| pcbwrite::write_pcbdoc(&edited, &damaged, &path));
+    let saved = path.exists();
+    let _ = std::fs::remove_file(&path);
+    let r = r.expect("the writer panicked");
+    assert!(!saved, "a file was written: {r:?}");
+    let e = r
+        .expect_err("the damaged text record was saved")
+        .to_string();
+    assert!(e.contains("geometry runs past the record"), "{e}");
+}
+
 // The next tests show faults of `pcbdoc.rs`, which other open changes work on. They are to be fixed there.
 
 /// The messages of a board that a sound one does not have.
