@@ -86,6 +86,14 @@ fn own_solder(b: &Board, p: &tr_model::Pad) -> Expansion {
     }
 }
 
+/// `p` with its own solder-mask setting ([`own_solder`]): what a new pad's record must say (review PR 189 r1-2: a
+/// pasted pad closed by the rule of its new side is still "from the rules").
+pub(super) fn own_pad(b: &Board, p: &tr_model::Pad) -> tr_model::Pad {
+    let mut p = p.clone();
+    p.solder_mask = own_solder(b, &p);
+    p
+}
+
 /// Mask changes of the pads and vias of the file: `edited` against `expect`, the file's board with every other change
 /// (moves, flips, rules) already made. Records them in `props` and makes them in `expect`.
 pub(super) fn plan_masks(
@@ -400,21 +408,23 @@ pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Opti
 }
 
 /// The `Pads6` record a new pad is copied from, whether its head must be patched (sources 1 and 2 of
-/// [`new_pad_record`]) and the move that makes it the new pad; `None` = the file has no such pad.
+/// [`new_pad_record`]) and the move that makes it the new pad; `None` = the file has no such pad. `p` holds its own
+/// solder-mask setting ([`own_pad`]); the pads of `orig` are compared by theirs.
 pub(super) fn pad_source(
     p: &tr_model::Pad,
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<Option<(usize, bool, Option<Xf>)>> {
     let same = |q: &tr_model::Pad| {
-        let mut a = q.clone();
+        let mut a = own_pad(orig, q);
         a.id = p.id;
         a.position = p.position;
         a.name = p.name.clone();
         a.read_sides = p.read_sides; // compared below
         &a == p
     };
-    let similar = |q: &tr_model::Pad| q.rotation == p.rotation && turned_pads::alike(q, p);
+    let similar =
+        |q: &tr_model::Pad| q.rotation == p.rotation && turned_pads::alike(&own_pad(orig, q), p);
     let rec_of = |q: &tr_model::Pad| map.recs.get(&tr_model::ObjectId::from(q.id).0).map(|r| r.1);
     // the sides of the masks go with a copied pad: a record whose sides differ in another way is no source for it, or
     // the new pad would get or lose the paste or the opening of one side

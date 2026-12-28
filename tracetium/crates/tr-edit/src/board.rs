@@ -115,6 +115,16 @@ impl Default for PasteOptions {
     }
 }
 
+/// `p` as the clipboard holds it: a pad closed by the SolderMaskExpansion rule keeps "from rule", so a paste
+/// re-derives its opening at the new place instead of keeping a closed mask as its own setting.
+fn own_mask(b: &Board, p: &tr_model::Pad) -> tr_model::Pad {
+    let mut p = p.clone();
+    if p.solder_mask == tr_model::Expansion::None && b.rule_tented_pads().contains(&p.id) {
+        p.solder_mask = tr_model::Expansion::FromRules;
+    }
+    p
+}
+
 /// Board clipboard ([`BoardEditor::copy`] / [`BoardEditor::paste`]): free primitives with their nets by name.
 #[derive(Debug, Clone, Default)]
 pub struct BoardClip {
@@ -1028,7 +1038,7 @@ impl BoardEditor {
                 Some(ObjKind::Pad) => {
                     if let Some(p) = b.pad(tr_model::PadId(id.0)) {
                         c.anchor.get_or_insert(p.position);
-                        c.pads.push((p.clone(), name(p.net)));
+                        c.pads.push((own_mask(b, p), name(p.net)));
                     }
                 }
                 Some(ObjKind::Fill) => {
@@ -1074,7 +1084,10 @@ impl BoardEditor {
             let Some(comp) = b.component(cid) else {
                 continue;
             };
-            let parts = b.component_parts(cid);
+            let mut parts = b.component_parts(cid);
+            for p in parts.pads.iter_mut() {
+                *p = own_mask(b, p);
+            }
             c.anchor.get_or_insert(comp.position);
             c.components.push(ClipComponent {
                 comp: comp.clone(),
@@ -1215,6 +1228,8 @@ impl BoardEditor {
             })
             .collect();
         self.structural(label, |b| {
+            let pads0: std::collections::HashSet<tr_model::PadId> =
+                b.board().pads().iter().map(|p| p.id).collect();
             let none = None;
             let nets: (Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>, Vec<_>) = (
                 clip.tracks
@@ -1409,6 +1424,16 @@ impl BoardEditor {
                 b.translate(id, offset);
                 out.push(id.into());
             }
+            // a "from rule" pad takes what the rule gives its new place (side, layer, scope): what a reader gives it
+            // when the saved file is read again (review PR 189 r1-2)
+            let new_pads: Vec<tr_model::PadId> = b
+                .board()
+                .pads()
+                .iter()
+                .map(|p| p.id)
+                .filter(|id| !pads0.contains(id))
+                .collect();
+            b.refresh_rule_tenting_of_pads(&new_pads);
             then(b, &out);
             (out, added)
         })

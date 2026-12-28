@@ -18294,6 +18294,10 @@ impl Viewer<'_> {
                     match t.map(|t| board_clip::turned(&st.clip, lb.board(), t)) {
                         Some(Ok(clip)) => {
                             lb.ed.rollback_to(st.depth0);
+                            // Paste on current layer: L takes that layer to the other side with the copy (review PR
+                            // 189 r1-1: tracks / texts / fills stayed on the old side while pads and parts flipped)
+                            st.opts.current_layer =
+                                board_clip::turned_layer(st.opts.current_layer, lb.board(), t);
                             let label = if st.once { "Paste" } else { "Duplicate" };
                             let (depth0, off0, new, _) =
                                 float(&mut lb.ed, &clip, st.at, st.opts, label);

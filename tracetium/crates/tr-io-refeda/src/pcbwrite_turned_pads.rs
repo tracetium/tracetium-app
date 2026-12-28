@@ -17,8 +17,17 @@ pub(super) fn alike(q: &Pad, p: &Pad) -> bool {
         && !q.flags.keepout
 }
 
-/// A pad of the file that `p` is a turned or flipped copy of, and the move of its record.
+/// A pad of the file that `p` is a turned or flipped copy of, and the move of its record. The pads of the file are
+/// compared by their own solder-mask setting (a pad closed by the rule is "from the rules", like `p`).
 pub(super) fn source<'a>(p: &Pad, orig: &'a Board) -> Option<(&'a Pad, Xf)> {
+    let own: Vec<Pad> = (orig.pads().iter())
+        .map(|q| super::masks::own_pad(orig, q))
+        .collect();
+    let (q, xf) = source_in(p, &own, orig.copper_count())?;
+    Some((orig.pad(q.id)?, xf))
+}
+
+fn source_in<'a>(p: &Pad, pads: &'a [Pad], copper: u8) -> Option<(&'a Pad, Xf)> {
     let turn = |q: &Pad, now: &Pad, mirror| Xf {
         pivot: q.position,
         theta: tr_model::units::norm_deg(p.rotation - now.rotation),
@@ -26,11 +35,11 @@ pub(super) fn source<'a>(p: &Pad, orig: &'a Board) -> Option<(&'a Pad, Xf)> {
         ..Xf::shift(Point::ORIGIN)
     };
     let fits = |now: &Pad| alike(now, p) && now.mask_sides() == p.mask_sides();
-    if let Some(q) = orig.pads().iter().find(|q| fits(q)) {
+    if let Some(q) = pads.iter().find(|q| fits(q)) {
         return Some((q, turn(q, q, None)));
     }
     // the settings that a flip leaves alone sort out most pads
-    let candidates: Vec<&Pad> = (orig.pads().iter())
+    let candidates: Vec<&Pad> = (pads.iter())
         .filter(|q| {
             q.solder_mask == p.solder_mask
                 && q.paste_mask == p.paste_mask
@@ -38,7 +47,7 @@ pub(super) fn source<'a>(p: &Pad, orig: &'a Board) -> Option<(&'a Pad, Xf)> {
                 && q.hole.is_some() == p.hole.is_some()
         })
         .collect();
-    let flipped = flipped(&candidates, orig.copper_count())?;
+    let flipped = flipped(&candidates, copper)?;
     (candidates.into_iter().zip(&flipped))
         .find(|(_, now)| fits(now))
         .map(|(q, now)| (q, turn(q, now, Some(q.position.x))))

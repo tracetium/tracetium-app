@@ -164,8 +164,8 @@ pub(super) fn sch_clip(arg: &str) -> Option<Vec<(String, Step)>> {
 }
 
 /// QUEUE Q-479: Copy / Cut With Reference on the sample board. The free track (630, 600) – (1000, 600) mil is clicked,
-/// Edit › Copy With Reference waits (Messages, status bar), Esc cancels; right-click › Copy With Reference and a click at
-/// (18, 18) mm = the reference point; Ctrl+V at (25, 28) mm, Space turns the floating copy about the point, a click
+/// Edit › Copy With Reference waits (Messages, status bar), Esc cancels; right-click › Copy With Reference and a click
+/// at (18, 18) mm = the reference point; Ctrl+V at (25, 28) mm, Space turns the floating copy about the point, a click
 /// places it. Edit › Cut With Reference of that copy with the point (27.8, 30) mm, Ctrl+V at (35, 20) mm, L flips it to
 /// the bottom side, a click places it; File › Save. The install tests read the saved track records: the original, one
 /// bottom track at exactly (13795276, 6300000) – (…, 10000000) in 1e-4 mil, nothing left at the first place.

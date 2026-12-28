@@ -347,6 +347,45 @@ fn l_flips_the_floating_group_to_the_bottom_side() {
     }
 }
 
+/// Review PR 189 r1-1: Alt+Insert (Paste on current layer, Top Layer current) and L – the free track goes to the
+/// other side with the part instead of staying on the Top Layer.
+#[test]
+fn l_takes_a_paste_on_the_current_layer_to_the_other_side_whole() {
+    let (mut h, dir) = harness("flip_layer");
+    let b0 = board(&h);
+    let (r1, t0) = (part(&b0, None), free_tracks(&b0)[0].clone());
+    assert_eq!(t0.layer, Layer::Copper(0));
+    h.state_mut()
+        .project
+        .as_mut()
+        .unwrap()
+        .layers
+        .entry(DOC.to_string())
+        .or_default()
+        .current = Some(Layer::Copper(0));
+    h.run();
+    select(&mut h, vec![r1.id.into(), t0.id.into()]);
+    edit(&mut h, "Copy With Reference");
+    left(&mut h, t0.start);
+    let to = t0.start + Point::mil(400.0, 500.0);
+    hover(&mut h, to);
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::Insert);
+    h.run();
+    h.key_press(egui::Key::L);
+    h.run();
+    left(&mut h, to);
+    let bottom = Layer::Copper(b0.copper_count() - 1);
+    save(&mut h);
+    let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(DOC)).unwrap();
+    for b in [board(&h), back] {
+        let tracks = free_tracks(&b);
+        assert_eq!(tracks.len(), 2, "{}", last(&h));
+        assert_eq!(tracks.iter().filter(|t| t.layer == bottom).count(), 1);
+        let own = |c: &&Component| c.side == Side::Bottom && c.footprint == r1.footprint;
+        assert!(b.components().iter().any(|c| own(&c)));
+    }
+}
+
 #[test]
 fn paste_special_uses_the_new_point() {
     let (mut h, _dir) = harness("special");

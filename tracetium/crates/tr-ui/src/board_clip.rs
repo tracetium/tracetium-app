@@ -182,6 +182,14 @@ pub(crate) fn turn_key(ui: &egui::Ui, hovered: bool) -> Option<Turn> {
     })
 }
 
+/// The paste layer (Paste on current layer) after the turn `t` of the floating copy: L takes it to the other side.
+pub(crate) fn turned_layer(layer: Option<Layer>, board: &Board, t: Option<Turn>) -> Option<Layer> {
+    match t {
+        Some(Turn::Flip) => layer.map(|l| l.flipped(board.copper_count())),
+        _ => layer,
+    }
+}
+
 /// The clipboard turned about its reference point, as one rigid group: Space / Shift+Space by 90°, L to the other
 /// board side (mirrored left ↔ right). `board` gives the layer stack. `Err` = why it cannot be turned.
 pub(crate) fn turned(clip: &BoardClip, board: &Board, t: Turn) -> Result<BoardClip, String> {

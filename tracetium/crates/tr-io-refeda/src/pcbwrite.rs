@@ -6250,7 +6250,8 @@ fn write_pcbdoc_on(
                 }
                 Rec::Pads => {
                     for id in &structure.add_pads {
-                        let pd = edited.pads().get(*id).expect("added pad");
+                        let pd =
+                            &masks::own_pad(edited, edited.pads().get(*id).expect("added pad"));
                         tail.push((
                             pd.id.0,
                             new_pad_record(pd, &recs, &orig, &map, &flip_layer)?,
