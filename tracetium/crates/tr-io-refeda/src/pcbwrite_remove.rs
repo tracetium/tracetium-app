@@ -460,10 +460,10 @@ fn bin_frames(d: &[u8], what: &str) -> crate::Result<Vec<(usize, usize)>> {
     let mut i = 0usize;
     while i < d.len() {
         let n = u32_le(d, i + 1).ok_or_else(|| err(format!("{what}: a record ends early")))?;
-        let e = i + 5 + n;
-        if e > d.len() {
+        let e = (i + 5).checked_add(n).filter(|e| *e <= d.len());
+        let Some(e) = e else {
             return Err(err(format!("{what}: a record ends early")));
-        }
+        };
         out.push((i, e));
         i = e;
     }
@@ -478,10 +478,10 @@ fn block_frames(d: &[u8], blocks: usize, what: &str) -> crate::Result<Vec<(usize
         i += 1;
         for _ in 0..blocks {
             let n = u32_le(d, i).ok_or_else(|| err(format!("{what}: a record ends early")))?;
-            i += 4 + n;
-        }
-        if i > d.len() {
-            return Err(err(format!("{what}: a record ends early")));
+            i = (i + 4)
+                .checked_add(n)
+                .filter(|e| *e <= d.len())
+                .ok_or_else(|| err(format!("{what}: a record ends early")))?;
         }
         out.push((s, i));
     }
@@ -493,10 +493,10 @@ fn text_frames(d: &[u8], what: &str) -> crate::Result<Vec<(usize, usize)>> {
     let mut i = 0usize;
     while i < d.len() {
         let n = u32_le(d, i).ok_or_else(|| err(format!("{what}: a record ends early")))?;
-        let e = i + 4 + n;
-        if e > d.len() {
+        let e = (i + 4).checked_add(n).filter(|e| *e <= d.len());
+        let Some(e) = e else {
             return Err(err(format!("{what}: a record ends early")));
-        }
+        };
         out.push((i, e));
         i = e;
     }
@@ -623,6 +623,15 @@ fn text_side_stream(
             };
             let Some(name) = name else { continue };
             let Some(ix) = index_of(&body[*vs..*ve]) else {
+                // an index of a kind the pass renumbers must be a number, or the entry would outlive its object
+                if matches!(set_by_name(&name, d, rm, st), Ok(Some(_))) {
+                    return Err(err(format!(
+                        "the board file's stream {st} has an entry whose {k} is not a record number ({k}={}, {}) \
+                         – nothing can be removed from this file yet",
+                        String::from_utf8_lossy(&body[*vs..*ve]),
+                        String::from_utf8_lossy(&name)
+                    )));
+                }
                 continue;
             };
             let Some(set) = set_by_name(&name, d, rm, st)? else {

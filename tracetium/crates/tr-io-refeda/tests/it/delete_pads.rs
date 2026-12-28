@@ -291,6 +291,52 @@ fn damaged_lists_refuse_the_deletion() {
     }
 }
 
+/// An entry that names a pad or a component by a record number that is not a number refuses the deletion before
+/// anything goes (PR 272 r2-1): the pass would keep the entry while the object it names is gone. `kind` = the kind the
+/// entry names; deleting pad record 2 is refused with the same reason the window gives, and the file stays as it was.
+fn refused_for_an_unreadable_record_number(t: &Tmp, file: &[u8], kind: &str) {
+    let why = removal_refusal(file).unwrap_or_else(|| panic!("{kind}: not refused"));
+    assert!(
+        why.contains("UniqueIDPrimitiveInformation")
+            && why.contains("PRIMITIVEINDEX=Z")
+            && why.contains(kind),
+        "{why}"
+    );
+    let b = read(file);
+    let pad = b.pads().iter().nth(2).unwrap().id;
+    // a refused save leaves the file as it was (Tmp::save checks it)
+    let refused = t.save(&without(&b, &[pad]), file).unwrap_err();
+    assert!(refused.contains(&why), "{kind}: {refused}");
+}
+
+#[test]
+fn a_pad_entry_with_an_unreadable_record_number_refuses_the_deletion() {
+    let t = Tmp::new("delete_pads_index");
+    let file = with_stream(&listed(&t), "/UniqueIDPrimitiveInformation/Data", |d| {
+        let at = d
+            .windows(17)
+            .position(|w| w == b"PRIMITIVEINDEX=2|")
+            .unwrap();
+        d[at + 15] = b'Z';
+    });
+    refused_for_an_unreadable_record_number(&t, &file, "Pad");
+}
+
+#[test]
+fn a_component_entry_with_an_unreadable_record_number_refuses_the_deletion() {
+    let t = Tmp::new("delete_pads_comp_index");
+    let file = with_stream(&listed(&t), "/UniqueIDPrimitiveInformation/Data", |d| {
+        let text = b"|PRIMITIVEINDEX=Z|PRIMITIVEOBJECTID=Component|UNIQUEID=ZZZZZZZZ\0";
+        d.extend((text.len() as u32).to_le_bytes());
+        d.extend(text);
+    });
+    let file = with_stream(&file, "/UniqueIDPrimitiveInformation/Header", |d| {
+        let n = word(d, 0) as u32 + 1;
+        d[0..4].copy_from_slice(&n.to_le_bytes());
+    });
+    refused_for_an_unreadable_record_number(&t, &file, "Component");
+}
+
 /// Every kind of dimension reference to a pad: the deleted pad leaves a free point, the later pad stays measured
 /// under its new record number.
 #[test]
