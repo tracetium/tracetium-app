@@ -185,6 +185,11 @@ impl SchKind {
             Other(n) => n,
         }
     }
+    /// Kinds drawn from their `points` alone: a file gives them no location of their own.
+    pub fn is_drawn_by_points(self) -> bool {
+        use SchKind::*;
+        matches!(self, Wire | Bus | Polyline | Polygon | Bezier)
+    }
     /// Objects that carry no graphics (model links, implementation lists).
     pub fn is_non_graphical(self) -> bool {
         use SchKind::*;
@@ -317,6 +322,14 @@ pub struct SchObject {
 }
 
 impl SchObject {
+    /// Where the object starts: its location, or the first point of a wire, a curve or a polygon, which has no
+    /// location of its own (the field then holds the unused sheet origin).
+    pub fn anchor(&self) -> Point {
+        match self.points.first() {
+            Some(p) if self.kind.is_drawn_by_points() => *p,
+            _ => self.location,
+        }
+    }
     pub fn new(id: SchId, kind: SchKind) -> SchObject {
         SchObject {
             id,
@@ -840,7 +853,7 @@ pub struct SheetSnap {
 fn sheet_num(p: &Props, k: &str) -> Coord {
     let whole = p.get_i64(k).unwrap_or(0);
     let frac = p.get_i64(&format!("{k}_Frac")).unwrap_or(0);
-    whole * 25_400_000 + frac * 254
+    (whole.saturating_mul(25_400_000)).saturating_add(frac.saturating_mul(254))
 }
 
 #[cfg(test)]

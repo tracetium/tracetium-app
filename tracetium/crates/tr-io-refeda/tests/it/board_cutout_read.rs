@@ -331,3 +331,13 @@ fn a_written_cutout_has_the_keys_of_the_measured_record() {
         }
     }
 }
+
+/// Q-456: only a board of the reference tool pours past its outline without a rule for it, also after a save.
+#[test]
+fn a_read_board_pours_past_its_edge() {
+    assert!(!Board::builder(2, mil(62.0)).board().pours_pass_edge());
+    let bytes = sample();
+    let board = read(&bytes);
+    assert!(board.pours_pass_edge());
+    assert!(read(&save(&board, &bytes)).pours_pass_edge());
+}

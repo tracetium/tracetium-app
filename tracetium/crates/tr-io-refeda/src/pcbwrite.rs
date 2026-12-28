@@ -44,36 +44,16 @@
 //!   f64 start, end angle – corpus, Q-109) and the holes in the plain f64 form. A record with `ISSHAPEBASED=TRUE` keeps
 //!   true arcs there while `Regions6` holds its outline flattened. Bodies carry `MODEL.2D.X` / `.Y` / `MODEL.3D.ROTZ`.
 use crate::pcbdoc::{read_pcbdoc_bytes, read_pcbdoc_mapped, Rec};
+pub use crate::pcbwrite_dims::shift_dimension_record;
+use crate::pcbwrite_dims::{
+    dimension_frames, dimension_translation, drop_dimension_records, new_dimension_record,
+    number_references, shift_dimension_kv, DimEdits, Gone,
+};
+pub use crate::pcbwrite_stats::PcbWriteStats;
 use std::collections::HashMap;
 use std::io::Read;
 use tr_model::units::{from_refeda, mirrored_arc, norm_deg, to_refeda, turned_arc};
 use tr_model::{Angle, Board, BoardBuilder, Coord, Point};
-
-/// What the writer did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PcbWriteStats {
-    /// Records patched.
-    pub patched: usize,
-    /// Streams rebuilt (all others copied unchanged).
-    pub streams: Vec<String>,
-    /// Records added (tracks, vias) – since writer v1.
-    pub added: usize,
-    /// Records dropped (tracks, vias) – since writer v1.
-    pub deleted: usize,
-    /// Damaged parts of the file that were kept as they are, one sentence each.
-    pub notes: Vec<String>,
-}
-
-impl PcbWriteStats {
-    /// [`PcbWriteStats::notes`] as the end of a "Saved …" message.
-    pub fn notes_text(&self) -> String {
-        self.notes.iter().map(|n| format!(" – {n}")).collect()
-    }
-    /// The file got new / fewer records: object ids of a re-read differ from the editor's (reload after saving).
-    pub fn structural(&self) -> bool {
-        self.added + self.deleted > 0
-    }
-}
 
 /// PrimitiveGuids record kinds (u32 at the start of each 24-byte entry; corpus: identical on every board).
 const GUID_KIND_TRACK: u32 = 0x1004;
@@ -110,201 +90,6 @@ const GUID_KIND_SB_BODY: u32 = 0x165A;
 /// Kinds a first block of dimension entries follows (corpus order: … 0x0309, 0x040A, 0x050B …).
 const GUID_DIMENSION_AFTER: [u32; 6] = [0x040A, 0x0309, 0x0208, 0x0116, 0x0054, 0x0053];
 
-/// Edited file dimensions: `Dimensions6` record index → (index into `Board::dimensions`, edited record) – QUEUE Q-024.
-type DimEdits = std::collections::BTreeMap<usize, (usize, Vec<(String, String)>)>;
-
-/// Records of a `Dimensions6/Data` stream: `u16 tag | u32 len | |K=V|…\0` (corpus tag 1).
-fn dimension_frames(data: &[u8]) -> usize {
-    let mut i = 0usize;
-    let mut n = 0usize;
-    while i + 6 <= data.len() {
-        let len = u32::from_le_bytes([data[i + 2], data[i + 3], data[i + 4], data[i + 5]]) as usize;
-        i = (i + 6 + len).min(data.len());
-        n += 1;
-    }
-    n
-}
-
-/// `b` = `a` moved by some vector (lines, text position; everything else equal) → that vector.
-pub(crate) fn dimension_translation(
-    a: &tr_model::Dimension,
-    b: &tr_model::Dimension,
-) -> Option<Point> {
-    let d = match (a.lines.first(), b.lines.first(), &a.text, &b.text) {
-        (Some(p), Some(q), _, _) => q.start - p.start,
-        (None, None, Some(p), Some(q)) => q.position - p.position,
-        _ => return None,
-    };
-    let mut m = a.clone();
-    let sh = |p: Point| Point::new(p.x + d.x, p.y + d.y);
-    for l in m.lines.iter_mut() {
-        l.start = sh(l.start);
-        l.end = sh(l.end);
-    }
-    if let Some(t) = m.text.as_mut() {
-        t.position = sh(t.position);
-    }
-    (&m == b && d != Point::ORIGIN).then_some(d)
-}
-
-/// Axis of a `Dimensions6` coordinate key: 0 = x, 1 = y (X1 / Y1 / X2 / Y2, LX / LY / HX / HY, TEXTX / TEXTY,
-/// TEXTnX / TEXTnY, REFERENCEnPOINTX / Y); `None` for every other key.
-fn dimension_coord_axis(k: &str) -> Option<usize> {
-    let axis = |c: char| match c {
-        'X' => Some(0),
-        'Y' => Some(1),
-        _ => None,
-    };
-    match k {
-        "X1" | "X2" | "LX" | "HX" => return Some(0),
-        "Y1" | "Y2" | "LY" | "HY" => return Some(1),
-        _ => {}
-    }
-    let last = k.chars().last()?;
-    if let Some(mid) = k.strip_prefix("TEXT").map(|r| &r[..r.len() - 1]) {
-        if mid.chars().all(|c| c.is_ascii_digit()) {
-            return axis(last);
-        }
-    }
-    if let Some(r) = k.strip_prefix("REFERENCE") {
-        let r = &r[..r.len() - 1];
-        if let Some(n) = r.strip_suffix("POINT") {
-            if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
-                return axis(last);
-            }
-        }
-    }
-    None
-}
-
-/// Shift every coordinate key of a dimension record by `d` (values written like the file: `1234.5678mil`).
-fn shift_dimension_kv(kv: &mut [(String, String)], d: Point) {
-    for (k, v) in kv.iter_mut() {
-        if let Some(a) = dimension_coord_axis(k) {
-            let c = crate::pcbdoc::length(v) + if a == 0 { d.x } else { d.y };
-            *v = mil_text(c);
-        }
-    }
-}
-
-/// Shift every coordinate key of a `Dimensions6` record (key / value pairs, e.g. [`tr_model::Board::dimension_record`]
-/// or [`tr_model::Board::dimension_file_record`]) by `d` – the record of a pasted copy (UX baseline gap 8e slice 3).
-/// `d` should lie on the file's 1e-4 mil grid.
-pub fn shift_dimension_record(kv: &mut [(String, String)], d: Point) {
-    shift_dimension_kv(kv, d);
-}
-
-/// A `Dimensions6` record body (`|K=V|…\0`) with every coordinate key shifted by `d`; other bytes unchanged.
-fn shift_dimension_body(body: &[u8], d: Point) -> Vec<u8> {
-    let nul = body.last() == Some(&0);
-    let text: String = body[..body.len() - usize::from(nul)]
-        .iter()
-        .map(|&b| b as char)
-        .collect();
-    let segs: Vec<String> = text
-        .split('|')
-        .map(|seg| match seg.split_once('=') {
-            Some((k, v)) if dimension_coord_axis(k).is_some() => {
-                let mut kv = [(k.to_string(), v.to_string())];
-                shift_dimension_kv(&mut kv, d);
-                format!("{k}={}", kv[0].1)
-            }
-            _ => seg.to_string(),
-        })
-        .collect();
-    let mut out: Vec<u8> = segs.join("|").chars().map(|c| c as u32 as u8).collect();
-    if nul {
-        out.push(0);
-    }
-    out
-}
-
-/// A `Dimensions6/Data` stream without the records at `del` (record indices); every kept record whose
-/// `VINDEXFORSAVE` equals its old index gets its new index (RefEDA writes the record index there).
-fn drop_dimension_records(
-    data: &[u8],
-    del: &std::collections::BTreeSet<usize>,
-    moves: &std::collections::BTreeMap<usize, Point>,
-    edits: &DimEdits,
-) -> crate::Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(data.len());
-    let (mut i, mut k, mut kept) = (0usize, 0usize, 0usize);
-    while i + 6 <= data.len() {
-        let len = u32::from_le_bytes([data[i + 2], data[i + 3], data[i + 4], data[i + 5]]) as usize;
-        let end = i + 6 + len;
-        if end > data.len() {
-            return Err(err("Dimensions6: truncated record"));
-        }
-        if let Some((_, rec)) = edits.get(&k).filter(|_| !del.contains(&k)) {
-            // an edited record (QUEUE Q-024): written from its key / value pairs, the frame tag kept
-            let mut f = new_dimension_record(rec, kept)?;
-            f[..2].copy_from_slice(&data[i..i + 2]);
-            out.extend_from_slice(&f);
-            kept += 1;
-        } else if !del.contains(&k) {
-            // a moved record: coordinate keys shifted (gap 8e slice 2)
-            let shifted = moves
-                .get(&k)
-                .map(|d| shift_dimension_body(&data[i + 6..end], *d));
-            let body: &[u8] = shifted.as_deref().unwrap_or(&data[i + 6..end]);
-            let old = format!("|VINDEXFORSAVE={k}|");
-            let pos = body.windows(old.len()).position(|w| w == old.as_bytes());
-            match pos {
-                Some(p) if kept != k => {
-                    let mut b = body[..p].to_vec();
-                    b.extend_from_slice(format!("|VINDEXFORSAVE={kept}|").as_bytes());
-                    b.extend_from_slice(&body[p + old.len()..]);
-                    out.extend_from_slice(&data[i..i + 2]);
-                    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-                    out.extend_from_slice(&b);
-                }
-                _ if shifted.is_some() => {
-                    out.extend_from_slice(&data[i..i + 2]);
-                    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-                    out.extend_from_slice(body);
-                }
-                _ => out.extend_from_slice(&data[i..end]),
-            }
-            kept += 1;
-        }
-        i = end;
-        k += 1;
-    }
-    out.extend_from_slice(&data[i..]);
-    Ok(out)
-}
-
-/// One `Dimensions6` record of a dimension added in the editor: tag 1, length, `|K=V|…` with `VINDEXFORSAVE` = its
-/// index in the stream, NUL-terminated (corpus form).
-pub(crate) fn new_dimension_record(
-    rec: &[(String, String)],
-    index: usize,
-) -> crate::Result<Vec<u8>> {
-    let mut body = String::new();
-    for (k, v) in rec {
-        if k.contains(['|', '=']) || v.contains('|') || v.contains('\0') {
-            return Err(err("a dimension property may not contain '|' or NUL"));
-        }
-        let v = if k == "VINDEXFORSAVE" {
-            index.to_string()
-        } else {
-            v.clone()
-        };
-        body.push('|');
-        body.push_str(k);
-        body.push('=');
-        body.push_str(&v);
-    }
-    let mut b: Vec<u8> = body
-        .chars()
-        .map(|c| u8::try_from(c as u32).unwrap_or(b'?'))
-        .collect();
-    b.push(0);
-    let mut out = vec![1u8, 0u8];
-    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-    out.extend_from_slice(&b);
-    Ok(out)
-}
 const GUID_KIND_SB_REGION: u32 = 0x1459;
 
 pub(crate) fn fresh_guid(salt: u64) -> [u8; 16] {
@@ -419,22 +204,18 @@ fn new_fill_record(
     Ok(out)
 }
 
-/// The rings of a region record: outer clockwise + holes counter-clockwise as plain f64 rings (`Regions6`) or, when
-/// `shape_based`, the outer ring as (n + 1) 37-byte line vertices and the holes in the plain form.
-/// Why a free region's shape cannot be written in a form RefEDA stores (None = it can). RefEDA 26 measured (Q-143,
-/// refeda-session Item 6h): holes are plain point lists in both region streams (no arc vertices), and a region with a
-/// hole is never shape-based – its outline is stored flattened (`ISSHAPEBASED=FALSE`; adding a hole to an arc region
-/// flattened it). Writing such a shape would change it silently, so it is refused by name.
+/// Why a free region's shape cannot be written in a form RefEDA stores (None = it can): the holes are plain point
+/// lists in both region streams (Q-143, measured), an arc in one would change silently. An outline with arcs may have
+/// holes: RefEDA 26 reads, draws and saves such a record with both (Q-520, measured); the holes have to stand in
+/// `ShapeBasedRegions6`, those of `Regions6` alone are lost.
 fn region_save_refusal(sh: &tr_model::Shape) -> Option<&'static str> {
-    if sh.holes.iter().any(|h| h.has_arcs()) {
-        Some("a region hole with arc edges cannot be saved (RefEDA stores holes as plain point lists – Q-143)")
-    } else if sh.outer.has_arcs() && !sh.holes.is_empty() {
-        Some("a region with arc edges and holes cannot be saved (RefEDA stores such a region flattened, no arcs – Q-143)")
-    } else {
-        None
-    }
+    sh.holes.iter().any(|h| h.has_arcs()).then_some(
+        "a region hole with arc edges cannot be saved (RefEDA stores holes as plain point lists – Q-143)",
+    )
 }
 
+/// The rings of a region record: outer clockwise + holes counter-clockwise as plain f64 rings (`Regions6`) or, when
+/// `shape_based`, the outer ring as (n + 1) 37-byte line vertices and the holes in the plain form.
 fn region_rings(out: &mut Vec<u8>, sh: &tr_model::Shape, shape_based: bool) -> crate::Result<()> {
     let pts = |c: &tr_model::Contour| -> Vec<(i64, i64)> {
         c.vertices
@@ -695,7 +476,7 @@ fn new_polygon_record(
             ""
         },
         pour_over_style(s.pour_over()),
-        p.name,
+        crate::polygon_name::encode(&p.name)?,
         s.priority,
         tf(p.ignore_violations)
     ));
@@ -803,6 +584,7 @@ fn new_free_region_record(
         tr_model::RegionKind::PolygonCutout => "1",
         // Q-143 (RefEDA 26 measured, refeda-session Item 6h): Cavity = KIND=4 with its depth in CAVITYHEIGHT
         tr_model::RegionKind::Cavity => "4",
+        tr_model::RegionKind::Named => "2",
     };
     if cutout {
         set_or_add_key(&mut props, "LAYER", "KEEPOUT");
@@ -814,8 +596,7 @@ fn new_free_region_record(
         set_or_add_key(&mut props, "CAVITYHEIGHT", &mil_text(rg.cavity_height));
     }
     set_or_add_key(&mut props, "SUBPOLYINDEX", "-1");
-    // Q-109: true arcs live in the shape-based copy only when the record says so (props equal in both streams);
-    // an arc outline with holes never gets here (`region_save_refusal`, Q-143)
+    // Q-109: true arcs live in the shape-based copy only when the record says so (props equal in both streams)
     set_or_add_key(
         &mut props,
         "ISSHAPEBASED",
@@ -878,7 +659,7 @@ fn new_pad_record(
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<Vec<u8>> {
-    let (tpl_ix, patch_head) = match masks::pad_source(p, orig, map)? {
+    let (tpl_ix, patch_head) = match masks::pad_source(p, recs, orig, map)? {
         Some((ix, patch_head)) => (Some(ix), patch_head),
         None => (None, true),
     };
@@ -934,6 +715,7 @@ fn new_pad_record(
         head_into(&mut tmp, layer, net_index(p.net, map)?);
         g[..14].copy_from_slice(&tmp[5..]);
     }
+    crate::own_connect::forget_moved_on_pad(&mut blocks[4]);
     set_i32(&mut blocks[4], 13, to_refeda(p.position.x))?;
     set_i32(&mut blocks[4], 17, to_refeda(p.position.y))?;
     let mut out = vec![tpl[0]];
@@ -1019,9 +801,12 @@ pub(crate) fn fresh_pad_record_on(
             ))
         }
     };
-    if p.rotation != 0.0
+    // the half turn of a flip leaves a simple shape as it is
+    if (p.rotation != 0.0 && p.rotation != 180.0)
         || p.clearance.is_some()
         || p.connect.is_some()
+        || p.connect_detail != tr_model::ConnectDetail::default()
+        || p.layer_connects != tr_model::LayerConnects::default()
         || p.solder_mask != tr_model::Expansion::FromRules
     {
         return Err(err(
@@ -1046,7 +831,7 @@ pub(crate) fn fresh_pad_record_on(
         g.extend((v as i32).to_le_bytes());
     }
     g.extend([top.0, mid.0, bot.0]);
-    g.extend(0.0f64.to_le_bytes());
+    g.extend(p.rotation.to_le_bytes());
     g.extend([u8::from(plated), 0, 0]); // plated, ?, simple stack
     g.extend([0u8; 40]);
     // geometry @86 = paste-mask expansion (no opening for a through-hole pad), @90 = solder-mask expansion
@@ -1239,7 +1024,8 @@ fn new_text_record(
 }
 
 /// A new `Vias6` record: a copy of a free via of the same file (the common 321-byte form when present) with
-/// position, diameter (also every per-layer diameter equal to the template's), hole, span and net replaced.
+/// position, diameter (also every per-layer diameter equal to the template's), hole, span and net replaced. The via
+/// copied has the same own polygon connection, or none like the new one.
 fn new_via_record(
     v: &tr_model::Via,
     recs: &[&[u8]],
@@ -1247,12 +1033,14 @@ fn new_via_record(
 ) -> crate::Result<Vec<u8>> {
     // no via in the file (e.g. a blank board from Add New, QUEUE Q-029): the common 321-byte free-via record
     let fresh = fresh_via_record();
-    let tpl = template_record(recs, Some(5 + 321)).unwrap_or(&fresh);
+    let recs = crate::own_connect::vias_like(v, recs)?;
+    let tpl = template_record(&recs, Some(5 + 321)).unwrap_or(&fresh);
     let fresh_used = std::ptr::eq(tpl, fresh.as_slice());
     let mut r = tpl.to_vec();
     if r.len() < 5 + 31 {
         return Err(err("via template record too short"));
     }
+    crate::own_connect::forget_moved_on_via(&mut r[5..]);
     let id = |i: u8| crate::pcbdoc::layer_id(tr_model::Layer::Copper(i), &map.copper);
     let (from, to) = (
         id(v.from).ok_or_else(|| err("via start layer cannot be written"))?,
@@ -1754,6 +1542,8 @@ struct CloneSet {
     /// The component's own designator / comment strings that are not copies of template texts: written as new
     /// stroke text records.
     own_texts: Vec<tr_model::TextId>,
+    /// See [`string_moves::manual_strings`].
+    manual: Vec<&'static str>,
     /// New `UNIQUEID` of the copy (8 capital letters, unique in the file).
     uid: String,
 }
@@ -1769,7 +1559,7 @@ enum Tpl {
 }
 
 /// First template record index that means "a record of a library footprint" (see [`CloneSet::parts`]).
-const DONOR_BASE: usize = 1 << 40;
+const DONOR_BASE: usize = 1 << (usize::BITS - 2);
 
 /// A library footprint an added component was placed from: its primitives as the reader sees them (everything
 /// free, footprint origin = board origin) and the records they were read from.
@@ -1888,6 +1678,7 @@ impl Donors {
                     .collect(),
                 vias: all!(vias),
                 copper: board.copper_count(),
+                hand_placed: Default::default(),
             };
             // the embedded models of the footprint (its in-memory PcbDoc keeps them as a board does)
             let mut mdata = Vec::new();
@@ -1977,625 +1768,16 @@ fn own_text_record(
     Ok(r)
 }
 
-/// RefEDA's number of a component type (see `ComponentKind::from_code`).
-fn kind_code(k: tr_model::ComponentKind) -> u8 {
-    use tr_model::ComponentKind as K;
-    match k {
-        K::Standard => 0,
-        K::Mechanical => 1,
-        K::Graphical => 2,
-        K::NetTie => 3,
-        K::NetTieNoBom => 4,
-        K::StandardNoBom => 5,
-        K::Jumper => 6,
-    }
-}
-
-/// The keys of a `Components6` record that say what the model says about added component `comp` (both a copy of a
-/// file record and a new record get them): footprint, height, lock, component type, the schematic source and the
-/// show designator / comment switches. `SOURCEDESCRIPTION` exists only while the component has a description (the
-/// reader makes the `Description` parameter from the key's presence).
-fn component_model_keys(t: &mut Vec<u8>, comp: &tr_model::Component, uid: &str, e: &Board) {
-    let src = comp
-        .parameters
-        .get("SourceDesignator")
-        .cloned()
-        .unwrap_or_else(|| comp.designator.clone());
-    let link = comp.source.clone().unwrap_or_default();
-    let shown = |role: tr_model::TextRole| {
-        !e.texts()
-            .iter()
-            .any(|x| x.component == Some(comp.id) && x.role == role && x.hidden)
-    };
-    let tf = |b: bool| if b { "TRUE" } else { "FALSE" };
-    set_or_add_key(t, "PATTERN", &comp.footprint);
-    set_or_add_key(t, "HEIGHT", &mil_text(comp.height));
-    set_or_add_key(t, "LOCKED", tf(comp.locked));
-    set_or_add_key(t, "NAMEON", tf(shown(tr_model::TextRole::Designator)));
-    set_or_add_key(t, "COMMENTON", tf(shown(tr_model::TextRole::Comment)));
-    set_or_add_key(t, "SOURCEDESIGNATOR", &src);
-    set_or_add_key(t, "SOURCEUNIQUEID", &link.unique_id);
-    set_or_add_key(t, "SOURCEHIERARCHICALPATH", &link.hierarchical_path);
-    set_or_add_key(t, "SOURCEFOOTPRINTLIBRARY", &comp.library);
-    set_or_add_key(t, "SOURCECOMPONENTLIBRARY", &link.component_library);
-    set_or_add_key(
-        t,
-        "SOURCELIBREFERENCE",
-        comp.parameters
-            .get("LibReference")
-            .map_or("", |s| s.as_str()),
-    );
-    match comp.parameters.get("Description") {
-        Some(d) => set_or_add_key(t, "SOURCEDESCRIPTION", d),
-        None => remove_key_any_case(t, "SOURCEDESCRIPTION"),
-    }
-    let code = kind_code(comp.kind);
-    set_or_add_key(
-        t,
-        "COMPONENTKIND",
-        &(if code <= 4 { code } else { 0 }).to_string(),
-    );
-    set_or_add_key(t, "COMPONENTKINDVERSION2", &code.to_string());
-    remove_key_any_case(t, "COMPONENTKINDVERSION3");
-    set_or_add_key(t, "UNIQUEID", uid);
-}
-
-/// Drop `|KEY=value` from a `|K=V|…` record text, whatever the case of the key.
-fn remove_key_any_case(text: &mut Vec<u8>, key: &str) {
-    let pat = format!("|{key}=");
-    let Some(at) = text
-        .windows(pat.len())
-        .position(|w| w.eq_ignore_ascii_case(pat.as_bytes()))
-    else {
-        return;
-    };
-    let end = text[at + 1..]
-        .iter()
-        .position(|b| *b == b'|' || *b == 0)
-        .map_or(text.len(), |p| at + 1 + p);
-    text.drain(at..end);
-}
-
-/// `Components6` record of a component placed from a library footprint (no record of the file to copy): the key
-/// names of the reference files' component records with the model's values; no vault / item link, not in a union.
-/// What the reference tool makes of a record written this way is UNVERIFIED (no oracle lane).
-fn new_component_record(c: &CloneSet, e: &Board) -> crate::Result<Vec<u8>> {
-    let comp = e
-        .component(c.id)
-        .ok_or_else(|| err("added component missing"))?;
-    for v in [&comp.designator, &comp.footprint, &comp.library] {
-        if v.contains('|') || v.contains('\0') {
-            return Err(err("a component's names may not contain '|'"));
-        }
-    }
-    let layer = match comp.side {
-        tr_model::Side::Top => "TOP",
-        tr_model::Side::Bottom => "BOTTOM",
-    };
-    let mut t: Vec<u8> = format!(
-        "|SELECTION=FALSE|LAYER={layer}|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|PRIMITIVELOCK=TRUE|X={}|Y={}|PATTERN=|NAMEON=TRUE|COMMENTON=FALSE|GROUPNUM=0|COUNT=0|ROTATION={}|HEIGHT=0mil|NAMEAUTOPOSITION=0|COMMENTAUTOPOSITION=0|SOURCEDESIGNATOR=|SOURCEUNIQUEID=|SOURCEHIERARCHICALPATH=|SOURCEFOOTPRINTLIBRARY=|SOURCECOMPONENTLIBRARY=|SOURCELIBREFERENCE=|FOOTPRINTDESCRIPTION=|CHANNELOFFSET=0|JUMPERSVISIBLE=TRUE|COMPONENTKIND=0|COMPONENTKINDVERSION2=0|UNIQUEID=",
-        mil_text(comp.position.x),
-        mil_text(comp.position.y),
-        rot_text(comp.rotation),
-    )
-    .chars()
-    .map(|ch| u8::try_from(ch as u32).unwrap_or(b'?'))
-    .collect();
-    t.push(0);
-    component_model_keys(&mut t, comp, &c.uid, e);
-    let mut r = (t.len() as u32).to_le_bytes().to_vec();
-    r.extend_from_slice(&t);
-    Ok(r)
-}
-
-/// 8 capital letters (RefEDA `UNIQUEID` form) not in `taken`.
-pub(crate) fn fresh_uid(salt: u64, taken: &mut std::collections::HashSet<String>) -> String {
-    let mut k = 0u64;
-    loop {
-        let g = fresh_guid(salt.wrapping_mul(31).wrapping_add(k));
-        let s: String = g[..8].iter().map(|b| (b'A' + b % 26) as char).collect();
-        if taken.insert(s.clone()) {
-            return s;
-        }
-        k += 1;
-    }
-}
-
-/// Every `UNIQUEID=` value of the text streams (components, pad unique ids, parameter groups).
-fn file_uids(streams: &[(String, Vec<u8>)]) -> std::collections::HashSet<String> {
-    let mut out = std::collections::HashSet::new();
-    for (n, d) in streams {
-        let key = n.trim_start_matches('/');
-        if !matches!(
-            key,
-            "Components6/Data" | "UniqueIDPrimitiveInformation/Data" | "PrimitiveParameters/Data"
-        ) {
-            continue;
-        }
-        let t = String::from_utf8_lossy(d);
-        for kv in t.split('|') {
-            if let Some(v) = kv
-                .strip_prefix("UNIQUEID=")
-                .or_else(|| kv.strip_prefix("PRIMITIVEID="))
-            {
-                out.insert(v.trim_end_matches('\0').to_string());
-            }
-        }
-    }
-    out
-}
-
-/// What the records of the component copies need of the file beyond their own streams (QUEUE Q-096 phase 5):
-/// * the streams of 3D bodies and vias when the file has none (41 of 549 corpus boards have no
-///   `ComponentBodies6` / `ShapeBasedComponentBodies6` / `Models` storage, 27 no `Vias6`): made empty here –
-///   `Data` without a record and `Header` = `u32 0`, the form of an empty stream of the other boards;
-/// * the embedded models the bodies of the placed library footprints name: a model the file does not hold with
-///   that id AND default rotation / dz gets ONE new `Models/Data` record (the library's record as it is – the same
-///   keys in libraries and boards, 257 / 17448 records) and its data as stream `Models/<record index>`; the
-///   `Models/Header` count follows. Returns whether a model was added.
-fn clone_streams(
-    streams: &mut Vec<(String, Vec<u8>)>,
-    clones: &[CloneSet],
-    donors: &Donors,
-    orig: &Board,
-) -> crate::Result<bool> {
-    let has = |streams: &[(String, Vec<u8>)], key: &str| {
-        streams
-            .iter()
-            .any(|(n, _)| n.trim_start_matches('/') == key)
-    };
-    let ensure = |streams: &mut Vec<(String, Vec<u8>)>, storage: &str| {
-        for (leaf, data) in [
-            ("Data", Vec::new()),
-            ("Header", 0u32.to_le_bytes().to_vec()),
-        ] {
-            let key = format!("{storage}/{leaf}");
-            if !has(streams, &key) {
-                streams.push((format!("/{key}"), data));
-            }
-        }
-    };
-    let uses = |rec: Rec| clones.iter().any(|c| c.parts.iter().any(|q| q.0 == rec));
-    // every kind a placed footprint brings (Q-148: a file without an arc or a fill section took the arcs / fills
-    // of a library footprint nowhere and the self-check refused the save)
-    for (rec, storages) in [
-        (Rec::Pads, &["Pads6"][..]),
-        (Rec::Tracks, &["Tracks6"]),
-        (Rec::Arcs, &["Arcs6"]),
-        (Rec::Fills, &["Fills6"]),
-        (Rec::Regions, &["Regions6", "ShapeBasedRegions6"]),
-        (Rec::Texts, &["Texts6"]),
-        (Rec::Vias, &["Vias6"]),
-        (
-            Rec::Bodies,
-            &["ComponentBodies6", "ShapeBasedComponentBodies6"],
-        ),
-    ] {
-        if uses(rec) {
-            for s in storages {
-                ensure(streams, s);
-            }
-        }
-    }
-    let used: Vec<usize> = clones
-        .iter()
-        .filter_map(|c| match c.tpl {
-            Tpl::Donor(di) => Some(di),
-            Tpl::File(_) => None,
-        })
-        .collect();
-    let new: Vec<&DonorModel> = donors
-        .models
-        .iter()
-        .filter(|m| m.of.iter().any(|di| used.contains(di)))
-        .filter(|m| {
-            !orig
-                .embedded_models()
-                .iter()
-                .any(|x| same_model(x, &m.model))
-        })
-        .collect();
-    if new.is_empty() {
-        return Ok(false);
-    }
-    ensure(streams, "Models");
-    let pos = |streams: &[(String, Vec<u8>)], key: &str| {
-        streams
-            .iter()
-            .position(|(n, _)| n.trim_start_matches('/') == key)
-            .ok_or_else(|| err(format!("stream {key} missing")))
-    };
-    let di = pos(streams, "Models/Data")?;
-    let mut n = frames(&streams[di].1, Framing::Text).len();
-    for m in new {
-        let key = format!("Models/{n}");
-        if has(streams, &key) {
-            return Err(err(format!(
-                "the board file has a model stream {key} without its record – the 3D model of a placed footprint is not saved"
-            )));
-        }
-        streams[di]
-            .1
-            .extend_from_slice(&(m.record.len() as u32).to_le_bytes());
-        streams[di].1.extend_from_slice(&m.record);
-        streams.push((format!("/{key}"), m.data.clone()));
-        n += 1;
-    }
-    let hi = pos(streams, "Models/Header")?;
-    if streams[hi].1.len() < 4 {
-        streams[hi].1.resize(4, 0);
-    }
-    streams[hi].1[0..4].copy_from_slice(&(n as u32).to_le_bytes());
-    Ok(true)
-}
-
-/// Where the record of a template part is: object id → (stream, record index).
-type RecOf<'a> = Box<dyn Fn(u64) -> Option<(Rec, usize)> + 'a>;
-
-fn clone_sets(
-    orig: &Board,
-    edited: &Board,
-    map: &crate::pcbdoc::SourceMap,
-    st: &Structure,
-    streams: &[(String, Vec<u8>)],
-    donors: &Donors,
-) -> crate::Result<Vec<CloneSet>> {
-    let mut out = Vec::new();
-    if st.add_comps.is_empty() {
-        return Ok(out);
-    }
-    let n_oc = orig.components().len();
-    let mut taken = file_uids(streams);
-    for (k, a) in st.add_comps.iter().enumerate() {
-        // the template's parts and where each one's record is
-        let (tp, rec_of): (tr_model::ComponentParts, RecOf) = match a.tpl {
-            Tpl::File(ti) => {
-                let tid = orig
-                    .components()
-                    .iter()
-                    .nth(ti)
-                    .ok_or_else(|| err("template component missing"))?
-                    .id;
-                (
-                    orig.component_parts(tid),
-                    Box::new(|id| map.recs.get(&id).copied()),
-                )
-            }
-            Tpl::Donor(di) => {
-                let d = &donors.list[di];
-                (
-                    d.parts.clone(),
-                    Box::new(move |id| d.recs.get(&id).map(|(r, ix)| (*r, DONOR_BASE + ix))),
-                )
-            }
-        };
-        let (tp, cp, own) = match &a.own_texts {
-            None => (tp, edited.component_parts(a.id), Vec::new()),
-            Some(own) => (
-                split_own_texts(&tp).0,
-                split_own_texts(&edited.component_parts(a.id)).0,
-                own.clone(),
-            ),
-        };
-        let mut parts = Vec::new();
-        let mut tpl_texts = HashMap::new();
-        macro_rules! pair {
-            ($f:ident) => {
-                for (x, y) in tp.$f.iter().zip(&cp.$f) {
-                    let (rec, ix) = rec_of(tr_model::ObjectId::from(x.id).0).ok_or_else(|| {
-                        err("a part of the copied component has no source record")
-                    })?;
-                    parts.push((rec, ix, tr_model::ObjectId::from(y.id)));
-                }
-            };
-        }
-        pair!(pads);
-        pair!(tracks);
-        pair!(arcs);
-        pair!(fills);
-        pair!(regions);
-        pair!(texts);
-        pair!(bodies);
-        pair!(vias);
-        for (x, y) in tp.texts.iter().zip(&cp.texts) {
-            tpl_texts.insert(y.id.0, x.text.clone());
-        }
-        // a new text record is a stroke text (`new_text_record`)
-        for tid in &own {
-            let t = edited
-                .texts()
-                .get(*tid)
-                .ok_or_else(|| err("a string of the added component is missing"))?;
-            if t.font != tr_model::Font::Stroke || t.inverted.is_some() || t.barcode.is_some() {
-                return Err(err(format!(
-                    "the string {:?} of an added component is not a plain stroke text – not saved yet",
-                    t.text
-                )));
-            }
-        }
-        let own_texts = own;
-        out.push(CloneSet {
-            id: a.id,
-            index: n_oc + k,
-            tpl: a.tpl,
-            placed: a.own_texts.is_some(),
-            xf: a.xf,
-            parts,
-            tpl_texts,
-            own_texts,
-            uid: fresh_uid(a.id.0, &mut taken),
-        });
-    }
-    Ok(out)
-}
-
-/// Net of a copied part (pads, tracks, arcs, fills, regions); `None` for kinds without a net.
-fn part_net(e: &Board, rec: Rec, id: tr_model::ObjectId) -> Option<Option<tr_model::NetId>> {
-    match rec {
-        Rec::Pads => e.pad(tr_model::PadId(id.0)).map(|x| x.net),
-        Rec::Tracks => e.track(tr_model::TrackId(id.0)).map(|x| x.net),
-        Rec::Arcs => e.arcs().get(tr_model::ArcId(id.0)).map(|x| x.net),
-        Rec::Fills => e.fills().get(tr_model::FillId(id.0)).map(|x| x.net),
-        Rec::Regions => e.regions().get(tr_model::RegionId(id.0)).map(|x| x.net),
-        Rec::Vias => e.vias().get(tr_model::ViaId(id.0)).map(|x| x.net),
-        _ => None,
-    }
-}
-
-/// `Components6` record of a copy: the template's record moved, with the new `UNIQUEID`, the schematic link cut
-/// (`SOURCEUNIQUEID` empty – the copy is not the schematic part of its template), `SOURCEDESIGNATOR` = the copy's
-/// designator (or its kept `SourceDesignator`), not in a union.
-fn clone_component_record(tpl: &[u8], c: &CloneSet, e: &Board) -> crate::Result<Vec<u8>> {
-    let mut r = tpl.to_vec();
-    let lf = |id: u8| -> crate::Result<u8> { Ok(id) };
-    patch_record(Rec::Components, false, &mut r, &c.xf, &lf)?;
-    let comp = e
-        .component(c.id)
-        .ok_or_else(|| err("copied component missing"))?;
-    let src = comp
-        .parameters
-        .get("SourceDesignator")
-        .cloned()
-        .unwrap_or_else(|| comp.designator.clone());
-    let mut t = r[4..].to_vec();
-    set_or_add_key(&mut t, "UNIQUEID", &c.uid);
-    set_or_add_key(&mut t, "SOURCEDESIGNATOR", &src);
-    let text = String::from_utf8_lossy(&t).to_string();
-    if text.contains("|SOURCEUNIQUEID=") {
-        set_or_add_key(&mut t, "SOURCEUNIQUEID", "");
-    }
-    if text.contains("|UNIONINDEX=") {
-        set_or_add_key(&mut t, "UNIONINDEX", "0");
-    }
-    if c.placed {
-        // placed from this footprint for another schematic part: its own library, description and link, and no
-        // item / vault link of the template
-        component_model_keys(&mut t, comp, &c.uid, e);
-        for k in ["ITEMGUID", "ITEMREVISIONGUID", "VAULTGUID"] {
-            if text.contains(&format!("|{k}=")) {
-                set_or_add_key(&mut t, k, "");
-            }
-        }
-    }
-    r.truncate(4);
-    r.extend_from_slice(&t);
-    refresh_len(&mut r, Framing::Text);
-    Ok(r)
-}
-
-/// Side records of added free pads (QUEUE Q-071, Place › Pad on a board): one `UniqueIDPrimitiveInformation` entry per
-/// pad (`|PRIMITIVEINDEX=<pad>|PRIMITIVEOBJECTID=Pad|UNIQUEID=<8 new letters>` – the form of the file's first pad
-/// entry; every pad of the corpus boards has one, free pads too), only where the file keeps pad entries. The
-/// `PrimitiveGuids` entries are added by `renumber_side_streams`; no `PadViaCacheLibraryLinksSection` entry (a new
-/// free pad has no pad library link – that the reference tool accepts this is UNVERIFIED).
-fn added_pad_side_records(
-    streams: &mut [(String, Vec<u8>)],
-    added: &[tr_model::PadId],
-    e: &Board,
-) -> crate::Result<()> {
-    let Some(si) = streams
-        .iter()
-        .position(|(n, _)| n.trim_start_matches('/') == "UniqueIDPrimitiveInformation/Data")
-    else {
-        return Ok(());
-    };
-    let data = streams[si].1.clone();
-    let Some((a, b)) = frames(&data, Framing::Text)
-        .into_iter()
-        .find(|(a, b)| String::from_utf8_lossy(&data[a + 4..*b]).contains("PRIMITIVEOBJECTID=Pad"))
-    else {
-        return Ok(());
-    };
-    let pad_pos: HashMap<u64, usize> = e
-        .pads()
-        .iter()
-        .enumerate()
-        .map(|(k, p)| (p.id.0, k))
-        .collect();
-    let mut taken = file_uids(streams);
-    let mut add = Vec::new();
-    for id in added {
-        let ix = *pad_pos
-            .get(&id.0)
-            .ok_or_else(|| err("added pad missing from the edited board"))?;
-        let uid = fresh_uid(id.0 ^ 0x5041_4400, &mut taken);
-        let mut t = data[a + 4..b].to_vec();
-        set_key(&mut t, "PRIMITIVEINDEX", |_| ix.to_string())?;
-        set_key(&mut t, "UNIQUEID", |_| uid.clone())?;
-        let mut r = data[a..a + 4].to_vec();
-        r.extend_from_slice(&t);
-        refresh_len(&mut r, Framing::Text);
-        add.extend_from_slice(&r);
-    }
-    streams[si].1.extend_from_slice(&add);
-    Ok(())
-}
-
-/// Side records of component copies (UX baseline gap 7b): the template's `PrimitiveParameters` groups (new
-/// `Component#<index>` / `PRIMITIVEID`), one `UniqueIDPrimitiveInformation` pad entry (new `UNIQUEID`) and one
-/// `PadViaCacheLibraryLinksSection` entry (the template pad's library link) per copied pad – each only where the file
-/// keeps such entries for the template.
-fn clone_side_records(
-    streams: &mut [(String, Vec<u8>)],
-    clones: &[CloneSet],
-    orig: &Board,
-    e: &Board,
-    map: &crate::pcbdoc::SourceMap,
-) -> crate::Result<()> {
-    let _ = (orig, map);
-    let pad_pos: HashMap<u64, usize> = e
-        .pads()
-        .iter()
-        .enumerate()
-        .map(|(k, p)| (p.id.0, k))
-        .collect();
-    let mut taken = file_uids(streams);
-    for c in clones {
-        taken.insert(c.uid.clone());
-    }
-    let find = |streams: &mut [(String, Vec<u8>)], key: &str| -> Option<usize> {
-        streams
-            .iter()
-            .position(|(n, _)| n.trim_start_matches('/') == key)
-    };
-    // PrimitiveParameters: groups = head record (PRIMITIVEID, ID=Component#n, COUNT=k) + k records; header = groups
-    if let Some(si) = find(streams, "PrimitiveParameters/Data") {
-        let data = streams[si].1.clone();
-        let fr = frames(&data, Framing::Text);
-        let mut add = Vec::new();
-        let mut groups = 0u32;
-        for c in clones {
-            // a library footprint has no parameter group in this file
-            let Tpl::File(ti) = c.tpl else {
-                continue;
-            };
-            let want = format!("|ID=Component#{ti}|");
-            let mut i = 0;
-            while i < fr.len() {
-                let (a, b) = fr[i];
-                let text = String::from_utf8_lossy(&data[a + 4..b]).to_string();
-                if !text.contains("PRIMITIVEID=") {
-                    i += 1;
-                    continue;
-                }
-                let n: usize = text
-                    .split('|')
-                    .find_map(|kv| kv.strip_prefix("COUNT="))
-                    .and_then(|v| v.trim_end_matches('\0').trim().parse().ok())
-                    .unwrap_or(0);
-                if text.contains(&want) {
-                    let mut t = data[a + 4..b].to_vec();
-                    set_key(&mut t, "PRIMITIVEID", |_| c.uid.clone())?;
-                    set_key(&mut t, "ID", |_| format!("Component#{}", c.index))?;
-                    let mut r = data[a..a + 4].to_vec();
-                    r.extend_from_slice(&t);
-                    refresh_len(&mut r, Framing::Text);
-                    add.extend_from_slice(&r);
-                    for (a2, b2) in fr.iter().skip(i + 1).take(n) {
-                        add.extend_from_slice(&data[*a2..*b2]);
-                    }
-                    groups += 1;
-                }
-                i += 1 + n;
-            }
-        }
-        if groups > 0 {
-            streams[si].1.extend_from_slice(&add);
-            if let Some(hi) = find(streams, "PrimitiveParameters/Header") {
-                let h = &mut streams[hi].1;
-                if h.len() >= 4 {
-                    let n = u32::from_le_bytes([h[0], h[1], h[2], h[3]]) + groups;
-                    h[0..4].copy_from_slice(&n.to_le_bytes());
-                }
-            }
-        }
-    }
-    // pad unique ids: `|PRIMITIVEINDEX=<pad>|PRIMITIVEOBJECTID=Pad|UNIQUEID=<8 letters>` (header counted by
-    // `renumber_side_streams`)
-    if let Some(si) = find(streams, "UniqueIDPrimitiveInformation/Data") {
-        let data = streams[si].1.clone();
-        let fr = frames(&data, Framing::Text);
-        let mut by_pad: HashMap<usize, (usize, usize)> = HashMap::new();
-        for (a, b) in &fr {
-            let text = String::from_utf8_lossy(&data[a + 4..*b]).to_string();
-            if !text.contains("PRIMITIVEOBJECTID=Pad") {
-                continue;
-            }
-            if let Some(ix) = text
-                .split('|')
-                .find_map(|kv| kv.strip_prefix("PRIMITIVEINDEX="))
-                .and_then(|v| v.trim_end_matches('\0').parse::<usize>().ok())
-            {
-                by_pad.insert(ix, (*a, *b));
-            }
-        }
-        let mut add = Vec::new();
-        for c in clones {
-            for &(rec, ix, pid) in &c.parts {
-                if rec != Rec::Pads {
-                    continue;
-                }
-                let Some(&(a, b)) = by_pad.get(&ix) else {
-                    continue;
-                };
-                let new_ix = pad_pos[&pid.0];
-                let uid = fresh_uid(pid.0, &mut taken);
-                let mut t = data[a + 4..b].to_vec();
-                set_key(&mut t, "PRIMITIVEINDEX", |_| new_ix.to_string())?;
-                set_key(&mut t, "UNIQUEID", |_| uid.clone())?;
-                let mut r = data[a..a + 4].to_vec();
-                r.extend_from_slice(&t);
-                refresh_len(&mut r, Framing::Text);
-                add.extend_from_slice(&r);
-            }
-        }
-        streams[si].1.extend_from_slice(&add);
-    }
-    // pad / via library links: 10-byte entries `u8 0 | u32 index | u8 kind (2 pad, 3 via) | u32 cache entry`; a new
-    // pad's entry goes after the last pad entry
-    if let Some(si) = find(streams, "PadViaCacheLibraryLinksSection/Data") {
-        let data = streams[si].1.clone();
-        if data.len().is_multiple_of(10) {
-            let ents: Vec<&[u8]> = data.chunks(10).collect();
-            let idx = |e: &[u8]| u32::from_le_bytes([e[1], e[2], e[3], e[4]]) as usize;
-            let mut new = Vec::new();
-            for c in clones {
-                for &(rec, ix, pid) in &c.parts {
-                    if rec != Rec::Pads {
-                        continue;
-                    }
-                    if let Some(t) = ents.iter().find(|e| e[5] == 2 && idx(e) == ix) {
-                        let mut x = t.to_vec();
-                        x[1..5].copy_from_slice(&(pad_pos[&pid.0] as u32).to_le_bytes());
-                        new.push(x);
-                    }
-                }
-            }
-            if !new.is_empty() {
-                let at = ents.iter().rposition(|e| e[5] == 2).map_or(0, |p| p + 1);
-                let mut out: Vec<u8> = Vec::with_capacity(data.len() + new.len() * 10);
-                for e in &ents[..at] {
-                    out.extend_from_slice(e);
-                }
-                for x in &new {
-                    out.extend_from_slice(x);
-                }
-                for e in &ents[at..] {
-                    out.extend_from_slice(e);
-                }
-                let n = (out.len() / 10) as u32;
-                streams[si].1 = out;
-                if let Some(hi) = find(streams, "PadViaCacheLibraryLinksSection/Header") {
-                    let h = &mut streams[hi].1;
-                    if h.len() >= 4 {
-                        h[0..4].copy_from_slice(&n.to_le_bytes());
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
+// The records of added components live in their own file (G23 ceiling)
+#[path = "pcbwrite_copies.rs"]
+mod copies;
+pub(crate) use copies::fresh_uid;
+use copies::{
+    added_pad_side_records, clone_component_record, clone_sets, clone_side_records, clone_streams,
+    file_uids, new_component_record, part_net,
+};
+#[path = "pcbwrite_source.rs"]
+mod source;
 
 fn err(m: impl Into<String>) -> crate::Error {
     crate::Error::Format(m.into())
@@ -2721,12 +1903,14 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
         }
     }
     p.copper = 0;
+    p.hand_placed.clear();
     p
 }
 
 /// The transform that turns file component `t` (parts `tp`) into the added copy `c` (parts `cp`), if the copy's
 /// primitives are exactly the template's moved / rotated like the component (rebuilt with the model's own
-/// operations on a scratch board and the file-grid rounding of a rotation, as for a moved component).
+/// operations on a scratch board and the file-grid rounding of a rotation, as for a moved component). A string placed
+/// by hand may stand anywhere: [`string_moves::place_copied`] puts its record there.
 fn clone_xf(
     t: &tr_model::Component,
     tp: &tr_model::ComponentParts,
@@ -2746,15 +1930,21 @@ fn clone_xf(
         m.flip_component(id, ax);
     }
     let rot = m.board().component(id).map_or(t.rotation, |x| x.rotation);
-    let theta = norm_deg(c.rotation - rot);
+    let theta = angles::turn(rot, c.rotation);
     if theta != 0.0 {
         m.rotate_component(id, t.position, theta);
         snap_component_to_file_grid(&mut m, id);
     }
     let d = c.position - t.position;
     m.translate(id, d);
-    let mp = m.board().component_parts(id);
-    (parts_key(&mp) == parts_key(cp)).then_some(Xf {
+    let mut mp = m.board().component_parts(id);
+    for (m, x) in mp.texts.iter_mut().zip(&cp.texts) {
+        if cp.hand_placed.contains(&x.id) {
+            (m.position, m.rotation) = (x.position, x.rotation);
+        }
+    }
+    let cp = parts_key(cp);
+    (angles::parts_like(parts_key(&mp), &cp) == cp).then_some(Xf {
         pivot: t.position,
         theta,
         d,
@@ -2796,7 +1986,7 @@ fn same_ids(orig: &Board, e: &Board) -> crate::Result<()> {
 
 /// Added / deleted tracks and vias (writer v1).
 #[derive(Debug, Default)]
-struct Structure {
+pub(crate) struct Structure {
     add_tracks: Vec<tr_model::TrackId>,
     add_vias: Vec<tr_model::ViaId>,
     /// Added / dropped free arcs (Place › Arc, R3).
@@ -2852,15 +2042,15 @@ struct Structure {
     add_dims: Vec<usize>,
     /// `Dimensions6` record indices of deleted file dimensions (UX baseline gap 8e): dropped, later records and their
     /// `PrimitiveGuids` 0x050B entries renumbered.
-    del_dims: std::collections::BTreeSet<usize>,
+    pub(crate) del_dims: std::collections::BTreeSet<usize>,
     /// Moved file dimensions (UX baseline gap 8e slice 2): `Dimensions6` record index → shift; their coordinate keys
     /// are shifted in place.
-    move_dims: std::collections::BTreeMap<usize, Point>,
+    pub(crate) move_dims: std::collections::BTreeMap<usize, Point>,
     /// Added dimensions moved after placement: index into `Board::dimensions` → shift of their editor record.
     add_dims_shift: HashMap<usize, Point>,
     /// File dimensions edited in Properties (QUEUE Q-024): `Dimensions6` record index → (index into
     /// `Board::dimensions`, the edited record); written in place of the old record.
-    edit_dims: DimEdits,
+    pub(crate) edit_dims: DimEdits,
     /// Old region record index → number of new fill records written right BEFORE it (RefEDA's own repour keeps a
     /// polygon's fill records where the old ones were; fill records appended at the end of the stream are dropped
     /// by RefEDA on load – oracle R20261102T1725).
@@ -3048,12 +2238,18 @@ pub fn board_difference_by_value(a: &Board, b: &Board) -> Option<String> {
 
 /// First difference of the dimension objects (layer, kind, generated lines and text), if any.
 fn dimension_difference(a: &Board, b: &Board) -> Option<String> {
-    let (x, y) = (a.dimensions(), b.dimensions());
+    // the ids of the measured objects are new after every reading
+    let shown = |b: &Board| {
+        let mut d = b.dimensions().to_vec();
+        d.iter_mut().for_each(|d| d.measured.clear());
+        d
+    };
+    let (x, y) = (shown(a), shown(b));
     if x.len() != y.len() {
         return Some(format!("dimensions: {} vs {} objects", x.len(), y.len()));
     }
     x.iter()
-        .zip(y)
+        .zip(&y)
         .find(|(p, q)| p != q)
         .map(|(p, q)| format!("dimensions: {p:?} vs {q:?}"))
 }
@@ -3093,9 +2289,8 @@ pub fn board_difference(a: &Board, b: &Board) -> Option<String> {
     dimension_difference(a, b)
 }
 
-/// Body of a `Rules6` record from its key / value pairs: `|K=V|K=V…` + NUL (every corpus record has exactly this
-/// form – 286 of 286 rebuild byte for byte). A text the single-byte code page or the record syntax cannot hold is
-/// refused.
+/// Body of the rule checker options record from its key / value pairs: `|K=V|K=V…` + NUL. A text the single-byte code
+/// page or the record syntax cannot hold is refused.
 fn rule_body(raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
     let mut out = Vec::new();
     for (k, v) in raw {
@@ -3117,9 +2312,9 @@ fn rule_body(raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// One `Rules6` record: u16 kind ordinal, u32 body length, body.
-fn rule_record(ordinal: u16, raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
-    let body = rule_body(raw)?;
+/// One `Rules6` record: u16 kind ordinal, u32 body length, body. `old` = the body the file has for the rule, if any.
+fn rule_record(ordinal: u16, old: &[u8], raw: &[(String, String)]) -> crate::Result<Vec<u8>> {
+    let body = crate::unicode_keys::body(old, raw)?;
     let mut out = ordinal.to_le_bytes().to_vec();
     out.extend((body.len() as u32).to_le_bytes());
     out.extend(body);
@@ -3185,13 +2380,14 @@ fn patch_rules(
             }
             Some(e) => {
                 // the record must be one this writer can reproduce, else an edit could change bytes nobody touched
-                if rule_body(&o.raw).ok().as_deref() != Some(&rec[6..]) {
+                let (kind, was) = (u16::from_le_bytes([rec[0], rec[1]]), &rec[6..]);
+                if crate::unicode_keys::body(was, &o.raw).ok().as_deref() != Some(was) {
                     return Err(err(format!(
                         "rule \"{}\": its record has a form this version cannot rewrite – the edit is not saved",
                         o.name
                     )));
                 }
-                out.extend(rule_record(u16::from_le_bytes([rec[0], rec[1]]), &e.raw)?);
+                out.extend(rule_record(kind, was, &e.raw)?);
                 stats.patched += 1;
                 count += 1;
             }
@@ -3214,7 +2410,7 @@ fn patch_rules(
             taken.insert(r.unique_id.clone());
         }
         let to = if k < front.len() { &mut head } else { &mut out };
-        to.extend(rule_record(ordinal, &raw)?);
+        to.extend(rule_record(ordinal, &[], &raw)?);
         stats.added += 1;
         count += 1;
     }
@@ -3484,6 +2680,9 @@ fn plan(
     donors: &Donors,
 ) -> crate::Result<(HashMap<(Rec, usize), Xf>, Structure)> {
     same_ids(orig, e)?;
+    // flipped free objects first: what follows compares with a board on which they are flipped already
+    let flips = flips::flipped(orig, e);
+    let orig = flips.as_ref().map_or(orig, |(b, _)| b);
     let mut st = Structure::default();
     // added components (UX baseline gap 7b): each must be a copy of a file component – same footprint, side, kind,
     // parameters and primitives (moved / rotated with the component; nets, designator / comment strings may differ)
@@ -3505,6 +2704,8 @@ fn plan(
                     x.kind,
                     // the list itself may differ: the copy's own group is written from the board (Q-054 phase 6)
                     x.user_parameters.is_some(),
+                    // a copy without a link takes no linked twin's record (its other SOURCE… keys stay, Q-534)
+                    x.source.is_some(),
                 )
             };
             strip(t) == strip(c)
@@ -3513,6 +2714,7 @@ fn plan(
         // (a copy has no schematic link of its own – the record of a plain copy is written with the link cut; a part
         // WITH a link that an update places next to one of the same footprint goes through (2), Q-096)
         let linked = c.source.as_ref().is_some_and(|s| !s.unique_id.is_empty());
+        let (ep_fp, own) = split_own_texts(&ep);
         let mut found: Option<(Tpl, Xf, Option<Vec<tr_model::TextId>>)> = None;
         for (ti, t) in orig.components().iter().enumerate() {
             if linked || !same_fields(t) {
@@ -3527,7 +2729,6 @@ fn plan(
         // (2) placed from a footprint (QUEUE Q-044, Engineering Change Order): the footprint's primitives moved /
         // turned / flipped like the component, and the component's own designator / comment strings wherever they
         // are – from the library footprint kept with the component, else from a file component of that footprint
-        let (ep_fp, own) = split_own_texts(&ep);
         if found.is_none() {
             if let Some(&di) = donors.of.get(&c.id) {
                 let d = &donors.list[di];
@@ -3601,19 +2802,30 @@ fn plan(
                     // a file dimension edited in Properties (QUEUE Q-024): its record differs from the file's;
                     // the graphics generated from the edited record (moved since, maybe) must be what the editor
                     // shows – then the edited record replaces the old one in place
-                    let edited = o.and_then(|j| {
+                    let same_record = o.is_some_and(|j| {
+                        orig.dimension_file_record(j) == e.dimension_file_record(k)
+                    });
+                    // what an attached dimension shows follows from its record and its object
+                    let follows = e.dimension_is_associative(k)
+                        || o.is_some_and(|j| orig.dimension_is_associative(j));
+                    let edited = o.and_then(|_| {
                         let rec = e.dimension_file_record(k)?;
-                        if Some(rec) == orig.dimension_file_record(j) {
+                        if same_record {
                             return None;
                         }
                         let g = crate::pcbdoc::dimension_lines(
                             &tr_model::sch::Props(rec.to_vec()),
                             &map.copper,
                             e,
-                        )?;
+                            &d.measured,
+                        );
                         let mut rec = rec.to_vec();
-                        if &g != d {
-                            shift_dimension_kv(&mut rec, dimension_translation(&g, d)?);
+                        if g.as_ref() != Some(d) {
+                            match g.and_then(|g| dimension_translation(&g, d)) {
+                                Some(by) => shift_dimension_kv(&mut rec, by),
+                                None if follows => {}
+                                None => return None,
+                            }
                         }
                         Some(rec)
                     });
@@ -3624,7 +2836,7 @@ fn plan(
                             st.edit_dims
                                 .insert(src as usize, (k, edited.expect("checked")));
                         }
-                        Some(j) if &od[j] == d && in_order => {
+                        Some(j) if (&od[j] == d || follows && same_record) && in_order => {
                             kept.insert(src);
                             last = Some(src);
                         }
@@ -3649,6 +2861,7 @@ fn plan(
                         &tr_model::sch::Props(rec.to_vec()),
                         &map.copper,
                         e,
+                        &d.measured,
                     );
                     match gen {
                         Some(g) if &g == d => {}
@@ -3943,9 +3156,13 @@ fn plan(
                 "changed object has no source record (not read from this file)",
             ));
         };
-        out.insert((rec, ix), xf);
+        let d = out.get(&(rec, ix)).map_or(xf.d, |f| f.d + xf.d);
+        out.entry((rec, ix)).or_insert(xf).d = d;
         Ok(())
     };
+    for (id, xf) in flips.iter().flat_map(|(_, f)| f) {
+        put(*id, *xf)?;
+    }
     let mut expect = BoardBuilder::from_board(orig.clone());
     // re-poured polygons (writer v2): only the fill may differ; solid copper pours only
     for p in e.polygons().iter() {
@@ -3958,9 +3175,6 @@ fn plan(
             // arc edges are written since Q-043 (`outline_series`); two arc vertices can already enclose an area
             if p.outline.len() < 2 || (p.outline.len() < 3 && !p.outline.has_arcs()) {
                 return Err(err("an added polygon pour needs ≥ 3 outline vertices"));
-            }
-            if p.name.contains('|') || p.name.is_empty() {
-                return Err(err("a polygon name may not be empty or contain '|'"));
             }
             for sh in p.fill.iter().flatten() {
                 if sh.outer.has_arcs() || sh.holes.iter().any(|h| h.has_arcs()) {
@@ -4000,14 +3214,7 @@ fn plan(
             o2.flags.locked = p.flags.locked;
             o2.auto_name = p.auto_name;
             o2.ignore_violations = p.ignore_violations;
-            if o.shelved != p.shelved {
-                if p.shelved && (o.layer != p.layer || o.net != p.net) {
-                    return Err(err(
-                        "a polygon pour shelved together with a new layer or net cannot be saved yet – save the change first, then shelve it",
-                    ));
-                }
-                o2.shelved = p.shelved;
-            }
+            o2.shelved = p.shelved;
             a.outline_width = b.outline_width;
             // Q-121: the fill mode is HATCHSTYLE (+ TRACKWIDTH / GRIDSIZE of a lattice, N-051 measured)
             a.fill = b.fill;
@@ -4018,9 +3225,6 @@ fn plan(
             }
             if p.outline.len() < 2 || (p.outline.len() < 3 && !p.outline.has_arcs()) {
                 return Err(err("a polygon pour needs ≥ 3 outline vertices"));
-            }
-            if p.name.contains('|') || p.name.is_empty() {
-                return Err(err("a polygon name may not be empty or contain '|'"));
             }
         }
         if !matches!(p.layer, tr_model::Layer::Copper(_)) {
@@ -4039,10 +3243,12 @@ fn plan(
         // alone changed (name, flags, a setting not poured yet) keeps its fill records byte for byte.
         // Shelving keeps them too: RefEDA leaves the poured region of a shelved pour in the file (N-051, measured;
         // the reader gives a shelved pour no copper). Restoring rewrites them – the copper of the restored pour, or
-        // none when it is not poured again, so no kept region comes back as its fill.
+        // none when it is not poured again, so no kept region comes back as its fill. Shelved together with a new layer
+        // or net, a pour has no old copper to keep: saved like a pour that was shelved when it was new, without a region.
+        let moved = o.net != p.net || o.layer != p.layer;
         let shelving = p.shelved && !o.shelved;
         let restoring = o.shelved && !p.shelved;
-        if !shelving && (o.fill != p.fill || o.net != p.net || o.layer != p.layer || restoring) {
+        if moved || (!shelving && (o.fill != p.fill || restoring)) {
             st.fills.insert(pi, p.id);
         }
         if edited_record {
@@ -4153,7 +3359,7 @@ fn plan(
             .component(c.id)
             .map(|x| x.rotation)
             .unwrap_or(o.rotation);
-        let theta = norm_deg(c.rotation - o_rot);
+        let theta = angles::turn(o_rot, c.rotation);
         if theta != 0.0 {
             expect.rotate_component(c.id, o.position, theta);
             // the file holds whole units: the rotated integers are rounded (as `Xf::raw` does on save)
@@ -4173,6 +3379,7 @@ fn plan(
         )*}}
         owned!(pads, tracks, arcs, fills, regions, texts, bodies, vias);
     }
+    string_moves::plan_string_moves(&mut expect, e, map, &mut st);
     macro_rules! free {
         ($store:ident, $anchor:expr) => {
             for x in e.$store().iter().filter(|x| x.component.is_none()) {
@@ -4579,6 +3786,15 @@ fn plan(
         if let Some((k, rec)) = src.and_then(|s| st.edit_dims.get(&s)) {
             expect.replace_dimension(j, e.dimensions()[*k].clone(), rec.clone());
         }
+        // an attached dimension is drawn again when its object changes; its record says what it is
+        let k =
+            (0..e.dimensions().len()).find(|k| e.dimension_source(*k).map(|s| s as usize) == src);
+        let attached = |k: usize| orig.dimension_is_associative(j) || e.dimension_is_associative(k);
+        if let Some(k) = k.filter(|k| src.is_some() && attached(*k)) {
+            if let Some(rec) = e.dimension_file_record(k) {
+                expect.replace_dimension(j, e.dimensions()[k].clone(), rec.to_vec());
+            }
+        }
         if src.is_some_and(|s| st.del_dims.contains(&s)) {
             expect.remove_dimension(j);
         }
@@ -4642,7 +3858,9 @@ fn plan(
         expect.refresh_rule_tenting();
     }
     masks::plan_masks(&mut expect, e, map, &mut st.props)?;
-    if let Some(diff) = board_difference(&expect.build(), &e_old.build()) {
+    let (expect, e_old) = (expect.build(), e_old.build());
+    let expect = angles::like(&expect, &e_old).unwrap_or(expect);
+    if let Some(diff) = board_difference(&expect, &e_old) {
         return Err(err(format!(
             "PcbDoc writer saves component moves / rotations / flips, primitive moves, added / deleted tracks, arcs and vias, free track / arc width, layer, net and via size, net only – other change: {}",
             diff.chars().take(300).collect::<String>()
@@ -4899,11 +4117,7 @@ pub(crate) fn set_or_add_key(text: &mut Vec<u8>, key: &str, value: &str) {
     if set_key(text, key, |_| value.to_string()).is_ok() {
         return;
     }
-    let at = text
-        .iter()
-        .rposition(|&b| b != 0)
-        .map(|i| i + 1)
-        .unwrap_or(text.len());
+    let at = crate::unicode_keys::place_of_new_key(text);
     let add = format!("|{key}={value}");
     text.splice(at..at, add.into_bytes());
 }
@@ -5193,7 +4407,7 @@ fn flip_head_layer_v7(
 
 /// Offset of a Pads6 record's geometry block data: the record type byte, then 4 length-prefixed blocks (name and the
 /// three blocks after it), then the geometry block's own 4-byte length.
-fn pad_geometry_offset(r: &[u8]) -> crate::Result<usize> {
+pub(crate) fn pad_geometry_offset(r: &[u8]) -> crate::Result<usize> {
     let mut o = 1usize;
     for _ in 0..4 {
         o += 4 + u32_at(r, o)?;
@@ -5255,6 +4469,7 @@ fn patch_record(
                 }
                 r.swap(g + 49, g + 51);
                 masks::flip_tenting(rec, r)?;
+                crate::own_connect::flip_pad(masks::pad_geometry(r)?, lf)?;
                 // the pad's own frame is mirrored in Y (the model's flip): a slot turned against its pad turns the
                 // other way – per-layer block byte 262 = hole type (2 = slot), f64 at 267 = its angle (Q-148: a
                 // library pad with a slot at 90° was refused by the self-check after a flip, 90 in the file / 270
@@ -5264,6 +4479,20 @@ fn patch_record(
                     let a = get_f64(r, per + 4 + 267)?;
                     if a != 0.0 {
                         set_f64(r, per + 4 + 267, tr_model::units::norm_deg(-a))?;
+                    }
+                }
+                // the copper stands beside its hole: the y of the shift changes its sign (measured), on every layer –
+                // inside the per-layer block only, as the reader takes it
+                let n = if per + 4 <= r.len() {
+                    u32_at(r, per)?
+                } else {
+                    0
+                };
+                if let Some(blk) = r.get_mut(per + 4..per + 4 + n) {
+                    if !crate::pcbdoc::flip_copper_shift(blk) {
+                        return Err(err(
+                            "flip: the copper shift of a pad is too large to be mirrored",
+                        ));
                     }
                 }
                 // per-layer block (6th): the 32-entry shape / corner-radius tables at 532 / 564 must be uniform –
@@ -5341,7 +4570,7 @@ fn patch_record(
         Rec::Vias => {
             xf_i32(r, 5 + 13, xf)?;
             if xf.mirror.is_some() {
-                // a via of a flipped component (Q-096 phase 5): the span counted from the other side, and the
+                // a flipped via (Q-096 phase 5): the span counted from the other side, and the
                 // tenting of a via with a manual mask opening (mode byte 66 = 2: head flag bits) changes sides
                 if r.len() < 5 + 31 {
                     return Err(err("via record too short"));
@@ -5363,12 +4592,22 @@ fn patch_record(
 mod text_flags;
 use text_flags::TextFlags;
 
+#[path = "pcbwrite_added_texts.rs"]
+mod added_texts;
+#[path = "pcbwrite_angles.rs"]
+mod angles;
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
+#[path = "pcbwrite_flips.rs"]
+mod flips;
 #[path = "pcbwrite_masks.rs"]
-mod masks;
+pub(crate) mod masks;
+#[path = "pcbwrite_string_moves.rs"]
+mod string_moves;
 #[path = "pcbwrite_text_place.rs"]
 pub(crate) mod text_place;
+#[path = "pcbwrite_wide.rs"]
+pub(crate) mod wide;
 use bodies::{finish_extruded_body, old_form_to_board};
 use text_place::blank_text_record;
 
@@ -5381,16 +4620,18 @@ pub fn write_pcbdoc(
     let (orig, _, map) = read_pcbdoc_mapped(edited.name(), template)?;
     let snapped = crate::pcbwrite_snap::file_form(edited, &orig)?;
     let edited = snapped.as_ref().unwrap_or(edited);
+    let orig = crate::pcbwrite_dims::with_undrawn(orig, edited, &map.undrawn_dims);
     // writer v9 (QUEUE Q-096): components and nets the edited board no longer has are taken out of the raw streams
     // first (`pcbwrite_remove`); everything below then works on a file that never held them
     let removal = crate::pcbwrite_remove::Removal::find(&orig, edited, &map)?;
+    let named = added_texts::of_added_components(&orig, edited);
+    let edited = named.as_ref().unwrap_or(edited);
     if removal.is_empty() {
         return write_pcbdoc_on(edited, template, path, orig, map, None, 0);
     }
-    let renewed = renew_moved_texts(&orig, edited);
-    let edited = renewed.as_ref().unwrap_or(edited);
     let mut streams = crate::pcbwrite_remove::read_streams(template)?;
     let dropped = crate::pcbwrite_remove::remove_from_streams(&mut streams, &removal)?;
+    crate::pcbwrite_templates::check_links(&streams, template)?;
     let (reduced, reduced_map) = removal.reduce(&orig, &map, &dropped);
     let bytes = crate::records::compound_like_bytes(Some(template), &streams)?;
     // the pass and the reduced board must agree: what the reader makes of the reduced file has exactly the records
@@ -5407,7 +4648,10 @@ pub fn write_pcbdoc(
     } else if rmap.nets.len() != reduced_map.nets.len() {
         Some("the nets of the file and of the board differ".to_string())
     } else {
-        board_difference_by_value(&rb, &reduced)
+        // a dimension of a removed object lost its reference in the file
+        let records = crate::pcbwrite_dims::records_read(&rb);
+        let shown = crate::pcbwrite_dims::as_read_back(&reduced, &reduced_map.copper, &records);
+        board_difference_by_value(&rb, shown.as_ref().unwrap_or(&reduced))
     };
     if let Some(why) = why {
         return Err(err(format!(
@@ -5424,45 +4668,6 @@ pub fn write_pcbdoc(
         Some(&orig),
         removal.count() + dropped.count(),
     )
-}
-
-/// Change Component Footprint moves the placed designator / comment strings of the old component to the new one:
-/// they keep their object ids, but their records go with the old component and are written again with the new one,
-/// after every string of the file. The board handed to the writer gets them in that order – every string of every
-/// added component anew (same values, new ids), component by component. `None` = no string moved.
-fn renew_moved_texts(orig: &Board, edited: &Board) -> Option<Board> {
-    let added =
-        |c: Option<tr_model::ComponentId>| c.is_some_and(|c| orig.components().get(c).is_none());
-    if !edited
-        .texts()
-        .iter()
-        .any(|t| added(t.component) && orig.texts().get(t.id).is_some())
-    {
-        return None;
-    }
-    let mut b = BoardBuilder::from_board(edited.clone());
-    let comps: Vec<tr_model::ComponentId> = edited
-        .components()
-        .iter()
-        .filter(|c| added(Some(c.id)))
-        .map(|c| c.id)
-        .collect();
-    for c in comps {
-        let texts: Vec<tr_model::Text> = edited
-            .texts()
-            .iter()
-            .filter(|t| t.component == Some(c))
-            .cloned()
-            .collect();
-        for t in texts {
-            b.remove(t.id);
-            let id = b.add_text(t.layer, t.position, t.height, &t.text);
-            if let Some(x) = b.text_mut(id) {
-                *x = tr_model::Text { id, ..t };
-            }
-        }
-    }
-    Some(b.build())
 }
 
 /// Why a component or a net cannot be removed from this board file (the name of the stream in the way), if so –
@@ -5537,6 +4742,16 @@ fn write_pcbdoc_on(
         let mut data = Vec::new();
         comp.open_stream(&n)?.read_to_end(&mut data)?;
         streams.push((n, data));
+    }
+    let mut kept_dims = crate::pcbwrite_dims::KeptRecords::new();
+    // QUEUE Q-548: the count of Unicode texts as the file holds it, before this save touches the table
+    let wide_wrong = wide::wrong_count(&streams);
+    if edited
+        .texts()
+        .iter()
+        .any(|t| t.text.chars().any(|c| c > '\u{ff}'))
+    {
+        wide::add_table(&mut streams)?;
     }
     let mut stats = PcbWriteStats {
         patched: plan.len(),
@@ -5669,6 +4884,8 @@ fn write_pcbdoc_on(
     // re-poured polygons: their old fill records (head polygon index at body 5..7) and one template per polygon
     // (its first old fill record, else a fill record on the same layer)
     let mut fill_tpl: HashMap<u16, usize> = HashMap::new();
+    // poured on a layer without any pour fill record in the file: written like the fill of an added pour (below)
+    let mut new_fills: Vec<(u16, tr_model::PolygonId)> = Vec::new();
     if !structure.fills.is_empty() {
         let poly_of = |r: &[u8]| u16::from_le_bytes([r[10], r[11]]);
         let get = |key: &str| {
@@ -5720,9 +4937,10 @@ fn write_pcbdoc_on(
                         fill_tpl.insert(*pi, t);
                     }
                     None if p.fill.as_ref().is_none_or(|f| f.is_empty()) => {}
-                    None => return Err(err(
-                        "the file has no pour fill record on this layer to copy for the new fill",
-                    )),
+                    None => {
+                        new_fills.push((*pi, *pid));
+                        continue;
+                    }
                 }
             }
             structure.add_regions += p.fill.as_ref().map_or(0, |f| f.len());
@@ -5784,9 +5002,13 @@ fn write_pcbdoc_on(
     // file (the pour block stays contiguous and ordered by polygon index – the new polygons come last; a file without
     // pour fill records gets them at the end, before added free regions) – UNVERIFIED in RefEDA (S2 round trip)
     let n_orig_polys = orig.polygons().len();
+    for (k, id) in structure.add_polys.iter().enumerate() {
+        let pi = u16::try_from(n_orig_polys + k).map_err(|_| err("too many polygons"))?;
+        new_fills.push((pi, *id));
+    }
     let mut poly_fill_at = usize::MAX;
     let mut poly_fill_tpl: HashMap<u8, Vec<u8>> = HashMap::new();
-    if !structure.add_polys.is_empty() {
+    if !new_fills.is_empty() {
         let plain = streams
             .iter()
             .find(|(n, _)| n.trim_start_matches('/') == "Regions6/Data")
@@ -5802,7 +5024,7 @@ fn write_pcbdoc_on(
             })
             .map_or(pf.len(), |k| k + 1);
         let mut n = 0;
-        for id in &structure.add_polys {
+        for (_, id) in &new_fills {
             let p = edited.polygon(*id).expect("added polygon");
             let layer = crate::pcbdoc::layer_id(p.layer, &map.copper)
                 .ok_or_else(|| err(format!("layer {:?} cannot be written", p.layer)))?;
@@ -5843,15 +5065,14 @@ fn write_pcbdoc_on(
     // the fill records of the added polygons (both region streams: plain rings / shape-based outer ring)
     let added_poly_fills = |shape_based: bool| -> crate::Result<Vec<u8>> {
         let mut out = Vec::new();
-        for (k, id) in structure.add_polys.iter().enumerate() {
+        for (pi, id) in &new_fills {
             let p = edited.polygon(*id).expect("added polygon");
             let layer = crate::pcbdoc::layer_id(p.layer, &map.copper).expect("checked");
-            let pi = u16::try_from(n_orig_polys + k).map_err(|_| err("too many polygons"))?;
             for (j, sh) in p.fill.iter().flatten().enumerate() {
                 out.extend_from_slice(&new_fill_record(
                     sh,
                     &poly_fill_tpl[&layer],
-                    pi,
+                    *pi,
                     j,
                     shape_based,
                 )?);
@@ -5973,7 +5194,14 @@ fn write_pcbdoc_on(
             };
             let g_len = u32_at(&data[*a..*b], 1)?;
             if g_len >= 119 {
-                let g = &data[a + 5..a + 5 + g_len];
+                let g = data[*a..*b]
+                    .get(5..)
+                    .and_then(|r| r.get(..g_len))
+                    .ok_or_else(|| {
+                        err(format!(
+                            "text record {ix} is damaged: its geometry runs past the record"
+                        ))
+                    })?;
                 wide_new.insert(
                     u32::from_le_bytes([g[115], g[116], g[117], g[118]]),
                     t.clone(),
@@ -6011,23 +5239,20 @@ fn write_pcbdoc_on(
             .map(|(k, id)| (id, kept + k))
             .collect()
     };
+    let model_angles = angles::of_body_records(edited, &map);
     let mut wide_done: std::collections::HashSet<u32> = Default::default();
+    let mut wide_edited = false;
     for (name, data) in streams.iter_mut() {
         let key = name.trim_start_matches('/');
         if key == "WideStrings6/Data"
             && !(wide_new.is_empty() && wide_add.is_empty() && clone_wide_add.is_empty())
         {
             *data = with_wide_strings(data, &wide_new, &mut wide_done)?;
+            wide_edited = true;
             // entries of added texts (board Place › String) and copied component texts: appended with the next free
             // indices
             for (ix, t) in wide_add.iter().chain(&clone_wide_add) {
-                let mut units: Vec<u16> = t.encode_utf16().collect();
-                units.push(0);
-                data.extend(ix.to_le_bytes());
-                data.extend(((units.len() * 2) as u32).to_le_bytes());
-                for u in units {
-                    data.extend(u.to_le_bytes());
-                }
+                wide::push_entry(data, *ix, t);
             }
             stats.streams.push(name.clone());
             continue;
@@ -6117,6 +5342,9 @@ fn write_pcbdoc_on(
             let mut r = data[*s..*e].to_vec();
             if let Some(xf) = p.get(&ix) {
                 patch_record(rec, shape_based, &mut r, xf, &flip_layer)?;
+                if rec == Rec::Bodies && xf.turns() {
+                    angles::body_angle(&mut r, model_angles.get(&ix).copied())?;
+                }
             }
             if let Some(pp) = structure.props.get(&(rec, ix)) {
                 if r.len() < 14 {
@@ -6124,6 +5352,10 @@ fn write_pcbdoc_on(
                 }
                 for (o, v) in &pp.i32s {
                     set_i32(&mut r, 5 + o, *v)?;
+                }
+                if rec == Rec::Texts && pp.i32s.iter().any(|(o, _)| matches!(o, 13 | 17)) {
+                    // a component's string moved on its own
+                    text_place::stands_at_position(text_place::geometry(&mut r)?);
                 }
                 for (o, v) in &pp.f64s {
                     set_f64(&mut r, 5 + o, *v)?;
@@ -6194,10 +5426,7 @@ fn write_pcbdoc_on(
                         set_or_add_key(&mut t, k, if *on { "TRUE" } else { "FALSE" });
                     }
                     for (k, v) in kv.into_iter().flatten() {
-                        if v.contains('|') {
-                            return Err(err(format!("{k}: a value may not contain '|'")));
-                        }
-                        set_or_add_key(&mut t, k, v);
+                        crate::unicode_keys::set(&mut t, k, Some(v))?;
                     }
                     r.truncate(4);
                     r.extend_from_slice(&t);
@@ -6332,6 +5561,13 @@ fn write_pcbdoc_on(
                             .to_vec(),
                     };
                     patch_record(rec, shape_based, &mut r, &c.xf, &flip_layer)?;
+                    if rec == Rec::Texts {
+                        string_moves::place_copied(&mut r, edited, tr_model::TextId(pid.0))?;
+                    }
+                    if rec == Rec::Bodies && c.xf.turns() {
+                        let body = edited.bodies().get(tr_model::BodyId(pid.0));
+                        angles::body_angle(&mut r, body.map(|x| x.rotation[2]))?;
+                    }
                     let g = if rec == Rec::Pads {
                         pad_geometry_offset(&r)?
                     } else {
@@ -6341,6 +5577,7 @@ fn write_pcbdoc_on(
                         return Err(err("template record too short"));
                     }
                     r[g + 7..g + 9].copy_from_slice(&(c.index as u16).to_le_bytes());
+                    crate::own_connect::forget_moved_on_copy(rec, &mut r, g)?;
                     if let Some(n) = part_net(edited, rec, pid) {
                         r[g + 3..g + 5].copy_from_slice(&net_index(n, &map)?.to_le_bytes());
                     }
@@ -6395,6 +5632,7 @@ fn write_pcbdoc_on(
         *data = out;
         stats.streams.push(key.to_string());
     }
+    wide::finish(&mut streams, wide_edited, wide_wrong, &mut stats.notes)?;
     // an edited text without a Unicode entry is read from its 8-bit string: Latin-1 only
     for (ix, t) in &wide_new {
         if !wide_done.contains(ix) && !t.chars().all(|c| (c as u32) < 256) {
@@ -6404,15 +5642,16 @@ fn write_pcbdoc_on(
         }
     }
     if !structure.is_empty() {
-        stats.added = structure.add_tracks.len()
+        stats.added += structure.add_tracks.len()
             + structure.add_vias.len()
             + structure.add_arcs.len()
             + structure.add_fills.len()
             + structure.add_texts.len()
             + structure.add_regions
             + structure.add_pads.len()
+            + structure.add_polys.len()
             + structure.add_dims.len();
-        stats.deleted = structure.del_tracks.len()
+        stats.deleted += structure.del_tracks.len()
             + structure.del_vias.len()
             + structure.del_arcs.len()
             + structure.del_fills.len()
@@ -6532,20 +5771,25 @@ fn write_pcbdoc_on(
         }
         // deleted file dimensions: their records dropped; a kept record's VINDEXFORSAVE that held its old index
         // follows the new one (UX baseline gap 8e)
+        let numbers = crate::pcbwrite_dims::numbers(&orig, &map.recs);
+        let gone = Gone {
+            numbers: &numbers,
+            arcs: &structure.del_arcs,
+            pads: &structure.del_pads,
+            tracks: &structure.del_tracks,
+            vias: &structure.del_vias,
+        };
         if !(structure.del_dims.is_empty()
             && structure.move_dims.is_empty()
-            && structure.edit_dims.is_empty())
+            && structure.edit_dims.is_empty()
+            && gone.is_empty())
         {
             if let Some((_, d)) = streams
                 .iter_mut()
                 .find(|(n, _)| n.trim_start_matches('/') == "Dimensions6/Data")
             {
-                *d = drop_dimension_records(
-                    d,
-                    &structure.del_dims,
-                    &structure.move_dims,
-                    &structure.edit_dims,
-                )?;
+                (*d, kept_dims) =
+                    drop_dimension_records(d, &structure, &gone, &orig, edited, &map.recs)?;
                 stats.streams.push("Dimensions6/Data".into());
                 stats.patched += structure.move_dims.len() + structure.edit_dims.len();
             }
@@ -6565,6 +5809,12 @@ fn write_pcbdoc_on(
                 if let Some(d) = structure.add_dims_shift.get(k) {
                     shift_dimension_kv(&mut rec, *d);
                 }
+                number_references(
+                    &mut rec,
+                    &edited.dimensions()[*k].measured,
+                    &map.recs,
+                    &gone,
+                );
                 add.extend_from_slice(&new_dimension_record(&rec, have + j)?);
             }
             match streams
@@ -6730,6 +5980,7 @@ fn write_pcbdoc_on(
         stats.streams.push("Board6/Data".into());
     }
     stats.streams.sort();
+    crate::pcbwrite_templates::check_links(&streams, template)?;
     let tmp = crate::temp::Temp::beside(path, "PcbDoc")?;
     crate::records::write_compound_like(tmp.path(), Some(template), &streams)?;
     // self-check: what was written must read back as the edited board
@@ -6738,6 +5989,8 @@ fn write_pcbdoc_on(
     // Q-318: the free regions written at the end of both region streams – added and replaced (Q-053) ones, in
     // object id order like every appended record – read back after every region kept in place; a replaced region
     // that was not the last one moves there in the expected board too
+    let unlinked = source::expected_unlinked(edited, orig.components().len());
+    let edited = unlinked.as_ref().unwrap_or(edited);
     let reordered;
     let expect: &Board = if !structure.add_free_regions.is_empty() {
         let mut b = BoardBuilder::from_board(edited.clone());
@@ -6761,6 +6014,9 @@ fn write_pcbdoc_on(
     } else {
         edited
     };
+    let read_back = crate::pcbwrite_dims::as_read_back(expect, &map.copper, &kept_dims);
+    let expect = read_back.as_ref().unwrap_or(expect);
+    let rb = angles::like(&rb, expect).unwrap_or(rb);
     let diff = if structure.is_empty()
         && !rules_structural
         && new_nets.is_empty()
@@ -6875,6 +6131,7 @@ fn write_pcbdoc_on(
             diff.chars().take(4000).collect::<String>()
         )));
     }
+    stats.renumbered = crate::pcbwrite_stats::renumbered(&rb, edited);
     tmp.replace(path)?;
     Ok(stats)
 }

@@ -31,7 +31,10 @@ pub mod assembly_part_connector;
 pub mod assembly_tubes;
 pub mod assembly_view;
 pub mod board;
+pub mod bounds;
+pub mod component_texts;
 pub mod contour_edit;
+pub mod dimension;
 pub mod drc_options;
 pub mod grid;
 pub mod harness;
@@ -47,9 +50,11 @@ pub mod our_json;
 pub mod outline;
 mod part_regions;
 pub mod pcb;
+mod pour_edge;
 pub mod query;
 pub mod rule_factory;
 pub mod rule_fields;
+pub mod rule_lengths;
 pub mod rule_record;
 pub mod rule_types;
 pub mod rules;
@@ -60,9 +65,10 @@ pub mod store;
 pub mod units;
 
 pub use board::{
-    Board, BoardBuilder, Change, ComponentParts, CopperRef, Defaults, DimLine, DimText, Dimension,
-    DrillMark, DrillSymbols, FootprintRecords, ObjDesc, ObjKind, SmartUnion,
+    Board, BoardBuilder, Change, ComponentParts, CopperRef, Defaults, DrillMark, DrillSymbols,
+    FootprintRecords, ObjDesc, ObjKind, SmartUnion,
 };
+pub use dimension::{DimArc, DimLine, DimText, Dimension};
 pub use drc_options::{DrcFlag, DrcList, DrcOptions};
 pub use grid::{BoardGrid, GridDraw, GuideKind, PolarGrid, SnapGuide};
 pub use ids::*;

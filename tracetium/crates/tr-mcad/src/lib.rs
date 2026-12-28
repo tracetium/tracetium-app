@@ -7,6 +7,11 @@
 pub mod diff;
 pub mod kicad_models;
 pub mod snapshot;
+pub mod solidcraft;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod solidcraft_link;
+#[cfg(not(target_arch = "wasm32"))]
+mod solidcraft_outline;
 pub mod source;
 pub mod watcher;
 

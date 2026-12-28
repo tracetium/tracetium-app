@@ -3510,7 +3510,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             k("Demo.OutJob tab open", Step::WaitTab(c("Demo.OutJob"))),
             k(
                 "OutJob › Settings of Pick Place",
-                Step::WaitContains(c("mm, CSV, columns: Designator / Comment / Footprint")),
+                Step::WaitContains(c("mm, CSV + text, columns: Designator / Comment / Footprint")),
             ),
             k(
                 "OutJob › Generate Content",
@@ -4665,6 +4665,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "schclip" => clip_scripts::sch_clip(arg),
         "pinplace" => lib_scripts::pin_place(arg), // Q-342 step 2 (G23)
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
+        "fabview" => fab_scripts::fab_view(arg), // Q-357
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
         "offplace" => erc_scripts::place_off_sheet_connector(arg), // Q-400 step 3
         "repeatsheet" => erc_scripts::repeated_sheet(arg), // Q-418 (G23)
@@ -8430,6 +8431,18 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitLabel(c("Undo Rotate  Ctrl+Z"), 1),
                 ),
                 key("close the menu (Escape)", egui::Key::Escape),
+                k(
+                    "board: click the string R7 beside its component",
+                    Step::ClickWorld(pcb.clone(), 690.0, 655.0),
+                ),
+                k(
+                    "Properties shows Designator",
+                    Step::WaitLabel(c("Designator"), 1),
+                ),
+            ]);
+            // the designator string moves on its own
+            v.extend(retype("17.272mm", 8, "30mm"));
+            v.extend([
                 k("File", Step::Click(c("File"))),
                 k("File › Save", Step::Click(c("Save  Ctrl+S"))),
                 k("File", Step::Click(c("File"))),
@@ -26156,6 +26169,7 @@ mod drc_scripts;
 mod eco_scripts;
 mod env_scripts;
 mod erc_scripts;
+mod fab_scripts;
 mod fill_scripts;
 mod find_scripts;
 mod kicad_scripts;

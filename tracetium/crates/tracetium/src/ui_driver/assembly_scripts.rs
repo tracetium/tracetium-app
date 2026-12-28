@@ -9,6 +9,7 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "mbblock" => block_view(arg),
         "mb3d" => stack_3d(arg),
         "mbstep" => step_on_save(arg),
+        "mbsolid" => solidcraft_window(arg),
         "mbcollide" => collisions(arg),
         "mbcable" => cable_collision(arg),
         _ => None,
@@ -810,6 +811,98 @@ pub(super) fn step_on_save(arg: &str) -> Option<Vec<(String, Step)>> {
             "close the menus (Escape)",
             Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
         ),
+        sk("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
+
+/// `mbsolid` (QUEUE Q-237) on the sample folder given as `arg` (the board files of `mb3d`), with nothing open: Tools ›
+/// Live Link to SolidCraft… › Create Assembly…: Stack is made and the window names it → Escape → MB1 = main →
+/// Assembly › Live Link to SolidCraft…: the window says that no SolidCraft is there and that the plugin comes with
+/// this program → Update SolidCraft after every save → Escape → Tools lists the window as well. The install test reads
+/// the choice from the config folder. SolidCraft itself is not on the test machines.
+/// Then Tools › Live Link to Fusion… › Install Add-In, Remove Add-In and Install Add-In again (into the folder
+/// TRACETIUM_AUTODESK_DIR of the test, read there too).
+pub(super) fn solidcraft_window(arg: &str) -> Option<Vec<(String, Step)>> {
+    use tr_ui::{fusion_addin as fusion, solidcraft_live as live};
+    let dir = std::path::absolute(arg)
+        .unwrap_or_else(|_| std::path::PathBuf::from(arg))
+        .parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_default();
+    let escape = |what: &str| sk(what, Step::Key(egui::Key::Escape, egui::Modifiers::NONE));
+    let mut v = vec![
+        sk("settle", Step::Frames(10)),
+        sk("Tools", Step::Click(c("Tools"))),
+        sk(
+            "Tools › Live Link to SolidCraft…",
+            Step::Click(c(live::MENU_LABEL)),
+        ),
+        sk(
+            "nothing is open: the window can make an assembly",
+            Step::WaitLabel(c("Create Assembly…"), 2),
+        ),
+        sk("settle (window laid out)", Step::Frames(10)),
+        sk(
+            "Create Assembly… of the window (the first is on the Start page)",
+            Step::ClickNth(c("Create Assembly…"), 1),
+        ),
+    ];
+    // from the window New Multi-board Assembly on
+    v.extend(new_assembly(&dir, "Stack").split_off(4));
+    v.extend([
+        sk(
+            "the window has the new assembly",
+            Step::WaitContains(c("Stack.TrMbd")),
+        ),
+        escape("close the window (Escape)"),
+        sk("the window is gone", Step::WaitGone(c(live::UPDATE))),
+    ]);
+    v.extend(add_board(
+        &dir,
+        vec![sk(
+            "empty block view › + Add Board Project…",
+            Step::Click(c("+ Add Board Project…")),
+        )],
+        "MB1",
+        "main",
+    ));
+    v.extend([
+        sk("Assembly", Step::Click(c("Assembly"))),
+        sk(
+            "Assembly › Live Link to SolidCraft…",
+            Step::Click(c(live::MENU_LABEL)),
+        ),
+        sk("no SolidCraft here", Step::WaitLabel(c("not connected"), 1)),
+        sk(
+            "the plugin is in the program",
+            Step::WaitLabel(c(live::PLUGIN_READY), 1),
+        ),
+        sk(
+            "the assembly is chosen",
+            Step::WaitContains(c("Stack.TrMbd")),
+        ),
+        sk("follow every save", Step::Click(c(live::UPDATE))),
+        sk("settle", Step::Frames(5)),
+        escape("close the window (Escape)"),
+        sk("the window is gone", Step::WaitGone(c(live::UPDATE))),
+        sk("Tools", Step::Click(c("Tools"))),
+        sk("Tools lists it", Step::WaitLabel(c(live::MENU_LABEL), 1)),
+        sk(
+            "Tools › Live Link to Fusion…",
+            Step::Click(c(fusion::MENU_LABEL)),
+        ),
+        sk("Install Add-In", Step::Click(c(fusion::INSTALL))),
+        sk("it is installed", Step::WaitLabel(c(fusion::INSTALLED), 1)),
+        sk("Remove Add-In", Step::Click(c(fusion::REMOVE))),
+        sk("it is gone", Step::WaitGone(c(fusion::INSTALLED))),
+        sk("Install Add-In once more", Step::Click(c(fusion::INSTALL))),
+        sk(
+            "it is there again",
+            Step::WaitLabel(c(fusion::INSTALLED), 1),
+        ),
+        escape("close the window (Escape)"),
+        sk("the window is gone", Step::WaitGone(c(fusion::REMOVE))),
         sk("settle", Step::Frames(5)),
     ]);
     Some(v)

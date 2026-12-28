@@ -34,7 +34,6 @@ fn start(tag: &str, board: Board) -> H {
     std::fs::write(&prj, text).unwrap();
     tr_io_refeda::sample::write_sample_pcbdoc(&dir.join(DOC)).unwrap();
     let mut app = TracetiumApp::new();
-    app.pdn.in_menus = true;
     app.open_project(&prj).unwrap();
     let p = app.project.as_mut().unwrap();
     p.load_board(DOC).as_ref().expect("the board is read");
@@ -156,6 +155,7 @@ fn a_run_gives_the_known_drops() {
     near(drop("P3V3"), 5.956_8e-3, 0.01);
     near(drop("GND"), 4.926_1e-3, 0.01);
     assert_eq!(h.state().pdn.panel.step, Step::Results);
+    assert!(h.query_by_label(tr_pdn_report::NOT_MEASURED).is_some());
     assert!(
         messages(&h).starts_with("Power Analysis Sample.PcbDoc: 2 rails, 0 places over a limit")
     );
@@ -549,6 +549,7 @@ fn the_report_is_written() {
         "J1.1",
         "U1",
         "Estimate - change it to the value of your design",
+        tr_pdn_report::NOT_MEASURED,
     ] {
         assert!(page.contains(text), "{text}");
     }
@@ -599,4 +600,205 @@ fn coarse_detail_is_one_step_and_a_new_run() {
     );
     h.state_mut().undo_power_setup(DOC, true);
     assert_eq!(setup(&mut h), steps);
+}
+
+/// The board file of the sample folder (`Power/Power.PcbDoc`, the board of the installed test) carries the same copper
+/// as the board of the case: the same objects in the same places and the drops worked out by hand.
+#[test]
+fn the_sample_file_gives_the_known_drops() {
+    let mut h = start("file", {
+        let dir = std::env::temp_dir().join(format!("tr-ui-pdnr-{}-power", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Power.PcbDoc");
+        tr_io_refeda::sample::write_power_pcbdoc(&path).unwrap();
+        let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        board
+    });
+    let shapes = |b: &Board| {
+        // the file counts in steps of 2.54 nm
+        let near = |v: i64| (v as f64 / 1e6).round() as i64;
+        let mut all: Vec<String> = Vec::new();
+        for t in b.tracks().iter() {
+            let ends = [t.start.x, t.start.y, t.end.x, t.end.y, t.width].map(near);
+            all.push(format!("track {:?} {ends:?}", t.layer));
+        }
+        for f in b.fills().iter() {
+            let ends = [f.corner1.x, f.corner1.y, f.corner2.x, f.corner2.y].map(near);
+            all.push(format!("fill {:?} {ends:?}", f.layer));
+        }
+        for v in b.vias().iter() {
+            all.push(format!(
+                "via {:?}",
+                [v.position.x, v.position.y, v.diameter].map(near)
+            ));
+        }
+        for p in b.pads().iter() {
+            let at = [p.position.x, p.position.y].map(near);
+            all.push(format!("pad {} {at:?}", p.name));
+        }
+        all.sort();
+        all
+    };
+    let want = shapes(&tr_pdn_cases::sample_board());
+    assert_eq!(shapes(&editor(&mut h).board), want);
+    fill(&mut h);
+    run(&mut h, "Run Analysis");
+    let rails = &done(&h).result.rails;
+    let drop = |net: &str| {
+        let r = rails.iter().find(|r| r.net == NetKey(net.into()));
+        r.unwrap().worst_drop
+    };
+    near(drop("P3V3"), 5.956_8e-3, 0.01);
+    near(drop("GND"), 4.926_1e-3, 0.01);
+}
+
+/// The project of the sample folder with a schematic: J1 on one sheet, U1 on another.
+/// `patch`: (sheet, text, text of the same length) changed in the files before the project is opened.
+fn with_sheets(tag: &str, patch: &[(&str, &str, &str)]) -> H {
+    let dir = std::env::temp_dir().join(format!("tr-ui-pdnr-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let prj = tr_io_refeda::sample::write_power_sheets_project(&dir).unwrap();
+    for (sheet, from, to) in patch {
+        assert_eq!(from.len(), to.len());
+        let path = dir.join("PowerSheets").join(sheet);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let hits: Vec<usize> = (0..bytes.len() - from.len())
+            .filter(|i| bytes[*i..].starts_with(from.as_bytes()))
+            .collect();
+        assert!(!hits.is_empty(), "{sheet}: {from}");
+        for i in hits {
+            bytes[i..i + to.len()].copy_from_slice(to.as_bytes());
+        }
+        std::fs::write(&path, bytes).unwrap();
+    }
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(SHEETS);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1700.0, 950.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run_steps(4);
+    h.state_mut().show_power_analysis();
+    h.run_steps(6);
+    h
+}
+
+const SHEETS: &str = "PowerSheets.PcbDoc";
+
+/// The setup made in the panel: `ticks` choose the nets, the load comes from the drawing.
+fn fill_from_sheets(h: &mut H, ticks: &[&str], load: &str) {
+    for tick in ticks {
+        click(h, tick);
+    }
+    click(h, "2 Sources and Loads");
+    click(h, "Add J1 as");
+    click(h, "Voltage Source");
+    // the load is there already: its supply pins have the electrical type Power
+    for (field, text) in [("J1 Voltage", "3.3 V"), (&format!("{load} Current"), "2 A")] {
+        h.get_by_role_and_label(Role::TextInput, field).focus();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::TextInput, field)
+            .type_text(text);
+        h.key_press(Key::Enter);
+        h.run_steps(4);
+    }
+    click(h, "3 Limits");
+    h.get_by_role_and_label(Role::TextInput, "Via plating")
+        .focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Via plating")
+        .type_text("25 µm");
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+}
+
+fn finished(h: &H) -> &Analysis {
+    let runs = &h.state().pdn.runs;
+    let Some(done) = runs.done(SHEETS) else {
+        panic!("no result: {}", messages(h));
+    };
+    &done.analysis
+}
+
+/// The details of the assumption about pins the schematic has elsewhere.
+fn differences(a: &Analysis) -> Vec<&str> {
+    let all = a.result.assumptions.iter();
+    all.filter(|a| a.code == tr_pdn_report::SCHEMATIC_DIFFERS)
+        .map(|a| a.detail.as_str())
+        .collect()
+}
+
+#[test]
+fn a_project_with_a_schematic_gives_the_known_drops() {
+    let mut h = with_sheets("sheets", &[]);
+    fill_from_sheets(&mut h, &["Tick 2 Proposed"], "U1");
+    run(&mut h, "Run Analysis");
+    let a = finished(&h);
+    for (net, volts) in [("P3V3", 5.956_8e-3), ("GND", 4.926_1e-3)] {
+        let rail = a.result.rails.iter().find(|r| r.net.0 == net).unwrap();
+        near(rail.worst_drop, volts, 0.01);
+    }
+    assert_eq!(differences(a), Vec::<&str>::new());
+}
+
+/// Schematic and board are not in step: the user learns which pin the result does not count.
+#[test]
+fn a_pin_drawn_on_another_net_is_named_with_the_result() {
+    let port = "Location.X=500|Location.Y=400|Orientation=1|Text=P3V3|";
+    let other = "Location.X=500|Location.Y=400|Orientation=1|Text=P5V0|";
+    let mut h = with_sheets("pin-elsewhere", &[("Load.SchDoc", port, other)]);
+    fill_from_sheets(&mut h, &["P3V3", "GND"], "U1");
+    run(&mut h, "Run Analysis");
+    let said =
+        "U1.2 is on P3V3 on the board and on P5V0 in the schematic; it carries no current here";
+    assert_eq!(differences(finished(&h)), [said]);
+    click(&mut h, "Assumptions");
+    assert!(has(&h, "Schematic and board differ"));
+    assert!(has(&h, said));
+}
+
+/// A thermal pad often has no name. On a board without a schematic nothing is said about a schematic.
+#[test]
+fn a_pad_without_a_name_is_told_as_such() {
+    let mut h = start("unnamed-pad", {
+        let mut b = tr_model::BoardBuilder::from_board(tr_pdn_cases::sample_board());
+        let load = b.board().components().iter().find(|c| c.designator == "U1");
+        let load = load.unwrap().id;
+        let ground = b.board().pads_of(load).find(|p| p.name == "3").unwrap();
+        let (at, net) = (ground.position, ground.net);
+        let shape = tr_model::PadShape::rect(tr_model::mil(20.0), tr_model::mil(20.0));
+        b.add_smd_pad(Some(load), "", at, tr_model::Layer::Copper(0), shape, net);
+        b.build()
+    });
+    fill(&mut h);
+    run(&mut h, "Run Analysis");
+    let a = done(&h);
+    assert_eq!(differences(a), Vec::<&str>::new());
+    let said = "GND: a pad of U1 has no name; it belongs to no pin and carries no current here";
+    let first = &a.result.assumptions[0];
+    assert_eq!(first.code, tr_pdn_report::COPPER_NOTE);
+    assert_eq!(first.detail, said);
+}
+
+/// A net renamed in the schematic alone, and a part with another designator there: no result, and the reason.
+#[test]
+fn names_the_board_does_not_have_are_the_reason_for_no_result() {
+    let renamed = [
+        ("Load.SchDoc", "P3V3", "P3V9"),
+        ("Supply.SchDoc", "P3V3", "P3V9"),
+    ];
+    let mut h = with_sheets("net-renamed", &renamed);
+    fill_from_sheets(&mut h, &["Tick 2 Proposed"], "U1");
+    assert!(has(&h, "The board has no net P3V9"));
+    let button = h.get_by_label("Run Analysis");
+    assert!(button.accesskit_node().is_disabled());
+
+    let mut h = with_sheets("part-renamed", &[("Load.SchDoc", "Text=U1", "Text=U7")]);
+    fill_from_sheets(&mut h, &["Tick 2 Proposed"], "U7");
+    run(&mut h, "Run Analysis");
+    assert!(h.state().pdn.runs.done(SHEETS).is_none());
+    let said = messages(&h);
+    assert!(said.contains("pin U7.1 has no pad on net P3V3"), "{said}");
 }

@@ -257,8 +257,8 @@ fn a_placed_pour_is_selectable_and_repours() {
     key(&mut h, egui::Key::Escape);
     key(&mut h, egui::Key::Escape);
     let new = polys(&board(&h)).last().unwrap().clone();
-    // a click on a free spot inside the pour selects the polygon (Properties shows it)
-    click(&mut h, view.to_screen(p(600.0, 650.0)));
+    // a click on a free spot inside the pour (right of the string "R1") selects the polygon (Properties shows it)
+    click(&mut h, view.to_screen(p(700.0, 650.0)));
     assert_eq!(selection(&h), vec![tr_model::ObjectId(new.id.0)]);
     let d0 = depth(&mut h);
     h.state_mut().repour_selected(DOC);

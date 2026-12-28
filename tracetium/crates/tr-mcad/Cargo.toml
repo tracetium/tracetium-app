@@ -17,3 +17,7 @@ tr-3d = { path = "../tr-3d" }
 tr-io-kicad = { path = "../tr-io-kicad" }
 tr-io-refeda = { path = "../tr-io-refeda" }
 tr-model = { workspace = true }
+
+[dev-dependencies]
+cfb = "0.15"
+miniz_oxide = "0.8"

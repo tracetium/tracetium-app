@@ -45,4 +45,10 @@ fn plane_connection_prefers_full_rule_and_defaults() {
     assert_eq!(v.style, ConnectStyle::Direct);
     assert_eq!(v.expansion, mil(9.0));
     assert_eq!(v.relief_angle, None);
+    // a connection set on the via itself is for polygons only (measured in the reference tool, Q-438)
+    let own = Via {
+        connect: Some(ConnectStyle::NoConnect),
+        ..via
+    };
+    assert_eq!(full.plane_connection_via(&own), v);
 }

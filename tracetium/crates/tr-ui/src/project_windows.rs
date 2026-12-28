@@ -72,6 +72,7 @@ impl TracetiumApp {
             hierarchy_choice,
             locked_ask,
             sheet_align,
+            flip_ask,
             find_similar,
             post_filter,
             pour_net_pick,
@@ -170,6 +171,7 @@ impl TracetiumApp {
         close_of(pick_choice, gone, |w| &w.doc);
         close_of(hierarchy_choice, gone, |w| &w.doc);
         close_of(locked_ask, gone, |w| &w.0);
+        close_of(flip_ask, gone, |w| w);
         close_of(&mut sheet_align.align, gone, |w| &w.0);
         close_of(&mut sheet_align.move_by, gone, |w| &w.doc);
         close_of(find_similar, gone, |w| &w.doc);
@@ -463,8 +465,9 @@ mod tests {
         "exit_confirmed",
         "requests",
         // ---- documents and windows of their own, no part of the board project: harness libraries, assemblies,
-        //      a project that is being created, the Preferences, the recent files, Help
+        //      fabrication files, a project that is being created, the Preferences, the recent files, Help
         "harness_docs",
+        "fab",
         "harness_file",
         "harness_libs",
         "close_key",
@@ -483,6 +486,8 @@ mod tests {
         "guides",
         "tour",
         "step_live",
+        "solidcraft",
+        "fusion",
         // ---- the clipboards and the library browser: made to carry objects from one project to another
         "clipboard",
         "board_clipboard",

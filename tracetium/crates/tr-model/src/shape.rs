@@ -268,4 +268,16 @@ impl Shape {
     pub fn bbox(&self) -> Rect {
         self.outer.bbox()
     }
+    /// The box of the outline and of every hole: in a damaged file a hole may lie outside the outline.
+    pub fn bbox_with_holes(&self) -> Rect {
+        self.holes
+            .iter()
+            .fold(self.bbox(), |r, h| r.union(h.bbox()))
+    }
+    pub fn translated(&self, d: Point) -> Shape {
+        Shape {
+            outer: self.outer.translated(d),
+            holes: self.holes.iter().map(|h| h.translated(d)).collect(),
+        }
+    }
 }

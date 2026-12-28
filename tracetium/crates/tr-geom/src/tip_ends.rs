@@ -148,3 +148,35 @@ pub(crate) fn insert_ends<'a>(
         on.insert(at, true);
     }
 }
+
+/// Q-433 (dense board 1071): a regrowth vertex that only touches the copper's boundary between two regrowth arcs, away
+/// from every copper vertex, is no end of a chain – the opened edges on both sides leave the copper there. It was read
+/// as one in the tiles that rounded it 16 grid units from the copper, not in the others, and a side starting there has
+/// no direction. `near_vert`: whether a copper vertex is next to a point.
+pub(crate) fn drop_touches<'a>(
+    ring: &[IP],
+    on: &mut [bool],
+    edge_tree: impl Fn() -> &'a EdgeGrid<()>,
+    near_vert: impl Fn(IP) -> bool,
+    hf: f64,
+) {
+    let n = ring.len();
+    let r2 = (CUSP_ON_CHAIN * GRID as f64).powi(2);
+    // the opened edge from vertex `i` to its neighbour `j`, h / 4 on
+    let along = |i: usize, j: usize| {
+        let (p, q) = (boolean::pt(ring[i]), boolean::pt(ring[j]));
+        let (dx, dy) = ((q.x - p.x) as f64, (q.y - p.y) as f64);
+        let l = dx.hypot(dy);
+        let f = (0.25 * hf).min(l / 2.0) / l.max(1.0);
+        let x = [p.x as f64 + dx * f, p.y as f64 + dy * f];
+        edge_tree().within(x, r2).next().is_some()
+    };
+    let was = on.to_vec();
+    for i in 0..n {
+        let (h, j) = ((i + n - 1) % n, (i + 1) % n);
+        // next to a chain only: a vertex inside a run of copper is none
+        if was[i] && !(was[h] && was[j]) && !near_vert(ring[i]) && !along(i, h) && !along(i, j) {
+            on[i] = false;
+        }
+    }
+}

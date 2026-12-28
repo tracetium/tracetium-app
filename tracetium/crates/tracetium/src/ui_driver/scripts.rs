@@ -11,6 +11,8 @@ mod assembly_parts_scripts;
 mod assembly_recovery_scripts;
 mod assembly_start_scripts;
 mod cursor_scripts;
+mod dimension_scripts;
+mod flip_scripts;
 mod footprint_model_scripts;
 mod footprint_update_scripts;
 mod guide_scripts;
@@ -19,6 +21,9 @@ mod image_scripts;
 mod kicad3d_scripts;
 mod lib_update_scripts;
 mod net_colour_scripts;
+mod pdn_scripts;
+mod port_sheet_scripts;
+mod pour_edge_scripts;
 mod region_scripts;
 mod report_scripts;
 mod reposition_scripts;
@@ -42,13 +47,16 @@ pub(super) const MODULES: &[Lookup] = &[
     assembly_start_scripts::script,
     cursor_scripts::script,
     design_sync_scripts::script,
+    dimension_scripts::script,
     eco_scripts::script,
     footprint_model_scripts::script,
+    flip_scripts::script,
     guide_scripts::script,
     hierarchy_scripts::script,
     image_scripts::script,
     kicad_scripts::script,
     kicad3d_scripts::script,
+    pdn_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,
     footprint_update_scripts::script,
@@ -56,6 +64,8 @@ pub(super) const MODULES: &[Lookup] = &[
     reposition_scripts::script,
     report_scripts::script,
     region_scripts::script,
+    pour_edge_scripts::script,
+    port_sheet_scripts::script,
     save_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,

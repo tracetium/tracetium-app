@@ -167,6 +167,8 @@ for i, s in enumerate(json.load(open(sys.argv[1]))["steps"]):
                     s.get("legacy_config_dir") or "-", grp[i][1]]))
 PY
 UI_T_DEFAULT="$UI_T"
+# Q-237: the Fusion add-in goes into a folder of the test, not into the one of the user
+export TRACETIUM_AUTODESK_DIR="$out/autodesk"
 # Q-183: steps whose sample files get a byte patch ("patch" in install_steps.json: find / replace hex, applied only when
 # the find bytes occur exactly once; the number of hits goes to patch_<script>.txt and the step's check reads it)
 python3 -c 'import json,sys; [print(s["script"]) for s in json.load(open(sys.argv[1]))["steps"] if s.get("patch")]' "$steps_json" > "$out/patch_steps.txt"
@@ -316,12 +318,23 @@ note_sheets("install_test.sh sheets_ok = sheets_ok and up.get(\"ok\") is True an
 ubr = json.load(open(os.path.join(sys.argv[6], "ui_script_boardreports.json")))
 def _report_rows(name):
     path = os.path.join(sys.argv[6], "sample_boardreports", "Project Outputs for Demo", name + ".csv")
-    return [l.split(",") for l in open(path, encoding="utf-8").read().splitlines()] if os.path.exists(path) else []
+    raw = open(path, "rb").read() if os.path.exists(path) else b""
+    # a CSV for a spreadsheet starts with the UTF-8 mark; without it the rows count as missing
+    return [l.split(",") for l in raw[3:].decode("utf-8").splitlines()] if raw[:3] == b"\xef\xbb\xbf" else []
 _br_general = _report_rows("Board Information - Demo - General")
 _br_holes = _report_rows("Board Information - Demo - Holes")
 _br_nets = _report_rows("Net Lengths - Demo - Nets")
 boardreports_ok = (["Board width", "40.000", "mm"] in _br_general and ["Board height", "30.000", "mm"] in _br_general
     and [r[0] for r in _br_holes[1:]] == ["0.305", "1.016"] and [r[2] for r in _br_nets if r[0] == "SIG"] == ["9.398"])
+# Export Excel: one sheet per table, the length of SIG is a number in it, not a text
+def _report_xlsx(name):
+    path = os.path.join(sys.argv[6], "sample_boardreports", "Project Outputs for Demo", name + ".xlsx")
+    if not os.path.exists(path): return [], ""
+    import zipfile
+    z = zipfile.ZipFile(path)
+    return [n for n in z.namelist() if n.startswith("xl/worksheets/sheet")], z.read("xl/worksheets/sheet1.xml").decode("utf-8")
+boardreports_ok = (boardreports_ok and len(_report_xlsx("Board Information - Demo")[0]) == 6 and len(_report_xlsx("Net Lengths - Demo")[0]) == 3
+    and "<v>9.398</v>" in _report_xlsx("Net Lengths - Demo")[1])
 sheets_ok = sheets_ok and ubr.get("ok") is True and ubr.get("steps_done") == ubr.get("steps_total") and boardreports_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and ubr.get(\"ok\") is True and ubr.get(\"steps_done\") == ubr.get(\"steps_total\") and boardreports_ok")
 ul = json.load(open(os.path.join(sys.argv[6], "ui_script_library.json")))
@@ -385,6 +398,27 @@ savedel_ok = (sorted(x.split("|")[1] for x in _sd) == sorted(_sd_want) and len(_
               and _sd_one("|RECORD=41|", "|Name=Rule|", "|OwnerIndex=13|"))
 sheets_ok = sheets_ok and usd.get("ok") is True and usd.get("steps_done") == usd.get("steps_total") and savedel_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and usd.get(\"ok\") is True and usd.get(\"steps_done\") == usd.get(\"steps_total\") and savedel_ok")
+# Q-548: File › Save on a board of an earlier version, opened and not edited: every patched text has its bytes again
+usrp = json.load(open(os.path.join(sys.argv[6], "ui_script_saverepair.json")))
+_srp_hits = open(os.path.join(sys.argv[6], "patch_saverepair.txt")).read().strip()
+_srp_n = open(os.path.join(sys.argv[6], "sample_saverepair", "Demo.PcbDoc"), "rb").read().count(b"\0\0\0\x80" * 2)
+saverepair_ok = _srp_hits == "1 1 1 1" and _srp_n == 4 and usrp.get("ok") is True and usrp.get("steps_done") == usrp.get("steps_total")
+print("Q-548 saverepair", saverepair_ok, "patch hits", _srp_hits, "texts", _srp_n, file=sys.stderr)
+sheets_ok = sheets_ok and saverepair_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and saverepair_ok")
+# Q-235: the preset -5 points down, the smallest sheet symbol keeps its first corner, Space turned the sample's symbol
+upsh = json.load(open(os.path.join(sys.argv[6], "ui_script_portsheet.json")))
+_pt = open(os.path.join(sys.argv[6], "sample_portsheet", "Top.SchDoc"), "rb").read()
+_pt = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=[^\x00]*", _pt)]
+def _pt_one(rec, *keys):
+    return sum(1 for x in _pt if x.startswith(rec) and all(k in x for k in keys)) == 1
+portsheet_ok = (_pt_one("|RECORD=17|", "|Text=-5|", "|Style=2|", "|Orientation=3|")
+                and _pt_one("|RECORD=15|", "|Location.X=600|", "|Location.Y=350|", "|XSize=10|", "|YSize=10|")
+                and _pt_one("|RECORD=15|", "|XSize=100|", "|YSize=200|")
+                and _pt_one("|RECORD=16|", "|Name=IN_POS|", "|Side=3|", "|DistanceFromTop=8|")
+                and _pt_one("|RECORD=16|", "|Name=LIN_TX|", "|Side=2|", "|DistanceFromTop=2|"))
+sheets_ok = sheets_ok and upsh.get("ok") is True and upsh.get("steps_done") == upsh.get("steps_total") and portsheet_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and upsh.get(\"ok\") is True and upsh.get(\"steps_done\") == upsh.get(\"steps_total\") and portsheet_ok")
 # Q-362: after File › Save As the board carries its new name at once - the ODB++ job is board2.tgz, not demo.tgz
 usn = json.load(open(os.path.join(sys.argv[6], "ui_script_saveasname.json")))
 _sn_dir = os.path.join(sys.argv[6], "sample_saveasname", "Project Outputs for Demo", "ODB")
@@ -402,6 +436,7 @@ _ojp = os.path.join(sys.argv[6], "sample_outjob", "Project Outputs for Demo", "O
 _ojl = open(_ojp, encoding="utf-8", newline="").read().split("\r\n") if os.path.isfile(_ojp) else [""] * 14
 outjob_ok = (_ojl[10] == "Units used: mm" and _ojl[12] == '"Designator","Comment","Footprint","Center-X(mm)","Center-Y(mm)","Layer","Rotation"'
              and any(l.startswith('"R1",') for l in _ojl)
+             and os.path.isfile(_ojp[:-4] + ".txt") and any(l.startswith("R1 ") for l in open(_ojp[:-4] + ".txt", encoding="utf-8"))
              and os.path.isfile(os.path.join(sys.argv[6], "sample_outjob", "Project Outputs for Demo", "OUTING_Demo_Rev_B", "Demo_BOM", "Demo_Bill of Materials.xlsx"))
              and os.path.isfile(os.path.join(sys.argv[6], "sample_outjob", "Project Outputs for Demo", "OUTING_Demo_Rev_B", "Demo_GerberX2", "Demo_Gerber X2 Files_Copper_Signal_Top.gbr")))
 sheets_ok = sheets_ok and uoj.get("ok") is True and uoj.get("steps_done") == uoj.get("steps_total") and outjob_ok
@@ -430,6 +465,14 @@ flip_saved = [_tf0.count(b"|LAYER=BOTTOM|"), _tf.count(b"|LAYER=BOTTOM|")]
 flip_ok = flip_saved[1] == flip_saved[0] + 1
 sheets_ok = sheets_ok and ufl.get("ok") is True and ufl.get("steps_done") == ufl.get("steps_total") and flip_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and ufl.get(\"ok\") is True and ufl.get(\"steps_done\") == ufl.get(\"steps_total\") and flip_o")
+# Edit › Move › Flip Selection: the locked R1 is on the bottom and still locked
+ufs = json.load(open(os.path.join(sys.argv[6], "ui_script_flipsel.json")))
+_tfs = open(os.path.join(sys.argv[6], "sample_flipsel", "Demo.PcbDoc"), "rb").read()
+flipsel_saved = [_tfs.count(b"|LAYER=BOTTOM|") - _tf0.count(b"|LAYER=BOTTOM|"), _tfs.count(b"|LOCKED=TRUE") - _tf0.count(b"|LOCKED=TRUE")]
+flipsel_ok = ufs.get("ok") is True and ufs.get("steps_done") == ufs.get("steps_total") and flipsel_saved == [1, 1]
+print("flipsel", ufs.get("ok"), f'{ufs.get("steps_done")}/{ufs.get("steps_total")}', "saved", flipsel_saved, file=sys.stderr)
+sheets_ok = sheets_ok and flipsel_ok
+note_sheets("flipsel: the ui-script or the saved side and lock of R1")
 sheets_ok = sheets_ok and ubs.get("ok") is True and ubs.get("steps_done") == ubs.get("steps_total") and bus_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and ubs.get(\"ok\") is True and ubs.get(\"steps_done\") == ubs.get(\"steps_total\") and bus_ok")
 uks = json.load(open(os.path.join(sys.argv[6], "ui_script_keys.json")))
@@ -517,8 +560,10 @@ bprops_saved = [_tb.count(b"|X=700mil|"), _tb.count(_st.pack("<5i", 6300000, 600
                 # writer v4: designator R1 → R7, comment 10k → 4k7 (Texts6 string blocks: length byte + Latin-1)
                 _tb.count(b"\x02R7"), _tb.count(b"\x034k7"), _tb.count(b"\x02R1"),
                 # typed rotation 30 (not a 90° step)
-                _tb.count(b"|ROTATION= 3.00000000000000E+0001|")]
-bprops_ok = bprops_saved == [1, 1, 1, 1, 1, 0, 1]
+                _tb.count(b"|ROTATION= 3.00000000000000E+0001|"),
+                # the designator string moved on its own to X = 30 mm
+                _tb.count(_st.pack("<2i", 11811024, 6346410))]
+bprops_ok = bprops_saved == [1, 1, 1, 1, 1, 0, 1, 1]
 sheets_ok = sheets_ok and ubp.get("ok") is True and ubp.get("steps_done") == ubp.get("steps_total") and bprops_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and ubp.get(\"ok\") is True and ubp.get(\"steps_done\") == ubp.get(\"steps_total\") and bprops")
 # R3 locked free pad: the TH pad at (300,900) mil (geometry block: layer 74, flags u16, 10 bytes, x / y i32 in
@@ -589,14 +634,15 @@ placestring_ok = placestring_saved == 2
 sheets_ok = sheets_ok and upst.get("ok") is True and upst.get("steps_done") == upst.get("steps_total") and placestring_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and upst.get(\"ok\") is True and upst.get(\"steps_done\") == upst.get(\"steps_total\") and pla")
 # gap 8 Place › Solid Region: two free copper regions in BOTH region streams (props "KIND=0|SUBPOLYINDEX=-1" 4 times –
-# the sample's pour fill record has SUBPOLYINDEX=0, and it has no board region record, Q-224), the first square's corner (250,1100) mil stored as an i32 pair
+# the sample's pour fill record has SUBPOLYINDEX=0 – and once more in the sample's board region record, Q-043: 5 in
+# the file), the first square's corner (250,1100) mil stored as an i32 pair
 # (shape-based vertex, within 0.1 mm), the pasted-then-deleted copy (~644,1100) not stored
 uprg = json.load(open(os.path.join(sys.argv[6], "ui_script_placeregion.json")))
 _prg = open(os.path.join(sys.argv[6], "sample_placeregion", "Demo.PcbDoc"), "rb").read()
 _prg_q = [_st.unpack_from("<2i", _prg, i) for i in range(len(_prg) - 7)]
 _prg_near = lambda w: sum(1 for q in _prg_q if all(abs(a - b * 10000) <= 39370 for a, b in zip(q, w)))
 placeregion_saved = [_prg.count(b"KIND=0|SUBPOLYINDEX=-1"), _prg_near((250, 1100)), _prg_near((644, 1100))]
-placeregion_ok = placeregion_saved[0] == 4 and placeregion_saved[1] >= 1 and placeregion_saved[2] == 0
+placeregion_ok = placeregion_saved[0] == 5 and placeregion_saved[1] >= 1 and placeregion_saved[2] == 0
 sheets_ok = sheets_ok and uprg.get("ok") is True and uprg.get("steps_done") == uprg.get("steps_total") and placeregion_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and uprg.get(\"ok\") is True and uprg.get(\"steps_done\") == uprg.get(\"steps_total\") and pla")
 # Q-236 step 2 (D-129): the editor beta notice once per project session (Messages row + canvas Dismiss), ui-script only
@@ -1152,6 +1198,15 @@ fpupdate_ok = fpupdate_saved and ufpu.get("ok") is True and ufpu.get("steps_done
 sheets_ok = sheets_ok and fpupdate_ok
 note_sheets("install_test.sh fpupdate_ok")
 print("fpupdate", fpupdate_saved, ufpu.get("steps_done"), "/", ufpu.get("steps_total"), file=sys.stderr)
+# QUEUE Q-456: pouredge – the GND pour dragged over the right board edge (40 mm): its copper beyond 40.5 mm is in the
+# Gerber file of the bottom layer, and the script has seen the warning at the output and in Order PCB
+uo456 = json.load(open(os.path.join(sys.argv[6], "ui_script_pouredge.json")))
+_o456 = open(os.path.join(sys.argv[6], "sample_pouredge", "Project Outputs for Demo", "Gerber", "copper_l2.gbr")).read()
+pouredge_copper = max((int(x) for x in _re.findall(r"(?m)^X(\d+)Y", _o456)), default=0) > 40500000
+pouredge_ok = pouredge_copper and uo456.get("ok") is True and uo456.get("steps_done") == uo456.get("steps_total")
+sheets_ok = sheets_ok and pouredge_ok
+note_sheets("install_test.sh Q-456 pouredge_ok")
+print("Q-456 pouredge", pouredge_copper, uo456.get("steps_done"), "/", uo456.get("steps_total"), file=sys.stderr)
 # QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
 uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
 _o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()
@@ -1229,6 +1284,44 @@ pinshort_ok = pinshort_report and uq285.get("ok") is True and uq285.get("steps_d
 sheets_ok = sheets_ok and pinshort_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and pinshort_ok")
 print("Q-285 pinshort", pinshort_ok, uq285.get("steps_done"), "/", uq285.get("steps_total"), "report", pinshort_report, file=sys.stderr)
+# pdn / pdnerr – Power Analysis on Power/Power.PrjPcb: the report holds the drops worked out by hand (2 A: 5.957 mV in
+# P3V3, 4.926 mV in GND), the setup lies beside the project; the sample writes the board before the project file, so a
+# board file that is not newer than the project file was never written again
+def _pdn(report, sample, name="Power"):
+    r = json.load(open(os.path.join(sys.argv[6], report)))
+    d = os.path.join(sys.argv[6], sample, name)
+    steps = r.get("ok") is True and r.get("steps_done") == r.get("steps_total")
+    return steps and os.path.getmtime(os.path.join(d, name + ".PcbDoc")) <= os.path.getmtime(os.path.join(d, name + ".PrjPcb")), d
+pdn_ok, _pdn_d = _pdn("ui_script_pdn.json", "sample_pdn")
+def _pdn_report(d, name):
+    page = os.path.join(d, "Project Outputs for " + name, "Power Analysis - " + name + ".html")
+    html = open(page, encoding="utf-8").read() if os.path.exists(page) else ""
+    drops = [_re.search(r"<td>" + n + r"</td>.*?>([0-9.]+) mV<", html) for n in ("P3V3", "GND")]
+    drops = [float(m.group(1)) if m else 0.0 for m in drops]
+    return html, drops, all(abs(d - w) <= 0.01 * w for d, w in zip(drops, (5.957, 4.926)))
+_pdn_html, pdn_drops, _pdn_known = _pdn_report(_pdn_d, "Power")
+pdn_ok = pdn_ok and _pdn_known
+pdn_ok = pdn_ok and "not yet against a measured board" in _pdn_html
+_pdn_file = os.path.join(_pdn_d, "Power.TrPdn")
+pdn_ok = pdn_ok and os.path.exists(_pdn_file) and '"current_ua": 2000000' in open(_pdn_file, encoding="utf-8").read()
+pdnerr_ok, _pdn_e = _pdn("ui_script_pdnerr.json", "sample_pdnerr")
+pdnerr_ok = pdnerr_ok and not os.path.exists(os.path.join(_pdn_e, "Power.TrPdn"))
+# pdnsch – the same board with its schematic: the same drops
+pdnsch_ok, _pdn_s = _pdn("ui_script_pdnsch.json", "sample_pdnsch", "PowerSheets")
+_pdnsch_html, pdnsch_drops, _pdnsch_known = _pdn_report(_pdn_s, "PowerSheets")
+pdnsch_ok = pdnsch_ok and _pdnsch_known and "Schematic and board differ" not in _pdnsch_html
+# pdnz – the impedance of a rail: the values the board does not give are saved with the setup, the load too
+pdnz_ok, _pdn_z = _pdn("ui_script_pdnz.json", "sample_pdnz", "PowerPlanes")
+_pdnz_file = os.path.join(_pdn_z, "PowerPlanes.TrPdn")
+_pdnz_set = json.load(open(_pdnz_file, encoding="utf-8")).get("impedance", []) if os.path.exists(_pdnz_file) else []
+pdnz_ok = pdnz_ok and len(_pdnz_set) == 1 and _pdnz_set[0]["load"]["designator"] == "U1"
+pdnz_ok = pdnz_ok and [c["esr_uohm"] for c in _pdnz_set[0]["capacitors"]] == [5000, 20000, 20000, 20000]
+_pdnz_page = os.path.join(_pdn_z, "Project Outputs for PowerPlanes", "Impedance - PowerPlanes.html")
+_pdnz_html = open(_pdnz_page, encoding="utf-8").read() if os.path.exists(_pdnz_page) else ""
+pdnz_ok = pdnz_ok and "Proposed capacitors (1)" in _pdnz_html and "not yet against a measured board" in _pdnz_html
+sheets_ok = sheets_ok and pdn_ok and pdnerr_ok and pdnsch_ok and pdnz_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and pdn_ok and pdnerr_ok and pdnsch_ok and pdnz_ok")
+print("Power Analysis pdn", pdn_ok, "drops in mV", pdn_drops, "pdnerr", pdnerr_ok, "pdnsch", pdnsch_ok, pdnsch_drops, "pdnz", pdnz_ok, file=sys.stderr)
 # QUEUE Q-033: electrical grid while dragging / pasting (file units of 10 mil, Snap Grid 10 mil): the pasted copy of R1
 # sits at 300,160 (its pin 1 end on the junction; the grid alone gives 299,162), the dragged R1 at 500,240 (pin 2 end on
 # the SIG port; the grid alone gives 499,242)
@@ -1823,7 +1916,8 @@ m1_outputs = ["%TF.FileFunction,Copper,L1,Top" in _m1o_rd("Gerber", "copper_l1.g
               "%TF.FileFunction,Copper,L2,Bot" in _m1o_rd("Gerber", "copper_l2.gbr") and "%TO.N,GND*%" in _m1o_rd("Gerber", "copper_l2.gbr") and "%TO.N,VCC*%" not in _m1o_rd("Gerber", "copper_l2.gbr"),
               "T1C0.711200" in _m1o_drl and "X51.000000Y51.000000" in _m1o_drl and "X63.500000Y51.000000" in _m1o_drl and len(_re.findall(r"(?m)^X[0-9.]+Y[0-9.]+$", _m1o_drl)) == 3,
               _m1o_pp[:1] == ["Designator"] and sorted(_m1o_pp[1:]) == sorted(f"R{i}" for i in range(1, 21)),
-              any(l.startswith("1,20,") and ",R0603," in l and "R1, R2, " in l and "R20" in l for l in _m1o_rd("BOM", "PCB1 BOM.csv").splitlines()),
+              # the BOM of the Reports menu is for a spreadsheet: it starts with the UTF-8 mark, the pick and place file does not
+              _m1o_rd("BOM", "PCB1 BOM.csv").startswith("\ufeff") and any(l.startswith("1,20,") and ",R0603," in l and "R1, R2, " in l and "R20" in l for l in _m1o_rd("BOM", "PCB1 BOM.csv").splitlines()),
               _m1o_pdf[:5] == b"%PDF-" and len(_re.findall(rb"/Type\s*/Page\b", _m1o_pdf)) >= 2]
 sheets_ok = sheets_ok and m1_outputs == [True] * 6
 note_sheets("install_test.sh Q-096 m1_outputs")
@@ -1913,7 +2007,8 @@ sheets_ok = sheets_ok and q053_polyops_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q053_polyops_ok")
 print("Q-053 polyops", uq53p.get("ok"), uq53p.get("steps_done"), "/", uq53p.get("steps_total"), polyops_saved, file=sys.stderr)
 # QUEUE Q-520: regionarc – an arc on a copper region with a hole: both region streams of the saved board hold the region
-# on TOP with one hole (the u16 eight bytes before the text), without arcs, its outline as more than 20 corners
+# on TOP with one hole (the u16 eight bytes before the text); its outline has more than 20 corners in Regions6 and one arc
+# (first byte of a 37-byte corner) in ShapeBasedRegions6
 ura520 = json.load(open(os.path.join(sys.argv[6], "ui_script_regionarc.json")))
 _ra520d = os.path.join(sys.argv[6], "sample_regionarc", "Demo.PcbDoc")
 regionarc_saved = []
@@ -1923,7 +2018,9 @@ for _ra520s in ("Regions6/Data", "ShapeBasedRegions6/Data"):
     while _ra520i >= 0:
         _ra520e = _ra520.find(b"\0", _ra520i)
         if _ra520[_ra520i - 8] == 1:
-            regionarc_saved.append(b"|ISSHAPEBASED=FALSE" in _ra520[_ra520i:_ra520e] and int.from_bytes(_ra520[_ra520e + 1:_ra520e + 5], "little") > 20)
+            _ra520n = int.from_bytes(_ra520[_ra520e + 1:_ra520e + 5], "little")
+            _ra520a = sum(_ra520[_ra520e + 5 + 37 * k] == 1 for k in range(_ra520n)) if "Shape" in _ra520s else None
+            regionarc_saved.append(b"|ISSHAPEBASED=TRUE" in _ra520[_ra520i:_ra520e] and (_ra520n > 20 if _ra520a is None else _ra520a == 1))
         _ra520i = _ra520.find(b"V7_LAYER=TOP|", _ra520e)
 regionarc_ok = regionarc_saved == [True, True] and ura520.get("ok") is True and ura520.get("steps_done") == ura520.get("steps_total")
 sheets_ok = sheets_ok and regionarc_ok
@@ -1992,6 +2089,17 @@ q113_ok = q113_saved == [True] * 3 and uq113.get("ok") is True and uq113.get("st
 sheets_ok = sheets_ok and q113_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q113_ok")
 print("Q-113 q113dims", uq113.get("ok"), uq113.get("steps_done"), "/", uq113.get("steps_total"), q113_saved, file=sys.stderr)
+# Q-137: q137kinds – the saved DimensionKinds.PcbDoc: seven dimension records left (the leader exploded, the
+# radius free without its arc), arc 2 now named as arc 1, the diameter on the top of its smaller arc (500 + 170 mil), the leader's words in Texts6
+uq137 = json.load(open(os.path.join(sys.argv[6], "ui_script_q137kinds.json")))
+_q137f = os.path.join(sys.argv[6], "sample_q137kinds", "DimensionKinds", "DimensionKinds.PcbDoc")
+_q137d = _cfb_stream(_q137f, "Dimensions6/Data").decode("latin1")
+_q137t = _cfb_stream(_q137f, "Texts6/Data")
+q137_saved = [_q137d.count("DIMENSIONKIND=") == 7, "DIMENSIONKIND=4|" not in _q137d, "|REFERENCE0OBJECTSTRING=NoObject|" in _q137d.split("DIMENSIONKIND=3|")[-1].split("\0")[0], "REFERENCE0PRIM=1|REFERENCE0OBJECTID=1|" in _q137d and "REFERENCE0PRIM=2|REFERENCE0OBJECTID=1|" not in _q137d, "REFERENCE0POINTY=670mil" in _q137d, b"Fiducial" in _q137t]
+q137_ok = q137_saved == [True] * 6 and uq137.get("ok") is True and uq137.get("steps_done") == uq137.get("steps_total")
+sheets_ok = sheets_ok and q137_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q137_ok")
+print("Q-137 q137kinds", uq137.get("ok"), uq137.get("steps_done"), "/", uq137.get("steps_total"), q137_saved, file=sys.stderr)
 # QUEUE Q-131: q131dims – the saved Dimensions.PcbDoc: ONE dimension record (the other exploded) with its text moved
 # by hand (TEXTPOSITION=Manual), both references free (NoObject) and turned to 31.228 degrees; the exploded string
 # 12.70mm written in the dimension's TrueType font (Consolas, UTF-16 in Texts6)
@@ -2142,7 +2250,11 @@ mlib_saved = ["DocumentPath=Lib.SchLib" in _mlibp, "DocumentPath=Lib.PcbLib" in 
               os.path.isfile(_mlibl) and b"|modelname=c_0603_v7" in _cfb_stream(_mlibl, "TWO_PIN/Data").lower(),
               os.path.isfile(_mlibl) and all(_q377_body_first(_cfb_stream(_mlibl, n + "/Data")) for n in ("CAP", "LED")),
               os.path.isfile(_mlibl) and all(_q329_comment(_cfb_stream(_mlibl, n + "/Data"), t) for n, t in (("CAP", b"TEXT=100n"), ("LED", b"TEXT=*"), ("TWO_PIN", b"TEXT=TWO_PIN")))]
-mlib_ok = mlib_saved == [True] * 11 and umlib.get("ok") is True and umlib.get("steps_done") == umlib.get("steps_total")
+# the impedance tools: the ESR they were given and the load are in the setup saved beside the sample
+_mlibz = os.path.join(sys.argv[6], "sample_mcp_lib", "PowerPlanes", "PowerPlanes.TrPdn")
+_mlibz = json.load(open(_mlibz, encoding="utf-8")).get("impedance", []) if os.path.isfile(_mlibz) else []
+mlib_saved.append(len(_mlibz) == 1 and _mlibz[0]["load"]["designator"] == "U1" and [c["esr_uohm"] for c in _mlibz[0]["capacitors"]] == [5000, 20000, 20000, 20000])
+mlib_ok = mlib_saved == [True] * 12 and umlib.get("ok") is True and umlib.get("steps_done") == umlib.get("steps_total")
 sheets_ok = sheets_ok and mlib_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mlib_ok")
 print("Q-302/Q-330 mcp_lib", umlib.get("ok"), f'{umlib.get("steps_done")}/{umlib.get("steps_total")}', "saved", mlib_saved, file=sys.stderr)
@@ -2510,7 +2622,7 @@ sheets_ok = sheets_ok and q353_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q353_ok")
 print("Q-353 newtmpl", q353_ok, _nt0, f'{uq353.get("steps_done")}/{uq353.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-354 step 4: addnewlib – Add New to Project › Schematic Library / PCB Library saved Schlib1.SchLib (Component_1)
-# and PcbLib1.PcbLib (PCBComponent_1) beside Demo.PrjPcb, both listed in it; kicadaddnew – Add New › Schematic on the KiCad
+# and PcbLib1.PcbLib (PCBComponent_1 and the drawn TESTPOINT) beside Demo.PrjPcb, both listed in it; kicadaddnew – Add New › Schematic on the KiCad
 # project wrote Sheet1.kicad_sch and the root demo.kicad_sch names it in its new sheet symbol
 uq354l = json.load(open(os.path.join(sys.argv[6], "ui_script_addnewlib.json")))
 uq354k = json.load(open(os.path.join(sys.argv[6], "ui_script_kicadaddnew.json")))
@@ -2521,9 +2633,9 @@ def _q354has(b, name):
     return name.encode() in b or name.encode("utf-16-le") in b
 _anl, _anp, _anj = _q354("sample_addnewlib", "Schlib1.SchLib"), _q354("sample_addnewlib", "PcbLib1.PcbLib"), _q354("sample_addnewlib", "Demo.PrjPcb")
 _ank, _anr = _q354("sample_kicadaddnew", "Sheet1.kicad_sch"), _q354("sample_kicadaddnew", "demo.kicad_sch")
-_an0 = [_q354has(_anl, "Component_1"), _q354has(_anp, "PCBComponent_1"), b"DocumentPath=Schlib1.SchLib\r\n" in _anj,
+_an0 = [_q354has(_anl, "Component_1"), _q354has(_anp, "PCBComponent_1"), _q354has(_anp, "TESTPOINT"), b"DocumentPath=Schlib1.SchLib\r\n" in _anj,
         b"DocumentPath=PcbLib1.PcbLib\r\n" in _anj, _ank.startswith(b"(kicad_sch"), b'"Sheet1.kicad_sch"' in _anr]
-q354_ok = _an0 == [True] * 6 and all(u.get("ok") is True and u.get("steps_done") == u.get("steps_total") for u in (uq354l, uq354k))
+q354_ok = _an0 == [True] * 7 and all(u.get("ok") is True and u.get("steps_done") == u.get("steps_total") for u in (uq354l, uq354k))
 sheets_ok = sheets_ok and q354_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q354_ok")
 print("Q-354 addnewlib/kicadaddnew", q354_ok, _an0, f'{uq354l.get("steps_done")}/{uq354l.get("steps_total")}', f'{uq354k.get("steps_done")}/{uq354k.get("steps_total")}', file=sys.stderr)
@@ -2548,8 +2660,10 @@ uq325 = json.load(open(os.path.join(sys.argv[6], "ui_script_refusedvalue.json"))
 _rv = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_refusedvalue", "Child.SchDoc"), "rb").read())]
 # Q-326: the switch through File › Recent Projects wrote nothing to the other sample – its R1 keeps Location.X=300
 _rvo = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=1\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_refusedvalue_other", "Child.SchDoc"), "rb").read())]
-refused_saved = [any("|Location.X=250|" in x for x in _rv), not any("|Location.X=300|" in x for x in _rv), any("|Location.X=300|" in x for x in _rvo)]
-q325_ok = refused_saved == [True] * 3 and uq325.get("ok") is True and uq325.get("steps_done") == uq325.get("steps_total")
+# a "|" typed into the Designator is refused: the saved record still says R1
+_rvd = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=34\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_refusedvalue", "Child.SchDoc"), "rb").read())]
+refused_saved = [any("|Location.X=250|" in x for x in _rv), not any("|Location.X=300|" in x for x in _rv), any("|Location.X=300|" in x for x in _rvo), any("|Text=R1|" in x for x in _rvd)]
+q325_ok = refused_saved == [True] * 4 and uq325.get("ok") is True and uq325.get("steps_done") == uq325.get("steps_total")
 sheets_ok = sheets_ok and q325_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q325_ok")
 print("Q-325 refusedvalue", refused_saved, f'{uq325.get("steps_done")}/{uq325.get("steps_total")}', file=sys.stderr)
@@ -2606,9 +2720,9 @@ q349_ok = partprops_saved == [True] * 6 and uq349.get("ok") is True and uq349.ge
 sheets_ok = sheets_ok and q349_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q349_ok")
 print("Q-349 partprops", partprops_saved, f'{uq349.get("steps_done")}/{uq349.get("steps_total")}', file=sys.stderr)
-# Q-250: damagedlibs - two damaged libraries open and Messages names what could not be read (both patches hit once)
+# Q-250: damagedlibs - two damaged libraries and a board with an unusable rule length open and Messages names what could not be read (all patches hit once)
 uq250 = json.load(open(os.path.join(sys.argv[6], "ui_script_damagedlibs.json")))
-q250_ok = open(os.path.join(sys.argv[6], "patch_damagedlibs.txt")).read().split() == ["1", "1"] and uq250.get("ok") is True and uq250.get("steps_done") == uq250.get("steps_total")
+q250_ok = open(os.path.join(sys.argv[6], "patch_damagedlibs.txt")).read().split() == ["1"] * 3 and uq250.get("ok") is True and uq250.get("steps_done") == uq250.get("steps_total")
 sheets_ok = sheets_ok and q250_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q250_ok")
 print("Q-250 damagedlibs", q250_ok, f'{uq250.get("steps_done")}/{uq250.get("steps_total")}', file=sys.stderr)
@@ -3261,6 +3375,19 @@ q151_ok = dfmfiles_saved == [True] * 4 and uq151.get("ok") is True and uq151.get
 print("Q-151 dfmfiles", q151_ok, uq151.get("steps_done"), "/", uq151.get("steps_total"), dfmfiles_saved, file=sys.stderr)
 sheets_ok = sheets_ok and q151_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q151_ok")
+# QUEUE Q-357: fabview – File › Open Fabrication Files… on the files the board's Gerber output wrote (layer list, click,
+# measuring, DFM check, Esc) is checked by the ui-script itself; here: the screenshot is a picture and the viewer put
+# nothing beside the project (no DFM report page)
+uq357 = json.load(open(os.path.join(sys.argv[6], "ui_script_fabview.json")))
+_q357dir = os.path.join(sys.argv[6], "sample_fabview")
+_q357png = os.path.join(_q357dir, "fabview.png")
+_q357shot = os.path.isfile(_q357png) and open(_q357png, "rb").read(8) == b"\x89PNG\r\n\x1a\n"
+_q357out = os.path.join(_q357dir, "Violations", "Project Outputs for Violations")
+_q357only = os.path.isdir(_q357out) and os.listdir(_q357out) == ["Gerber"]
+q357_ok = _q357shot and _q357only and uq357.get("ok") is True and uq357.get("steps_done") == uq357.get("steps_total")
+print("Q-357 fabview", q357_ok, uq357.get("steps_done"), "/", uq357.get("steps_total"), "screenshot", _q357shot, "only the Gerber folder", _q357only, file=sys.stderr)
+sheets_ok = sheets_ok and q357_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q357_ok")
 # QUEUE Q-183: regionbad – the sample board with a damaged pour fill region (ring count larger than its record, patched
 # once) opens and Repour All works; the ui-script checks the window, here: the patch hit exactly once
 uq183 = json.load(open(os.path.join(sys.argv[6], "ui_script_regionbad.json")))
@@ -4031,6 +4158,19 @@ mbstep_ok = (_mst_file and _mst_kept and umst.get("ok") is True and umst.get("st
 print("Q-237 mbstep", mbstep_ok, umst.get("steps_done"), "/", umst.get("steps_total"), "file", _mst_file, len(_mst_text), "kept", _mst_kept, file=sys.stderr)
 sheets_ok = sheets_ok and mbstep_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbstep_ok")
+# QUEUE Q-237: mbsolid – the window of the live link to SolidCraft, on a machine without SolidCraft; the package carries
+# the plugin (asserted by the script). Here: the choice to follow every save is kept in the config folder; the Fusion
+# add-in is where Fusion looks for it (TRACETIUM_AUTODESK_DIR) and names the installed program (compared as text: the
+# package is already removed here)
+umso = json.load(open(os.path.join(sys.argv[6], "ui_script_mbsolid.json")))
+_mso_kept = os.path.exists(os.path.join(sys.argv[6], "mbsolid_cfg", "solidcraft_live.txt"))
+_mso_add = os.path.join(sys.argv[6], "autodesk", "FusionAddins", "tracetium_fusion_live")
+_mso_fusion = (all(os.path.exists(os.path.join(_mso_add, n)) for n in ("tracetium_fusion_live.py", "tracetium_fusion_live.manifest", "link_core.py"))
+               and os.path.realpath(json.load(open(os.path.join(_mso_add, "settings.json")))["program"]) == os.path.realpath(sys.argv[4]))
+mbsolid_ok = (_mso_kept and _mso_fusion and umso.get("ok") is True and umso.get("steps_done") == umso.get("steps_total"))
+print("Q-237 mbsolid", mbsolid_ok, umso.get("steps_done"), "/", umso.get("steps_total"), "kept", _mso_kept, "Fusion add-in", _mso_fusion, file=sys.stderr)
+sheets_ok = sheets_ok and mbsolid_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbsolid_ok")
 # QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
 # up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a

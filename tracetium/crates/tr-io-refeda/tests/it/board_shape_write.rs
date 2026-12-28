@@ -1,6 +1,6 @@
 //! QUEUE Q-043 phase 7 (spec §2.3 / §11a, acceptance 5): an edited board shape is saved – the vertex series of the
 //! board record is replaced in place (every other key and the key order stay) and the ring of the one `BoardRegions`
-//! record holds the same outline flattened. Synthetic sample, which has no such record itself (Q-224).
+//! record holds the same outline flattened. Synthetic sample.
 use std::io::Read;
 use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_io_refeda::pcbwrite::write_pcbdoc;
@@ -84,33 +84,22 @@ fn with_region(path: &std::path::Path) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
-/// RefEDA makes the board region itself when it opens the board; a record without its layer stack gave false
-/// violations and no board in 3D there (measured, Q-224). Neither the sample nor a new board has one, also not after
-/// the shape was changed and saved.
+/// RefEDA makes the board region itself when it opens the board (measured, Q-224). A new board has no record of it,
+/// also not after the shape was changed and saved.
 #[test]
-fn boards_made_here_have_no_board_region_record() {
-    let dir = std::env::temp_dir().join(format!("tr-board-no-region-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("Demo.PcbDoc");
-    tr_io_refeda::sample::write_sample_pcbdoc(&path).unwrap();
-    let sample = std::fs::read(&path).unwrap();
-    assert_eq!(
-        stream(&sample, "/BoardRegions/Header").unwrap(),
-        [0, 0, 0, 0]
-    );
-    let blank = tr_io_refeda::blank::blank_pcbdoc_bytes().unwrap();
-    for template in [sample, blank] {
-        let (b, st) = read_pcbdoc_bytes("Demo", &template).unwrap();
-        assert_eq!(st.board_regions, 0);
-        let mut e = BoardBuilder::from_board(b);
-        let shape = Contour::from_points([p(0.0, 0.0), p(2000.0, 0.0), p(1000.0, 1500.0)]);
-        e.outline(shape.clone());
-        write_pcbdoc(&e.build(), &template, &path).unwrap();
-        let (back, st) = read_pcbdoc_bytes("Demo", &std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(back.outline(), &shape);
-        assert_eq!(st.board_regions, 0);
-    }
-    let _ = std::fs::remove_dir_all(&dir);
+fn a_new_board_has_no_board_region_record() {
+    let path = std::env::temp_dir().join(format!("tr-no-region-{}.PcbDoc", std::process::id()));
+    let template = tr_io_refeda::blank::blank_pcbdoc_bytes().unwrap();
+    let (b, st) = read_pcbdoc_bytes("Demo", &template).unwrap();
+    assert_eq!(st.board_regions, 0);
+    let mut e = BoardBuilder::from_board(b);
+    let shape = Contour::from_points([p(0.0, 0.0), p(2000.0, 0.0), p(1000.0, 1500.0)]);
+    e.outline(shape.clone());
+    write_pcbdoc(&e.build(), &template, &path).unwrap();
+    let (back, st) = read_pcbdoc_bytes("Demo", &std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(back.outline(), &shape);
+    assert_eq!(st.board_regions, 0);
+    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
