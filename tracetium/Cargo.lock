@@ -3996,6 +3996,7 @@ dependencies = [
  "serde_json",
  "tr-conn",
  "tr-dim",
+ "tr-geom",
  "tr-model",
  "uuid",
 ]

@@ -21,6 +21,7 @@ pub mod pcbgrid;
 pub mod pcblib;
 pub mod pcblib_model;
 pub mod pcbwrite;
+mod pcbwrite_connections;
 mod pcbwrite_dims;
 mod pcbwrite_nets;
 mod pcbwrite_origin;
