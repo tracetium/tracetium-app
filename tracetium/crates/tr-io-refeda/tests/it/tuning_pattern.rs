@@ -64,3 +64,18 @@ fn an_unknown_mode_is_said_once_for_the_board() {
         ["length tuning pattern read in part (unknown pattern mode \"7\" and 1 more)"]
     );
 }
+
+#[test]
+fn an_empty_value_and_an_incomplete_axis_are_said_for_the_board() {
+    for (record, why) in [
+        (PAIR.replace("|MODE=0", "|MODE="), "MODE has no value"),
+        (
+            PAIR.replace("|MODE=0", "|MODE=0|SX=1mil|SY=2mil|EX=3mil"),
+            "its axis is incomplete",
+        ),
+    ] {
+        let (_, stats) = read_pcbdoc_bytes("su", &file_with(&record)).unwrap();
+        let line = format!("length tuning pattern read in part ({why})");
+        assert!(stats.skipped.contains(&line), "{:?}", stats.skipped);
+    }
+}

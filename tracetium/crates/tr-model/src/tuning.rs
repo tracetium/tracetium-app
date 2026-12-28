@@ -149,14 +149,20 @@ impl TuningPattern {
 /// The lists of copper of a record: replaced and new, each for both nets of a pair.
 const LISTS: [&str; 4] = ["LINEOTHER", "LINE", "ACCLISTOTHER", "ACCLIST"];
 
+/// The fields of one piece of copper: its angles and its lengths.
+const ANGLES: [&str; 2] = ["A1", "A2"];
+const LENGTHS: [&str; 8] = ["X1", "Y1", "X2", "Y2", "X", "Y", "R", "WIDTH"];
+
 /// `ACCLIST12.X1`, `ACCLIST12X1` → (place of the list in [`LISTS`], 12, `X1`). A pair writes the dot, one net does not.
+/// `None` also for a field no piece of copper has, so that such a key does not make a piece.
 fn list_key(key: &str) -> Option<(usize, u32, &str)> {
     LISTS.iter().enumerate().find_map(|(list, name)| {
         let rest = key.strip_prefix(name)?;
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
         let (number, field) = rest.split_at(digits);
         let field = field.strip_prefix('.').unwrap_or(field);
-        Some((list, number.parse().ok()?, field))
+        let known = ANGLES.contains(&field) || LENGTHS.contains(&field);
+        known.then_some((list, number.parse().ok()?, field))
     })
 }
 
@@ -212,14 +218,12 @@ struct Piece {
 impl Piece {
     /// Take one field; `None` = no field of a piece, `Some(false)` = one that cannot be read.
     fn take(&mut self, field: &str, value: &str) -> Option<bool> {
-        if let Some(k) = ["A1", "A2"].iter().position(|a| *a == field) {
+        if let Some(k) = ANGLES.iter().position(|a| *a == field) {
             let v = number(value);
             self.angles[k] = self.angles[k].or(v);
             return Some(v.is_some());
         }
-        let name = ["X1", "Y1", "X2", "Y2", "X", "Y", "R", "WIDTH"]
-            .into_iter()
-            .find(|n| *n == field)?;
+        let name = LENGTHS.into_iter().find(|n| *n == field)?;
         let v = length(value);
         if let Some(v) = v {
             self.lengths.entry(name).or_insert(v);
@@ -291,6 +295,10 @@ fn read(u: &SmartUnion) -> TuningPattern {
         }
     }
 
+    // a key without a value is not the same as no key: the reader of the board is told
+    let blank = |key: &&str| u.param(key).is_some_and(|v| v.trim().is_empty());
+    let blanks = KEYS.iter().copied().filter(blank);
+    problems.extend(blanks.map(|key| format!("{key} has no value")));
     let text = |key: &str| u.param(key).map(str::trim).filter(|v| !v.is_empty());
     let mut len = |key: &str| {
         let v = text(key)?;
@@ -309,10 +317,14 @@ fn read(u: &SmartUnion) -> TuningPattern {
         Some("0") => len("TARGETLENGTH"),
         _ => None,
     };
+    let ends = ["SX", "SY", "EX", "EY"].map(|key| u.param(key).is_some());
+    if ends.contains(&true) && ends.contains(&false) {
+        problems.push("its axis is incomplete".into());
+    }
     let target = match text("TARGETLENGTHMODE") {
         None => None,
         Some("0") => {
-            if manual.is_none() && text("TARGETLENGTH").is_none() {
+            if u.param("TARGETLENGTH").is_none() {
                 problems.push("a typed target length without its value".into());
             }
             manual.map(TuningTarget::Manual)
@@ -355,15 +367,17 @@ fn read(u: &SmartUnion) -> TuningPattern {
         }
     };
     let owned = |key: &str| text(key).map(str::to_string);
-    let tuned = if u.kind == SmartUnion::TUNING_PAIR {
-        owned("TUNEDOBJECTDIFFPAIR").map(|pair| TunedObject::Pair {
+    let pair = u.kind == SmartUnion::TUNING_PAIR;
+    let name = ["TUNEDOBJECT", "TUNEDOBJECTDIFFPAIR"][usize::from(pair)];
+    let tuned = if pair {
+        owned(name).map(|pair| TunedObject::Pair {
             pair,
             other_net: owned("OTHERNETNAME"),
         })
     } else {
-        owned("TUNEDOBJECT").map(TunedObject::Net)
+        owned(name).map(TunedObject::Net)
     };
-    if tuned.is_none() {
+    if u.param(name).is_none() {
         problems.push("the net or pair it tunes is not named".into());
     }
     let mut outline = Vec::new();

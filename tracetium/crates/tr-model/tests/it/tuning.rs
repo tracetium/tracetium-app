@@ -148,6 +148,76 @@ fn what_cannot_be_read_is_named_and_the_rest_is_kept() {
     assert!(union(9, "|X1=1mil").tuning().is_none());
 }
 
+/// A key that is there without a value is said, a key that is not there is not.
+#[test]
+fn a_key_without_a_value_is_named() {
+    let keys = [
+        "OTHERNETNAME",
+        "MODE",
+        "STYLE",
+        "TARGETLENGTHMODE",
+        "TARGETLENGTH",
+        "CLIPTOTARGETLENGTH",
+        "AMPLITUDE",
+        "GAP",
+        "GAPINCREMENT",
+    ];
+    for key in keys {
+        for value in ["", "  "] {
+            let text = format!("|TUNEDOBJECTDIFFPAIR=USB|{key}={value}");
+            let p = union(8, &text).tuning().unwrap();
+            assert_eq!(p.problems, [format!("{key} has no value")], "{text}");
+        }
+    }
+    for (kind, key) in [(4, "TUNEDOBJECT"), (8, "TUNEDOBJECTDIFFPAIR")] {
+        let p = union(kind, &format!("|{key}= ")).tuning().unwrap();
+        assert_eq!(p.problems, [format!("{key} has no value")]);
+        assert_eq!(p.tuned, None);
+    }
+    let text = "|TUNEDOBJECT=CLK|TARGETLENGTHMODE=0|TARGETLENGTH=";
+    let p = union(4, text).tuning().unwrap();
+    assert_eq!(p.problems, ["TARGETLENGTH has no value"]);
+    let p = union(4, "|TUNEDOBJECT=CLK").tuning().unwrap();
+    assert_eq!(p.problems, Vec::<String>::new());
+}
+
+#[test]
+fn an_axis_with_some_of_its_four_numbers_is_named() {
+    let keys = ["SX", "SY", "EX", "EY"];
+    for present in 0..16 {
+        let mut text = "|TUNEDOBJECT=CLK".to_string();
+        for (k, key) in keys.iter().enumerate() {
+            if present >> k & 1 == 1 {
+                text += &format!("|{key}={}mil", k + 1);
+            }
+        }
+        let p = union(4, &text).tuning().unwrap();
+        let why: &[&str] = match present {
+            0 | 15 => &[],
+            _ => &["its axis is incomplete"],
+        };
+        assert_eq!(p.problems, why, "{text}");
+        let axis = (present == 15).then(|| (at(1.0, 2.0), at(3.0, 4.0)));
+        assert_eq!(p.axis, axis, "{text}");
+    }
+    // all four are there, one without a value
+    let p = union(4, "|TUNEDOBJECT=CLK|SX=1mil|SY=2mil|EX=3mil|EY=");
+    let p = p.tuning().unwrap();
+    assert_eq!((p.problems, p.axis), (vec!["EY has no value".into()], None));
+}
+
+#[test]
+fn an_unknown_key_of_a_list_makes_no_piece_of_copper() {
+    let text = "|TUNEDOBJECT=CLK|ACCLIST99.FUTUREKEY=1|LINE0.FUTUREKEY=abc|ACCLISTOTHER4=";
+    let p = union(4, text).tuning().unwrap();
+    assert_eq!(p.problems, Vec::<String>::new());
+    let other: Vec<&str> = p.other.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        other,
+        ["ACCLIST99.FUTUREKEY", "LINE0.FUTUREKEY", "ACCLISTOTHER4"]
+    );
+}
+
 #[test]
 fn the_nets_of_a_pair_pattern_are_both_nets_positive_first() {
     let mut b = BoardBuilder::new(2, mil(62.0));

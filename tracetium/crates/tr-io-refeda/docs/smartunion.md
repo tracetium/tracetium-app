@@ -55,8 +55,8 @@ the raw pair list and is written back unchanged.
 | `ACCLIST<n>*`, `ACCLISTOTHER<n>*` (8) | the copper, of the other net: `X1 Y1 X2 Y2` or `X Y R A1 A2`, and `WIDTH` |
 
 `ACCLIST` keys have a dot before the field in type 8 and none in type 4; the reader takes both. Any other value of `MODE`,
-`STYLE` or `TARGETLENGTHMODE` is reported in the Messages of the board. UNVERIFIED: `STYLE` 1 and `TARGETLENGTHMODE` 1
-(not measured), trombone and sawtooth on a pair, a pair pattern over a corner.
+`STYLE` or `TARGETLENGTHMODE` is reported in the Messages of the board, and so are a key without a value and an axis
+with only some of its four keys. UNVERIFIED: `STYLE` 1 and `TARGETLENGTHMODE` 1 (not measured), trombone and sawtooth on a pair, a pair pattern over a corner.
 
 The writer does not touch these records: after an edit of a member track the record still lists the old copper.
 
