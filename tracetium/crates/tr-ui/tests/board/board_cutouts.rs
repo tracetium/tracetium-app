@@ -445,7 +445,7 @@ fn board_cutout_is_a_hole_for_pours_checks_and_outputs() {
         "nothing at the new edge yet"
     );
 
-    // File › Save: KIND=3 on Multi-Layer reads back equal
+    // File › Save: the record on Multi-Layer reads back equal
     let model = board(&h);
     save(&mut h);
     let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(DOC)).unwrap();
@@ -460,7 +460,7 @@ fn board_cutout_is_a_hole_for_pours_checks_and_outputs() {
     );
     let raw = std::fs::read(dir.join(DOC)).unwrap();
     let has = |needle: &[u8]| raw.windows(needle.len()).any(|w| w == needle);
-    assert!(has(b"V7_LAYER=MULTILAYER|") && has(b"|KIND=3|"));
+    assert!(has(b"V7_LAYER=MULTILAYER|") && !has(b"|KIND=3|"));
     let (cut, pour) = now(&h);
     let fill1 = fill_of(&board(&h), pour);
 
@@ -545,16 +545,16 @@ fn a_cutout_stored_by_refeda_is_a_hole_everywhere() {
         None,
     );
     tr_io_refeda::pcbwrite::write_pcbdoc(&e.build(), &raw, &path).unwrap();
-    // our record says KIND=3 as well; without it the record is RefEDA's
-    let mut raw = std::fs::read(&path).unwrap();
-    let at: Vec<usize> = (0..raw.len() - 8)
-        .filter(|&i| raw[i..].starts_with(b"|KIND=3|"))
-        .collect();
-    assert_eq!(at.len(), 2, "one record in each region stream");
-    for i in at {
-        raw[i + 6] = b'0';
-    }
-    std::fs::write(&path, &raw).unwrap();
+    // our record has RefEDA's form: ISBOARDCUTOUT, no KIND=3
+    let count = |d: &[u8], n: &[u8]| d.windows(n.len()).filter(|w| *w == n).count();
+    let key = b"|ISBOARDCUTOUT=TRUE";
+    let before = count(&raw, key);
+    let raw = std::fs::read(&path).unwrap();
+    assert_eq!(
+        (count(&raw, key) - before, count(&raw, b"|KIND=3|")),
+        (2, 0),
+        "one record in each region stream"
+    );
 
     let mut app = TracetiumApp::new();
     app.open_project(&prj).unwrap();

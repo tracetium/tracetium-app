@@ -16,6 +16,33 @@ pub(super) fn pour_over_style(v: tr_model::PourOver) -> u8 {
     }
 }
 
+/// `edited` with the copper of `pours` as its new records hold it: outer rings clockwise, holes counter-clockwise
+/// (`region_rings` turns the others). `None` when every ring runs that way.
+pub(super) fn fills_as_written<'a>(
+    edited: &Board,
+    pours: impl Iterator<Item = &'a tr_model::PolygonId>,
+) -> Option<Board> {
+    let mut turned = None;
+    for &id in pours {
+        let Some(fill) = edited.polygon(id).and_then(|p| p.fill.as_ref()) else {
+            continue;
+        };
+        let written: Vec<_> = (fill.iter())
+            .map(|s| tr_model::Shape {
+                outer: s.outer.cw(),
+                holes: s.holes.iter().map(|h| h.ccw()).collect(),
+            })
+            .collect();
+        if written != *fill {
+            let board = turned.get_or_insert_with(|| BoardBuilder::from_board(edited.clone()));
+            if let Some(p) = board.polygon_mut(id) {
+                p.fill = Some(written);
+            }
+        }
+    }
+    turned.map(BoardBuilder::build)
+}
+
 /// Q-440: `RESTORENET` of the shelved pours is the NAME of their net (measured: `SHELVED=TRUE|RESTORELAYER=TOP|
 /// RESTORENET=N1`, the index in `NET` stays). `data`: the finished `Polygons6` records, those of the file first (deleted
 /// ones dropped), then `added`. Written where the pour is new, was shelved, changed its net or its net was renamed;

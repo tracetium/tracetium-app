@@ -111,7 +111,10 @@ fn tab_pauses_part_placement_and_the_typed_designator_counts_up() {
     assert!(h
         .query_by_label("PLACEMENT · PAUSED (Tab resumes)")
         .is_some());
-    assert!(h.query_by_label("— (none in the library part)").is_some());
+    // RES has no Comment in the library: it gets one with the part's name (measured)
+    assert!(h
+        .query_all(by().role(Role::TextInput))
+        .any(|n| n.value().as_deref() == Some("RES")));
     // a click while paused places nothing
     click(&mut h, a);
     assert_eq!(sheet(&h).of_kind(SchKind::Component).count(), n0);

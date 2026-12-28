@@ -409,6 +409,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         g.push(comment as u8); // 40: comment text
         g.push(!comment as u8); // 41: designator text
         g.resize(252, 0);
+        crate::pcbwrite::text_place::stands_at_position(&mut g);
         let mut out = vec![5u8];
         out.extend((g.len() as u32).to_le_bytes());
         out.extend(g);
@@ -466,30 +467,6 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
         }
         bin_rec(11, &b)
     };
-    // the board outline a second time, flattened (Q-043 spec §11a: every board file has ONE such record – a region
-    // record whose ring is the board shape; the writer rewrites it together with the board record's vertex series)
-    let board_region = {
-        let mut b = vec![74u8];
-        b.extend(0x000cu16.to_le_bytes());
-        b.extend([
-            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0,
-        ]);
-        let props = b"V7_LAYER=MULTILAYER|NAME=Board Region|KIND=0|SUBPOLYINDEX=-1|UNIONINDEX=0|ARCRESOLUTION=0.5mil|ISSHAPEBASED=FALSE|CAVITYHEIGHT=0mil|LAYER=KEEPOUT|KEEPOUT=TRUE|ISBOARDCUTOUT=TRUE|OBJECTKIND=BoardRegion|BENDINGLINECOUNT=0\0";
-        b.extend((props.len() as u32).to_le_bytes());
-        b.extend(props);
-        let ring = [
-            (0.0, 0.0),
-            (1574.8031, 0.0),
-            (1574.8031, 1181.1024),
-            (0.0, 1181.1024),
-        ];
-        b.extend((ring.len() as u32).to_le_bytes());
-        for (x, y) in ring {
-            b.extend((x * 10000.0f64).round().to_le_bytes());
-            b.extend((y * 10000.0f64).round().to_le_bytes());
-        }
-        bin_rec(11, &b)
-    };
     let mut c = cfb::create(path)?;
     for (name, data) in pcbdoc_file_headers() {
         c.create_stream(name)?.write_all(&data)?;
@@ -497,7 +474,10 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
     // every section also has a Header stream = u32 record count (RefEDA reads it)
     for (name, data) in [
         ("/Board6/Data", text_rec(&board)),
-        ("/BoardRegions/Data", board_region),
+        // no record: RefEDA makes the board region itself when it opens the board. One without the layer stack it
+        // belongs to (`LAYERSTACKID`; this board record has no stack ids) gave false clearance violations, no board
+        // body in 3D and no check of the outer edge (measured, Q-224)
+        ("/BoardRegions/Data", Vec::new()),
         ("/Polygons6/Data", poly),
         ("/Regions6/Data", fill_rec(false)),
         ("/ShapeBasedRegions6/Data", fill_rec(true)),
@@ -526,6 +506,7 @@ pub fn write_sample_pcbdoc(path: &Path) -> std::io::Result<()> {
             c.create_storage(dir)?;
         }
         let count: u32 = match dir {
+            "/BoardRegions" => 0,
             "/Nets6" => 4,
             "/Classes6" => 3,
             "/Components6" => 2,
@@ -661,9 +642,8 @@ pub fn write_sample_0805_pcblib(path: &Path) -> std::io::Result<()> {
     )
 }
 
-/// Model id / checksum / file name of the embedded STEP model of `SampleBody.PcbLib` (footprint `C0603M`).
+/// Model id / file name of the embedded STEP model of `SampleBody.PcbLib` (footprint `C0603M`).
 pub const SAMPLE_MODEL_ID: &str = "{5A3D0A11-0000-4000-8000-53414D504C45}";
-const SAMPLE_MODEL_CHECKSUM: u32 = 96_096_005;
 const SAMPLE_MODEL_NAME: &str = "sample_box.step";
 /// The model itself: a 1.6 × 0.8 × 0.45 mm box written by this project's own STEP writer (tr-3d `synth::box_part`).
 pub const SAMPLE_MODEL_STEP: &str = include_str!("sample_box.step");
@@ -722,11 +702,14 @@ pub fn write_sample_body_pcblib(path: &Path) -> std::io::Result<()> {
         cylinder: true,
     }));
     // C0603M
+    let checksum = crate::model_checksum::model_checksum(SAMPLE_MODEL_STEP.as_bytes());
     let mut b = pads_and_silk();
     b.extend(new_step_body(
         (mil(-32.0), mil(-16.0), mil(32.0), mil(16.0)),
+        None,
+        0,
         SAMPLE_MODEL_ID,
-        SAMPLE_MODEL_CHECKSUM,
+        checksum,
         SAMPLE_MODEL_NAME,
     ));
     // R0603V
@@ -745,7 +728,7 @@ pub fn write_sample_body_pcblib(path: &Path) -> std::io::Result<()> {
         mil(18.0),
     ));
     let model = format!(
-        "|MODELSOURCE=Undefined|ID={SAMPLE_MODEL_ID}|ROTX=0.000|ROTY=0.000|ROTZ=0.000|DZ=0|CHECKSUM={SAMPLE_MODEL_CHECKSUM}|NAME={SAMPLE_MODEL_NAME}"
+        "|MODELSOURCE=Undefined|ID={SAMPLE_MODEL_ID}|ROTX=0.000|ROTY=0.000|ROTZ=0.000|DZ=0|CHECKSUM={checksum}|NAME={SAMPLE_MODEL_NAME}"
     );
     let packed = miniz_oxide::deflate::compress_to_vec_zlib(SAMPLE_MODEL_STEP.as_bytes(), 6);
     std::fs::write(
@@ -1771,6 +1754,7 @@ fn more_violations_pcbdoc(path: &Path, fixed: bool, courtyard: bool) -> std::io:
     g.push(0);
     g.extend(mil4(5.0));
     g.resize(252, 0);
+    crate::pcbwrite::text_place::stands_at_position(&mut g);
     let mut text = vec![5u8];
     text.extend((g.len() as u32).to_le_bytes());
     text.extend(g);

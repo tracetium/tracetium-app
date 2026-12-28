@@ -127,7 +127,7 @@ pub fn extent_box(sheet: &Sheet, o: &SchObject) -> Option<Rect> {
             Some(crate::off_sheet::extent(sheet, o))
         }
         SchKind::PowerPort => {
-            // the drawn symbol of the port's Style (QUEUE Q-056)
+            // the drawn symbol of the port's Style
             let g = crate::power::glyph(o.style);
             let at = |q: (f64, f64)| {
                 let (x, y) = crate::power::to_world(o.orientation, q);
@@ -194,7 +194,7 @@ pub fn extent_box(sheet: &Sheet, o: &SchObject) -> Option<Rect> {
             Some(r)
         }
         SchKind::ParameterSet => {
-            // the measured look (QUEUE Q-228, crate::directive): strokes + the label of a Large set
+            // the measured look (crate::directive): strokes + the label of a Large set
             let look = crate::directive::look(sheet, o);
             let mut r = look.bbox;
             if let Some((at, just)) = look.label {
@@ -288,12 +288,12 @@ fn body_hit(sheet: &Sheet, id: SchId, p: Point, tol: Coord, depth: u8) -> bool {
 
 /// Topmost selectable object under `p` (world), `tol` = pick tolerance (world units).
 ///
-/// Owner click-test #2 items 4 + 5: ports, power ports and labels are hit on their drawn shape (not only the anchor
+/// Ports, power ports and labels are hit on their drawn shape (not only the anchor
 /// point); a part is hit only on its graphics and pins (+ tolerance), not on its bounding box; a visible designator /
 /// parameter text selects itself (its id is returned, its part stays put when it is dragged).
 /// The root part of a LIBRARY component document (a sheet without a page size whose only top-level part owns every
 /// primitive): in the library editor its pins, graphics and texts are edited one by one, so they count as top-level
-/// objects for picking and area selection (owner click-test #4 item 1 in the library editors).
+/// objects for picking and area selection.
 pub fn lib_root(sheet: &Sheet) -> Option<SchId> {
     if sheet.width != 0 || sheet.height != 0 {
         return None;
@@ -310,7 +310,7 @@ pub fn pick(sheet: &Sheet, p: Point, tol: Coord) -> Option<SchId> {
     pick_where(sheet, p, tol, &|_| true)
 }
 
-/// [`pick`] limited to objects `allow` accepts (Selection Filter, UX baseline gap 16): an object that is not allowed
+/// [`pick`] limited to objects `allow` accepts (Selection Filter): an object that is not allowed
 /// is skipped and the next candidate under `p` wins.
 pub fn pick_where(
     sheet: &Sheet,
@@ -352,7 +352,7 @@ pub fn pick_where(
             return Some(o.id);
         }
     }
-    // 1b) sheet entries select themselves (owner click-test #2 item 4: they drag along their symbol's edge)
+    // 1b) sheet entries select themselves (they drag along their symbol's edge)
     for o in sheet.objects.iter().rev() {
         if o.kind == SchKind::SheetEntry
             && !o.deleted
@@ -392,7 +392,7 @@ pub fn pick_where(
 }
 
 /// Every object under `p` that `allow` accepts, in the order a plain click takes them ([`pick_where`] first, then the
-/// next one with the earlier ones left out) – the overlap chooser of QUEUE Q-097.
+/// next one with the earlier ones left out) – the overlap chooser.
 pub fn pick_all_where(
     sheet: &Sheet,
     p: Point,
@@ -496,7 +496,7 @@ fn seg_touches_rect(a: Point, b: Point, r: &Rect) -> bool {
     true
 }
 
-/// Area selection (RefEDA rubber band, owner click-test #4 item 1): the top-level objects that lie fully inside `area`
+/// Area selection (RefEDA rubber band): the top-level objects that lie fully inside `area`
 /// (`touching` = false – a left→right drag) or touch it (`touching` = true – a right→left "crossing" drag). Wires,
 /// buses and lines count on their segments, everything else on the box the selection frame draws (body + shape, no
 /// part texts). Sheet entries are not collected on their own – they come with their sheet symbol.

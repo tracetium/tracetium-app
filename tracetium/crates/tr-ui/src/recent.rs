@@ -267,7 +267,7 @@ pub fn save_docs(dir: Option<&Path>, list: &[DocEntry]) -> Result<(), String> {
     write_lines(dir, DOC_FILE, lines, "Recent documents")
 }
 
-fn write_lines(
+pub(crate) fn write_lines(
     dir: Option<&Path>,
     file: &str,
     lines: impl Iterator<Item = String>,

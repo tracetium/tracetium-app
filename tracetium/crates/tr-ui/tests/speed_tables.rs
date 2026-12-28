@@ -14,6 +14,14 @@
 //!   every run starts without laid-out texts, which egui keeps from one frame to the next
 //! - whole view: the next frames of the same view
 //! - zoomed in: a frame of a window a tenth of the document wide, in its middle
+//! - pointer …: View › Cursor Information and Highlight Net Under Cursor with a pour over the bottom side: the work the
+//!   first move after an edit does once, a move, and the frame with the net of the pour bright
+//! - highlight, masked result: the bright copy of the poured net (Ctrl + click, or the pointer) and of the pour (Find
+//!   Similar Objects), made once
+//! - after an edit …: the scene again after one object moved that leaves the pour alone, all of it anew and with the
+//!   pour of the scene before
+//! - pour the bottom side, scene after it: Repour of a pour over the bottom side, and the scene with its new copper
+//! - open, poured: that board from the bytes of its file to its scene
 //! - save: the whole file again after one object moved
 //! - rule check: Tools › Design Rule Check with its default options
 use egui::{Context, LayerId, Painter, Pos2};
@@ -241,6 +249,108 @@ fn context() -> Context {
     ctx
 }
 
+/// What the pointer adds to a frame, on `b` with a poured net that has a hole for every via.
+fn pointer_rows(table: &Table, n: usize, b: &Board, view: &View) {
+    use tr_render::{board::paint_board, board_hover, board_part};
+    let mut e = BoardBuilder::from_board(b.clone());
+    let net = e.net("GND");
+    let mut copper = tr_model::Shape::new(b.outline().clone());
+    copper.holes = (b.vias().iter())
+        .map(|v| Contour::circle(v.position, v.diameter / 2 + mil(8.0)))
+        .collect();
+    let pour = e.add_polygon(
+        "GND",
+        Layer::Copper(1),
+        b.outline().clone(),
+        Some(net),
+        Default::default(),
+    );
+    e.polygon_mut(pour).unwrap().fill = Some(vec![copper]);
+    let b = e.build();
+    let (t, index) = Times::of(|| board_hover::HoverIndex::new(&b));
+    table.row(n, "pointer, first move", &t);
+    let c = b.outline().bbox().center();
+    let at = Point::new(c.x / mil(200.0) * mil(200.0), c.y / mil(200.0) * mil(200.0));
+    let find = || {
+        let hit = index.copper_at(&b, at, mil(1.0), &|_| true, None);
+        (hit, index.component_at(at))
+    };
+    let (t, (hit, _)) = Times::of(find);
+    table.row(n, "pointer, a move", &t);
+    assert_eq!(hit.and_then(|h| h.net), Some(net));
+    let scene = tr_render::board::build_scene(&b);
+    let nets = [net].into();
+    let (t, bright) = Times::of(|| board_part::net_scene(&b, Some(&scene), &nets));
+    table.row(n, "highlight, a new net", &t);
+    let ids = b.polygons().iter().map(|g| g.id.0).collect();
+    let (t, _) = Times::of(|| board_part::id_scene(&b, Some(&scene), &ids));
+    table.row(n, "masked result, new", &t);
+    let mut e = BoardBuilder::from_board(b.clone());
+    e.translate(b.texts().iter().next().unwrap().id, Point::new(mil(1.0), 0));
+    let edited = e.build();
+    let (t, anew) = Times::of(|| tr_render::board::build_scene(&edited));
+    table.row(n, "after an edit, all anew", &t);
+    let (t, kept) = Times::of(|| tr_render::board::rebuild_scene(&edited, &[], &scene, &[]).0);
+    table.row(n, "after an edit", &t);
+    for (a, k) in anew.layers.iter().zip(&kept.layers) {
+        assert!(a.pos == k.pos && a.idx == k.idx);
+    }
+    let ctx = context();
+    let mut triangles = [0; 2];
+    for (k, step) in ["whole view, poured", "the same, net bright"]
+        .into_iter()
+        .enumerate()
+    {
+        let (t, all) = Times::of(|| {
+            frame(&ctx, |p| {
+                paint_board(p, view, &scene, &|_| true, None);
+                if k == 1 {
+                    let tint = tr_render::palette::PCB_HOVER_NET;
+                    board_hover::paint_tint(p, view, &bright, &|_| true, tint);
+                }
+            })
+        });
+        table.row(n, step, &t);
+        triangles[k] = all;
+    }
+    assert!(triangles[1] > triangles[0]);
+}
+
+/// A pour over the bottom side of `b`: poured by Repour, and in the file.
+fn pour_rows(table: &Table, n: usize, b: &Board, blank: &[u8]) {
+    let mut e = BoardBuilder::from_board(b.clone());
+    let net = e.net("GND");
+    let outline = b.outline().clone();
+    // nothing on the board belongs to this net, so none of the copper is connected
+    let how = tr_model::PourSettings {
+        remove_dead_copper: false,
+        ..Default::default()
+    };
+    e.add_polygon("GND", Layer::Copper(1), outline, Some(net), how);
+    let bare = e.build();
+    let (t, (poured, _)) = Times::of(|| tr_ui::repour(&bare, None));
+    table.row(n, "pour the bottom side", &t);
+    let holes = |b: &Board| -> usize {
+        let fills = b.polygons().iter().flat_map(|g| g.fill.iter().flatten());
+        fills.map(|s| s.holes.len()).sum()
+    };
+    assert!(holes(&poured) > n / 20, "{} holes", holes(&poured));
+    let before = tr_render::board::build_scene(&bare);
+    let (t, _) = Times::of(|| tr_render::board::rebuild_scene(&poured, &[], &before, &[]));
+    table.row(n, "scene after it", &t);
+    let path = tmp("Poured.PcbDoc");
+    tr_io_refeda::pcbwrite::write_pcbdoc(&poured, blank, &path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let (t, (read, _)) = Times::of(|| {
+        let (b, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes("Poured", &bytes).unwrap();
+        let scene = tr_render::board::build_scene(&b);
+        (b, scene)
+    });
+    table.row(n, "open, poured", &t);
+    assert_eq!(holes(&read), holes(&poured));
+}
+
 #[test]
 fn board_speed_table() {
     let sizes: &[usize] = if full() {
@@ -287,6 +397,9 @@ fn board_speed_table() {
         let (t, triangles) = Times::of(|| draw(&ctx, &near, &scene));
         table.row(n, "zoomed in", &t);
         assert!(triangles > 0);
+
+        pointer_rows(&table, n, &b, &all);
+        pour_rows(&table, n, &made, &blank);
 
         let mut e = BoardBuilder::from_board(b.clone());
         let id = b.tracks().iter().find(|t| t.net.is_some()).unwrap().id;

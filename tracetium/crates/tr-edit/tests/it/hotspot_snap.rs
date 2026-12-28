@@ -1,4 +1,4 @@
-//! QUEUE Q-016 (P-schematic-0036, P-schematic-0283): electrical grid – hot spots of a sheet and the snap of an object
+//! P-schematic-0036, P-schematic-0283: electrical grid – hot spots of a sheet and the snap of an object
 //! being placed onto them.
 use tr_edit::{electrical_hotspots, hotspot_snap};
 use tr_model::sch::{Props, SchId, SchKind, SchObject, Sheet};

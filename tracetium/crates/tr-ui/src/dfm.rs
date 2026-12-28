@@ -13,6 +13,7 @@
 //! (the objects of the files are not the board's). A report file (`Project Outputs for <project>/DFM Check -
 //! <board>.html`) is written after a run when the window's Report file option is on.
 
+use crate::drc_dialog::Wake;
 use crate::{dialog_window, esc_closes, output_origin, tab_name, TracetiumApp};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -379,7 +380,7 @@ impl TracetiumApp {
             cancel.clone(),
             progress.clone(),
         );
-        let ctx = self.egui_ctx.clone();
+        let wake = Wake::new(self.egui_ctx.clone(), &cancel);
         let folder = folder.map(str::to_string);
         std::thread::Builder::new()
             .name("dfm-check".into())
@@ -388,9 +389,7 @@ impl TracetiumApp {
                     if let Ok(mut g) = pr.lock() {
                         *g = (p.step, p.steps, p.what.to_string());
                     }
-                    if let Some(ctx) = &ctx {
-                        ctx.request_repaint();
-                    }
+                    wake.wake();
                 };
                 let done: Done = match &folder {
                     None => Ok((tr_check::dfm::run(&b, &pf, &c, &mut prog), None)),
@@ -425,9 +424,7 @@ impl TracetiumApp {
                     }
                 };
                 let _ = tx.send(done);
-                if let Some(ctx) = &ctx {
-                    ctx.request_repaint();
-                }
+                wake.wake();
             })
             .map_err(|e| format!("DFM Check {doc}: the check could not be started ({e})"))?;
         self.dfm_remember(profile_id);

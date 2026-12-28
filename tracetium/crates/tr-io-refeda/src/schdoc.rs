@@ -626,7 +626,12 @@ pub fn sync_props(o: &mut SchObject) {
     if now.start_angle != o.start_angle {
         p.set("StartAngle", format!("{:.3}", o.start_angle));
     }
-    if now.end_angle != o.end_angle {
+    // only a curve has an end angle: a new object of another kind holds 0, where the reader takes 360 for a missing key
+    let curve = matches!(
+        o.kind,
+        SchKind::Arc | SchKind::EllipticalArc | SchKind::Piechart
+    );
+    if curve && now.end_angle != o.end_angle {
         p.set("EndAngle", format!("{:.3}", o.end_angle));
     }
 }
@@ -773,11 +778,11 @@ pub mod new {
         }
         object(0, p)
     }
-    /// Bus (record 26): the wire record with the bus line width (2 = medium) – no corpus instance; RefEDA-opens
-    /// check pending.
+    /// Bus (record 26): the key set of the wire record, line width 1 (small) like a new bus of the reference tool
+    /// (measured in 26.10.1).
     pub fn bus(points: &[Point]) -> SchObject {
         let mut p = base(26);
-        p.set("LineWidth", "2");
+        p.set("LineWidth", "1");
         p.set("Color", "8388608");
         p.set("UniqueID", unique_id(fresh_seed()));
         p.set("LocationCount", points.len().to_string());
@@ -1017,6 +1022,22 @@ pub mod new {
         p.set("UniqueID", unique_id(fresh_seed()));
         object(0, p)
     }
+    /// The visible Comment a library part without one gets when it is placed: keys and order as measured.
+    pub fn comment(owner: tr_model::sch::SchId, a: Point, text: &str) -> SchObject {
+        let mut p = Props(vec![
+            ("RECORD".into(), "41".into()),
+            ("OwnerIndex".into(), owner.0.to_string()),
+            ("IndexInSheet".into(), "-1".into()),
+            ("OwnerPartId".into(), "-1".into()),
+        ]);
+        at(&mut p, a);
+        p.set("Color", "8388608");
+        p.set("FontID", "1");
+        p.set("Text", text);
+        p.set("Name", "Comment");
+        p.set("UniqueID", unique_id(fresh_seed()));
+        object(0, p)
+    }
     /// A sheet's own parameter (Tools › Annotation › Number Schematic Sheets, Q-073): no owner, hidden – the keys
     /// the corpus stores for `SheetNumber` / `DocumentNumber` / `SheetTotal` (`OwnerPartId=-1`, `ReadOnlyState=1`);
     /// `IndexInSheet` is left out (a fresh record has none – UNVERIFIED whether RefEDA wants it).
@@ -1181,6 +1202,20 @@ pub mod new {
             .or_else(|| after("RECORD"))
             .map_or(0, |i| i + 1);
         p.0.insert(at, (KEY.into(), "T".into()));
+    }
+    /// A drawing of Place › Drawing Tools as a part of the symbol that is open in the library editor: the keys of a
+    /// symbol body and its line colour; a filled shape is filled with the line colour (an arrow head, a diode).
+    pub fn in_symbol(mut o: SchObject) -> SchObject {
+        let mut p = std::mem::take(&mut o.props);
+        p.set("OwnerPartId", "1");
+        symbol_body(&mut p);
+        if p.get("RECORD") != Some("14") {
+            p.set("Color", "8388608");
+            if p.get("AreaColor").is_some() {
+                p.set("AreaColor", "8388608");
+            }
+        }
+        object(0, p)
     }
     /// Library graphics (R5 library editor): a line (record 13) from `a` to `b`, keys as in the corpus library lines.
     pub fn lib_line(a: Point, b: Point) -> SchObject {

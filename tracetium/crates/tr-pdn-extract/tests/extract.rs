@@ -8,7 +8,7 @@ use tr_model::{
     PadShapeKind, PadStack, Point, PourFill, PourSettings, Rect, RegionKind, Shape, Side,
     StackEntry,
 };
-use tr_pdn::{Assumption, DcProblem, Limits, Material, MeshSettings, PdnError};
+use tr_pdn::{Assumption, DcProblem, LayerIndex, Limits, Material, MeshSettings, PdnError};
 use tr_pdn_extract::{
     copper_layers, net_key, ExtractOptions, Extraction, Extractor, Finding, Plating,
 };
@@ -230,6 +230,55 @@ fn a_through_pad_contacts_every_layer_and_carries_a_barrel() {
     assert_area(t.contacts[1].poly.area_m2() * 1e6, PI * (0.81 - 0.25));
     assert_eq!(e.copper.barrels[0].id, format!("pad:{}", pad.0));
     assert!(e.findings.is_empty(), "{:?}", e.findings);
+}
+
+#[test]
+fn a_lead_is_soldered_on_the_side_away_from_its_component_and_only_in_a_plated_hole() {
+    // a top part on two and four layers: soldered on the bottom layer; a bottom part: on the top layer
+    for (n, side, want) in [(2, Side::Top, 1), (4, Side::Top, 3), (4, Side::Bottom, 0)] {
+        let (mut b, net) = board(n);
+        let j1 = b.add_component("J1", "HDR", p(20.0, 20.0), 0.0, side);
+        b.add_th_pad(
+            Some(j1),
+            "1",
+            p(20.0, 20.0),
+            PadShape::round(mm(1.8)),
+            Hole::round(mm(1.0), true),
+            Some(net),
+        );
+        let e = extract(&b.build(), net);
+        let t = &e.copper.terminals[0];
+        assert_eq!(t.soldered, Some(LayerIndex(want)), "{n} layers, {side:?}");
+        assert!(
+            e.assumptions
+                .iter()
+                .any(|a| a.code == "lead-soldered-opposite"),
+            "{:?}",
+            e.assumptions
+        );
+    }
+    // an unplated hole with a lead: no plating to check, no soldered side, no assumption about it
+    let (mut b, net) = board(2);
+    let j1 = b.add_component("J1", "HDR", p(20.0, 20.0), 0.0, Side::Top);
+    b.add_th_pad(
+        Some(j1),
+        "1",
+        p(20.0, 20.0),
+        PadShape::round(mm(1.8)),
+        Hole::round(mm(1.0), false),
+        Some(net),
+    );
+    // a plated via beside the round pad, inside the square around it but outside its land: still unplated
+    b.add_via(p(20.85, 20.85), mm(0.3), mm(0.15), Some(net));
+    let e = extract(&b.build(), net);
+    assert!(e.copper.terminals.iter().all(|t| t.soldered.is_none()));
+    assert!(
+        e.assumptions
+            .iter()
+            .all(|a| a.code != "lead-soldered-opposite"),
+        "{:?}",
+        e.assumptions
+    );
 }
 
 #[test]

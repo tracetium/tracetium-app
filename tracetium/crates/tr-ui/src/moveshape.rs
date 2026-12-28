@@ -123,6 +123,9 @@ pub fn move_board_shape(
         .collect();
     let old_min = lb.board().outline().bbox().min;
     let cutouts = m.cutouts;
+    let segments = cutouts
+        .iter()
+        .any(|(_, c, holes)| crate::region_segments::loses_arcs(c, holes));
     let poured2 = poured.clone();
     lb.ed.edit_with("Move Board Shape", move |b| {
         b.outline(outline);
@@ -130,10 +133,7 @@ pub fn move_board_shape(
             match b.board().kind_of(*id) {
                 Some(tr_model::ObjKind::Region) => {
                     if let Some(r) = b.region_mut(tr_model::RegionId(id.0)) {
-                        r.shape = tr_model::Shape {
-                            outer: pour_edit::region_ring(c),
-                            holes: holes.iter().map(pour_edit::region_hole).collect(),
-                        };
+                        r.shape = crate::region_segments::region_shape(c, holes).0;
                     }
                 }
                 Some(tr_model::ObjKind::Cutout) => {
@@ -164,6 +164,10 @@ pub fn move_board_shape(
     if let Some(out) = pour_edit::outside_message(lb.board()) {
         msg.push_str(". ");
         msg.push_str(&out);
+    }
+    if segments {
+        msg.push_str(". ");
+        msg.push_str(&crate::region_segments::note("Board cutout"));
     }
     Some(msg)
 }

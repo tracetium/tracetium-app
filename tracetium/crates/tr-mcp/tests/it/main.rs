@@ -23,6 +23,7 @@ mod harness;
 mod import_library;
 mod kicad;
 mod library_symbol;
+mod mcad;
 mod mcp_drive;
 mod noerc_validate;
 mod outputs;

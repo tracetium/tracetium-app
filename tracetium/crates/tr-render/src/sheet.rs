@@ -5,6 +5,8 @@ use egui::{epaint::TextShape, Align2, Color32, FontId, Painter, Pos2, Shape, Str
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, Coord, Point, Rect as WRect};
 
+mod system_texts;
+pub use system_texts::{with_system_texts, SystemText, SystemValues};
 mod title_block;
 pub use title_block::{
     set_document_paths, set_title_block_date, standard_block_origin, title_block, title_block_file,
@@ -84,6 +86,8 @@ pub struct PaintStats {
     /// Lines / polylines drawn dashed, dotted or dash-dot, and the dashes and dots drawn for them (QUEUE Q-228).
     pub styled_lines: usize,
     pub style_marks: usize,
+    /// End shapes (arrow, tail, circle, square) drawn on polylines (QUEUE Q-404, [`crate::line_ends`]).
+    pub line_ends: usize,
     /// Power ports drawn per stored Style ordinal 0…10 (QUEUE Q-056; an unknown ordinal counts as Bar).
     pub power_styles: [usize; 11],
     /// Off Sheet Connectors drawn (QUEUE Q-400).
@@ -164,6 +168,10 @@ pub fn text_format(
 /// canvas palette (BRAND.md §2, default) – the colour of its role (wire, net label, power port, pin, text, part body).
 pub fn ink(o: &SchObject, fill: bool) -> Color32 {
     use crate::palette::*;
+    // Q-483: an object of a coloured net
+    if let Some(c) = crate::net_colours::ink(o).filter(|_| !fill) {
+        return c;
+    }
     if !brand() {
         return color(if fill { o.area_color } else { o.color });
     }
@@ -182,6 +190,15 @@ pub fn ink(o: &SchObject, fill: bool) -> Color32 {
         | SchKind::SheetName
         | SchKind::SheetFileName => SCH_TXT,
         _ => SCH_BODY,
+    }
+}
+
+/// Colour of a dot that follows from the lines.
+fn dot_ink() -> Color32 {
+    if crate::palette::brand() {
+        crate::palette::SCH_WIRE
+    } else {
+        color(DOT_COLOUR)
     }
 }
 
@@ -522,6 +539,11 @@ pub fn special_string_source<'a>(
         if n.eq_ignore_ascii_case("DocumentName") {
             return Some(sheet.file_name.clone());
         }
+        // Q-383, measured: a value nobody stores (date, path, …) wins over every parameter of its name, of the project
+        // and of the document
+        if let Some(v) = system_texts::by_name(n) {
+            return Some(v);
+        }
         let doc_param = |o: &&SchObject| {
             o.kind == SchKind::Parameter
                 && !o.deleted
@@ -581,12 +603,39 @@ pub fn color(c: u32) -> Color32 {
     )
 }
 
+/// Colour of the sheet's paper.
+pub fn paper_colour(sheet: &Sheet) -> Color32 {
+    if crate::palette::brand() {
+        crate::palette::SCH_SHEET
+    } else if sheet.area_color == 0 {
+        Color32::from_rgb(255, 252, 248)
+    } else {
+        color(sheet.area_color)
+    }
+}
+
 fn line_width(class: u8) -> Coord {
     match class {
         0 => 0,
         1 => mil(10.0),
         2 => mil(30.0),
         _ => mil(50.0),
+    }
+}
+
+/// Width of a wire, bus or bus entry by its `LineWidth`. Measured in the vector export of the reference tool, whose pens are
+/// rounded to 1/300 inch of paper: a bus is a step wider than a wire, like a signal harness ([`crate::harness`]). A KiCad
+/// sheet keeps the default widths, its lines have no such classes.
+fn conductor_width(sheet: &Sheet, o: &SchObject) -> Coord {
+    let class = if sheet.stores_bus_dots() {
+        1
+    } else {
+        o.line_width.min(3)
+    };
+    if o.kind == SchKind::Bus {
+        mil([20.0, 30.0, 50.0, 70.0][usize::from(class)])
+    } else {
+        line_width(class)
     }
 }
 
@@ -829,7 +878,16 @@ struct Ctx<'a> {
     wire_segments: Option<Vec<(Point, Point)>>,
 }
 
+/// Document colour of the dots that the reference tool places by itself (dark blue in its factory settings, whatever
+/// colour the lines and the record have).
+const DOT_COLOUR: u32 = 0x80_00_00;
+
 impl Ctx<'_> {
+    fn dot(&mut self, at: Point, diameter: Coord, ink: Color32) {
+        let (c, r) = (self.v.to_screen(at), self.v.len(diameter / 2).max(1.5));
+        self.shapes.push(Shape::circle_filled(c, r, ink));
+    }
+
     /// The objects of `Sheet::additional` with the measured harness looks ([`crate::harness`]); another kind there
     /// gets the placeholder like any unsupported object.
     fn additional(&mut self) {
@@ -1052,6 +1110,25 @@ impl Ctx<'_> {
         self.stats.shapes += 1;
         self.stats.styled_lines += 1;
         self.stats.style_marks += marks.len();
+    }
+    /// The shapes at the ends of a polyline (QUEUE Q-404).
+    fn line_ends(&mut self, o: &SchObject, stroke: Stroke) {
+        for end in crate::line_ends::of(o) {
+            match end {
+                crate::line_ends::Drawn::Strokes(lines) => {
+                    for l in &lines {
+                        self.poly(l, false, stroke, None);
+                    }
+                }
+                crate::line_ends::Drawn::Solid(s) => self.pieces(&s, stroke, stroke.color),
+                crate::line_ends::Drawn::Disc(c, r) => {
+                    let (c, r) = (self.v.to_screen(c), self.v.len(r));
+                    self.shapes.push(Shape::circle_filled(c, r, stroke.color));
+                    self.stats.shapes += 1;
+                }
+            }
+            self.stats.line_ends += 1;
+        }
     }
     /// The egui family of a sheet font: the document's own face once bound (QUEUE Q-055), else `None` (UI font this
     /// frame, the face is requested); counts the font's styles.
@@ -1374,6 +1451,7 @@ fn cull_box(sheet: &Sheet, o: &SchObject) -> WRect {
     if o.kind == SchKind::Port {
         r.include(o.location + Point::new(o.radius, o.radius));
     }
+    r = r.inflate(crate::line_ends::reach(o));
     if o.kind == SchKind::ParameterSet {
         // the label starts beside the circle, so its extent is added to this box below
         let reach = mil(crate::directive::REACH_MIL);
@@ -1468,6 +1546,21 @@ pub fn draw_order(sheet: &Sheet) -> Vec<usize> {
     order
 }
 
+/// Q-483: the pale bands under the lines of coloured nets, below every object.
+fn net_bands(cx: &mut Ctx) {
+    for o in cx.sheet.objects.iter().filter(|o| !o.deleted) {
+        let Some(c) = crate::net_colours::band(o) else {
+            continue;
+        };
+        let wide = if o.kind == SchKind::Bus { 90.0 } else { 50.0 };
+        let s = Stroke::new(cx.v.len(mil(wide)).max(5.0), c);
+        match o.corner.filter(|_| o.kind == SchKind::BusEntry) {
+            Some(to) => cx.poly(&[o.location, to], false, s, None),
+            None => cx.poly(&o.points, false, s, None),
+        }
+    }
+}
+
 fn shapes_of(
     painter: &Painter,
     view: &View,
@@ -1498,13 +1591,7 @@ fn shapes_of(
     // sheet background + border
     let brand = crate::palette::brand();
     if paper {
-        let bg = if brand {
-            crate::palette::SCH_SHEET
-        } else if sheet.area_color == 0 {
-            Color32::from_rgb(255, 252, 248)
-        } else {
-            color(sheet.area_color)
-        };
+        let bg = paper_colour(sheet);
         // around the paper: the brand canvas grey (owner 2026-11-07 – the only brand colour on a document canvas); in
         // outputs the page is the paper itself
         if !crate::palette::in_output() {
@@ -1539,8 +1626,10 @@ fn shapes_of(
     } else {
         Color32::from_rgb(0, 0, 128)
     };
+    net_bands(&mut cx);
     // the object being painted and the shape count before it (for the inventory's trace; an arm may `continue`)
     let mut painting: Option<(SchId, usize)> = None;
+    let junctions = tr_model::line_dots::JunctionSizes::new(sheet);
     for o in draw_order(sheet).into_iter().map(|i| &sheet.objects[i]) {
         if let (Some((id, n)), Some(t)) = (painting.take(), trace.as_deref_mut()) {
             t.push((id, cx.shapes.len() > n));
@@ -1557,14 +1646,19 @@ fn shapes_of(
         let st = cx.stroke(o);
         match o.kind {
             SchKind::Wire => {
-                let s = Stroke::new(view.len(mil(10.0)).max(1.0), ink(o, false));
+                let width = view.len(conductor_width(sheet, o)).max(1.0);
+                let s = Stroke::new(width, ink(o, false));
                 cx.poly(&o.points, false, s, None);
             }
             SchKind::Bus => {
-                let s = Stroke::new(view.len(mil(30.0)).max(2.0), ink(o, false));
+                let width = view.len(conductor_width(sheet, o)).max(2.0);
+                let s = Stroke::new(width, ink(o, false));
                 cx.poly(&o.points, false, s, None);
             }
-            SchKind::Polyline => cx.styled(o, &o.points, st),
+            SchKind::Polyline => {
+                cx.styled(o, &o.points, st);
+                cx.line_ends(o, st);
+            }
             SchKind::Polygon => {
                 let fill = o.solid.then(|| ink(o, true));
                 cx.poly(&o.points, true, st, fill);
@@ -1677,12 +1771,12 @@ fn shapes_of(
                 cx.arc(o.location, o.radius, ry, o.start_angle, o.end_angle, st)
             }
             SchKind::Junction => {
-                let c = view.to_screen(o.location);
-                cx.shapes.push(Shape::circle_filled(
-                    c,
-                    view.len(mil(20.0)).max(1.5),
-                    ink(o, false),
-                ));
+                // a coloured net colours its dots, too
+                let own = sheet.stores_bus_dots()
+                    || o.props.flag("Locked")
+                    || crate::net_colours::ink(o).is_some();
+                let ink = if own { ink(o, false) } else { dot_ink() };
+                cx.dot(o.location, junctions.diameter(o), ink);
             }
             SchKind::NoErc => {
                 // the measured glyph of its Symbol (QUEUE Q-228, crate::noerc)
@@ -1759,15 +1853,22 @@ fn shapes_of(
                     );
                 }
                 if o.show_name {
-                    let name = o.name.replace('\\', "");
+                    // backslashes negate as on a net label (UNVERIFIED for a pin: only the label's bar is measured)
+                    let shown = crate::net_label::NetLabelText::of(&o.name);
+                    let n = cx.shapes.len();
                     cx.text_on_baseline(
                         nam.baseline,
-                        &name,
+                        &shown.text,
                         1,
                         nam.orient,
                         nam.right_aligned,
                         text_col,
                     );
+                    if let Some(t) = cx.shapes.get(n) {
+                        let bars = crate::net_label::bars(sheet, 1, &shown, t, view, text_col);
+                        cx.stats.negation_bars += bars.len();
+                        cx.shapes.extend(bars);
+                    }
                 }
             }
             SchKind::NetLabel => {
@@ -2007,12 +2108,9 @@ fn shapes_of(
             }
             SchKind::BusEntry => {
                 if let Some(c) = o.corner {
-                    cx.poly(
-                        &[o.location, c],
-                        false,
-                        Stroke::new(view.len(mil(10.0)).max(1.0), ink(o, false)),
-                        None,
-                    );
+                    let width = view.len(conductor_width(sheet, o)).max(1.0);
+                    let s = Stroke::new(width, ink(o, false));
+                    cx.poly(&[o.location, c], false, s, None);
                 }
             }
             // a kind without a look of its own: the visible placeholder, never nothing (QUEUE Q-227)
@@ -2034,6 +2132,12 @@ fn shapes_of(
     }
     // the file's second record list: harness connectors, entries, types, signal harnesses (QUEUE Q-230)
     cx.additional();
+    for (p, diameter) in tr_model::line_dots::line_dots(sheet) {
+        let reach = Point::new(diameter / 2, diameter / 2);
+        if WRect::new(p - reach, p + reach).intersects(&cx.vis) {
+            cx.dot(p, diameter, dot_ink());
+        }
+    }
     (cx.shapes, cx.stats)
 }
 

@@ -340,6 +340,14 @@ fn pascal(b: &[u8], o: &mut usize) -> String {
     s
 }
 
+/// The end of the name and the designator in a pin record (the layout at [`pin_props`]); None when they run past it.
+pub(crate) fn pin_names_end(b: &[u8]) -> Option<usize> {
+    let after = |at: usize| Some(at + 1 + usize::from(*b.get(at)?));
+    let name = after(12)? + 13;
+    let end = after(after(name)?)?;
+    (end <= b.len()).then_some(end)
+}
+
 /// Binary pin record → SchDoc pin properties. Layout (checked on every pin of the library files in the corpus):
 /// u32 record (2), u8, u16 owner part, u8 display mode, 4 × u8 symbols (inner edge, outer edge, inside, outside),
 /// pascal description, u8 formal type, u8 electrical, u8 conglomerate, i16 length, i16 x, i16 y (10 mil units),
@@ -523,6 +531,10 @@ pub fn read_schlib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibComponent>, V
             if let Err(e) = header.read_to_end(&mut data) {
                 notes.push(format!("/FileHeader: the library's list: {e}"));
                 data.clear();
+            } else if data.split_first_chunk::<4>().is_none_or(|(len, text)| {
+                (u32::from_le_bytes(*len) & 0x00FF_FFFF) as usize > text.len()
+            }) {
+                notes.push("/FileHeader: the library's list is cut short".into());
             }
         }
         Err(e) => notes.push(format!("/FileHeader: the library's list: {e}")),

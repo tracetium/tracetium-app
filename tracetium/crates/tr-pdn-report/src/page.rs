@@ -779,10 +779,14 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Plated holes inside a pad that touches several layers: the component's pin joins these layers.
+    /// Plated holes inside a pad that touches several layers where the component's pin joins these layers: no
+    /// soldered layer given, or one the solve could not use (it names the pad in a
+    /// [`Assumption::PAD_PLATING_NOT_CHECKED`] entry). Where it used the soldered layer, the wall's current is in the
+    /// result like any via's.
     fn filled_holes(&self) -> BTreeSet<(&'a NetKey, &'a str)> {
         let nets = self.problem.nets.iter();
-        nets.flat_map(|n| n.pin_holes().into_iter().map(move |id| (&n.net, id)))
+        let result = &self.result;
+        nets.flat_map(|n| n.pin_holes(result).into_iter().map(move |id| (&n.net, id)))
             .collect()
     }
 

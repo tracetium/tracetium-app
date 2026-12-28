@@ -226,7 +226,7 @@ pub fn inventory(board: &Board) -> BoardInventory {
 /// drawn (verdict only – no picture changes), so a script can prove that a silent board object is reported.
 pub fn inventory_with(board: &Board, undrawn: Option<BoardKind>) -> BoardInventory {
     let mut trace = SceneTrace::default();
-    let scene = scene_of(board, None, &[], Some(&mut trace));
+    let scene = scene_of(board, None, &[], &Default::default(), Some(&mut trace));
     use BoardItem::Object as O;
     // (item, kind, layer, the file hides it, a shape was made)
     let mut items: Vec<(BoardItem, BoardKind, Option<Layer>, bool, bool)> = Vec::new();
