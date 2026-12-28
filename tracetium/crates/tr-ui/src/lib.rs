@@ -8601,11 +8601,6 @@ impl TracetiumApp {
                         })
                         .collect();
                     let n_dim_copy = copy_dims.len();
-                    // gap 7b: components are copied whole (with every primitive they own); Cut leaves them in place
-                    let n_comp = bsel
-                        .iter()
-                        .filter(|id| ed.board.kind_of(**id) == Some(tr_model::ObjKind::Component))
-                        .count();
                     let mut new_sel: Option<Vec<tr_model::ObjectId>> = None;
                     // Q-131: Cut / Delete of objects associative dimensions reference ask first (as the Delete key)
                     let referencing = dim_edit::referencing_unselected(ed, &bsel, &bdims);
@@ -8668,7 +8663,7 @@ impl TracetiumApp {
                     }
                     if ui
                         .add_enabled(
-                            n_copy + n_dim_copy + n_comp > 0 || only_guides,
+                            n_copy + n_dim_copy > 0 || only_guides,
                             egui::Button::new("Copy  Ctrl+C"),
                         )
                         .clicked()
@@ -8777,7 +8772,7 @@ impl TracetiumApp {
                     // gap 15: Edit › Duplicate (RefEDA rubber stamp) – the board canvas takes the request
                     if ui
                         .add_enabled(
-                            n_copy + n_comp > 0 || only_guides,
+                            n_copy > 0 || only_guides,
                             egui::Button::new("Duplicate  Ctrl+R"),
                         )
                         .clicked()
@@ -14845,7 +14840,6 @@ fn board_copy_cut(
         clip.anchor = anchor;
     }
     let kept = sel.len().saturating_sub(clip.len());
-    let n_comps = clip.components.len();
     let copied_dims: Vec<usize> = csel
         .iter()
         .copied()
@@ -14867,13 +14861,10 @@ fn board_copy_cut(
             "{what}: {kept} selected object(s) not copied – the board clipboard takes components, polygon pours, free tracks, arcs, vias, pads, fills, strings and regions so far"
         ));
     }
-    if cut && n_comps > 0 {
-        msgs.push(format!(
-            "Cut: {n_comps} component(s) copied but left on the board – removing components is not saved yet (use Copy, then delete later)"
-        ));
-    }
     if let Some(why) = ed.pads_kept(sel).filter(|_| cut) {
-        msgs.push(format!("Cut: pads copied but left on the board – {why}"));
+        msgs.push(format!(
+            "Cut: pads and components copied but left on the board – {why}"
+        ));
     }
     if dims_left > 0 {
         msgs.push(format!(
@@ -19496,12 +19487,14 @@ impl Viewer<'_> {
                 {
                     // gap 8e: selected dimensions go in the same undo step
                     let pads = lb.ed.pads_kept(sel).map(str::to_string);
-                    let n = lb.ed.delete_with_dimensions(sel, &dsel, "Delete");
-                    let left = (sel.len() + dsel.len()).saturating_sub(n);
+                    lb.ed.delete_with_dimensions(sel, &dsel, "Delete");
+                    // the parts of a deleted component are gone with it
                     sel.retain(|id| lb.ed.board.kind_of(*id).is_some());
+                    let left = sel.len();
                     dims_map.remove(doc);
                     if let Some(why) = pads {
-                        let line = format!("Delete: pads stay on this board – {why}");
+                        let line =
+                            format!("Delete: pads and components stay on this board – {why}");
                         self.actions.push(Action::Message(line));
                     } else if left > 0 {
                         self.actions.push(Action::Message(format!(

@@ -21,7 +21,7 @@ fn texts(d: &[u8]) -> Vec<String> {
 }
 
 /// What the lists of a file say about each of its pads, by name and place of the pad. Reads the streams on its own.
-fn entries(file: &[u8]) -> BTreeMap<String, Vec<String>> {
+pub fn entries(file: &[u8]) -> BTreeMap<String, Vec<String>> {
     let s = streams(file);
     let b = read(file);
     let names: Vec<String> = b
@@ -66,7 +66,7 @@ fn without(b: &Board, gone: &[PadId]) -> Board {
     e.build()
 }
 
-fn listed(t: &Tmp) -> Vec<u8> {
+pub fn listed(t: &Tmp) -> Vec<u8> {
     with_pad_lists(&t.sample()).unwrap()
 }
 

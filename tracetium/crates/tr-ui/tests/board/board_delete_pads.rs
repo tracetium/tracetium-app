@@ -140,5 +140,8 @@ fn on_a_board_with_an_unknown_list_the_pads_stay_and_say_why() {
     cut(&mut h);
     assert_eq!(names(&board(&h)), all);
     let said = format!("{:?}", h.state().messages);
-    assert!(said.contains("Cut: pads copied but left"), "{said}");
+    assert!(
+        said.contains("Cut: pads and components copied but left"),
+        "{said}"
+    );
 }

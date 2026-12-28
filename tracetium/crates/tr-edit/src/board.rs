@@ -48,6 +48,25 @@ struct BoardDrag {
     label: String,
 }
 
+/// Removes objects; a component also leaves the user component classes, unless another one has its designator.
+fn remove_objects(b: &mut tr_model::BoardBuilder, ids: &[ObjectId]) {
+    for id in ids {
+        let part = b.board().component(tr_model::ComponentId(id.0));
+        let name = part.map(|c| c.designator.clone());
+        b.remove(*id);
+        let Some(name) = name else { continue };
+        if b.board().components().iter().any(|c| c.designator == name) {
+            continue;
+        }
+        let of: Vec<String> = (b.board().component_classes_of(&name))
+            .map(str::to_string)
+            .collect();
+        for class in of {
+            b.remove_from_component_class(&class, &name);
+        }
+    }
+}
+
 /// A free region the board editors may copy / delete: no component, no custom pad shape – a solid copper region
 /// (Place › Solid Region), a polygon pour cutout or a board cutout.
 fn free_region(r: &tr_model::Region) -> bool {
@@ -209,7 +228,8 @@ pub struct BoardEditor {
     edits: u64,
     /// Incremented on every model change (the UI rebuilds its scene when it differs).
     pub revision: u64,
-    /// Why no pad can be deleted from the file of this board, if so (Q-518): a list in it that is not understood.
+    /// Why no pad and no component can be deleted from the file of this board, if so (Q-518): a list in it that is
+    /// not understood.
     pub pads_stay: Option<String>,
     /// What the last model changes touched: (revision reached, the model's edit journal of that step – `None`
     /// when the step swapped whole boards, i.e. undo / redo of a snapshot step). See
@@ -1027,29 +1047,40 @@ impl BoardEditor {
     }
 
     /// Objects among `ids` that [`BoardEditor::delete`] removes: free tracks (not part of a component or a polygon
-    /// pour), vias, free pads / fills / strings / copper regions and polygon pours (UX baseline gap 8d – the pour with
-    /// its fill) – what the PcbDoc writer can save.
+    /// pour), vias, free pads / fills / strings / copper regions, polygon pours (UX baseline gap 8d – the pour with
+    /// its fill) and components with everything they own – what the PcbDoc writer can save.
     pub fn deletable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         let mut free = self.free(ids);
         if self.pads_stay.is_some() {
-            free.retain(|id| self.board.kind_of(*id) != Some(ObjKind::Pad));
+            free.retain(|id| !self.listed(*id));
         }
         free
     }
 
-    /// Why a free pad among `ids` cannot be deleted from this board ([`BoardEditor::pads_stay`]).
+    /// Why a free pad or a component among `ids` cannot be deleted from this board ([`BoardEditor::pads_stay`]).
     pub fn pads_kept(&self, ids: &[ObjectId]) -> Option<&str> {
         let why = self.pads_stay.as_deref()?;
-        let pad = |id: &ObjectId| self.board.kind_of(*id) == Some(ObjKind::Pad);
-        self.free(ids).iter().any(pad).then_some(why)
+        self.free(ids)
+            .iter()
+            .any(|id| self.listed(*id))
+            .then_some(why)
     }
 
-    /// Objects among `ids` that belong to no component and no pour.
+    /// Whether the lists of a board file can name `id` (or its pads) by record number.
+    fn listed(&self, id: ObjectId) -> bool {
+        matches!(
+            self.board.kind_of(id),
+            Some(ObjKind::Pad | ObjKind::Component)
+        )
+    }
+
+    /// Objects among `ids` that belong to no component and no pour, and whole components.
     fn free(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         ids.iter()
             .copied()
             .filter(|id| match self.board.kind_of(*id) {
-                Some(ObjKind::Polygon) => true,
+                // a component goes with everything it owns
+                Some(ObjKind::Polygon | ObjKind::Component) => true,
                 // a via of a footprint goes only with its component
                 Some(ObjKind::Via) => self
                     .board
@@ -1102,9 +1133,7 @@ impl BoardEditor {
             return 0;
         }
         self.structural(label, |b| {
-            for id in &del {
-                b.remove(*id);
-            }
+            remove_objects(b, &del);
         });
         del.len()
     }
@@ -1127,9 +1156,7 @@ impl BoardEditor {
             return 0;
         }
         self.structural(label, |b| {
-            for id in &del {
-                b.remove(*id);
-            }
+            remove_objects(b, &del);
             for k in dims.iter().rev() {
                 b.remove_dimension(*k);
             }
@@ -1203,7 +1230,7 @@ impl BoardEditor {
                 _ => {}
             }
         }
-        // components with everything they own (UX baseline gap 7b): not deletable here, copied whole
+        // components with everything they own (UX baseline gap 7b), copied whole
         for id in ids {
             if b.kind_of(*id) != Some(ObjKind::Component) {
                 continue;
@@ -1920,12 +1947,11 @@ mod tests {
         );
         assert_eq!(e.undo_label(), Some("Place Via"));
         assert!(e.is_dirty());
-        assert_eq!(
-            e.delete(&[c.into()], "Delete"),
-            0,
-            "components are not deletable (writer v1)"
-        );
-        assert_eq!(e.delete(&[ts[0].into(), v.into(), c.into()], "Delete"), 2);
+        assert_eq!(e.delete(&[c.into()], "Delete"), 1, "a component goes whole");
+        assert!(e.board.components().is_empty() && e.board.pads().is_empty());
+        assert!(e.undo());
+        assert_eq!(e.board.components().len(), 1);
+        assert_eq!(e.delete(&[ts[0].into(), v.into()], "Delete"), 2);
         assert_eq!(e.board.tracks().len(), 1);
         assert!(e.board.via(v).is_none());
         assert!(e.undo());

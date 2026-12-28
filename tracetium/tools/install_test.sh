@@ -1950,6 +1950,14 @@ deletepad_ok = udp.get("ok") is True and udp.get("steps_done") == udp.get("steps
 print("Q-518 deletepad", udp.get("ok"), f'{udp.get("steps_done")}/{udp.get("steps_total")}', "saved pads, guids, ids", deletepad_saved, file=sys.stderr)
 sheets_ok = sheets_ok and deletepad_ok
 note_sheets("deletepad: the ui-script or the number of saved pads and entries")
+# deletepart: R1 goes with its two pads, 1 of 2 components and 5 of 7 pads are saved
+udt = json.load(open(os.path.join(sys.argv[6], "ui_script_deletepart.json")))
+_dtf = os.path.join(sys.argv[6], "sample_deletepart", "PadLists", "PadLists.PcbDoc")
+deletepart_saved = [int.from_bytes(_cfb_stream(_dtf, f"{s}/Header")[:4], "little") for s in ("Components6", "Pads6", "PrimitiveGuids", "UniqueIDPrimitiveInformation")] if os.path.isfile(_dtf) else []
+deletepart_ok = udt.get("ok") is True and udt.get("steps_done") == udt.get("steps_total") and deletepart_saved == [1, 5, 6, 5]
+print("deletepart", udt.get("ok"), f'{udt.get("steps_done")}/{udt.get("steps_total")}', "saved components, pads, guids, ids", deletepart_saved, file=sys.stderr)
+sheets_ok = sheets_ok and deletepart_ok
+note_sheets("deletepart: the ui-script or the number of saved components, pads and entries")
 # QUEUE Q-431: angleneck – Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
 uq431 = json.load(open(os.path.join(sys.argv[6], "ui_script_angleneck.json")))
 _q431 = _cfb_stream(os.path.join(sys.argv[6], "sample_angleneck", "Demo.PcbDoc"), "Rules6/Data").decode("latin1")

@@ -16,6 +16,7 @@ mod circle_turn;
 mod component_copy;
 mod component_names;
 mod component_text_move;
+mod delete_components;
 mod delete_pads;
 mod dimension_kinds;
 mod dimension_objects;
