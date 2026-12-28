@@ -172,6 +172,7 @@ mod sheet_from;
 mod sheet_hierarchy;
 mod sheet_page;
 mod sheet_snap;
+mod single_pin_nets;
 mod spreadsheet_csv;
 mod statusbar;
 mod symbol_drawing;
