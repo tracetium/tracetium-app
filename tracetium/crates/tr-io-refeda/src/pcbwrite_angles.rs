@@ -57,12 +57,16 @@ fn settle_arc(a: &mut Arc, b: &Arc) -> bool {
         && settle(&mut a.start_angle, b.start_angle) | settle(&mut a.end_angle, b.end_angle)
 }
 
+/// No more than the rounding of many turns is between the two places.
+pub(super) fn same_place(p: Point, q: Point) -> bool {
+    p.x.abs_diff(q.x) <= DRIFT && p.y.abs_diff(q.y) <= DRIFT
+}
+
 /// Makes the points `a` the points `b` when the rounding of turns is between every two of them; all or none.
 fn settle_points<const N: usize>(a: [&mut Point; N], b: [Point; N]) -> bool {
-    let close = |p: &Point, q: &Point| p.x.abs_diff(q.x) <= DRIFT && p.y.abs_diff(q.y) <= DRIFT;
     let mut differs = false;
     for (p, q) in a.iter().zip(&b) {
-        if !close(p, q) {
+        if !same_place(**p, *q) {
             return false;
         }
         differs |= **p != *q;

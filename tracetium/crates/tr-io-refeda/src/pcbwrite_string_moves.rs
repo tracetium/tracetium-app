@@ -1,6 +1,7 @@
 //! The designator and comment strings of a component that were moved or turned on their own.
 use super::{
-    from_refeda, norm_deg, snap_component_to_file_grid, to_refeda, AddComp, Structure, Tpl,
+    angles::same_place, from_refeda, norm_deg, snap_component_to_file_grid, to_refeda, AddComp,
+    Structure, Tpl,
 };
 use crate::pcbdoc::SourceMap;
 use tr_model::{Board, BoardBuilder, ComponentId, Point, TextRole};
@@ -15,7 +16,7 @@ fn auto_key(role: TextRole) -> Option<&'static str> {
 }
 
 /// Patches the place of such a string, after the component's own change, in its text record. The component no longer
-/// places it (`…AUTOPOSITION` 0 = manual).
+/// places it (`…AUTOPOSITION` 0 = manual), unless only the rounding of the component's turns moved the string.
 pub(super) fn plan_string_moves(
     expect: &mut BoardBuilder,
     e: &Board,
@@ -51,7 +52,7 @@ pub(super) fn plan_string_moves(
         if turned {
             pp.f64s.push((27, x.rotation));
         }
-        if at != y.position || !same_turn(x.rotation, y.rotation) {
+        if !same_place(at, y.position) || !same_turn(x.rotation, y.rotation) {
             let keys = st.comp_keys.entry(comp_ix).or_default();
             keys.push((auto_key, "0".to_string()));
         }
@@ -83,16 +84,16 @@ pub(super) fn manual_strings(orig: &Board, e: &Board, a: &AddComp) -> Vec<&'stat
         snap_component_to_file_grid(&mut m, id);
     }
     m.translate(id, a.xf.d);
-    let places = |b: &Board, c: ComponentId, role: TextRole| -> Vec<(i64, i64, f64)> {
+    let places = |b: &Board, c: ComponentId, role: TextRole| -> Vec<(Point, f64)> {
         (b.texts().iter())
             .filter(|x| x.component == Some(c) && x.role == role)
-            .map(|x| (to_refeda(x.position.x), to_refeda(x.position.y), x.rotation))
+            .map(|x| (x.position, x.rotation))
             .collect()
     };
     let stays = |role: &TextRole| {
         let mut left = places(e, a.id, *role);
         let found = places(m.board(), id, *role).into_iter().all(|p| {
-            let same = |q: &(i64, i64, f64)| (p.0, p.1) == (q.0, q.1) && same_turn(p.2, q.2);
+            let same = |q: &(Point, f64)| same_place(p.0, q.0) && same_turn(p.1, q.1);
             left.iter().position(same).map(|k| left.remove(k)).is_some()
         });
         found && left.is_empty()
