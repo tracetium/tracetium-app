@@ -3636,6 +3636,17 @@ $pmComment = @($pmAll | Where-Object { $_.Contains("|Name=Comment|") -and $_.Con
 $q410Ok = ($pmNew.Count -eq 1) -and ($pmGood -eq 1) -and ($pmLeft -eq 0) -and ($pmComment -eq 1) -and ($uq410.ok -eq $true) -and ($uq410.steps_done -eq $uq410.steps_total)
 $sheetsOk = $sheetsOk -and $q410Ok; Note-Sheets 'install_test.ps1 Q-410 q410Ok'
 Write-Host "Q-410 parammgr new=$($pmNew.Count) good=$pmGood left=$pmLeft comment=$pmComment $($uq410.steps_done)/$($uq410.steps_total)"
+# footprints - Properties of three selected parts gave them one footprint, a cell of the Parameter Manager changed the
+# one of R3: two models R0805 and one R0603, each still the current PCB model of its part
+$ufps = Read-Json (Join-Path $Out "ui_script_footprints.json")
+$fpsText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_footprints") "Child.SchDoc")))
+$fpsAll = @([regex]::Matches($fpsText, "\|RECORD=45\|[^\x00]*") | ForEach-Object { $_.Value + "|" })
+$fps0805 = @($fpsAll | Where-Object { $_.Contains("|ModelName=R0805|") }).Count
+$fps0603 = @($fpsAll | Where-Object { $_.Contains("|ModelName=R0603|") }).Count
+$fpsCur = @($fpsAll | Where-Object { $_.Contains("|ModelType=PCBLIB|") -and $_.Contains("|IsCurrent=T|") }).Count
+$fpsOk = ($fpsAll.Count -eq 3) -and ($fps0805 -eq 2) -and ($fps0603 -eq 1) -and ($fpsCur -eq 3) -and ($ufps.ok -eq $true) -and ($ufps.steps_done -eq $ufps.steps_total)
+$sheetsOk = $sheetsOk -and $fpsOk; Note-Sheets 'install_test.ps1 footprints fpsOk'
+Write-Host "footprints models=$($fpsAll.Count) r0805=$fps0805 r0603=$fps0603 current=$fpsCur $($ufps.steps_done)/$($ufps.steps_total)"
 # QUEUE Q-492: libupdate - Tools > Update From Libraries... gave R1 the body and the pins of the library component; the part
 # itself (place, unique ID, designator, Comment) is as it was
 $uq492 = Read-Json (Join-Path $Out "ui_script_libupdate.json")
