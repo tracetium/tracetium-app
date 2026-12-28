@@ -2,7 +2,7 @@
 //! and `assembly_check`. The assembly is the prepared one of the installed-app step `mbcheck` – its files are
 //! written from `tools/install_steps.json`, so this test and the installed test read the same synthetic texts: three
 //! board entries (one board project is not there), six connector references, two direct connections, and exactly
-//! one finding of each of the nine kinds.
+//! one finding of each of the nine kinds that do not need a harness.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -165,9 +165,12 @@ fn nine() -> Vec<(String, String, String)> {
 
 #[test]
 fn the_prepared_assembly_has_exactly_one_finding_of_each_kind_read_from_its_file() {
-    // the nine kind words are the model's own, in its order
+    // the nine kind words are the model's own, in its order; the three about harnesses come after them (this
+    // assembly has no harness, tr-model tests them)
     let keys: Vec<&str> = FindingKind::ALL.iter().map(|k| k.key()).collect();
-    assert_eq!(keys, NINE.iter().map(|n| n.0).collect::<Vec<_>>());
+    let harness = ["missing_harness", "harness_end_gone", "harness_end_open"];
+    let own = NINE.iter().map(|n| n.0);
+    assert_eq!(keys, own.chain(harness).collect::<Vec<_>>());
 
     let (dir, files) = fixture("file");
     let path = dir.join("Nine.TrMbd").display().to_string();

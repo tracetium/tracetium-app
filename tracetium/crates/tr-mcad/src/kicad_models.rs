@@ -221,6 +221,18 @@ impl KicadFolders {
         out
     }
 
+    /// The folders of this computer a board may take its models from: those set in KiCad or in the environment, and the
+    /// models of the installation.
+    pub fn model_folders(&self, env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+        let named = (6..=30).map(|v| format!("KICAD{v}_3DMODEL_DIR"));
+        let named = named.chain(["KISYS3DMOD".to_string()]);
+        let mut v: Vec<PathBuf> = named.filter_map(|n| env(&n)).map(PathBuf::from).collect();
+        v.extend(self.vars.values().map(PathBuf::from));
+        v.extend(self.models.clone());
+        v.retain(|p| p.is_absolute());
+        v
+    }
+
     /// The value of the path variable `name`: the environment first, as in KiCad.
     fn value(&self, name: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
         let known = |n: &str| env(n).or_else(|| self.vars.get(n).cloned());

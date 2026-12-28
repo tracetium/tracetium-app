@@ -10,7 +10,7 @@ use std::time::SystemTime;
 use tr_3d::mesh::Mesh;
 use tr_3d::p21::StepFile;
 use tr_mcad::kicad_models::{self, FootprintModel, KicadFolders};
-use tr_model::{Board, BodyModel, ComponentId, FootprintRecords};
+use tr_model::{Board, BodyModel, ComponentBody, ComponentId, FootprintRecords};
 use tr_out::assembly::natural_cmp;
 
 /// Most meshed model files kept in memory; past it the store starts again.
@@ -44,7 +44,7 @@ impl Source {
             }
         };
         tr_3d::from_model::embedded_step(&raw).map_err(|e| match self {
-            Source::File(f) => format!("{}: {e}", f.path.display()),
+            Source::File(f) => format!("{}: not a STEP file", f.path.display()),
             _ => e.to_string(),
         })
     }
@@ -216,22 +216,33 @@ impl BoardModels {
     pub fn step_files(&self) -> (BTreeMap<String, StepFile>, Vec<String>) {
         let mut files = BTreeMap::new();
         let mut notes = Vec::new();
-        for (id, source) in &self.sources {
+        // a model that no body uses is not in the export and nothing is said about it
+        let used: BTreeSet<&str> = self.board.bodies().iter().filter_map(step_model).collect();
+        for id in used {
+            let Some(source) = self.sources.get(id) else {
+                let name = self.board.embedded_model(id).map_or("", |m| &m.name);
+                notes.push(format!(
+                    "3D model of {} has no data in the board file: {}",
+                    self.owners(id),
+                    if name.is_empty() { id } else { name }
+                ));
+                continue;
+            };
             let parsed = source
                 .text()
                 .and_then(|t| tr_3d::p21::parse(&t).map_err(|e| e.to_string()));
             match parsed {
                 Ok(f) => {
-                    files.insert(id.clone(), f);
+                    files.insert(id.to_string(), f);
                     if matches!(source, Source::File(f) if f.scale != [1.0; 3]) {
-                        let of = self.parts_with(id).join(", ");
+                        let of = self.owners(id);
                         notes.push(format!(
                             "3D model of {of} is scaled on the board, exported in its own size"
                         ));
                     }
                 }
                 Err(why) => {
-                    let of = self.parts_with(id).join(", ");
+                    let of = self.owners(id);
                     notes.push(format!("3D model of {of} could not be read: {why}"));
                 }
             }
@@ -239,12 +250,52 @@ impl BoardModels {
         (files, notes)
     }
 
+    /// The board `stem` as the text of a STEP file, and the warnings about what is not in it.
+    pub fn export(&self, stem: &str) -> Result<(String, Vec<String>), String> {
+        let (step_files, mut said) = self.step_files();
+        let (text, rep) = tr_3d::from_model::export_board_step_bodies(
+            &self.board,
+            &step_files,
+            &tr_3d::from_model::ModelExportOptions::default(),
+            &format!("{stem}.step"),
+            "2026-01-01T00:00:00",
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        // holes left out, damaged models; a model that is not there is named below
+        let mut writer: Vec<String> = rep.warnings;
+        writer.retain(|w| !w.ends_with("' not provided"));
+        let more = writer.len().saturating_sub(20);
+        writer.truncate(20);
+        said.extend(writer);
+        if more > 0 {
+            said.push(format!("{more} more about the board and its models"));
+        }
+        said.extend(self.missing.iter().map(|m| {
+            let of = m.designators.join(", ");
+            format!("3D model of {of} not found: {}", m.why)
+        }));
+        said.extend(without_text(&self.parts_without(&step_files)));
+        let line = |t: String| format!("[Warning] {stem}: {t}");
+        Ok((text, said.into_iter().map(line).collect()))
+    }
+
+    /// What the model `id` belongs to, for a message: `U1, U2`, or `the board itself` for a body of no part.
+    fn owners(&self, id: &str) -> String {
+        let mut v = self.parts_with(id);
+        let part = |b: &ComponentBody| b.component.and_then(|c| self.board.component(c));
+        let of_board = |b: &ComponentBody| part(b).is_none() && step_model(b) == Some(id);
+        if self.board.bodies().iter().any(of_board) {
+            v.push("the board itself");
+        }
+        v.join(", ")
+    }
+
     /// The parts that use the model `id`.
     fn parts_with(&self, id: &str) -> Vec<&str> {
         self.board
             .bodies()
             .iter()
-            .filter(|b| matches!(&b.model, BodyModel::Step { model_id } if model_id == id))
+            .filter(|b| step_model(b) == Some(id))
             .filter_map(|b| Some(self.board.component(b.component?)?.designator.as_str()))
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -275,6 +326,14 @@ impl BoardModels {
     }
 }
 
+/// The `model_id` of a body that has a STEP model.
+fn step_model(body: &ComponentBody) -> Option<&str> {
+    match &body.model {
+        BodyModel::Step { model_id } => Some(model_id),
+        BodyModel::Extruded => None,
+    }
+}
+
 /// `3D models not shown for 5 parts: C1, C2, R1 and 2 more`; `None` when none is missing.
 pub fn missing_text(missing: &[Missing]) -> Option<String> {
     let parts: BTreeSet<&str> = missing
@@ -284,6 +343,10 @@ pub fn missing_text(missing: &[Missing]) -> Option<String> {
     let n = parts.len();
     if missing.is_empty() {
         return None;
+    }
+    if n == 0 {
+        // bodies that belong to the board and to no part
+        return Some("3D models of the board not shown".into());
     }
     let mut shown: Vec<&str> = parts.into_iter().collect();
     shown.sort_by(|a, b| natural_cmp(a, b));
@@ -364,6 +427,19 @@ fn kept_meshes() -> std::sync::MutexGuard<'static, Kept> {
     KEPT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The scene of a STEP file that is a part of an assembly by itself. A file that failed before is tried again.
+pub(crate) fn step_scene(file: &Path) -> Result<crate::view3d::Scene3d, String> {
+    kept_meshes().retain(|k, m| k.0 != file || m.is_ok());
+    let mesh = file_mesh(&kicad_models::ModelFile {
+        path: file.to_path_buf(),
+        scale: [1.0; 3],
+    })?;
+    if mesh.indices.is_empty() {
+        return Err("the file has no shape in it".into());
+    }
+    Ok(crate::view3d::scene_of_mesh(&mesh))
+}
+
 /// The mesh of a model file in the size it has on the board.
 fn file_mesh(f: &kicad_models::ModelFile) -> Result<Arc<Mesh>, String> {
     let meta = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.path.display()))?;
@@ -393,4 +469,29 @@ fn file_mesh(f: &kicad_models::ModelFile) -> Result<Arc<Mesh>, String> {
         }
     }
     Ok(Arc::new(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_missing_line_with_and_without_parts() {
+        let missing = |designators: &[&str]| {
+            missing_text(&[Missing {
+                designators: designators.iter().map(|d| d.to_string()).collect(),
+                why: "cannot be read".into(),
+                own_file: false,
+            }])
+        };
+        assert_eq!(missing_text(&[]), None);
+        assert_eq!(
+            missing(&["R10", "R2"]).as_deref(),
+            Some("3D models not shown for 2 parts: R2, R10")
+        );
+        assert_eq!(
+            missing(&[]).as_deref(),
+            Some("3D models of the board not shown")
+        );
+    }
 }

@@ -1178,3 +1178,191 @@ fn reset_placement_is_one_undo_step_and_no_edit_on_a_board_that_was_never_placed
     assert!(e.reset_placement(nobody).is_err());
     assert_eq!(e.revision(), revision);
 }
+
+// ---- harnesses ----
+
+#[test]
+fn harness_edits_are_one_transaction_each_and_undo_restores_the_text() {
+    let (mut e, [_, b2], [j1, other, j3], _) = connected();
+    let mut ids = SeededIds::new(90);
+    let ends =
+        ["P1", "P2"].map(|d| tr_model::harness::HarnessConnector::new(&mut ids, d, &["1"]).id);
+    let start = e.assembly().to_text().unwrap();
+    let mut texts = vec![start];
+    let w = e.add_harness("W1.TrHar", &[(ends[0], j1)]).unwrap();
+    let via = vec![[1, 2, 3], [4, 5, 6]];
+    type Step<'a> = Box<dyn Fn(&mut AssemblyEditor) + 'a>;
+    let steps: Vec<(Step, &str)> = vec![
+        (Box::new(|_| {}), "Add Harness W1"),
+        (
+            Box::new(|e| e.plug_harness(w, ends[1], Some(j3)).unwrap()),
+            "Plug W1 into MB2:J3",
+        ),
+        (
+            Box::new(|e| {
+                e.set_routes("Route Cables", vec![(w, ends, Some(via.clone()))])
+                    .unwrap()
+            }),
+            "Route Cables",
+        ),
+        (
+            Box::new(|e| e.rename_harness(w, "MAIN").unwrap()),
+            "Rename W1 to MAIN",
+        ),
+        (
+            Box::new(|e| e.plug_harness(w, ends[1], None).unwrap()),
+            "Unplug MAIN from MB2:J3",
+        ),
+        (
+            Box::new(|e| e.remove_connector(j1).unwrap()),
+            "Remove Connector MB1:J1",
+        ),
+        (
+            Box::new(|e| e.plug_harness(w, ends[0], Some(other)).unwrap()),
+            "Plug MAIN into MB2:J1",
+        ),
+        (
+            Box::new(|e| e.remove_board(b2).unwrap()),
+            "Remove Board MB2",
+        ),
+        (
+            Box::new(|e| e.remove_harness(w).unwrap()),
+            "Remove Harness MAIN",
+        ),
+    ];
+    let count = steps.len();
+    for (step, label) in steps {
+        step(&mut e);
+        assert_eq!(e.undo_label(), Some(label));
+        texts.push(e.assembly().to_text().unwrap());
+        match label {
+            // the route led to the place the end is not at any more
+            "Route Cables" => assert_eq!(
+                e.assembly().harness(w).unwrap().route(ends[0], ends[1]),
+                Some(via.clone())
+            ),
+            "Unplug MAIN from MB2:J3" => {
+                assert!(e.assembly().harness(w).unwrap().routes().is_empty())
+            }
+            "Remove Connector MB1:J1" | "Remove Board MB2" => {
+                assert!(
+                    e.assembly().harness(w).unwrap().ends().is_empty(),
+                    "the harness stays"
+                );
+            }
+            _ => {}
+        }
+    }
+    for k in (0..count).rev() {
+        assert!(e.undo());
+        assert_eq!(e.assembly().to_text().unwrap(), texts[k], "undo to {k}");
+    }
+    for text in &texts[1..] {
+        assert!(e.redo());
+        assert_eq!(&e.assembly().to_text().unwrap(), text);
+    }
+}
+
+#[test]
+fn harness_edits_that_change_nothing_or_are_refused_leave_no_transaction() {
+    let (mut e, _, [j1, ..], _) = connected();
+    let mut ids = SeededIds::new(91);
+    let ends =
+        ["P1", "P2"].map(|d| tr_model::harness::HarnessConnector::new(&mut ids, d, &["1"]).id);
+    let w = e.add_harness("W1.TrHar", &[(ends[0], j1)]).unwrap();
+    let depth = e.undo_depth();
+    e.plug_harness(w, ends[0], Some(j1)).unwrap();
+    e.plug_harness(w, ends[1], None).unwrap();
+    e.rename_harness(w, "W1").unwrap();
+    e.set_routes("Route Cables", vec![(w, ends, None)]).unwrap();
+    assert!(e.plug_harness(w, ends[1], Some(j1)).is_err(), "taken");
+    assert!(e.rename_harness(w, "").is_err());
+    assert!(e.add_harness("/abs.TrHar", &[]).is_err());
+    assert!(e.remove_harness(j1).is_err());
+    assert_eq!(e.undo_depth(), depth);
+    assert_eq!(e.add_harness("W1.TrHar", &[]).map(|id| id == w), Ok(false));
+    assert_eq!(e.undo_label(), Some("Add Harness W2"));
+}
+
+/// A mechanical part is added where the caller says, changed and removed, each as one step that undo takes back whole.
+#[test]
+fn a_part_is_added_changed_and_removed_in_one_step_each() {
+    let mut e = editor(70);
+    let at = tr_model::assembly::Transform {
+        origin: [15_000_000_000, -7, 0],
+        ..Default::default()
+    };
+    let id = e.add_part("Case", "mech/Case.step", at).unwrap();
+    let twin = e
+        .add_part("Case", "mech/Case.step", Default::default())
+        .unwrap();
+    let part = |e: &AssemblyEditor, id| e.assembly().part(id).cloned();
+    let first = part(&e, id).unwrap();
+    assert_eq!(first.transform, at);
+    assert_eq!(part(&e, twin).unwrap().designator, "Case 2");
+    assert_eq!(e.undo_label(), Some("Add Part Case 2"));
+
+    // nothing changed = no step; a taken name is refused and leaves no step
+    let depth = e.undo_depth();
+    e.edit_part(id, "Set Colour of", |_| {}).unwrap();
+    assert!(e
+        .edit_part(id, "Rename Part", |p| p.designator = "Case 2".into())
+        .is_err());
+    assert_eq!((e.undo_depth(), part(&e, id)), (depth, Some(first.clone())));
+
+    e.edit_part(id, "Set Colour of", |p| p.colour = Some([1, 2, 3]))
+        .unwrap();
+    e.set_origin(id, [0, 0, 5]).unwrap();
+    let moved = part(&e, id).unwrap();
+    assert_eq!(
+        (moved.colour, moved.transform.origin),
+        (Some([1, 2, 3]), [0, 0, 5])
+    );
+    e.remove_part(id).unwrap();
+    assert!(part(&e, id).is_none() && e.remove_part(id).is_err());
+    assert!(e.undo());
+    assert_eq!(part(&e, id), Some(moved));
+    assert!(e.undo() && e.undo());
+    assert_eq!(part(&e, id), Some(first));
+    while e.undo() {}
+    assert!(!e.is_dirty() && e.assembly().parts().next().is_none());
+    while e.redo() {}
+    assert!(part(&e, id).is_none() && part(&e, twin).is_some());
+}
+
+/// A connector of a mechanical part is one undo step to add, change and remove; with it, or with its part, the cable
+/// is pulled out, and undo plugs it in again.
+#[test]
+fn a_connector_of_a_part_goes_with_its_cable_and_comes_back_with_it() {
+    let mut e = editor(90);
+    let motor = e
+        .add_part("Motor", "motor.step", Default::default())
+        .unwrap();
+    let at = [100, 200, 300];
+    let j1 = e.add_part_connector(motor, at, [0.0, -2.0, 0.0]).unwrap();
+    assert_eq!(e.undo_label(), Some("Add Connector Motor:J1"));
+    let c = e.assembly().part_connector(j1).unwrap().1.clone();
+    assert_eq!((c.at, c.out()), (at, [0, -1_000_000_000, 0]));
+    e.edit_part_connector(j1, "Rename Connector", |c| c.designator = "Tags".into())
+        .unwrap();
+    let depth = e.undo_depth();
+    let twice = vec!["1".to_string(); 2];
+    assert!(e
+        .edit_part_connector(j1, "Change Pins of", |c| c.set_pins(twice))
+        .is_err());
+    assert_eq!(e.undo_depth(), depth);
+
+    let end = our_id::mint(IdKind::HarnessConnector, &mut SeededIds::new(91));
+    let w = e.add_harness("W1.TrHar", &[(end, j1)]).unwrap();
+    let plugged = |e: &AssemblyEditor| e.assembly().harness(w).unwrap().ends().get(&end).copied();
+    e.remove_part_connector(j1).unwrap();
+    assert_eq!(e.undo_label(), Some("Remove Connector Motor:Tags"));
+    assert_eq!(plugged(&e), None);
+    assert!(e.undo());
+    assert_eq!(plugged(&e), Some(j1));
+    e.remove_part(motor).unwrap();
+    assert_eq!(plugged(&e), None);
+    assert!(e.undo());
+    assert_eq!(plugged(&e), Some(j1));
+    assert_eq!(e.assembly().plug_name(j1).as_deref(), Some("Motor:Tags"));
+}

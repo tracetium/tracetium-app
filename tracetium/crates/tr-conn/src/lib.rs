@@ -2189,6 +2189,7 @@ pub mod classes;
 pub mod compare;
 pub mod cross;
 pub mod erc;
+pub mod footprint_update;
 mod harness;
 pub mod mask;
 pub mod off_sheet;

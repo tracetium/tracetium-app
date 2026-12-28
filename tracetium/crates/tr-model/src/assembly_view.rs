@@ -17,16 +17,20 @@
 //!   behind the middle block. Boards joined to each other apart from the middle one stay on one side; a column is in
 //!   the order of the ports it is joined to. Boards without a connection to the rest follow to the right.
 //! * A port with a direct connection faces the block of its mate (the first direct connection in ID order; a mate
-//!   on the same block or exactly above / below → right). A port without one (unconnected, or harness only) faces
-//!   the mean centre of the other blocks (no other block → right). Ports of one side are in designator order.
+//!   on the same block or exactly above / below → right), else the block at another end of its harness entry. A port
+//!   without either faces the mean centre of the other blocks (no other block → right). Ports of one side are in
+//!   designator order.
 //! * A direct connection is a line from port to port; a harness connection is a line from its port to a stub
 //!   [`STUB`] further out on the port's side.
+//! * A harness entry ([`crate::assembly_harness`]) is a [`Cable`]: a line from every port it is plugged into to one
+//!   point. For the arrangement it joins the boards at its ends as direct connections do.
 //!
 //! Licence: MIT OR Apache-2.0.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assembly::{pin_order, Assembly, BoardEntry, ConnectionKind, ConnectorRef};
+use crate::assembly_harness::HarnessUse;
 use crate::our_id::OurId;
 use crate::units::{Coord, UNITS_PER_MIL};
 
@@ -113,11 +117,24 @@ pub struct Link {
     pub to_side: Option<Side>,
 }
 
-/// What [`layout`] returns: the blocks in designator order and the lines in connection ID order.
+/// One harness entry as drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cable {
+    /// The harness entry (`hin_…`).
+    pub harness: OurId,
+    /// The ports it is plugged into, with the side they leave their blocks on.
+    pub ends: Vec<([Coord; 2], Side)>,
+    /// The point the lines of the ends meet in. One end: [`STUB`] out on its side.
+    pub hub: [Coord; 2],
+}
+
+/// What [`layout`] returns: the blocks in designator order, the lines in connection ID order and the cables in the
+/// ID order of the harness entries (those plugged into nothing left out).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BlockView {
     pub blocks: Vec<Block>,
     pub links: Vec<Link>,
+    pub cables: Vec<Cable>,
 }
 
 impl BlockView {
@@ -154,7 +171,8 @@ impl BlockView {
                     ],
                 ]
             })
-            .chain(self.links.iter().map(|l| l.to));
+            .chain(self.links.iter().map(|l| l.to))
+            .chain(self.cables.iter().map(|c| c.hub));
         corners.fold(None, |acc, p| match acc {
             None => Some((p, p)),
             Some((lo, hi)) => Some((
@@ -165,18 +183,34 @@ impl BlockView {
     }
 }
 
+/// The connectors that are joined to each other, each pair once: direct connections in ID order, then the ends of the
+/// harness entries.
+fn joined_connectors(asm: &Assembly) -> Vec<(&ConnectorRef, &ConnectorRef)> {
+    let direct = asm
+        .connections()
+        .filter(|n| n.kind() == ConnectionKind::Direct)
+        .filter_map(|n| Some((n.a(), n.b()?)));
+    let cables = asm.harnesses().flat_map(|h| {
+        // every end with the first one is enough to say which boards the cable holds together
+        let mut ends = h.ends().values().copied();
+        let first = ends.next();
+        ends.filter_map(move |e| Some((first?, e)))
+    });
+    direct
+        .chain(cables)
+        .filter_map(|(a, b)| Some((asm.connector(a)?, asm.connector(b)?)))
+        .collect()
+}
+
 /// The automatic arrangement: the columns from left to right, each with its boards from top to bottom. Boards that
-/// no direct connection joins to the rest follow in columns of their own.
+/// neither a direct connection nor a harness joins to the rest follow in columns of their own.
 fn columns(asm: &Assembly, boards: &[&BoardEntry]) -> Vec<Vec<OurId>> {
     // the boards each board is joined to, in the order of its own ports
     let mut mates: BTreeMap<OurId, Vec<&ConnectorRef>> = BTreeMap::new();
-    for n in asm.connections() {
-        let ends = (asm.connector(n.a()), n.b().and_then(|b| asm.connector(b)));
-        if let (ConnectionKind::Direct, (Some(a), Some(b))) = (n.kind(), ends) {
-            if a.board() != b.board() {
-                mates.entry(a.id()).or_default().push(b);
-                mates.entry(b.id()).or_default().push(a);
-            }
+    for (a, b) in joined_connectors(asm) {
+        if a.board() != b.board() {
+            mates.entry(a.id()).or_default().push(b);
+            mates.entry(b.id()).or_default().push(a);
         }
     }
     let mut ports: Vec<&ConnectorRef> = asm.connectors().collect();
@@ -308,18 +342,21 @@ pub fn layout(asm: &Assembly) -> BlockView {
     let centres: i128 = boards.iter().map(|b| centre(b.id())).sum();
     let others = boards.len() as i128 - 1;
 
-    // the ends of connections: who has any, and the mate through the first direct connection
+    // the ends of connections: who has any, and the mate through the first direct connection or harness
     let mut connected: BTreeSet<OurId> = BTreeSet::new();
     let mut mate: BTreeMap<OurId, OurId> = BTreeMap::new();
     for n in asm.connections() {
         connected.insert(n.a());
         if let Some(b) = n.b() {
             connected.insert(b);
-            if n.kind() == ConnectionKind::Direct {
-                mate.entry(n.a()).or_insert(b);
-                mate.entry(b).or_insert(n.a());
-            }
         }
+    }
+    for h in asm.harnesses() {
+        connected.extend(h.ends().values());
+    }
+    for (a, b) in joined_connectors(asm) {
+        mate.entry(a.id()).or_insert(b.id());
+        mate.entry(b.id()).or_insert(a.id());
     }
     let side_of = |c: &ConnectorRef| -> Side {
         let own = centre(c.board());
@@ -415,11 +452,8 @@ pub fn layout(asm: &Assembly) -> BlockView {
             Some(&(to, side)) => (to, Some(side)),
             None if n.b().is_some() => continue,
             None => {
-                let out = match from_side {
-                    Side::Left => -STUB,
-                    Side::Right => STUB,
-                };
-                ([from[0].saturating_add(out), from[1]], None)
+                let x = from[0].saturating_add(out_of(from_side, STUB));
+                ([x, from[1]], None)
             }
         };
         view.links.push(Link {
@@ -431,7 +465,42 @@ pub fn layout(asm: &Assembly) -> BlockView {
             to_side,
         });
     }
+    for h in asm.harnesses() {
+        let ends: Vec<([Coord; 2], Side)> = h
+            .ends()
+            .values()
+            .filter_map(|c| anchors.get(c).copied())
+            .collect();
+        let hub = match ends.as_slice() {
+            [] => continue,
+            [(at, side)] => [at[0].saturating_add(out_of(*side, STUB)), at[1]],
+            _ => [0, 1].map(|i| {
+                let sum: i128 = ends
+                    .iter()
+                    .map(|(at, side)| {
+                        let lead = if i == 0 { out_of(*side, 2 * GRID) } else { 0 };
+                        i128::from(at[i]) + i128::from(lead)
+                    })
+                    .sum();
+                // the mean of values of that type is one
+                Coord::try_from(sum / ends.len() as i128).unwrap_or(0)
+            }),
+        };
+        view.cables.push(Cable {
+            harness: h.id(),
+            ends,
+            hub,
+        });
+    }
     view
+}
+
+/// `length` away from a block on its `side`.
+fn out_of(side: Side, length: Coord) -> Coord {
+    match side {
+        Side::Left => -length,
+        Side::Right => length,
+    }
 }
 
 /// What dropping the port of connector reference `from` on the port of `onto` does.
@@ -446,8 +515,8 @@ pub enum PortDrop {
 }
 
 /// The rule of a port dropped on a port. A drop is stricter than the menu command Connect Direct: it never makes
-/// what the assembly check would report – both ports must be free of a direct connection and on different board
-/// entries. The connection itself is made by the caller with the ordinary Connect Direct.
+/// what the assembly check would report – both ports must be free of a direct connection and of harnesses, and on
+/// different board entries. The connection itself is made by the caller with the ordinary Connect Direct.
 pub fn port_drop(asm: &Assembly, from: OurId, onto: OurId) -> PortDrop {
     if from == onto {
         return PortDrop::Nothing;
@@ -478,17 +547,25 @@ pub fn port_drop(asm: &Assembly, from: OurId, onto: OurId) -> PortDrop {
                 end_name(asm, other)
             ));
         }
+        if let Some(h) = harness_in(asm, end) {
+            return PortDrop::Refused(format!(
+                "harness {} is plugged into {}",
+                h.designator,
+                end_name(asm, end)
+            ));
+        }
     }
     PortDrop::Connect
 }
 
+/// The first harness entry with an end in `connector`.
+pub fn harness_in(asm: &Assembly, connector: OurId) -> Option<&HarnessUse> {
+    asm.harnesses()
+        .find(|h| h.ends().values().any(|c| *c == connector))
+}
+
 /// `<board designator>:<connector designator>`.
 fn end_name(asm: &Assembly, connector: OurId) -> String {
-    let Some(c) = asm.connector(connector) else {
-        return connector.to_string();
-    };
-    match asm.board(c.board()) {
-        Some(b) => format!("{}:{}", b.designator, c.designator),
-        None => c.designator.clone(),
-    }
+    asm.plug_name(connector)
+        .unwrap_or_else(|| connector.to_string())
 }

@@ -607,3 +607,69 @@ fn sample_board_matches_its_golden_3d_views() {
         eprintln!("golden gate sees missing {name}: {}", d.join(" | "));
     }
 }
+
+/// Mechanical parts of an assembly with less than full opacity: what lies behind one shows through, also another one
+/// of them, whatever their order in the scene.
+#[test]
+fn parts_with_less_than_full_opacity_let_the_ones_behind_them_through() {
+    let _serial = serial();
+    let Some((adapter, dev, q)) = device() else {
+        eprintln!("no wgpu adapter – skipped");
+        return;
+    };
+    let core = Core::new(&dev, Core::samples_for(&adapter));
+    let t = core.target(&dev, [32, 32]);
+    let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(32.0, 32.0));
+    // what the middle of the view shows of parts listed in this order, from above and from below
+    let shots = |parts: &[(Vec<Tri>, f32)]| {
+        let mut s = Scene3d::default();
+        for (tris, alpha) in parts {
+            let start = s.tris.len();
+            s.tris.extend(tris);
+            s.parts.push(tr_ui::view3d::Part {
+                start,
+                end: s.tris.len(),
+                normal: [0.0, 0.0, 1.0],
+                center: [5.0, 5.0, tris[0].p[0][2]],
+                alpha: *alpha,
+            });
+        }
+        s.max = [10.0, 10.0, 3.0];
+        let mesh = core.upload(&dev, &q, &s);
+        let top = Camera::fit(&s, rect);
+        let below = Camera {
+            pitch: std::f32::consts::PI,
+            ..top
+        };
+        [top, below].map(|cam| {
+            core.render(&dev, &q, &t, &mesh, &s, &cam, [32.0, 32.0], BG);
+            pixel(&read_rgba(&dev, &q, &t), 32, 16, 16)
+        })
+    };
+    let plate = |z: f32, color: [f32; 3]| quad(z, color, TOP_ART).to_vec();
+    let (red, green, blue) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+
+    // red 50 % over green 90 % over blue; from below only blue
+    let mut parts = [
+        (plate(2.0, red), 0.5),
+        (plate(1.0, green), 0.9),
+        (plate(0.0, blue), 1.0),
+    ];
+    for _ in 0..2 {
+        let [c, under] = shots(&parts);
+        assert!(c[0] > 60 && c[1] > 60 && c[2] < c[1], "from above: {c:?}");
+        assert!(under[2] > 100 && under[0] + under[1] < 30, "{under:?}");
+        parts.reverse();
+    }
+
+    // a box around a plate that lies nearer to the viewer than the middle of the box
+    let mut case = plate(3.0, red);
+    case.extend(plate(0.0, red));
+    let mut parts = [(case, 0.5), (plate(2.5, green), 0.5)];
+    for _ in 0..2 {
+        let [above, below] = shots(&parts);
+        assert!(above[1] > 40 && above[0] > above[1], "{above:?}");
+        assert!(below[1] > 40 && below[0] > below[1], "{below:?}");
+        parts.reverse();
+    }
+}

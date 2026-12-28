@@ -275,6 +275,28 @@ pub fn all() -> Vec<ToolDef> {
             edits: false,
         },
         ToolDef {
+            name: "get_mcad_snapshot",
+            title: "Boards for a mechanical design program",
+            description: "The boards of a project or a multi-board assembly as a mechanical design program needs them, \
+                in mm: outline, cutouts, holes, thickness, the place of each board in the assembly (transform_4x4) and \
+                every part with its side, position, height and 3D models (name, checksum, transform, box). Read from \
+                the files on disk, so unsaved changes are not in it (unsaved lists them). Long answers are cut to \
+                256 KiB: left_out says what is missing; board and offset ask for the rest. The geometry itself: \
+                `tracetium --mcad-snapshot <project> --models-dir <folder>` writes STEP files.",
+            input: obj(json!({"project": {"type": "string", "description": "A project, board or assembly file in the \
+                    folder of the open project or in the projects folder (default: the open project)"},
+                "board": {"type": "string", "description": "Only the board with this board_id"},
+                "offset": {"type": "integer", "minimum": 0, "description": "Index of the first part of each board \
+                    (default 0)"}}), &[]),
+            output: out(json!({"name": {"type": "string"}, "content_sha256": {"type": "string"},
+                "boards": {"type": "array", "items": {"type": "object"}},
+                "warnings": {"type": "array", "items": {"type": "object"}},
+                "unsaved": {"type": "array", "items": {"type": "string"}},
+                "left_out": {"type": "array", "items": {"type": "string"}}})),
+            read_only: true,
+            edits: false,
+        },
+        ToolDef {
             name: "get_rules",
             title: "Design rules of a board",
             description: "The design rules of a board document as the Rules editor lists them: name, kind, enabled, \
@@ -624,6 +646,50 @@ pub fn all() -> Vec<ToolDef> {
                 "skipped": {"type": "array", "items": {"type": "string"}},
                 "warnings": {"type": "array", "items": {"type": "string"}},
                 "losses": {"type": "array", "items": {"type": "string"}}})),
+            read_only: false,
+            edits: true,
+        },
+        ToolDef {
+            name: "set_footprint_model",
+            title: "Attach a STEP model to a library footprint",
+            description: "PCB Library › 3D Model… › Save to Library: the STEP file path becomes the 3D model of the \
+                footprint in a footprint library of the project; the 3D bodies the footprint had are replaced. path = \
+                a .step or .stp file (anywhere, read only; a relative path is taken from the project folder; at most \
+                64 MB). rotation = turns about X, then Y, then Z in degrees, offset = the move after them in mm; Z 0 \
+                is the top face of the board. remove = true takes the 3D bodies of the footprint away instead. \
+                library = a .PcbLib document of the project (path or file name), default the first. Written at once \
+                and read back before the file is replaced, no undo step. Parts already on a board keep the footprint \
+                they were placed with until update_footprints.",
+            input: obj(json!({"footprint": {"type": "string", "maxLength": 255},
+                "library": {"type": "string", "maxLength": 1024, "description": "A .PcbLib document of the project"},
+                "path": {"type": "string", "maxLength": 4096, "description": "The STEP file"},
+                "offset": obj(json!({"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}), &[]),
+                "rotation": obj(json!({"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}), &[]),
+                "remove": {"type": "boolean"}}), &["footprint"]),
+            output: out(json!({"library": {"type": "string"}, "footprint": {"type": "string"},
+                "size_mm": {"type": ["array", "null"], "items": {"type": "number"},
+                    "description": "Size of the model as it stands: X, Y, Z"}})),
+            read_only: false,
+            edits: true,
+        },
+        ToolDef {
+            name: "update_footprints",
+            title: "Take changed library footprints onto the board",
+            description: "Tools › Update Footprints From Libraries…: lists the parts of a board whose footprint is not \
+                the one of the project's footprint library any more (differences: pads, pad masks, vias, drawing, 3D model) and \
+                gives them the library footprint as ONE undo step. A part keeps its place, side, turn, designator and \
+                nets; masks and clearances set on single pads of the board are lost. dry_run true = only the list. \
+                footprints = only these footprint names (default every listed one). A footprint without a pad that \
+                has a net on the board is blocked and stays. missing = footprints no library of the project has. \
+                Not for KiCad boards.",
+            input: obj(json!({"document": {"type": "string", "description": DOC},
+                "dry_run": {"type": "boolean", "description": "Only list the parts (default false)"},
+                "footprints": {"type": "array", "maxItems": 1000, "items": {"type": "string", "maxLength": 255}}}), &[]),
+            output: out(json!({"document": {"type": "string"}, "updated": {"type": "integer"},
+                "same": {"type": "integer", "description": "Parts as in the library"},
+                "changed": {"type": "array", "items": {"type": "object"}},
+                "missing": {"type": "array", "items": {"type": "object"}},
+                "undo": {"type": ["string", "null"]}})),
             read_only: false,
             edits: true,
         },

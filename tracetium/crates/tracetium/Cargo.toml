@@ -29,6 +29,10 @@ tr-route = { path = "../tr-route" }
 # macOS, the installed OpenSSL 3 on Linux. No C code is compiled for it (never the feature `vendored`).
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 
+[dev-dependencies]
+# tests/mcad_snapshot.rs reads the written JSON
+serde_json = { workspace = true }
+
 # native open dialog (MIT; Windows IFileDialog, macOS NSOpenPanel – no C/C++ build). Not on Linux / BSD: its portal
 # backend starts a helper program when no portal answers (audit F-E03) – src/portal.rs talks to the portal itself.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

@@ -12,7 +12,8 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 /// File › Open Project by Path… a KiCad project (install_steps.json fixtures) whose board names the model body.step for
 /// U1 on top and U2 below, and a file that is not there for U3. The switch 3D draws two bodies, the line above the view
 /// names U3, Look Again builds the view anew, View › 3D View Control › Isometric turns it; a screenshot goes beside the
-/// project. The install tests check that the board file is not touched.
+/// project. File › Export › STEP 3D… writes models.step, and Messages names U3. The install tests check that the board
+/// file is not touched and that models.step has both parts.
 fn kicad3d(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let pro = std::path::Path::new(arg).with_file_name("models.kicad_pro");
@@ -76,6 +77,13 @@ fn kicad3d(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         k("layer bar › 2D", Step::Click(c("2D"))),
         k("3D view gone", Step::WaitGone(c("· 2 bodies ·"))),
+        k("File", Step::Click(c("File"))),
+        k("File › Export", Step::ClickContains(c("Export"))),
+        k("File › Export › STEP 3D…", Step::Click(c("STEP 3D…"))),
+        k(
+            "Messages: the part without a model",
+            Step::WaitContains(c("no 3D model for 1 part: U3")),
+        ),
         k("settle", Step::Frames(5)),
     ])
 }

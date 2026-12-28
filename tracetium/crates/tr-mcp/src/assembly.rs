@@ -208,6 +208,10 @@ fn finding_target_json(d: &AssemblyDoc, target: &tr_model::assembly_check::Targe
         Target::Pair { connection, a, b } => json!({"connection": connection.to_string(),
             "name": connection_name(connection), "pair": [a, b]}),
         Target::SystemNet(name) => json!({"system_net": name}),
+        Target::Harness(id) => json!({"harness": id.to_string(),
+            "name": asm.harness(*id).map(|h| h.designator.clone())}),
+        Target::Wire { harness, wire } => json!({"harness": harness.to_string(),
+            "name": asm.harness(*harness).map(|h| h.designator.clone()), "wire": wire.to_string()}),
     }
 }
 

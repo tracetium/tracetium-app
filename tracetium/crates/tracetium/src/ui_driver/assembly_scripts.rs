@@ -8,7 +8,9 @@ pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "mbconnect" => connect(arg),
         "mbblock" => block_view(arg),
         "mb3d" => stack_3d(arg),
+        "mbstep" => step_on_save(arg),
         "mbcollide" => collisions(arg),
+        "mbcable" => cable_collision(arg),
         _ => None,
     }
 }
@@ -531,7 +533,9 @@ const MB3D_TURNED: &str =
 /// `Rotate +90° about X` twice (the bounds after each quarter turn; the side up is
 /// Bottom) → Ctrl+Z with the keyboard on the button takes the last quarter turn back, the button makes it again →
 /// a screenshot of the window → File › Save → Ctrl+F4 → File › Open Project by Path… Stack.TrMbd → Show: 3D shows
-/// the same bounds from the saved placement. The install test reads Stack/Stack.TrMbd (the placement of both
+/// the same bounds from the saved placement → the tab's Export STEP writes both boards as one file (toast with the
+/// number of parts without a 3D model; File › Export › Assembly STEP is enabled) → the tab's
+/// Assembly BOM writes one bill of materials for both. The install test reads Stack/Stack.TrMbd (the placement of both
 /// boards as integers) and checks that the board project files were only read.
 pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
     let dir = std::path::absolute(arg)
@@ -714,6 +718,29 @@ pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::Key(egui::Key::Num3, egui::Modifiers::NONE),
         ),
         value("3D view from the key 3", MB3D_TURNED),
+        // the whole assembly for a mechanical CAD; its result is said in words in the window
+        sk("the tab's Export STEP", Step::Click(c("Export STEP"))),
+        sk(
+            "the file is written, the parts without a 3D model are counted",
+            Step::WaitContains(c(
+                "Assembly STEP written · 4 parts without a 3D model (see Messages)",
+            )),
+        ),
+        sk("File", Step::Click(c("File"))),
+        sk("File › Export", Step::Click(c("Export ⏵"))),
+        sk(
+            "File › Export › Assembly STEP is on again",
+            Step::WaitEnabled(c("Assembly STEP"), true),
+        ),
+        esc(),
+        esc(),
+        sk("settle", Step::Frames(5)),
+        // one bill of materials for both boards
+        sk("the tab's Assembly BOM", Step::Click(c("Assembly BOM"))),
+        sk(
+            "the files are written, the parts and lines are counted",
+            Step::WaitContains(c("Assembly BOM written · 4 parts in 2 lines")),
+        ),
         sk("File", Step::Click(c("File"))),
         sk(
             "looking at the assembly changed nothing (File › Save disabled)",
@@ -723,6 +750,129 @@ pub(super) fn stack_3d(arg: &str) -> Option<Vec<(String, Step)>> {
         sk("settle", Step::Frames(5)),
     ]);
     Some(v)
+}
+
+/// `mbstep` (QUEUE Q-237) on the sample folder given as `arg` (the board files of `mb3d`): Stack with MB1 = main and
+/// MB2 = psu → `Update on Save` in the tab → Placement Z `20` → File › Save: the STEP file is written without an
+/// export command. File › Export lists the same choice. The install test reads the placement from the STEP file.
+pub(super) fn step_on_save(arg: &str) -> Option<Vec<(String, Step)>> {
+    let dir = std::path::absolute(arg)
+        .unwrap_or_else(|_| std::path::PathBuf::from(arg))
+        .parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_default();
+    let mut v = new_assembly(&dir, "Stack");
+    v.extend(add_board(
+        &dir,
+        vec![sk(
+            "empty block view › + Add Board Project…",
+            Step::Click(c("+ Add Board Project…")),
+        )],
+        "MB1",
+        "main",
+    ));
+    v.extend(add_board(
+        &dir,
+        vec![
+            sk("Assembly", Step::Click(c("Assembly"))),
+            sk(
+                "Assembly › Add Board Project…",
+                Step::Click(c("Add Board Project…")),
+            ),
+        ],
+        "MB2",
+        "psu",
+    ));
+    v.extend([
+        sk("two boards", Step::WaitLabel(c("Boards (2)"), 1)),
+        sk("the tab's Update on Save", Step::Click(c("Update on Save"))),
+        sk(
+            "Properties › Placement Z field",
+            Step::ClickField(c("Placement Z")),
+        ),
+        sk("settle (field focused)", Step::Frames(5)),
+        ctrl_a(),
+        sk("type 20", Step::Type(c("20"))),
+        sk("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        sk("File", Step::Click(c("File"))),
+        sk("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        sk(
+            "the STEP file is written after the save",
+            Step::WaitContains(c("Assembly STEP updated")),
+        ),
+        sk("File", Step::Click(c("File"))),
+        sk("File › Export", Step::Click(c("Export ⏵"))),
+        sk(
+            "File › Export lists the choice",
+            Step::WaitLabel(c("Update STEP on Save"), 1),
+        ),
+        sk(
+            "close the menus (Escape)",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        sk("settle", Step::Frames(5)),
+    ]);
+    Some(v)
+}
+
+/// `mbcable` (QUEUE Q-237) on the sample folder given as `arg` (the fixtures of `mbharn`): Stack.TrMbd, in which MB2 lies
+/// 1.4 mm over MB1 → Connect with Harness → Show: 3D: there is no room for the cable, `cable W1 – MB2 board` is named,
+/// a click on it and a screenshot → MB2 selected and Placement Z `40`: the cable finds its way, `No collisions` →
+/// File › Save. The install test reads the placement and the harness from Stack.TrMbd.
+pub(super) fn cable_collision(arg: &str) -> Option<Vec<(String, Step)>> {
+    let dir = std::path::absolute(arg)
+        .unwrap_or_else(|_| std::path::PathBuf::from(arg))
+        .parent()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_default();
+    let file = dir.join("Stack.TrMbd").to_string_lossy().into_owned();
+    let label = |what: &str, text: &str| sk(what, Step::WaitLabel(c(text), 1));
+    Some(vec![
+        sk("File", Step::Click(c("File"))),
+        sk(
+            "File › Open Project by Path…",
+            Step::Click(c("Open Project by Path…")),
+        ),
+        sk("Open Project › path field", Step::ClickTextInput),
+        sk("Open Project › type the .TrMbd path", Step::Type(file)),
+        sk("Open Project › Open", Step::Click(c("Open"))),
+        sk("Stack.TrMbd tab", Step::WaitTab(c("Stack.TrMbd"))),
+        sk(
+            "block view: the direct connection",
+            Step::Click(c("Connection MB1:J1 – MB2:J1")),
+        ),
+        sk("Assembly", Step::Click(c("Assembly"))),
+        sk(
+            "Assembly › Connect with Harness",
+            Step::Click(c("Connect with Harness")),
+        ),
+        label("block view: the cable W1", "Cable W1"),
+        sk("Show: 3D", Step::Click(c("3D"))),
+        sk(
+            "no room between the boards: what the cable runs into",
+            Step::Click(c("cable W1 – MB2 board")),
+        ),
+        sk("settle (view drawn)", Step::Frames(5)),
+        sk(
+            "screenshot: the red cable in the 3D view",
+            Step::SaveShot(dir.join("mbcable.png").to_string_lossy().into_owned()),
+        ),
+        sk("Show: Tables", Step::Click(c("Tables"))),
+        sk("Boards › MB2", Step::Click(c("MB2"))),
+        sk("Show: 3D", Step::Click(c("3D"))),
+        sk(
+            "Properties › Placement Z field",
+            Step::ClickField(c("Placement Z")),
+        ),
+        sk("settle (field focused)", Step::Frames(5)),
+        ctrl_a(),
+        sk("type 40", Step::Type(c("40"))),
+        sk("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        label("with room the cable finds its way", "No collisions"),
+        sk("File", Step::Click(c("File"))),
+        sk("File › Save", Step::Click(c("Save  Ctrl+S"))),
+        sk("settle (saved)", Step::Frames(10)),
+    ])
 }
 
 /// `mbcollide` (QUEUE Q-237) on the sample folder given as `arg` (the board files of `mb3d`): Stack with MB1 = main and

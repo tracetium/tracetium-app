@@ -35,7 +35,8 @@ use std::path::{Path, PathBuf};
 /// 19: faces and extrusion profiles are triangulated by fixed-order incremental insertion instead
 ///     of spade's bulk load (its hash-set order made the triangle order differ from run to run).
 /// 20: a face with its own colour style keeps it (before, a body had one colour).
-pub const MESHER_VERSION: u32 = 20;
+/// 21: bodies that share a mesh and list its faces in another order show the colours on the right faces.
+pub const MESHER_VERSION: u32 = 21;
 
 pub struct MeshCache {
     dir: PathBuf,

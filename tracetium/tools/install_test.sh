@@ -114,6 +114,9 @@ app_step "$bin" --text-bench "$out/text_bench.json" "$out/sample/Demo.PrjPcb" --
 # PNG tiles of every sheet; stdout names the counts – checked below
 ed_rc=0; app_step "$bin" --export-design "$out/sample/Demo.PrjPcb" "$out/export_design" > "$out/export_design.log" 2> "$out/export_design.err" || ed_rc=$?
 echo "$ed_rc" > "$out/export_design.rc"
+# Q-237: the sample's board for a mechanical design program (no window): JSON file + one STEP file per board and model
+ms_rc=0; app_step "$bin" --mcad-snapshot "$out/sample/Demo.PrjPcb" --out "$out/mcad.json" --models-dir "$out/mcad_step" > "$out/mcad.log" 2> "$out/mcad.err" || ms_rc=$?
+echo "$ms_rc" > "$out/mcad.rc"
 # Q-005: the ui-script steps are defined ONCE in tools/install_steps.json (order, sample folders, fixtures, config
 # folder) and run by the loop below; install_test.ps1 runs the same file. The checks of the saved files follow.
 # Linux-only steps (platform "linux") run through their hook_<script> function (fake helper programs, buses).
@@ -1131,6 +1134,22 @@ placeimage_ok = placeimage_holes == [0, 0, 1, 1] and upi504.get("ok") is True an
 sheets_ok = sheets_ok and placeimage_ok
 note_sheets("install_test.sh Q-504 placeimage_ok")
 print("Q-504 placeimage", placeimage_holes, upi504.get("steps_done"), "/", upi504.get("steps_total"), file=sys.stderr)
+# fpmodel – PCB Library › 3D Model…: the body record of R0603 in the saved Sample.PcbLib names the embedded model, turned by
+# 90 degrees about Z and 0.1 mm above the board
+ufpm = json.load(open(os.path.join(sys.argv[6], "ui_script_fpmodel.json")))
+_fpm = open(os.path.join(sys.argv[6], "sample_fpmodel", "Sample.PcbLib"), "rb").read()
+fpmodel_saved = b"|MODEL.EMBED=TRUE|MODEL.NAME=box.step|" in _fpm and b"|MODEL.3D.ROTZ=90.000|MODEL.3D.DZ=3.937mil|" in _fpm
+fpmodel_ok = fpmodel_saved and ufpm.get("ok") is True and ufpm.get("steps_done") == ufpm.get("steps_total")
+sheets_ok = sheets_ok and fpmodel_ok
+note_sheets("install_test.sh fpmodel_ok")
+print("fpmodel", fpmodel_saved, ufpm.get("steps_done"), "/", ufpm.get("steps_total"), file=sys.stderr)
+# fpupdate – Tools › Update Footprints From Libraries…: the saved Demo.PcbDoc has the 3D model of R1 from Sample.PcbLib
+ufpu = json.load(open(os.path.join(sys.argv[6], "ui_script_fpupdate.json")))
+fpupdate_saved = b"|MODEL.NAME=box.step|" in open(os.path.join(sys.argv[6], "sample_fpupdate", "Demo.PcbDoc"), "rb").read()
+fpupdate_ok = fpupdate_saved and ufpu.get("ok") is True and ufpu.get("steps_done") == ufpu.get("steps_total")
+sheets_ok = sheets_ok and fpupdate_ok
+note_sheets("install_test.sh fpupdate_ok")
+print("fpupdate", fpupdate_saved, ufpu.get("steps_done"), "/", ufpu.get("steps_total"), file=sys.stderr)
 # QUEUE Q-395: boardorigin – Edit › Origin › Set: the board record of the saved Demo.PcbDoc has the clicked origin
 uo395 = json.load(open(os.path.join(sys.argv[6], "ui_script_boardorigin.json")))
 _o395 = open(os.path.join(sys.argv[6], "sample_boardorigin", "Demo.PcbDoc"), "rb").read()
@@ -2602,6 +2621,27 @@ text_bench_ok = (tb.get("ok") is True and tb.get("frames") == 60 and tb.get("ms_
 sheets_ok = sheets_ok and text_bench_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and text_bench_ok")
 print("Q-212 text bench", text_bench_ok, tb, file=sys.stderr)
+# Q-237: --mcad-snapshot wrote the board of the sample: exit 0, the stdout line, one board at the origin with an outline
+# and parts, every STEP file the JSON names is there
+def _q237():
+    d = sys.argv[6]
+    v = json.load(open(os.path.join(d, "mcad.json"), encoding="utf-8"))
+    names = v.get("files", {})
+    b = v["boards"][0]
+    step = lambda n: open(os.path.join(d, "mcad_step", n), "rb").read(13) == b"ISO-10303-21;"
+    return [open(os.path.join(d, "mcad.rc")).read().strip() == "0",
+            open(os.path.join(d, "mcad.log"), encoding="utf-8").read().startswith(f"mcad-snapshot: Demo \u2013 1 board, {len(b['parts'])} parts,"),
+            len(v["boards"]) == 1 and len(b["parts"]) > 0 and len(b["board_spec"]["outline"]["segments"]) >= 4,
+            b["transform_4x4"] == [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+            "board:" + b["board_id"] in names and all(step(n) for n in names.values())]
+try:
+    q237_checks = _q237()
+except Exception as e:
+    q237_checks = [False, str(e)]
+q237_ok = q237_checks == [True] * 5
+sheets_ok = sheets_ok and q237_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and q237_ok")
+print("Q-237 mcad snapshot", q237_ok, q237_checks, file=sys.stderr)
 # Q-225 (D-111): --export-design wrote the sample's design facts and the PNG tiles of both sheets: exit 0, the stdout
 # line with the counts, R1 (footprint, pins, not fitted in "Without R1"), GND with R1-1, both sheets with 150 dpi tiles
 # whose PNG files exist with the listed pixel size, nothing left unexported, no load error, no absolute path of the PC
@@ -3831,7 +3871,8 @@ sheets_ok = sheets_ok and mbconnect_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbconnect_ok")
 # kicad3d – the component models a KiCad board names, in its 3D view: the script reads "2 bodies", "1 bottom bodies" and
 # the part whose model file is not there; here: the screenshot of the board with its models is a PNG file and the board
-# files are only read (sha256 of the fixture texts as this script writes them; install_test.ps1 writes CRLF)
+# files are only read (sha256 of the fixture texts as this script writes them; install_test.ps1 writes CRLF); File ›
+# Export › STEP 3D… wrote the board, U1 and U2
 uk3 = json.load(open(os.path.join(sys.argv[6], "ui_script_kicad3d.json")))
 _k3_dir = os.path.join(sys.argv[6], "sample_kicad3d")
 _k3_bytes = lambda n: open(os.path.join(_k3_dir, n), "rb").read() if os.path.exists(os.path.join(_k3_dir, n)) else b""
@@ -3839,10 +3880,12 @@ _k3_png = _k3_bytes("kicad3d.png")
 _k3_shot = _k3_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_k3_png) > 5000
 _k3_read_only = (_hl_hash.sha256(_k3_bytes("models.kicad_pcb")).hexdigest() == "e9cabf42dec1440aef45ddbafa12dcda5a31927a6008ffa8169301368ee2862d"
                  and _hl_hash.sha256(_k3_bytes("models.kicad_pro")).hexdigest() == "d4f285b5747e0f64b14d8204ff293181362dad96bc0289f16502f043575ba526")
-kicad3d_ok = _k3_shot and _k3_read_only and uk3.get("ok") is True and uk3.get("steps_done") == uk3.get("steps_total")
+_k3_step = _k3_bytes(os.path.join("Project Outputs for models", "STEP", "models.step"))
+_k3_parts = _k3_step.count(b"=NEXT_ASSEMBLY_USAGE_OCCURRENCE(") == 3 and b"'U1'" in _k3_step and b"'U2'" in _k3_step and b"'U3'" not in _k3_step
+kicad3d_ok = _k3_shot and _k3_read_only and _k3_parts and uk3.get("ok") is True and uk3.get("steps_done") == uk3.get("steps_total")
 sheets_ok = sheets_ok and kicad3d_ok
 note_sheets("install_test.sh kicad3d_ok")
-print("kicad3d", kicad3d_ok, uk3.get("steps_done"), "/", uk3.get("steps_total"), "screenshot", _k3_shot, len(_k3_png), "board unchanged", _k3_read_only, file=sys.stderr)
+print("kicad3d", kicad3d_ok, uk3.get("steps_done"), "/", uk3.get("steps_total"), "screenshot", _k3_shot, len(_k3_png), "board unchanged", _k3_read_only, "STEP parts", _k3_parts, file=sys.stderr)
 # QUEUE Q-215 ph4: mbcheck – Check Assembly in the installed app on the prepared assembly Nine.TrMbd (fixtures: boards
 # MB1 = main, MB2 = psu, MB3 = a board project that is not there; six connector references, two direct connections).
 # The script opens it with File › Open Project by Path…, presses the tab's Check Assembly button and reads from Messages
@@ -3932,10 +3975,36 @@ _m3_png = open(_m3_png_path, "rb").read() if os.path.exists(_m3_png_path) else b
 _m3_shot = _m3_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_m3_png) > 5000
 _m3_sha = lambda n: _hl_hash.sha256(open(os.path.join(_m3_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_m3_dir, n)) else ""
 _m3_read_only = all(_m3_sha(n) == v for n, v in _mq_want.items())
-mb3d_ok = (_m3_file and _m3_shot and _m3_read_only and um3.get("ok") is True and um3.get("steps_done") == um3.get("steps_total"))
-print("Q-215 mb3d", mb3d_ok, um3.get("steps_done"), "/", um3.get("steps_total"), "placements", [[b[0], b[3], b[4], b[5]] for b in _m3_boards], "file", _m3_file, "screenshot", _m3_shot, len(_m3_png), "boards unchanged", _m3_read_only, file=sys.stderr)
+# Export STEP: both boards as named sub-assemblies of Stack, MB2 placed at Z 20
+_m3_step_path = os.path.join(_m3_dir, "Stack", "Project Outputs for Stack", "STEP", "Stack.step")
+_m3_step_text = open(_m3_step_path, encoding="utf-8").read() if os.path.exists(_m3_step_path) else ""
+_m3_step = (all(t in _m3_step_text for t in ("PRODUCT('Stack','Stack'", "PRODUCT('main','main'", "PRODUCT('psu','psu'",
+                "NEXT_ASSEMBLY_USAGE_OCCURRENCE('3','MB1'", "NEXT_ASSEMBLY_USAGE_OCCURRENCE('4','MB2'",
+                "CARTESIAN_POINT('',(0.,0.,20.))"))
+            and _m3_step_text.rstrip().endswith("END-ISO-10303-21;"))
+# Assembly BOM: equal parts of both boards on one line, each named with its board
+_m3_bom_path = os.path.join(_m3_dir, "Stack", "Project Outputs for Stack", "BOM", "Stack BOM.csv")
+_m3_bom_text = open(_m3_bom_path, "rb").read().decode("utf-8", "replace") if os.path.exists(_m3_bom_path) else ""
+_m3_bom = (_m3_bom_text.splitlines() == ["Line,Quantity,Designators,Value,Footprint,KiCadAttr,System,Fitted",
+               "1,1,MB1:J1,V,Header,through_hole,Connector,Yes",
+               '2,3,"MB1:U1, MB2:J1, MB2:J2",V,Header,through_hole,,Yes']
+           and os.path.exists(_m3_bom_path[:-3] + "xlsx"))
+mb3d_ok = (_m3_file and _m3_shot and _m3_step and _m3_bom and _m3_read_only and um3.get("ok") is True and um3.get("steps_done") == um3.get("steps_total"))
+print("Q-215 mb3d", mb3d_ok, um3.get("steps_done"), "/", um3.get("steps_total"), "placements", [[b[0], b[3], b[4], b[5]] for b in _m3_boards], "file", _m3_file, "screenshot", _m3_shot, len(_m3_png), "STEP", _m3_step, "BOM", _m3_bom, "boards unchanged", _m3_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mb3d_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mb3d_ok")
+# QUEUE Q-237: mbstep – with Update on Save the STEP file of an assembly is written by File › Save alone (asserted by the
+# script). Here: Stack.step names both boards and has MB2 20 mm up; the choice is kept in the config folder
+umst = json.load(open(os.path.join(sys.argv[6], "ui_script_mbstep.json")))
+_mst_path = os.path.join(sys.argv[6], "sample_mbstep", "Stack", "Project Outputs for Stack", "STEP", "Stack.step")
+_mst_text = open(_mst_path, "rb").read().decode("utf-8", "replace") if os.path.exists(_mst_path) else ""
+_mst_file = _mst_text.startswith("ISO-10303-21;") and all("'%s'" % n in _mst_text for n in ("MB1", "MB2")) and "(0.,0.,20.)" in _mst_text
+_mst_cfg = os.path.join(sys.argv[6], "mbstep_cfg", "step_live.txt")
+_mst_kept = os.path.exists(_mst_cfg) and "Stack.TrMbd" in open(_mst_cfg, "rb").read().decode("utf-8", "replace")
+mbstep_ok = (_mst_file and _mst_kept and umst.get("ok") is True and umst.get("steps_done") == umst.get("steps_total"))
+print("Q-237 mbstep", mbstep_ok, umst.get("steps_done"), "/", umst.get("steps_total"), "file", _mst_file, len(_mst_text), "kept", _mst_kept, file=sys.stderr)
+sheets_ok = sheets_ok and mbstep_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbstep_ok")
 # QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
 # up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
 # Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
@@ -3980,6 +4049,168 @@ mbmate_ok = _mmt_file and _mmt_read_only and ummt.get("ok") is True and ummt.get
 print("mbmate", mbmate_ok, ummt.get("steps_done"), "/", ummt.get("steps_total"), "placements", _mmt_boards, "file", _mmt_file, "boards unchanged", _mmt_read_only, file=sys.stderr)
 sheets_ok = sheets_ok and mbmate_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and mbmate_ok")
+# QUEUE Q-262: autosave_assembly, then autosave_assembly_recover – a new assembly Rec with the board MB1 = main added and
+# not saved is auto-saved with no project open, the program is killed, opening Rec.TrMbd offers the copy and Restore
+# puts it in place. Here: Rec/Rec.TrMbd holds exactly MB1, the replaced file is kept with no board, no copy is left and
+# the board project files are only read
+umr = [json.load(open(os.path.join(sys.argv[6], "ui_script_autosave_assembly.json"))), json.load(open(os.path.join(sys.argv[6], "ui_script_autosave_assembly_recover.json")))]
+_mr_dir = os.path.join(sys.argv[6], "sample_mbrec")
+_mr_rec = os.path.join(_mr_dir, "Rec", ".tracetium-recovery")
+def _mr_boards(path):
+    try:
+        return [[b.get("designator"), b.get("project"), b.get("board")] for b in json.loads(open(path, "rb").read().decode("utf-8", "replace"))["boards"]]
+    except (OSError, ValueError, KeyError):
+        return None
+_mr_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mr_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mr_dir, n)) else ""
+_mr_files = [_mr_boards(os.path.join(_mr_dir, "Rec", "Rec.TrMbd")) == [["MB1", "../main.kicad_pro", "main.kicad_pcb"]], _mr_boards(os.path.join(_mr_rec, "Rec.TrMbd.before-restore")) == [], not os.path.exists(os.path.join(_mr_rec, "Rec.TrMbd")), all(_mr_sha(n) == v for n, v in _mq_want.items() if n.startswith("main."))]
+mbrec_ok = _mr_files == [True] * 4 and all(u.get("ok") is True and u.get("steps_done") == u.get("steps_total") for u in umr)
+print("Q-262 autosave_assembly", mbrec_ok, [f'{u.get("steps_done")}/{u.get("steps_total")}' for u in umr], "restored, backup, no copy, boards unchanged", _mr_files, file=sys.stderr)
+sheets_ok = sheets_ok and mbrec_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbrec_ok")
+# Assembly › Connect with Harness: mbharn – the script opens Stack.TrMbd, puts a harness in the place of the direct
+# connection between J1 of both boards, adds the same harness file once more and removes that entry. Here: the saved
+# assembly has no connection and one harness W1 plugged into both connectors; its file has the connectors P1 and P2 and
+# one wire for each pin, from P1 to P2, named after the nets of MB1, all of 0.35 mm² and the first one red as typed in
+# the table; the board files are only read
+umhn = json.load(open(os.path.join(sys.argv[6], "ui_script_mbharn.json")))
+_mhn_dir = os.path.join(sys.argv[6], "sample_mbharn")
+def _mhn_read(*path):
+    try:
+        return json.loads(open(os.path.join(_mhn_dir, *path), "rb").read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return {}
+_mhn = _mhn_read("Stack.TrMbd")
+_mhn_h = _mhn_read("Harnesses", "W1.TrHar")
+_mhn_p = {c.get("id"): c.get("designator") for c in _mhn_h.get("connectors", [])}
+_mhn_b = {b.get("id"): b.get("designator") for b in _mhn.get("boards", [])}
+_mhn_c = {c.get("id"): "%s:%s" % (_mhn_b.get(c.get("board")), c.get("designator")) for c in _mhn.get("connectors", [])}
+_mhn_uses = [[h.get("designator"), h.get("file"), sorted([_mhn_p.get(e[0]), _mhn_c.get(e[1])] for e in h.get("ends", []))] for h in _mhn.get("harnesses", [])]
+_mhn_wires = sorted([_mhn_p.get(w["from"][0]), w["from"][1], _mhn_p.get(w["to"][0]), w["to"][1], w["signal"], w["colour"], w["area"]] for w in _mhn_h.get("wires", []))
+_mhn_file = (_mhn.get("connections") == [] and _mhn_uses == [["W1", "Harnesses/W1.TrHar", [["P1", "MB1:J1"], ["P2", "MB2:J1"]]]]
+             and _mhn_wires == [["P1", "1", "P2", "1", "VIN", "red", 350000], ["P1", "2", "P2", "2", "GND", "", 350000], ["P1", "3", "P2", "3", "SIG", "", 350000]])
+_mhn_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mhn_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mhn_dir, n)) else ""
+_mhn_read_only = all(_mhn_sha(n) == v for n, v in _mq_want.items())
+# the cable led by hand: one route with one point, its Z the typed 40 mm
+_mhn_via = [r.get("via") for h in _mhn.get("harnesses", []) for r in h.get("routes", [])]
+_mhn_route = len(_mhn_via) == 1 and len(_mhn_via[0]) == 1 and _mhn_via[0][0][2] == 4000000000
+# Take Lengths from 3D: every wire is as long as a whole number of mm, longer than the 20 mm for its ends; Wire List: a
+# line for each wire with that length, and the parts: 2 housings, 6 contacts, the metres of the red and the other wires
+_mhn_long = {w["from"][1]: w["length"] for w in _mhn_h.get("wires", [])}
+def _mhn_csv(name):
+    import csv
+    try:
+        with open(os.path.join(_mhn_dir, "Project Outputs for Stack", "Wire List", name), encoding="utf-8", newline="") as f:
+            return [r for r in csv.reader(f)][1:]
+    except OSError:
+        return []
+_mhn_list = _mhn_csv("Stack Wire List.csv")
+_mhn_parts = _mhn_csv("Stack Harness Parts.csv")
+_mhn_mm = {p: str(v // 100000000) for p, v in _mhn_long.items()}
+_mhn_tables = (len(_mhn_long) == 3 and all(v > 2000000000 and v % 100000000 == 0 for v in _mhn_long.values())
+               and [r[:3] + r[4:6] + r[7:9] + [r[9], r[11]] for r in _mhn_list] == [
+                   ["W1", "P1." + p, "MB1:J1", "P2." + p, "MB2:J1", n, c, "0.35", _mhn_mm.get(p)] for p, n, c in [("1", "VIN", "red"), ("2", "GND", ""), ("3", "SIG", "")]]
+               and [[r[0], r[3], r[5], r[6]] for r in _mhn_parts] == [["Housing", "3 cavities", "pcs", "W1"], ["Contact", "", "pcs", "W1"], ["Wire", "0.35 mm2", "m", "W1"], ["Wire", "red, 0.35 mm2", "m", "W1"]]
+               and [r[4] for r in _mhn_parts[:2]] == ["2", "6"] and all(float(r[4]) > 0 for r in _mhn_parts[2:]))
+mbharn_ok = _mhn_file and _mhn_route and _mhn_tables and _mhn_read_only and umhn.get("ok") is True and umhn.get("steps_done") == umhn.get("steps_total")
+print("mbharn", mbharn_ok, umhn.get("steps_done"), "/", umhn.get("steps_total"), "harnesses", _mhn_uses, "wires", _mhn_wires, "file", _mhn_file, "route", _mhn_via, "lengths", _mhn_mm, "tables", _mhn_tables, "boards unchanged", _mhn_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbharn_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbharn_ok")
+# Assembly › Add Mechanical Part…: mbpart – the script adds the box of Mechanics/Case.step twice, removes the second
+# part and gives the first one a name, a colour, 40 % opacity and the place Z 60 mm. Here: the saved assembly holds that
+# one part and still both boards; the board files and the STEP file are only read
+umpt = json.load(open(os.path.join(sys.argv[6], "ui_script_mbpart.json")))
+_mpt_dir = os.path.join(sys.argv[6], "sample_mbpart")
+try:
+    _mpt = json.loads(open(os.path.join(_mpt_dir, "Stack.TrMbd"), "rb").read().decode("utf-8", "replace"))
+except (OSError, ValueError):
+    _mpt = {}
+_mpt_parts = [[p.get("designator"), p.get("file"), p.get("transform", {}).get("origin"), p.get("colour"), p.get("opacity")] for p in _mpt.get("parts", [])]
+_mpt_file = len(_mpt.get("boards", [])) == 2 and _mpt_parts == [["Housing", "Mechanics/Case.step", [0, 0, 6000000000], "#c04020", 40]]
+_mpt_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mpt_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mpt_dir, n)) else ""
+_mpt_read_only = all(_mpt_sha(n) == v for n, v in _mq_want.items()) and _mpt_sha(os.path.join("Mechanics", "Case.step")) == "81a15af86292180577735012a2c7c9aa6b263959f28c905074c16a77546b4b6b"
+# the part is in both exports: the STEP file has it in the colour of the assembly, the bill of materials as a line
+_mpt_out = os.path.join(_mpt_dir, "Project Outputs for Stack")
+_mpt_text = lambda *n: open(os.path.join(_mpt_out, *n), "rb").read().decode("utf-8", "replace") if os.path.exists(os.path.join(_mpt_out, *n)) else ""
+_mpt_step_text = _mpt_text("STEP", "Stack.step")
+_mpt_step = (all(t in _mpt_step_text for t in ("'MB1'", "'MB2'", "'Housing'", "COLOUR_RGB('',0.7529411764705882,0.25098039215686274,0.12549019607843137)"))
+             and _mpt_step_text.rstrip().endswith("END-ISO-10303-21;"))
+_mpt_bom = "1,1,Housing,Case,,,,Yes" in _mpt_text("BOM", "Stack BOM.csv").splitlines()
+mbpart_ok = _mpt_file and _mpt_read_only and _mpt_step and _mpt_bom and umpt.get("ok") is True and umpt.get("steps_done") == umpt.get("steps_total")
+print("mbpart", mbpart_ok, umpt.get("steps_done"), "/", umpt.get("steps_total"), "parts", _mpt_parts, "file", _mpt_file, "STEP", _mpt_step, "BOM", _mpt_bom, "boards and STEP file unchanged", _mpt_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbpart_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbpart_ok")
+# A cable to a mechanical part: mbplug – the script places the box in the middle of the 3D view, puts a connector on it
+# with a click there, names it Lead with the pins 1, 2, 3 and joins it to MB1:J1 with Connect with Harness. Here: the
+# saved part has that connector on its top face, the cable leaving upwards; W1 is plugged into both and has a wire for
+# each pin; the board files and the STEP file are only read
+umpg = json.load(open(os.path.join(sys.argv[6], "ui_script_mbplug.json")))
+_mpg_dir = os.path.join(sys.argv[6], "sample_mbplug")
+def _mpg_read(*path):
+    try:
+        return json.loads(open(os.path.join(_mpg_dir, *path), "rb").read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return {}
+_mpg = _mpg_read("Stack.TrMbd")
+_mpg_h = _mpg_read("Harnesses", "W1.TrHar")
+_mpg_p = {c.get("id"): c.get("designator") for c in _mpg_h.get("connectors", [])}
+_mpg_b = {b.get("id"): b.get("designator") for b in _mpg.get("boards", [])}
+_mpg_c = {c.get("id"): "%s:%s" % (_mpg_b.get(c.get("board")), c.get("designator")) for c in _mpg.get("connectors", [])}
+_mpg_plugs = [(p.get("designator"), c) for p in _mpg.get("parts", []) for c in p.get("connectors", [])]
+_mpg_c.update({c.get("id"): "%s:%s" % (n, c.get("designator")) for n, c in _mpg_plugs})
+_mpg_uses = [[h.get("designator"), h.get("file"), sorted([_mpg_p.get(e[0]), _mpg_c.get(e[1])] for e in h.get("ends", []))] for h in _mpg.get("harnesses", [])]
+_mpg_wires = sorted([_mpg_p.get(w["from"][0]), w["from"][1], _mpg_p.get(w["to"][0]), w["to"][1], w["signal"]] for w in _mpg_h.get("wires", []))
+_mpg_at = [[c.get("designator"), c.get("pins"), c.get("out"), c.get("at")] for _, c in _mpg_plugs]
+_mpg_file = (_mpg_uses == [["W1", "Harnesses/W1.TrHar", [["P1", "MB1:J1"], ["P2", "Case:Lead"]]]]
+             and _mpg_wires == [["P1", "1", "P2", "1", "VIN"], ["P1", "2", "P2", "2", "GND"], ["P1", "3", "P2", "3", "SIG"]])
+_mpg_top = (len(_mpg_at) == 1 and _mpg_at[0][:3] == ["Lead", ["1", "2", "3"], [0, 0, 1000000000]]
+            and abs(_mpg_at[0][3][0]) <= 80000000 and abs(_mpg_at[0][3][1]) <= 40000000 and _mpg_at[0][3][2] == 45000000)
+_mpg_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mpg_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mpg_dir, n)) else ""
+_mpg_read_only = all(_mpg_sha(n) == v for n, v in _mq_want.items()) and _mpg_sha(os.path.join("Mechanics", "Case.step")) == "81a15af86292180577735012a2c7c9aa6b263959f28c905074c16a77546b4b6b"
+mbplug_ok = _mpg_file and _mpg_top and _mpg_read_only and umpg.get("ok") is True and umpg.get("steps_done") == umpg.get("steps_total")
+print("mbplug", mbplug_ok, umpg.get("steps_done"), "/", umpg.get("steps_total"), "harnesses", _mpg_uses, "wires", _mpg_wires, "file", _mpg_file, "connector", _mpg_at, "on top", _mpg_top, "boards and STEP file unchanged", _mpg_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbplug_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbplug_ok")
+# QUEUE Q-237: mbcollide – two boards of an assembly at the same place are named as a collision under the 3D view, 20 mm
+# up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:
+# Stack/Stack.TrMbd read – MB1 at the origin, MB2 at [0, 0, 1.51 mm] (10 pm units), neither turned; the screenshot is a
+# PNG file; the four board project files are only read (the fixture texts of mbblock)
+umcl = json.load(open(os.path.join(sys.argv[6], "ui_script_mbcollide.json")))
+_mcl_dir = os.path.join(sys.argv[6], "sample_mbcollide")
+_mcl_path = os.path.join(_mcl_dir, "Stack", "Stack.TrMbd")
+_mcl_text = open(_mcl_path, "rb").read().decode("utf-8", "replace") if os.path.exists(_mcl_path) else ""
+try:
+    _mcl = json.loads(_mcl_text)
+except ValueError:
+    _mcl = {}
+_mcl_boards = sorted([b.get("designator"), (b.get("transform") or {}).get("origin"), (b.get("transform") or {}).get("rotation")] for b in _mcl.get("boards", []))
+_mcl_unit = [[1000000000, 0, 0], [0, 1000000000, 0], [0, 0, 1000000000]]
+_mcl_file = _mcl_boards == [["MB1", [0, 0, 0], _mcl_unit], ["MB2", [0, 0, 151000000], _mcl_unit]]
+_mcl_png_path = os.path.join(_mcl_dir, "mbcollide.png")
+_mcl_png = open(_mcl_png_path, "rb").read() if os.path.exists(_mcl_png_path) else b""
+_mcl_shot = _mcl_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_mcl_png) > 5000
+_mcl_sha = lambda n: _hl_hash.sha256(open(os.path.join(_mcl_dir, n), "rb").read()).hexdigest() if os.path.exists(os.path.join(_mcl_dir, n)) else ""
+_mcl_read_only = all(_mcl_sha(n) == v for n, v in _mq_want.items())
+mbcollide_ok = (_mcl_file and _mcl_shot and _mcl_read_only and umcl.get("ok") is True and umcl.get("steps_done") == umcl.get("steps_total"))
+print("Q-237 mbcollide", mbcollide_ok, umcl.get("steps_done"), "/", umcl.get("steps_total"), "placements", [b[:2] for b in _mcl_boards], "file", _mcl_file, "screenshot", _mcl_shot, len(_mcl_png), "boards unchanged", _mcl_read_only, file=sys.stderr)
+sheets_ok = sheets_ok and mbcollide_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbcollide_ok")
+# QUEUE Q-237: mbcable – a cable without room between two boards is named as a collision, with room there is none (both
+# asserted by the script). Here: Stack.TrMbd has the harness W1 and MB2 at [5, 0, 40 mm]; the screenshot is a PNG file
+umcb = json.load(open(os.path.join(sys.argv[6], "ui_script_mbcable.json")))
+_mcb_dir = os.path.join(sys.argv[6], "sample_mbcable")
+try:
+    _mcb = json.loads(open(os.path.join(_mcb_dir, "Stack.TrMbd"), "rb").read().decode("utf-8", "replace"))
+except (OSError, ValueError):
+    _mcb = {}
+_mcb_at = [(b.get("transform") or {}).get("origin") for b in _mcb.get("boards", []) if b.get("designator") == "MB2"]
+_mcb_file = _mcb_at == [[500000000, 0, 4000000000]] and [h.get("designator") for h in _mcb.get("harnesses", [])] == ["W1"]
+_mcb_png_path = os.path.join(_mcb_dir, "mbcable.png")
+_mcb_png = open(_mcb_png_path, "rb").read() if os.path.exists(_mcb_png_path) else b""
+_mcb_shot = _mcb_png[:8] == b"\x89PNG\r\n\x1a\n" and len(_mcb_png) > 5000
+mbcable_ok = _mcb_file and _mcb_shot and umcb.get("ok") is True and umcb.get("steps_done") == umcb.get("steps_total")
+print("Q-237 mbcable", mbcable_ok, umcb.get("steps_done"), "/", umcb.get("steps_total"), "MB2", _mcb_at, "file", _mcb_file, "screenshot", _mcb_shot, len(_mcb_png), file=sys.stderr)
+sheets_ok = sheets_ok and mbcable_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and mbcable_ok")
 # QUEUE R-Q-115 (review S1-1): rq115 – the via placed with 0.65 / 0.35 mm typed is saved with exactly those sizes:
 # x / y (1000, 401.5748) mil (the click on the 0.1 mm snap grid), diameter 255906, hole 137795 (1e-4 mil)
 urq115 = json.load(open(os.path.join(sys.argv[6], "ui_script_rq115.json")))

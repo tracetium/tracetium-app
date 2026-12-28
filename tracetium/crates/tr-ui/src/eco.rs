@@ -88,6 +88,11 @@ impl EcoFootprints {
         }
     }
 
+    /// From now on only libraries are searched, not the parts of the board.
+    pub(crate) fn forget_board(&mut self) {
+        self.board = tr_model::BoardBuilder::new(2, 0).build();
+    }
+
     fn lib_footprint(&self, f: &LibFootprint, library: &str) -> Footprint {
         let p = f.placed(file_name(library));
         if p.left_out > 0 {
@@ -229,7 +234,9 @@ impl EcoFootprints {
                 return Ok(f);
             }
         }
-        looked.push("the board".into());
+        if !self.board.components().is_empty() {
+            looked.push("the board".into());
+        }
         Err(format!(
             "footprint {name} not found (looked in: {})",
             looked.join(", ")
@@ -860,7 +867,7 @@ impl crate::TracetiumApp {
     }
 
     /// The footprint sources for board `board` (loads the project's footprint libraries).
-    fn eco_footprints(&mut self, board: &str) -> Option<EcoFootprints> {
+    pub(crate) fn eco_footprints(&mut self, board: &str) -> Option<EcoFootprints> {
         let p = self.project.as_mut()?;
         let lib_docs: Vec<String> = p
             .project
@@ -1280,7 +1287,15 @@ impl crate::TracetiumApp {
                     let before: BTreeSet<tr_model::ComponentId> =
                         ed.board.components().iter().map(|c| c.id).collect();
                     done = ed.edit_with("Update PCB Document", |b| {
-                        sync::execute(&mut w.list, &w.design, b, &src, &w.placement)
+                        let done = sync::execute(&mut w.list, &w.design, b, &src, &w.placement);
+                        if !src.kicad_board {
+                            // a part exchanged under an angle lies between the units of the file
+                            let all: Vec<_> = b.board().components().iter().map(|c| c.id).collect();
+                            for id in all.into_iter().filter(|id| !before.contains(id)) {
+                                tr_io_refeda::pcbwrite::snap_component_to_file_grid(b, id);
+                            }
+                        }
+                        done
                     });
                     w.revision = ed.revision;
                     added = ed
