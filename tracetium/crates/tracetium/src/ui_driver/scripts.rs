@@ -42,6 +42,7 @@ mod stitching_scripts;
 mod symbol_drawing_scripts;
 mod symbol_wizard_scripts;
 mod system_text_scripts;
+mod wire_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 
@@ -83,6 +84,7 @@ pub(super) const MODULES: &[Lookup] = &[
     route_scripts::script,
     pad_scripts::script,
     save_scripts::script,
+    wire_scripts::script,
     sheet_from_scripts::script,
     select_scripts::script,
     stitching_scripts::script,

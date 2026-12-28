@@ -29,6 +29,7 @@ pub use paste_array::{PasteArray, Pasted, Spread};
 pub use turning::Turn;
 
 use std::collections::{BTreeMap, BTreeSet};
+use tr_model::line_dots::on_segment;
 use tr_model::sch::{SchFont, SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mirrored_arc, turned_arc, Coord, Point};
 
@@ -1278,17 +1279,6 @@ pub fn stretch_orthogonal(
     }
     out.dedup();
     out
-}
-
-/// `p` lies on the segment `a`–`b` (ends included).
-fn on_segment(p: Point, a: Point, b: Point) -> bool {
-    let cross =
-        (b.x - a.x) as i128 * (p.y - a.y) as i128 - (b.y - a.y) as i128 * (p.x - a.x) as i128;
-    cross == 0
-        && p.x >= a.x.min(b.x)
-        && p.x <= a.x.max(b.x)
-        && p.y >= a.y.min(b.y)
-        && p.y <= a.y.max(b.y)
 }
 
 /// Rubber band of a part drag that never drops a connection (R2 RefEDA project compile R20261103T1909: a wire whose

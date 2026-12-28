@@ -2437,6 +2437,8 @@ pub mod same_name;
 mod sheet_number;
 pub mod sync;
 
+pub use harness::harness_entry_points;
+
 /// A run of connected bus lines of one sheet placement.
 struct BusRun {
     inst: usize,
