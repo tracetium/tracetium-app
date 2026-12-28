@@ -57,29 +57,43 @@ pub fn own_box(o: &SchObject) -> Rect {
     r
 }
 
-/// Box of an object with its visible descendants (components, sheet symbols).
+/// Box of an object with its visible descendants (components, sheet symbols). Every object counts once: in a damaged
+/// file objects can own each other in a circle.
 pub fn object_box(sheet: &Sheet, id: SchId) -> Rect {
     let Some(o) = sheet.get(id) else {
         return Rect::new(Point::ORIGIN, Point::ORIGIN);
     };
     let mut r = own_box(o);
-    for c in sheet.children(id) {
-        if !sheet.child_visible(c) || c.hidden || c.kind.is_non_graphical() {
-            continue;
-        }
-        if matches!(c.kind, SchKind::Parameter | SchKind::Designator) {
-            continue; // texts are not part of the body box
-        }
-        if c.kind == SchKind::SheetEntry {
-            // its own location is unused (sheet origin) – the entry sits on the symbol edge
-            if let Some(e) = extent_box(sheet, c) {
-                r = r.union(e);
-            }
-            continue;
-        }
-        r = r.union(object_box(sheet, c.id));
+    let mut seen = std::collections::HashSet::from([id]);
+    let mut open = vec![id];
+    while let Some(c) = open.pop().map(|id| sheet.children(id)) {
+        r = c.fold(r, |r, c| child_box(sheet, c, r, &mut seen, &mut open));
     }
     r
+}
+
+/// `r` with the child `c` of an object in it; a child whose own children count is put on `open`.
+fn child_box(
+    sheet: &Sheet,
+    c: &SchObject,
+    r: Rect,
+    seen: &mut std::collections::HashSet<SchId>,
+    open: &mut Vec<SchId>,
+) -> Rect {
+    if !sheet.child_visible(c) || c.hidden || c.kind.is_non_graphical() {
+        return r;
+    }
+    match c.kind {
+        // texts are not part of the body box
+        SchKind::Parameter | SchKind::Designator => r,
+        // its own location is unused (sheet origin) – the entry sits on the symbol edge
+        SchKind::SheetEntry => extent_box(sheet, c).map_or(r, |e| r.union(e)),
+        _ if seen.insert(c.id) => {
+            open.push(c.id);
+            r.union(own_box(c))
+        }
+        _ => r,
+    }
 }
 
 /// World box of a text drawn like the painter does: `size` from the font, ~0.6 × height per character, anchor from

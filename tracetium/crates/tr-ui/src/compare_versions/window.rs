@@ -237,13 +237,9 @@ impl CompareWindow {
                 .desired_width(f32::INFINITY),
         );
         let shown = self.shown();
-        if self.comparison.rows.is_empty() {
+        if let Some(sure) = self.comparison.no_difference() {
             ui.add_space(8.0);
-            ui.label(if self.comparison.incomplete().is_empty() {
-                "No differences. The two versions are the same."
-            } else {
-                "No differences in what could be read. The versions may still differ, see above."
-            });
+            ui.label(sure.sentence());
             return None;
         }
         if shown.is_empty() {

@@ -122,10 +122,8 @@ fn html(c: &Comparison, picture: &str) -> String {
     let gaps: String = (c.incomplete().iter())
         .map(|g| format!("<p><b>Not compared:</b> {}</p>\n", esc(g)))
         .collect();
-    let table = if c.rows.is_empty() && !gaps.is_empty() {
-        "<p>No differences in what could be read. The versions may still differ.</p>".to_string()
-    } else if c.rows.is_empty() {
-        "<p>The two versions are the same.</p>".to_string()
+    let table = if let Some(sure) = c.no_difference() {
+        format!("<p>{}</p>", sure.sentence())
     } else {
         format!(
             "<table><thead><tr><th>No.</th><th>Change</th><th>Object</th><th>What differs</th></tr></thead>\n\

@@ -3,6 +3,7 @@
 
 use super::Kind;
 use std::path::Path;
+use tr_io_kicad::sexpr::{Doc, Node};
 use tr_model::sch::Sheet;
 use tr_model::Board;
 
@@ -53,7 +54,8 @@ pub(super) fn file(path: &Path) -> Result<(Model, Vec<Gap>), String> {
         (Kind::Sheet, true) => {
             let f = tr_io_kicad::sch_read::read_sch_bytes(&name, bytes)
                 .map_err(|e| failed(e.to_string()))?;
-            let gaps = kept(&f.doc, &f.kept);
+            let mut gaps = kept(&f.doc, &f.kept);
+            gaps.push(values(&f.doc));
             (sheet(f.sheet), gaps)
         }
         (Kind::Sheet, false) => {
@@ -65,14 +67,16 @@ pub(super) fn file(path: &Path) -> Result<(Model, Vec<Gap>), String> {
             let f = tr_io_kicad::pcb_read::read_pcb_bytes(&name, bytes)
                 .map_err(|e| failed(e.to_string()))?;
             let mut gaps = kept(&f.doc, &f.kept);
-            // where these are is not known: only the same file has the same ones
+            // where these are is not known: only the same text has the same ones
+            let whole = values(&f.doc);
             let simplified = (f.approximated.iter())
                 .map(|(what, n)| format!("{what} ({n})"))
                 .chain(f.stack_notes);
             gaps.extend(simplified.map(|what| Gap {
                 what,
-                source: Some(f.doc.src().to_string()),
+                source: whole.source.clone(),
             }));
+            gaps.push(whole);
             (board(f.board), gaps)
         }
         (Kind::Board, false) => {
@@ -84,13 +88,58 @@ pub(super) fn file(path: &Path) -> Result<(Model, Vec<Gap>), String> {
     })
 }
 
+/// What the objects of a KiCad file hold and the model does not: nobody lists it, so it is known to be the same only
+/// when the whole text is.
+fn values(doc: &Doc) -> Gap {
+    Gap {
+        what: "values of its objects that are not shown here, such as DNP, In BOM or a text size"
+            .to_string(),
+        source: Some(doc.root().map(|r| plain(r, doc.src())).unwrap_or_default()),
+    }
+}
+
+/// The text of a list without what says nothing about the design: spaces, the program that wrote the file and the
+/// ids of the objects.
+fn plain(n: &Node, src: &str) -> String {
+    fn add(n: &Node, src: &str, out: &mut String) {
+        if let Some(text) = n.raw(src) {
+            out.push_str(text);
+        } else if !matches!(
+            n.head(src),
+            Some("uuid" | "tstamp" | "generator" | "generator_version")
+        ) {
+            out.push('(');
+            n.items().iter().for_each(|i| add(i, src, out));
+            out.push(')');
+        }
+        out.push(' ');
+    }
+    let mut out = String::new();
+    add(n, src, &mut out);
+    out
+}
+
+/// Do the two files hold the same? A KiCad file by its text ([`plain`]), any other one byte by byte.
+pub(super) fn same_files(a: &Path, b: &Path) -> bool {
+    let content = |p: &Path| {
+        let bytes = std::fs::read(p).ok()?;
+        if !crate::kicad::is_kicad_file(p) {
+            return Some(bytes);
+        }
+        let doc = Doc::parse_bytes(bytes).ok()?;
+        Some(plain(doc.root()?, doc.src()).into_bytes())
+    };
+    let a = content(a);
+    a.is_some() && a == content(b)
+}
+
 /// "not shown: group (2)" for each kind of root list that has no object in the model, with its text.
-fn kept(doc: &tr_io_kicad::sexpr::Doc, lists: &[(String, usize)]) -> Vec<Gap> {
+fn kept(doc: &Doc, lists: &[(String, usize)]) -> Vec<Gap> {
     let src = doc.src();
     let text = |kind: &str| {
         let mut out = String::new();
         for n in doc.root().into_iter().flat_map(|r| r.children(src, kind)) {
-            n.write_into(src, &mut out);
+            out.push_str(&plain(n, src));
         }
         out
     };

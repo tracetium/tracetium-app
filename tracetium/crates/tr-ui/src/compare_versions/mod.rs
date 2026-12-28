@@ -69,6 +69,8 @@ struct Side {
     /// The file (also of an open document: its embedded pictures are read from there).
     path: PathBuf,
     source: Source,
+    /// The open document has changes that are not in the file.
+    edited: bool,
 }
 
 /// One version, ready to be drawn.
@@ -100,21 +102,59 @@ pub struct Comparison {
     pub(crate) old: Version,
     pub(crate) new: Version,
     pub rows: Vec<Row>,
+    /// Both files hold the same, not only what is compared.
+    identical: bool,
+}
+
+/// What can be said without any difference.
+#[derive(Clone, Copy, PartialEq)]
+enum NoDifference {
+    /// The two versions are the same.
+    Same,
+    /// Nothing that is compared differs; whether the rest does is not known.
+    Compared,
+    /// A part of a file could not be read.
+    Incomplete,
+}
+
+impl NoDifference {
+    fn sentence(self) -> &'static str {
+        match self {
+            NoDifference::Same => "No differences. The two versions are the same.",
+            NoDifference::Compared => {
+                "No differences found in what is compared. The rest of the two versions may differ."
+            }
+            NoDifference::Incomplete => {
+                "No differences in what could be read. The versions may still differ, see above."
+            }
+        }
+    }
 }
 
 impl Comparison {
+    /// `None` when there are differences.
+    fn no_difference(&self) -> Option<NoDifference> {
+        let sure = match (self.identical, self.incomplete().is_empty()) {
+            (_, false) => NoDifference::Incomplete,
+            (false, true) => NoDifference::Compared,
+            (true, true) => NoDifference::Same,
+        };
+        self.rows.is_empty().then_some(sure)
+    }
+
     /// One line for each version whose file could not be read as a whole.
     pub fn incomplete(&self) -> Vec<String> {
         let of = |v: &Version| read::said(&v.name, &v.gaps);
         [&self.old, &self.new].into_iter().filter_map(of).collect()
     }
 
-    /// "3 differences (1 removed, 2 changed)"; without one, "no differences" only when everything could be compared.
+    /// "3 differences (1 removed, 2 changed)"; without one, "no differences" only when the versions are the same.
     fn counted(&self) -> String {
-        if self.rows.is_empty() && !self.incomplete().is_empty() {
-            return "no differences in what could be read".to_string();
+        match self.no_difference() {
+            Some(NoDifference::Compared) => "no differences found in what is compared".to_string(),
+            Some(NoDifference::Incomplete) => "no differences in what could be read".to_string(),
+            Some(NoDifference::Same) | None => counted(&self.rows),
         }
-        counted(&self.rows)
     }
 }
 
@@ -232,6 +272,7 @@ fn board_content(board: Board) -> Content {
 
 /// Read both sides and compare them (on the worker thread).
 fn compare(old: Side, new: Side) -> Result<Comparison, String> {
+    let unedited = !old.edited && !new.edited;
     let (mut old, mut new) = (load(old)?, load(new)?);
     read::drop_same(&mut old.gaps, &mut new.gaps);
     let diffs = match (&old.content, &new.content) {
@@ -243,6 +284,8 @@ fn compare(old: Side, new: Side) -> Result<Comparison, String> {
         (Content::Board(a, _), Content::Board(b, _)) => tr_edit::versions::boards(a, b),
         _ => return Err("A schematic sheet and a board cannot be compared.".to_string()),
     };
+    // only asked when nothing was found
+    let identical = diffs.is_empty() && unedited && read::same_files(&old.path, &new.path);
     let rows = diffs
         .into_iter()
         .map(|diff| Row {
@@ -251,7 +294,12 @@ fn compare(old: Side, new: Side) -> Result<Comparison, String> {
             diff,
         })
         .collect();
-    Ok(Comparison { old, new, rows })
+    Ok(Comparison {
+        old,
+        new,
+        rows,
+        identical,
+    })
 }
 
 /// An embedded picture that was replaced under its old name: the record on the sheet stays the same, so only the
@@ -395,6 +443,7 @@ impl crate::TracetiumApp {
             name: format!("{} (in the editor)", crate::tab_name(doc)),
             path,
             source,
+            edited: p.is_dirty(doc),
         })
     }
 
@@ -413,6 +462,7 @@ impl crate::TracetiumApp {
             name: format!("{}{note}", file_name(&path)),
             path,
             source: Source::File,
+            edited: false,
         };
         let new = if c.new_open {
             self.compare_open(&doc)?

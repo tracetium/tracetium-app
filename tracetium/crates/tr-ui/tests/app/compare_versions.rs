@@ -313,7 +313,7 @@ fn versions_with_a_part_that_cannot_be_read_are_never_called_the_same() {
         assert!(h.query_all_by_label_contains(start).count() == 2); // the window and Messages
         h.get_by_label_contains("The versions may still differ");
         let (_, html) = report(&mut h);
-        assert!(html.contains(start) && html.contains("may still differ"));
+        assert!(html.contains(start) && html.contains("may still differ, see above"));
         assert!(!html.contains("are the same"), "{old} {new}");
     }
     // the panel of Show Physical Differences: the file typed, then the open document's own file
@@ -505,5 +505,100 @@ fn a_changed_part_of_a_kicad_board_that_is_not_shown_is_said() {
     let (n, gaps) = incomplete(&h);
     assert_eq!((n, gaps.len()), (0, 2), "{gaps:?}");
     assert!(gaps[0].starts_with("a.kicad_pcb: ") && gaps[0].contains("not shown: setup (1)"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A value inside an object of a KiCad sheet that the model does not hold: the comparison names both versions as not
+/// wholly compared. New ids, spaces and another writing program are no difference.
+#[test]
+fn a_changed_value_in_a_kicad_sheet_that_is_not_shown_is_said() {
+    let (mut h, dir) = harness("kicad-sheet");
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tr-io-kicad/tests/fixtures/demo10/demo.kicad_sch"
+    );
+    let text = std::fs::read_to_string(fixture).unwrap();
+    std::fs::write(dir.join("old.kicad_sch"), &text).unwrap();
+    let mut check = |from: &str, to: &str, same: bool| {
+        assert!(text.contains(from), "{from}");
+        std::fs::write(dir.join("new.kicad_sch"), text.replacen(from, to, 1)).unwrap();
+        compare_files(&mut h, "old.kicad_sch", "new.kicad_sch");
+        assert!(rows(&h).is_empty(), "{to}");
+        let c = &h
+            .state()
+            .compare_versions
+            .window
+            .as_ref()
+            .unwrap()
+            .comparison;
+        assert_eq!(c.incomplete().len(), if same { 0 } else { 2 }, "{to}");
+        let said = h.query_by_label("No differences. The two versions are the same.");
+        assert_eq!(said.is_some(), same, "{to}");
+        let (_, html) = report(&mut h);
+        assert_eq!(html.contains("are the same"), same, "{to}");
+    };
+    check("(dnp no)", "(dnp yes)", false);
+    check("(in_bom yes)", "(in_bom no)", false);
+    check("(size 1.27 1.27)", "(size 2.54 2.54)", false);
+    check("(dnp no)", "(dnp   no)", true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two files that differ in something nobody compares are not called the same.
+#[test]
+fn files_that_are_not_identical_are_not_called_the_same() {
+    let (mut h, dir) = harness("unread");
+    with_stream(
+        &dir.join(CHILD),
+        &dir.join("Other.SchDoc"),
+        "/Unknown",
+        &[1, 2, 3],
+    );
+    compare_files(&mut h, CHILD, "Other.SchDoc");
+    assert!(rows(&h).is_empty());
+    h.get_by_label_contains("No differences found in what is compared.");
+    let (_, html) = report(&mut h);
+    assert!(!html.contains("are the same"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A damaged sheet whose designator owns itself, or where two objects own each other: a row, no crash.
+#[test]
+fn a_sheet_whose_object_owns_itself_is_compared_and_drawn() {
+    use std::io::Read;
+    let (mut h, dir) = harness("circle");
+    let bytes = std::fs::read(dir.join(CHILD)).unwrap();
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+    let mut data = Vec::new();
+    let mut s = c.open_stream("/FileHeader").unwrap();
+    s.read_to_end(&mut data).unwrap();
+    // the records after the header, in the order `OwnerIndex` counts
+    let (mut at, mut recs) = (0, Vec::new());
+    while at + 4 <= data.len() {
+        let n = u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        recs.push(String::from_utf8_lossy(&data[at + 4..at + 3 + n]).into_owned());
+        at += 4 + n;
+    }
+    let i = recs.iter().position(|r| r.contains("|RECORD=14|")).unwrap();
+    let own = recs[i].split('|').find(|k| k.starts_with("OwnerIndex="));
+    let own = own.unwrap().to_string();
+    recs[i] = recs[i].replace(&own, &format!("OwnerIndex={}", i - 1));
+    let mut out = Vec::new();
+    for r in &recs {
+        out.extend((r.len() as u32 + 1).to_le_bytes());
+        out.extend(r.as_bytes());
+        out.push(0);
+    }
+    with_stream(
+        &dir.join(CHILD),
+        &dir.join("Circle.SchDoc"),
+        "/FileHeader",
+        &out,
+    );
+    for (old, new) in [(CHILD, "Circle.SchDoc"), ("Circle.SchDoc", CHILD)] {
+        compare_files(&mut h, old, new);
+        assert!(!rows(&h).is_empty());
+        report(&mut h);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

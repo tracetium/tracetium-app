@@ -755,7 +755,7 @@ pub(crate) fn physical_panel_ui(ui: &mut egui::Ui, pd: &mut PhysicalData) -> Opt
     }
     if pd.items.is_empty() {
         ui.weak(if pd.incomplete.is_empty() {
-            "No differences."
+            "No differences found in what is compared."
         } else {
             "No differences in what could be read."
         });
