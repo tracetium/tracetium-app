@@ -1,7 +1,7 @@
 //! The designator and comment strings of a component that were moved or turned on their own.
 use super::{
-    angles::same_place, from_refeda, norm_deg, snap_component_to_file_grid, to_refeda, AddComp,
-    Structure, Tpl,
+    angles::same_place, err, from_refeda, norm_deg, snap_component_to_file_grid, text_place,
+    to_refeda, AddComp, Structure, Tpl,
 };
 use crate::pcbdoc::SourceMap;
 use tr_model::{Board, BoardBuilder, ComponentId, Point, TextRole};
@@ -68,10 +68,17 @@ pub(super) fn plan_string_moves(
 }
 
 /// The place keys an added component does not take over from the record of its template component: those of the strings
-/// that do not stand as the template's would after the move, turn or flip of the copy. A plain copy has none.
+/// that were placed by hand or do not stand as the template's would after the move, turn or flip of the copy.
 pub(super) fn manual_strings(orig: &Board, e: &Board, a: &AddComp) -> Vec<&'static str> {
+    let by_hand = |role: TextRole| {
+        let own = |x: &tr_model::Text| x.component == Some(a.id) && x.role == role;
+        let noted = |x: &tr_model::Text| e.hand_placed_strings().contains(&x.id);
+        e.texts().iter().any(|x| own(x) && noted(x))
+    };
+    let roles = [TextRole::Designator, TextRole::Comment].into_iter();
     let (Tpl::File(ti), Some(_)) = (a.tpl, &a.own_texts) else {
-        return Vec::new();
+        let roles = roles.filter(|role| by_hand(*role));
+        return roles.filter_map(auto_key).collect();
     };
     let Some(t) = orig.components().iter().nth(ti) else {
         return Vec::new();
@@ -92,11 +99,6 @@ pub(super) fn manual_strings(orig: &Board, e: &Board, a: &AddComp) -> Vec<&'stat
             .map(|x| (x.position, x.rotation))
             .collect()
     };
-    let by_hand = |role: TextRole| {
-        let own = |x: &tr_model::Text| x.component == Some(a.id) && x.role == role;
-        let noted = |x: &tr_model::Text| e.hand_placed_strings().contains(&x.id);
-        e.texts().iter().any(|x| own(x) && noted(x))
-    };
     let stays = |role: &TextRole| {
         if by_hand(*role) {
             return false;
@@ -108,11 +110,37 @@ pub(super) fn manual_strings(orig: &Board, e: &Board, a: &AddComp) -> Vec<&'stat
         });
         found && left.is_empty()
     };
-    [TextRole::Designator, TextRole::Comment]
-        .into_iter()
+    roles
         .filter(|role| !stays(role))
         .filter_map(auto_key)
         .collect()
+}
+
+/// The record `r` of a copied text `id`, moved with its component already, gets the place it has when it was placed by
+/// hand. Everything else of the record stays, the font too.
+pub(super) fn place_copied(r: &mut [u8], e: &Board, id: tr_model::TextId) -> crate::Result<()> {
+    let text = e.texts().get(id);
+    let Some(x) = text.filter(|_| e.hand_placed_strings().contains(&id)) else {
+        return Ok(());
+    };
+    let g = text_place::geometry(r)?;
+    let mut put = |at: usize, bytes: &[u8]| {
+        let field = g.get_mut(at..at + bytes.len());
+        field.map(|f| f.copy_from_slice(bytes))
+    };
+    let written = (put(13, &unit(x.position.x)?))
+        .and(put(17, &unit(x.position.y)?))
+        .and(put(27, &x.rotation.to_le_bytes()));
+    written.ok_or_else(|| err("text record too short"))?;
+    text_place::stands_at_position(g);
+    Ok(())
+}
+
+/// A coordinate as the record holds it.
+fn unit(v: tr_model::Coord) -> crate::Result<[u8; 4]> {
+    let v = i32::try_from(to_refeda(v));
+    v.map(i32::to_le_bytes)
+        .map_err(|_| err("a text stands outside the range of the file"))
 }
 
 /// The two angles differ by no more than the rounding of a few additions. The file holds an angle in full, so any turn
