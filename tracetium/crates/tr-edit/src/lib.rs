@@ -1433,9 +1433,12 @@ pub fn entry_slot(sheet: &Sheet, p: Point, all_sides: bool) -> Option<(SchId, i3
 }
 
 /// The location of `o` is a place on the sheet. A wire is drawn from its points: its location is unused (the sheet origin)
-/// unless the reader set it to one of them, and moving an unused one would write a stray location into the file.
+/// unless the reader set it to one of them, and moving an unused one would write a stray location into the file. A location
+/// at the origin counts as unused even when a point lies there too: the two cannot be told apart, and nothing reads it.
 fn has_location(o: &SchObject) -> bool {
-    !o.kind.is_drawn_by_points() || o.points.is_empty() || o.points.contains(&o.location)
+    !o.kind.is_drawn_by_points()
+        || o.points.is_empty()
+        || (o.location != Point::default() && o.points.contains(&o.location))
 }
 
 pub fn translate(o: &mut SchObject, d: Point) {
