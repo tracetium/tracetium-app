@@ -887,17 +887,19 @@ impl LiveLink {
                 let at = known.as_ref().and_then(|l| l.at.as_ref());
                 at.is_some_and(|(_, at)| !same_place(at, m))
             };
-            if moved && was.is_some_and(elsewhere) && elsewhere(&i.place) {
-                if self.both.insert(key) {
-                    said.push(format!(
-                        "[Warning] SolidCraft: {} was moved here and in {} and stays there; choose its place in Live \
-                         Link to SolidCraft",
-                        i.name, self.design
-                    ));
-                }
+            let left = moved && was.is_some_and(elsewhere) && elsewhere(&i.place);
+            if !left {
+                self.both.remove(&key);
+            } else if self.both.insert(key.clone()) {
+                said.push(format!(
+                    "[Warning] SolidCraft: {} was moved here and in {} and stays there; choose its place in Live Link \
+                     to SolidCraft",
+                    i.name, self.design
+                ));
+            }
+            if left && old.is_none() {
                 continue;
             }
-            self.both.remove(&key);
             if !self.in_front(&design)? {
                 // the rest is brought when this design is in front again
                 return Ok(());
@@ -914,7 +916,7 @@ impl LiveLink {
             }
             if r.is_ok() {
                 r = match &known {
-                    Some(l) if moved => self.put(l, i, said),
+                    Some(l) if moved && !left => self.put(l, i, said),
                     Some(_) => r,
                     None => self.insert(i, said).map(|()| true),
                 };
@@ -923,7 +925,9 @@ impl LiveLink {
                 Ok(did) => {
                     changed |= did;
                     self.refused.remove(&key);
-                    given.extend([given_of(i)]);
+                    if !left {
+                        given.extend([given_of(i)]);
+                    }
                 }
                 Err(LinkError::Refused(why)) => {
                     let again = Instant::now() + RETRY;
@@ -933,6 +937,10 @@ impl LiveLink {
                             Some(l) if l.name != i.name => "renamed or moved",
                             Some(_) => "moved",
                             None => "placed",
+                        };
+                        let why = match why.contains("is grounded") {
+                            true => "it is grounded there, as the first part of a design is; unground it first",
+                            false => &why,
                         };
                         said.push(format!(
                             "[Warning] SolidCraft: {} was not {not} in {}: {why}",
