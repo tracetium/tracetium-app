@@ -241,3 +241,109 @@ fn a_small_difference_in_the_look_is_another_component() {
         assert_eq!(made.notes.first().map(String::as_str), Some(note), "{more}");
     }
 }
+
+/// PART with these records added after it.
+fn part_with(more: &[&str]) -> SheetEditor {
+    let mut v = PART.to_vec();
+    v.extend_from_slice(more);
+    sheet(&v)
+}
+
+/// Review PR 199 r1-1: two opaque fills on top of each other in the other order look different (the later one covers).
+#[test]
+fn the_order_of_overlapping_fills_tells_parts_apart() {
+    let red = "|RECORD=14|OwnerIndex=1|OwnerPartId=1|Location.X=290|Location.Y=280|Corner.X=320|Corner.Y=310|IsSolid=T|AreaColor=16711680";
+    let blue = "|RECORD=14|OwnerIndex=1|OwnerPartId=1|Location.X=290|Location.Y=280|Corner.X=320|Corner.Y=310|IsSolid=T|AreaColor=255";
+    let sheets = [part_with(&[red, blue]), part_with(&[blue, red])];
+    let c = collect(sheets.iter());
+    assert_eq!((c.groups.len(), c.parts), (2, 2));
+    let made = build(&c).unwrap();
+    assert_eq!(
+        made.notes,
+        ["same name with another look, stored as: ODD_2"]
+    );
+}
+
+/// Review PR 199 r1-2: a body object drawn mirrored is another look.
+#[test]
+fn a_mirrored_body_object_is_another_component() {
+    let body = "|RECORD=14|OwnerIndex=1|OwnerPartId=1|Location.X=290|Location.Y=280|Corner.X=300|Corner.Y=290";
+    let mirrored = format!("{body}|IsMirrored=T");
+    let sheets = [part_with(&[body]), part_with(&[&mirrored])];
+    assert_eq!(collect(sheets.iter()).groups.len(), 2);
+}
+
+/// Review PR 199 r1-3: the file keeps a thousandth of a degree, so 1.001 and 1.004 are two arcs.
+#[test]
+fn arc_angles_are_compared_to_a_thousandth_of_a_degree() {
+    let arc = |start: &str| {
+        format!("|RECORD=12|OwnerIndex=1|OwnerPartId=1|Location.X=300|Location.Y=300|Radius=1000|StartAngle={start}|EndAngle=80.000")
+    };
+    let (a, b, same) = (arc("1.001"), arc("1.004"), arc("1.0010"));
+    let sheets = [part_with(&[&a]), part_with(&[&b]), part_with(&[&same])];
+    let c = collect(sheets.iter());
+    assert_eq!((c.groups.len(), c.parts), (2, 3));
+}
+
+/// Review PR 199 r1-4: the same model name from another library is said, not taken silently.
+#[test]
+fn a_model_from_another_library_is_said() {
+    let list = "|RECORD=44|OwnerIndex=1";
+    let model = |lib: &str| {
+        format!("|RECORD=45|OwnerIndex=11|ModelName=SOT23|ModelType=PCBLIB|DatafileCount=1|ModelDatafileEntity0={lib}|IsCurrent=T")
+    };
+    let (a, b) = (model("A.PcbLib"), model("B.PcbLib"));
+    let same = format!("{a}|UniqueID=QWERTYUI");
+    let sheets = [part_with(&[list, &a]), part_with(&[list, &same])];
+    let made = build(&collect(sheets.iter())).unwrap();
+    assert!(made.notes.is_empty(), "{:?}", made.notes);
+    let sheets = [part_with(&[list, &a]), part_with(&[list, &b])];
+    let made = build(&collect(sheets.iter())).unwrap();
+    assert_eq!(made.components, 1);
+    assert_eq!(
+        made.notes,
+        ["parameters or footprints differ on the sheets, one part's were taken: ODD"]
+    );
+}
+
+/// Review PR 199 r1-5: a setting the library cannot hold is said whichever part of the group has it.
+#[test]
+fn lost_settings_of_every_part_are_said() {
+    let pin = format!("{}|Name_CustomFontID=2", PART[5]);
+    let mut odd = PART;
+    odd[5] = &pin;
+    for reverse in [false, true] {
+        let mut sheets = [sheet(&PART), sheet(&odd)];
+        if reverse {
+            sheets.reverse();
+        }
+        let made = build(&collect(sheets.iter())).unwrap();
+        assert_eq!(made.components, 1);
+        assert!(made.incomplete, "{reverse}");
+        assert_eq!(
+            made.notes,
+            ["not carried over: Name_CustomFontID"],
+            "{reverse}"
+        );
+    }
+}
+
+/// Review PR 199 r1-6: a component placed too far out to compute back is left out and said, without a panic.
+#[test]
+fn a_part_too_far_out_is_left_out_and_said() {
+    let far = [
+        "|RECORD=1|Location.X=-300000000000|Location.Y=300|CurrentPartId=1|PartCount=1|LibReference=FAR|OwnerPartId=-1",
+        "|RECORD=14|OwnerIndex=1|OwnerPartId=1|Location.X=300000000000|Location.Y=280|Corner.X=300000000010|Corner.Y=310",
+    ];
+    let mut turned = sheet(&far);
+    turned.rotate_quarters(&[SchId(1)], Point::ORIGIN, 1, "Turn");
+    let sheets = [sheet(&PART), sheet(&far), turned];
+    let c = collect(sheets.iter());
+    assert_eq!((c.groups.len(), c.parts), (1, 3));
+    let made = build(&c).unwrap();
+    assert_eq!((made.components, made.parts, made.incomplete), (1, 3, true));
+    assert_eq!(
+        made.notes,
+        ["left out: FAR (placed too far out on the sheet), FAR (placed too far out on the sheet)"]
+    );
+}

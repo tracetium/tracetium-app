@@ -1,8 +1,9 @@
 //! Design › Make Schematic Library (Q-488): a new SchLib with every different component of the project's sheets once.
 //!
 //! OUR choices, UNVERIFIED against the reference tool: components are told apart by their library reference and the
-//! look of the symbol (body graphics and pins of all parts and display modes); parts that differ only in parameters,
-//! comment or footprints are one component, taken from the first part that is neither turned nor mirrored; the same
+//! look of the symbol (body graphics and pins of all parts and display modes, in the file's order because a later fill
+//! covers an earlier one); parts that differ only in parameters, comment or footprints are one component, taken from the
+//! first part that is neither turned nor mirrored, with a note when those differ; the same
 //! name with another look gets `_2`, `_3` …; the library stands beside the project file under the project's name, is
 //! written at once, joins the project and opens. The sheets are only read, unsaved edits included.
 use std::collections::BTreeSet;
@@ -43,6 +44,8 @@ struct Group {
     first: usize,
     /// Another part of the group has other parameters, comment or footprints.
     values_differ: bool,
+    /// Settings of any part of the group that the library cannot hold.
+    lost: BTreeSet<String>,
 }
 
 /// The components of the sheets, ready for the library.
@@ -51,16 +54,23 @@ struct Collected {
     groups: Vec<Group>,
     fonts: Vec<SchFont>,
     parts: usize,
+    /// Components whose place on the sheet is too far out to compute them back, by name.
+    too_far: Vec<String>,
 }
 
-/// Undo the mirroring and the turn of a component copied from a sheet and put its origin at 0, 0.
-fn upright(clip: &[SchObject], turned_first: bool) -> Vec<SchObject> {
+/// The farthest a coordinate of a component may be from 0 for [`upright`]: mirroring doubles the origin, turning adds
+/// the distance to it, and both stay within the number range from here.
+const FARTHEST: i64 = i64::MAX / 4;
+
+/// Undo the mirroring and the turn of a component copied from a sheet and put its origin at 0, 0; `None` when a point
+/// is too far out for that to be computed.
+fn upright(clip: &[SchObject], turned_first: bool) -> Option<Vec<SchObject>> {
     let mut out = clip.to_vec();
     let Some((at, orientation, mirrored)) = clip
         .first()
         .map(|c| (c.location, c.orientation & 3, c.mirrored))
     else {
-        return out;
+        return Some(out);
     };
     let back = if turned_first {
         (4 - orientation) % 4
@@ -69,6 +79,24 @@ fn upright(clip: &[SchObject], turned_first: bool) -> Vec<SchObject> {
     };
     // a model and what it owns have no place on the sheet
     let own = |o: &SchObject| o.owner.is_none() || (o.owner == Some(SchId(0)) && has_place(o));
+    let near = |p: &Point| {
+        p.x.checked_abs().is_some_and(|x| x <= FARTHEST)
+            && p.y.checked_abs().is_some_and(|y| y <= FARTHEST)
+    };
+    let points = |o: &SchObject| {
+        let mut v = vec![o.location];
+        v.extend(o.corner);
+        v.extend(o.points.iter().copied());
+        v
+    };
+    if !out
+        .iter()
+        .filter(|o| own(o))
+        .flat_map(points)
+        .all(|p| near(&p))
+    {
+        return None;
+    }
     for o in out.iter_mut().filter(|o| own(o)) {
         let full = (o.end_angle - o.start_angle).rem_euclid(360.0) == 0.0;
         if mirrored {
@@ -94,14 +122,13 @@ fn upright(clip: &[SchObject], turned_first: bool) -> Vec<SchObject> {
     if mirrored || back != 0 {
         crate::libclip::settle_texts(&mut out);
     }
-    out
+    Some(out)
 }
 
-/// What makes two components of one name look the same: every body object and pin of all parts and display modes,
-/// without order. The designator, parameters and models do not count.
+/// What makes two components of one name look the same: every body object and pin of all parts and display modes, in
+/// the file's order (a later fill covers an earlier one). The designator, parameters and models do not count.
 fn look(clip: &[SchObject]) -> Vec<String> {
-    let mut v: Vec<String> = clip
-        .iter()
+    clip.iter()
         .skip(1)
         .filter(|o| is_drawing(o))
         .map(|o| {
@@ -110,7 +137,9 @@ fn look(clip: &[SchObject]) -> Vec<String> {
                 SchKind::Arc | SchKind::EllipticalArc | SchKind::Piechart
             )
             .then(|| {
-                let a = |v: f64| format!("{:.2}", (v * 100.0).round().rem_euclid(36000.0) / 100.0);
+                // the file keeps a thousandth of a degree
+                let a =
+                    |v: f64| format!("{:.3}", (v * 1000.0).round().rem_euclid(360_000.0) / 1000.0);
                 (a(o.start_angle), a(o.end_angle))
             });
             let mut ends = vec![Some(o.location), o.corner];
@@ -133,13 +162,11 @@ fn look(clip: &[SchObject]) -> Vec<String> {
                 .then_some((o.orientation, o.justification, o.font_id));
             let rest = other_settings(o);
             format!(
-                "{:?} {place:?} {style:?} {size:?} {:?} {} {pin:?} {text:?} {rest:?}",
-                o.kind, o.text, o.hidden
+                "{:?} {place:?} {style:?} {size:?} {:?} {} {} {pin:?} {text:?} {rest:?}",
+                o.kind, o.text, o.hidden, o.mirrored
             )
         })
-        .collect();
-    v.sort();
-    v
+        .collect()
 }
 
 /// The settings of a body object that [`look`] does not read by name, known or not: one that differs makes another
@@ -217,32 +244,59 @@ fn has_place(o: &SchObject) -> bool {
     )
 }
 
-/// The parameters, the comment and the models of a component.
+/// The parameters, the comment and the models of a component; of a model every setting of it and of what it owns (the
+/// same model name in another library can be another footprint), without the file's housekeeping.
 fn values(clip: &[SchObject]) -> BTreeSet<(String, String)> {
-    clip.iter()
+    let model = |o: &SchObject| {
+        let keep = |k: &str| {
+            !["OwnerIndex", "IndexInSheet", "UniqueID"]
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(k))
+        };
+        let set: BTreeSet<(String, &str)> = (o.props.0.iter())
+            .filter(|(k, _)| keep(k))
+            .map(|(k, v)| (k.to_ascii_uppercase(), v.trim()))
+            .collect();
+        format!("{set:?}")
+    };
+    let mut models = Vec::new();
+    let mut v: BTreeSet<(String, String)> = clip
+        .iter()
         .filter_map(|o| match o.kind {
             SchKind::Parameter => Some((o.name.to_lowercase(), o.text.clone())),
-            SchKind::Implementation => Some((
-                "|model".to_string(),
-                o.props.get("ModelName").unwrap_or("").to_string(),
-            )),
+            k if !has_place(o) => {
+                models.push(format!("{k:?} {}", model(o)));
+                None
+            }
             _ => None,
         })
-        .collect()
+        .collect();
+    v.insert(("|models".to_string(), models.join("\n")));
+    v
 }
 
 impl Taken {
-    fn new(clip: &[SchObject]) -> Option<Taken> {
+    /// `None` for no component, `Err` with its name for one too far out to compute it back.
+    fn new(clip: &[SchObject]) -> Option<Result<Taken, String>> {
         let c = clip.first().filter(|c| c.kind == SchKind::Component)?;
         let named = |k: &str| c.props.get(k).map(str::trim).filter(|v| !v.is_empty());
         let name = named("LibReference").or_else(|| named("DesignItemId"));
+        let name = name.unwrap_or("Component").to_string();
         let unclear = c.mirrored && c.orientation % 2 == 1;
-        Some(Taken {
-            name: name.unwrap_or("Component").to_string(),
+        let (Some(straight), Some(other)) = (
+            upright(clip, true),
+            unclear
+                .then(|| upright(clip, false))
+                .map_or(Some(None), |o| o.map(Some)),
+        ) else {
+            return Some(Err(name));
+        };
+        Some(Ok(Taken {
+            name,
             upright: !c.mirrored && c.orientation == 0,
-            clip: upright(clip, true),
-            other: unclear.then(|| upright(clip, false)),
-        })
+            clip: straight,
+            other,
+        }))
     }
 }
 
@@ -253,6 +307,7 @@ impl Collected {
             parts: parts.len(),
             fonts,
             groups: Vec::new(),
+            too_far: Vec::new(),
         };
         // the parts that say clearly how they stand come first, the others are compared with them
         parts.sort_by_key(|(k, p)| (p.other.is_some(), *k));
@@ -279,6 +334,9 @@ impl Collected {
                 }
             }
         }
+        // every part's settings are looked at, not only those of the part the library gets
+        let mut lost = BTreeSet::new();
+        lib_objects(&part.clip, &mut lost);
         let Some(g) = hit.and_then(|i| self.groups.get_mut(i)) else {
             self.groups.push(Group {
                 name: part.name.clone(),
@@ -286,9 +344,11 @@ impl Collected {
                 part,
                 first: number,
                 values_differ: false,
+                lost,
             });
             return;
         };
+        g.lost.extend(lost);
         g.first = g.first.min(number);
         g.values_differ |= values(&g.part.clip) != values(&part.clip);
         if part.upright && !g.part.upright {
@@ -301,6 +361,7 @@ impl Collected {
 fn collect<'a>(sheets: impl Iterator<Item = &'a SheetEditor>) -> Collected {
     let mut fonts: Vec<SchFont> = Vec::new();
     let mut parts = Vec::new();
+    let mut too_far = Vec::new();
     for ed in sheets {
         let own = &ed.sheet.fonts;
         if fonts.is_empty() {
@@ -312,12 +373,17 @@ fn collect<'a>(sheets: impl Iterator<Item = &'a SheetEditor>) -> Collected {
             for o in &mut clip {
                 map_font(o, own, &mut fonts);
             }
-            if let Some(t) = Taken::new(&clip) {
-                parts.push((parts.len(), t));
+            match Taken::new(&clip) {
+                Some(Ok(t)) => parts.push((parts.len() + too_far.len(), t)),
+                Some(Err(name)) => too_far.push(name),
+                None => {}
             }
         }
     }
-    Collected::new(parts, fonts)
+    let mut c = Collected::new(parts, fonts);
+    c.parts += too_far.len();
+    c.too_far = too_far;
+    c
 }
 
 /// The font of a text by its number in the library's table instead of its own sheet's.
@@ -486,6 +552,7 @@ fn build(c: &Collected) -> Result<Made, String> {
             description: descr.unwrap_or("").to_string(),
             objects: lib_objects(&g.part.clip, &mut lost),
         });
+        lost.extend(g.lost.iter().cloned());
         names.push(name);
     }
     let built = schlib_of_parts(&parts, &c.fonts).map_err(|e| e.to_string())?;
@@ -509,6 +576,11 @@ fn build(c: &Collected) -> Result<Made, String> {
         .left_out
         .iter()
         .filter_map(|(i, why)| names.get(*i).map(|n| format!("{n} ({why})")))
+        .chain(
+            c.too_far
+                .iter()
+                .map(|n| format!("{n} (placed too far out on the sheet)")),
+        )
         .collect();
     note("left out", &left_out);
     let lost: Vec<String> = lost.into_iter().collect();
