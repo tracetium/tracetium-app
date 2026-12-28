@@ -1,5 +1,5 @@
-//! New records of keep-outs: objects that were pasted, or deleted, saved and brought back by Undo. A record that stays in
-//! the file keeps its bytes.
+//! New records of keep-outs: objects that were pasted, or deleted, saved and brought back by Undo. A record that
+//! stays in the file keeps its bytes.
 
 use super::{set_key, set_or_add_key, template_record};
 use tr_model::{PrimFlags, Region, RegionKind};

@@ -266,7 +266,8 @@ fn add_region(b: &mut BoardBuilder, r: &tr_model::Region, by: Point) {
     b.region_mut(id).unwrap().flags = r.flags;
 }
 
-/// Copies of every keep-out (Paste adds the same objects), then a save: the copies are keep-outs with the same restrictions in the file.
+/// Copies of every keep-out (Paste adds the same objects), then a save: the copies are keep-outs with the same
+/// restrictions in the file.
 #[test]
 fn copies_of_keepouts_are_saved_as_keepouts() {
     let original = file();
@@ -353,4 +354,90 @@ fn a_new_keepout_does_not_need_a_long_record_in_the_file() {
     let mut got = masks(&saved)[0].clone();
     got.sort_unstable();
     assert_eq!(got, [(false, 31), (true, 27), (true, 31)]);
+}
+
+/// A mask outside the five boxes (unknown bits, negative, not a number) never switches a keep-out off: it forbids
+/// every kind and the read reports each such record (review PR 160 r1-1).
+#[test]
+fn restrictions_outside_the_five_boxes_forbid_everything_and_are_reported() {
+    let bytes = file_of(vec![
+        (
+            "Tracks6",
+            vec![
+                track(1, true, 100.0, 49, 32),
+                track(1, true, 200.0, 49, 255),
+                track(1, true, 300.0, 49, 9),
+            ],
+        ),
+        (
+            "Regions6",
+            vec![
+                region(100.0, "|KEEPOUTRESTRICTIONS=256"),
+                region(300.0, "|KEEPOUTRESTRICTIONS=32"),
+                region(500.0, "|KEEPOUTRESTRICTIONS=-1"),
+                region(700.0, "|KEEPOUTRESTRICTIONS=x"),
+                region(900.0, "|KEEPOUTRESTRICTIONS=5"),
+            ],
+        ),
+    ]);
+    let (b, st) = read_pcbdoc_bytes("ko", &bytes).unwrap();
+    let [tracks, _, _, regions] = masks(&b);
+    assert_eq!(tracks, [(true, 31), (true, 31), (true, 9)]);
+    assert_eq!(
+        regions,
+        [(true, 31), (true, 31), (true, 31), (true, 31), (true, 5)]
+    );
+    let reported: Vec<_> = st
+        .skipped
+        .iter()
+        .filter(|s| s.contains("outside 0..31"))
+        .collect();
+    assert_eq!(reported.len(), 6, "{reported:?}");
+    assert!(reported
+        .iter()
+        .any(|s| s.starts_with("track") && s.contains(" 32 ")));
+    assert!(reported
+        .iter()
+        .any(|s| s.starts_with("region") && s.contains(" 256 ")));
+    assert!(reported
+        .iter()
+        .any(|s| s.starts_with("region") && s.contains("not a number")));
+}
+
+/// A board whose only free region is an old keep-out without `KEEPOUTRESTRICTIONS`: a new plain copper region is
+/// saved as plain copper, not as a copy of that keep-out (review PR 160 r1-2).
+#[test]
+fn a_new_copper_region_does_not_copy_an_old_keepout_record() {
+    let original = file_of(vec![("Regions6", vec![region(300.0, "|KEEPOUT=TRUE")])]);
+    let mut b = BoardBuilder::from_board(read(&original));
+    let ring = [
+        (900.0, 700.0),
+        (950.0, 700.0),
+        (950.0, 750.0),
+        (900.0, 750.0),
+    ];
+    let outer = tr_model::Contour::from_points(ring.iter().map(|&(x, y)| Point::mil(x, y)));
+    b.add_region(
+        Layer::Copper(0),
+        tr_model::Shape::new(outer),
+        tr_model::RegionKind::Copper,
+        None,
+    );
+    let bytes = save(b.board(), &original);
+    let saved = read(&bytes);
+    let mut got: Vec<_> = saved
+        .regions()
+        .iter()
+        .map(|r| (r.shape.outer.bbox().min.x, r.flags.keepout))
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            (Point::mil(300.0, 0.0).x, true),
+            (Point::mil(900.0, 0.0).x, false)
+        ]
+    );
+    let text = String::from_utf8_lossy(&stream(&bytes, "Regions6/Data")).into_owned();
+    assert_eq!(text.matches("KEEPOUT=TRUE").count(), 1, "{text}");
 }

@@ -6,6 +6,7 @@
 //! The reader regroups the records per kind into an in-memory PcbDoc and decodes it with the PcbDoc reader, so the
 //! two readers cannot disagree. An IntLib stores its PcbLib(s) as `PCBLib/<n>.pcblib` streams: one marker byte (2)
 //! followed by a zlib stream.
+use crate::library_name::is_taken;
 use crate::records::parse_props;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -197,6 +198,7 @@ impl LibFootprint {
             };
         }
         let mut parts = tr_model::ComponentParts {
+            hand_placed: Default::default(),
             pads: all!(pads),
             tracks: all!(tracks),
             arcs: all!(arcs),
@@ -298,7 +300,7 @@ fn listed_stream(
     stream(c, name).ok_or_else(|| err(format!("{name}: cannot be read")))
 }
 
-fn u32_at(b: &[u8], o: usize) -> Option<usize> {
+pub(crate) fn u32_at(b: &[u8], o: usize) -> Option<usize> {
     b.get(o..o + 4)
         .map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize)
 }
@@ -446,6 +448,24 @@ fn footprint_pcbdoc(
     Ok((name, mem.into_inner().into_inner(), skipped))
 }
 
+/// The document of [`footprint_pcbdoc`] with an empty stream for every kind of primitive the footprint does not hold
+/// yet, as a board file has them all: without one the writer has nowhere to put the first pad, track or text.
+fn with_primitive_streams(mem: Vec<u8>) -> crate::Result<Vec<u8>> {
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(mem))?;
+    for t in [1u8, 2, 3, 4, 5, 6, 11] {
+        let key = kind_stream(t);
+        if c.exists(key) {
+            continue;
+        }
+        if let Some((dir, _)) = key.rsplit_once('/') {
+            c.create_storage_all(dir)?;
+        }
+        c.create_stream(key)?;
+    }
+    c.flush()?;
+    Ok(c.into_inner().into_inner())
+}
+
 /// One embedded model of a library: its `Library/Models/Data` record (the text without the length prefix) and
 /// its data stream `Library/Models/<record index>` (zlib STEP, as a board stores it – corpus: the same record keys
 /// and byte-identical streams in libraries and boards).
@@ -490,9 +510,9 @@ impl LibModels {
 
 /// Records of a footprint `Data` stream in file order: (start, end, kind) after the name header.
 /// (end of the name header, records as (start, end, kind)).
-type Spans = (usize, Vec<(usize, usize, u8)>);
+pub(crate) type Spans = (usize, Vec<(usize, usize, u8)>);
 
-fn record_spans(d: &[u8]) -> crate::Result<Spans> {
+pub(crate) fn record_spans(d: &[u8]) -> crate::Result<Spans> {
     let (head, _) = name_end(d)?;
     let mut i = head;
     let mut out = Vec::new();
@@ -555,6 +575,7 @@ pub fn write_pcblib_footprint(
     let key = format!("{}/Data", fp.storage);
     let data = stream(&mut c, &key).ok_or_else(|| err(format!("{key} not in the library")))?;
     let (name, mem, _) = footprint_pcbdoc(&lib, &data, &LibModels::default())?;
+    let mem = with_primitive_streams(mem)?;
     let tmp_doc = crate::temp::Temp::beside(path, "fp.PcbDoc")?;
     let mut named = edited.clone();
     if named.name() != name {
@@ -856,7 +877,7 @@ pub fn empty_pcblib_bytes() -> crate::Result<Vec<u8>> {
     Ok(crate::sample::lib_bytes_of(&[], b"TRNEWLIB", &[])?)
 }
 
-fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
+pub(crate) fn lib_streams(template: &[u8]) -> crate::Result<Vec<(String, Vec<u8>)>> {
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(template))
         .map_err(|e| err(format!("not a compound file: {e}")))?;
     let names: Vec<String> = c
@@ -965,18 +986,9 @@ pub fn new_pcblib_bytes(name: &str) -> crate::Result<Vec<u8>> {
 
 /// The streams of `template` plus a new, empty footprint `name` ([`add_pcblib_footprint`]).
 fn blank_footprint_streams(template: &[u8], name: &str) -> crate::Result<Vec<(String, Vec<u8>)>> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
-        return Err(err(format!(
-            "footprint name {name:?}: 1–31 characters without / \\ : !"
-        )));
-    }
+    crate::library_name::check_footprint(name)?;
     let mut streams = lib_streams(template)?;
-    if streams.iter().any(|(n, _)| {
-        n.trim_start_matches('/')
-            .split('/')
-            .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case(name))
-    }) {
+    if is_taken(&streams, name) {
         return Err(err(format!("the library already has {name}")));
     }
     let li = streams
@@ -1042,7 +1054,7 @@ const PAD_GEOMETRY: &str = concat!(
     "00000000000000000000"
 );
 
-fn hex(s: &str) -> Vec<u8> {
+pub(crate) fn hex(s: &str) -> Vec<u8> {
     (0..s.len() / 2)
         .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap_or(0))
         .collect()
@@ -1071,11 +1083,14 @@ fn new_free_smd_pad(p: &tr_model::Pad, salt: u64) -> crate::Result<Vec<u8>> {
         kind,
         size_x,
         size_y,
-        ..
+        offset,
     } = shape
     else {
         return Err(err("new library pads: simple shapes only"));
     };
+    if *offset != tr_model::Point::ORIGIN {
+        return Err(err("new library pads: no copper beside the hole"));
+    }
     let (code, radius) = match kind {
         PadShapeKind::Round => (1u8, None),
         PadShapeKind::Rect => (2u8, None),
@@ -1366,8 +1381,8 @@ pub(crate) fn fnv64(data: &[u8], seed: u64) -> u64 {
     h
 }
 
-/// `MODELID` (a GUID) and `MODEL.CHECKSUM` derived from `shape` (identical shapes share one id, as in the reference
-/// files; the reference tool's own checksum algorithm is not known).
+/// `MODELID` (a GUID) and `MODEL.CHECKSUM` of a body without a model file, derived from `shape` (identical shapes
+/// share one id, as in the reference files; what the reference tool writes for such a body is not known).
 pub(crate) fn shape_id(shape: &[u8]) -> (String, u32) {
     let (h1, h2) = (fnv64(shape, 1), fnv64(shape, 2));
     let guid = format!(
@@ -1486,18 +1501,21 @@ fn new_body(b: &LibBody) -> Vec<u8> {
 
 /// A component-body record that names an embedded STEP model (the synthetic sample library, QUEUE Q-096 phase 5):
 /// the keys of the corpus form – [`new_body`]'s record with `MODELID` / `MODEL.CHECKSUM` / `MODEL.NAME` of the
-/// model, `MODEL.EMBED=TRUE`, `MODEL.MODELTYPE=1` and `MODEL.MODELSOURCE` in the place of the extrusion keys; the
-/// model origin is the centre of `rect`, which is also the stored outline.
+/// model, `MODEL.EMBED=TRUE`, `MODEL.MODELTYPE=1` and `MODEL.MODELSOURCE` in the place of the extrusion keys;
+/// `rect` is the stored outline and `place` the model origin (X, Y, Z) with its turns about X, Y and Z in degrees
+/// (`None`: unturned at the centre of `rect`).
 pub(crate) fn new_step_body(
     rect: (Coord, Coord, Coord, Coord),
+    place: Option<([Coord; 3], [f64; 3])>,
+    overall: Coord,
     model_id: &str,
-    checksum: u32,
+    checksum: i32,
     name: &str,
 ) -> Vec<u8> {
     let r = new_body(&LibBody {
         rect,
         standoff: 0,
-        overall: 0,
+        overall,
         colour: 0x808080,
         cylinder: false,
     });
@@ -1506,6 +1524,8 @@ pub(crate) fn new_step_body(
     let mut out: Vec<String> = Vec::new();
     for kv in text.trim_end_matches('\0').split('|') {
         let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+        let coord = |i: usize| place.map(|(at, _)| crate::pcbwrite::mil_text(at[i]));
+        let turn = |i: usize| place.map(|(_, r)| format!("{:.3}", r[i]));
         let v = match k {
             "MODELID" => model_id.to_string(),
             "MODEL.CHECKSUM" => checksum.to_string(),
@@ -1517,6 +1537,12 @@ pub(crate) fn new_step_body(
                 out.push("MODEL.MODELSOURCE=Undefined".into());
                 continue;
             }
+            "MODEL.2D.X" => coord(0).unwrap_or_else(|| v.to_string()),
+            "MODEL.2D.Y" => coord(1).unwrap_or_else(|| v.to_string()),
+            "MODEL.3D.DZ" => coord(2).unwrap_or_else(|| v.to_string()),
+            "MODEL.3D.ROTX" => turn(0).unwrap_or_else(|| v.to_string()),
+            "MODEL.3D.ROTY" => turn(1).unwrap_or_else(|| v.to_string()),
+            "MODEL.3D.ROTZ" => turn(2).unwrap_or_else(|| v.to_string()),
             _ => v.to_string(),
         };
         out.push(format!("{k}={v}"));
@@ -1710,18 +1736,9 @@ pub fn add_pcblib_footprint_with_bodies(
     bodies: &[LibBody],
     path: &std::path::Path,
 ) -> crate::Result<()> {
-    if name.is_empty() || name.chars().count() > 31 || name.contains(['/', '\\', ':', '!']) {
-        return Err(err(format!(
-            "footprint name {name:?}: 1–31 characters without / \\ : !"
-        )));
-    }
+    crate::library_name::check_footprint(name)?;
     let mut streams = lib_streams(template)?;
-    if streams.iter().any(|(n, _)| {
-        n.trim_start_matches('/')
-            .split('/')
-            .next()
-            .is_some_and(|s| s.eq_ignore_ascii_case(name))
-    }) {
+    if is_taken(&streams, name) {
         return Err(err(format!("the library already has {name}")));
     }
     let li = streams

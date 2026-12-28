@@ -4,3 +4,7 @@
 # Other targets are unchanged. Remove this table to go back to link.exe.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"
+
+# the SolidCraft plugin runs in a sandbox without a random source (crates/tr-solidcraft-plugin)
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", 'getrandom_backend="custom"']

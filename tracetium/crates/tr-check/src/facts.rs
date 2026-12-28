@@ -138,6 +138,7 @@ fn region_row(g: &tr_model::Region) -> ObjRow {
         RegionKind::PolygonCutout => "Cutout",
         RegionKind::BoardCutout => "BoardCutout",
         RegionKind::Cavity => "Cavity",
+        RegionKind::Named => "NamedRegion",
     };
     let mut r = blank_row(g.id.into(), ObjKind::Region, kind);
     (r.net, r.component, r.layer) = (g.net, g.component, Some(g.layer));

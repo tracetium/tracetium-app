@@ -1,4 +1,4 @@
-//! Schematic annotation (QUEUE Q-070, P-schematic-0012 … 0019): give every unannotated part (`R?`, `U?`) a designator.
+//! Schematic annotation (P-schematic-0012 … 0019): give every unannotated part (`R?`, `U?`) a designator.
 //!
 //! The engine works on a flat list of [`AnnotPart`]s collected from all sheets of a project ([`collect`]), so it is the
 //! same for the Annotate dialog (proposed change list), Annotate Quietly, Reset and Force Annotate:
@@ -13,7 +13,7 @@
 //! - [`reset`] / [`reset_duplicates`] give designators back their prefix + `?` (locked ones stay).
 //! - [`apply`] writes a list of changes into the sheets: per sheet ONE undo step.
 //!
-//! Not modelled (UNVERIFIED against RefEDA, see the QUEUE row): the exact banding RefEDA uses when two parts are nearly
+//! Not modelled (UNVERIFIED against RefEDA): the exact banding RefEDA uses when two parts are nearly
 //! in the same row / column (here: the coordinate rounded to 10 mil).
 //!
 //! Licence: MIT OR Apache-2.0.
@@ -132,7 +132,7 @@ impl SheetSettings {
     }
 }
 
-/// One parameter of the Matching Options list (Q-073, P-schematic-0013): parts share a package only when their values
+/// One parameter of the Matching Options list (P-schematic-0013): parts share a package only when their values
 /// of every listed parameter are equal. `strict`: a part lacking the parameter is never packed; without it parts that
 /// lack the parameter count as equal (they pack together). "Library Reference" is the part's library reference.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -167,9 +167,9 @@ pub struct Settings {
     pub order: Order,
     pub location: LocationOf,
     pub packages: Packages,
-    /// Matching Options: the enabled parameters in list order (Q-073).
+    /// Matching Options: the enabled parameters in list order.
     pub matching: Vec<MatchParam>,
-    /// Replace Sub-Parts (Q-073, P-schematic-0012): `false` = an unannotated part keeps its sub-part (as if its sub-part
+    /// Replace Sub-Parts (P-schematic-0012): `false` = an unannotated part keeps its sub-part (as if its sub-part
     /// lock were set) – only its designator is given.
     pub replace_sub_parts: bool,
     /// Per-sheet rows by document (sheets not listed take the defaults in project order).
@@ -222,7 +222,7 @@ pub struct AnnotPart {
     pub at: Point,
     pub lib_ref: String,
     pub comment: String,
-    /// Every parameter of the part (name, value) – the Matching Options compare these (Q-073).
+    /// Every parameter of the part (name, value) – the Matching Options compare these.
     pub params: Vec<(String, String)>,
     pub designator_locked: bool,
     pub part_locked: bool,
@@ -325,7 +325,7 @@ fn part_centre(sheet: &Sheet, comp: SchId) -> Option<Point> {
         {
             continue;
         }
-        add(o.location);
+        add(o.anchor());
         if o.kind == SchKind::Pin {
             add(o.pin_end());
         }
@@ -654,7 +654,7 @@ impl PartLock {
     }
 
     /// Is this lock of component `c` on? A record with a locked designator and no key for the sub-part has both
-    /// locked (measured, Q-349).
+    /// locked (measured).
     pub fn is_on(self, c: &tr_model::sch::SchObject) -> bool {
         self.is_set(&c.props)
     }
@@ -685,7 +685,7 @@ pub fn set_part_lock(ed: &mut SheetEditor, ids: &[SchId], lock: PartLock, on: bo
 /// Set / clear a lock of a component record: `DesignatorLocked`, `PartIDLocked`, after `Color`, before `DesignItemId`.
 /// Off is `F` for the sub-part and no key for the designator, as original files have it. The designator's lock always
 /// comes and goes with an explicit key for the sub-part, else it would lock the sub-part too ([`PartLock::is_on`]). The
-/// designator's own record is left alone: only the keys of the component decide (all measured, Q-349). A second key of
+/// designator's own record is left alone: only the keys of the component decide (all measured). A second key of
 /// the same name, which Annotate once added behind a `PartIDLocked=F`, goes when that lock changes.
 fn set_lock(p: &mut tr_model::sch::Props, lock: PartLock, on: bool) {
     if lock.is_set(p) == on {
@@ -812,6 +812,29 @@ mod tests {
         }
     }
 
+    /// A part whose symbol is drawn with a curve or a polygon counts from where it lies: such a line has no location.
+    #[test]
+    fn a_part_drawn_with_points_is_taken_from_its_own_place() {
+        let mut sh = sheet();
+        for (x, kind) in [(2000.0, SchKind::Rectangle), (4000.0, SchKind::Polyline)] {
+            let owner = comp(&mut sh, x, 5000.0, "R?", "RES", 1, 1);
+            let mut o = SchObject::new(SchId(sh.objects.len() as u32), kind);
+            o.owner = Some(owner);
+            let (a, b) = (
+                Point::new(mil(x), mil(5000.0)),
+                Point::new(mil(x + 100.0), mil(5100.0)),
+            );
+            if kind == SchKind::Rectangle {
+                (o.location, o.corner) = (a, Some(b));
+            } else {
+                o.points = vec![a, b];
+            }
+            let want = Point::new(mil(x + 50.0), mil(5050.0));
+            sh.objects.push(o);
+            assert_eq!(part_centre(&sh, owner), Some(want), "{kind:?}");
+        }
+    }
+
     /// KB-0022: R1 kept, the R? get the free numbers in order, C? its own counter, the U? parts of a two-part part
     /// share one designator; locked designators and excluded sheets are not touched.
     #[test]
@@ -880,7 +903,7 @@ mod tests {
         assert_eq!(names(&got), ["U1A", "U2A", "U3B", "U4A"]);
     }
 
-    /// Q-073 (P-schematic-0013): the Matching Options decide who shares a package – a parameter with different values
+    /// P-schematic-0013: the Matching Options decide who shares a package – a parameter with different values
     /// splits, a part lacking a strict parameter is never packed, lacking a non-strict one packs with the others that
     /// lack it; no matching parameter = any two parts of the same prefix and part count pack.
     #[test]
@@ -963,7 +986,7 @@ mod tests {
         assert_eq!(names(&propose(&pc, &cc, &none, &rows)), ["U1A", "U1B"]);
     }
 
-    /// Q-073 (P-schematic-0012): Replace Sub-Parts off – every unannotated part keeps its sub-part, as if locked.
+    /// P-schematic-0012: Replace Sub-Parts off – every unannotated part keeps its sub-part, as if locked.
     #[test]
     fn replace_sub_parts_off_keeps_sub_parts() {
         let mut a = sheet();
@@ -1083,7 +1106,7 @@ mod tests {
         assert!(!ed.sheet.get(u).unwrap().props.flag("DesignatorLocked"));
     }
 
-    /// Q-349: one lock at a time, from any order; the keys stand where original files have them.
+    /// One lock at a time, from any order; the keys stand where original files have them.
     #[test]
     fn part_locks_are_one_step_and_keep_the_key_order() {
         let mut a = sheet();

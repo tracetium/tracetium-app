@@ -1,4 +1,4 @@
-//! Sheet text in the document's own font (QUEUE Q-055).
+//! Sheet text in the document's own font.
 //!
 //! A sheet font table names a family (`FontName<n>`, e.g. "Times New Roman"). The face drawn for it is, in order:
 //! 1. the installed face of that family (system font folders, `tr_out::ttfont` – bold picks the bold face);
@@ -45,12 +45,12 @@ pub struct SheetFace {
     /// The same face for the Smart PDF (`None` = not embeddable: collection / CFF / restricted licence – the PDF
     /// then embeds the bundled substitute, metric-compatible for the families above).
     pub pdf: Option<tr_out::pdf::PdfFont>,
-    /// Advance widths / vertical metrics for the sheet-unit text layout (QUEUE Q-229), read on first use.
+    /// Advance widths / vertical metrics for the sheet-unit text layout, read on first use.
     metrics: OnceLock<Option<Arc<crate::textlayout::FaceMetrics>>>,
 }
 
 impl SheetFace {
-    /// Metrics of the face drawn (QUEUE Q-229 layout); `None` only when the font file cannot be parsed.
+    /// Metrics of the face drawn (for the text layout); `None` only when the font file cannot be parsed.
     pub fn metrics(&self) -> Option<Arc<crate::textlayout::FaceMetrics>> {
         self.metrics
             .get_or_init(|| {
