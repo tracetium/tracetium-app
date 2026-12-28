@@ -45,6 +45,32 @@ impl Board {
             .collect()
     }
 
+    /// Is it unknown for a via of the board whether `scope` selects it, because the scope asks for `ExistsOnLayer` and
+    /// the board has blind or buried vias ([`Board::scope_holds`] does not know the layers of one via)? The checks that
+    /// ask the board pass over a rule with such a scope.
+    pub fn scope_unknown_for_vias(&self, scope: &Scope) -> bool {
+        let asks =
+            matches!(scope, Scope::Query(q) if q.to_ascii_lowercase().contains("existsonlayer"));
+        if !asks || self.vias_span_all() {
+            return false;
+        }
+        // the answer depends on the net and the component of a via only
+        let same: std::collections::BTreeSet<_> =
+            self.vias.iter().map(|v| (v.net, v.component)).collect();
+        same.into_iter().any(|(net, component)| {
+            let (net, classes, diff_pair) = self.ctx_names(net);
+            let component = component.and_then(|c| self.component(c));
+            let via = ObjCtx {
+                net,
+                classes: &classes,
+                layer: Some(Layer::MultiLayer),
+                component: component.map(|c| c.designator.as_str()),
+                diff_pair,
+            };
+            self.scope_holds(scope, &via, Some("Via")).is_none()
+        })
+    }
+
     /// No blind or buried vias: every via is on every copper layer.
     pub fn vias_span_all(&self) -> bool {
         let last = self.copper_count().saturating_sub(1);

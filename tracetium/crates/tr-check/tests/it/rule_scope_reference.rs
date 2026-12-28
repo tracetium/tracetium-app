@@ -697,3 +697,84 @@ fn the_online_check_follows_a_changed_footprint() {
     online.update(b.board(), Some(&changes), &types);
     assert_eq!(online.len(), 1);
 }
+
+/// A board with a through via of 0.8 mm (hole 0.4 mm) and one of the same size 1 mm beside it, a blind via far away
+/// if `blind`.
+fn board_of_vias(blind: bool) -> tr_model::BoardBuilder {
+    let mut b = Board::builder(LAYERS, 1600 * UM);
+    b.outline_rect(Rect::new(p(0, 0), p(50_000, 50_000)));
+    let net = b.net("A");
+    for x in [10_000, 11_000] {
+        b.add_via_span(p(x, 10_000), 800 * UM, 400 * UM, 0, 3, Some(net));
+    }
+    if blind {
+        b.add_via_span(p(40_000, 40_000), 1000 * UM, 200 * UM, 0, 1, Some(net));
+    }
+    b
+}
+
+fn checked(b: &Board, types: &[RuleType]) -> (usize, Vec<String>) {
+    let options = BatchOptions {
+        types: types.iter().cloned().collect(),
+        ..BatchOptions::default()
+    };
+    let r = run_batch(b, &options, &AtomicBool::new(false), &mut |_| {});
+    let asks = |w: &String| w.contains("ExistsOnLayer is not evaluated");
+    let said = r.warnings.into_iter().filter(asks);
+    (r.violations.len(), said.collect())
+}
+
+/// With a blind via the rule for vias on one layer is not evaluated: every check that would use it says so, whatever
+/// else is ticked, and says it once.
+#[test]
+fn a_via_rule_that_is_not_evaluated_is_named_by_each_check_that_uses_it() {
+    let on = |q: &str| Scope::Query(q.into());
+    let strict = "IsVia And ExistsOnLayer('Bottom Layer')";
+    let ring = |um: i64| RuleKind::MinAnnularRing { ring: um * UM };
+    let holes = |um: i64| RuleKind::HoleToHoleClearance { gap: um * UM };
+    let (rings, spacing) = (RuleType::MinimumAnnularRing, RuleType::HoleToHoleClearance);
+    for blind in [false, true] {
+        let mut b = board_of_vias(blind);
+        b.add_rule("Ring strict", 1, on(strict), Scope::All, ring(500));
+        b.add_rule("Ring", 2, Scope::All, Scope::All, ring(50));
+        // the via is the second object of the pair
+        b.add_rule("Holes strict", 1, Scope::All, on(strict), holes(900));
+        b.add_rule("Holes", 2, Scope::All, Scope::All, holes(100));
+        let gap = RuleKind::Clearance { gap: 100 * UM };
+        b.add_rule("Copper", 1, on(strict), Scope::All, gap);
+        // never a via: known without its layers
+        let pads = on("IsPad And ExistsOnLayer('Bottom Layer')");
+        b.add_rule("Pads", 3, pads, Scope::All, ring(700));
+        let b = b.build();
+        let named = |types: &[RuleType], names: &[&str], found: usize| {
+            let (n, said) = checked(&b, types);
+            let names = if blind { names } else { &[] };
+            assert_eq!(said.len(), names.len(), "{types:?} blind={blind}: {said:?}");
+            for name in names {
+                let quoted = format!("\"{name}\"");
+                assert!(said.iter().any(|w| w.contains(&quoted)), "{said:?}");
+            }
+            assert_eq!(n, if blind { 0 } else { found }, "{types:?} blind={blind}");
+        };
+        // two vias on four layers; one pair of holes
+        named(&[rings.clone()], &["Ring strict"], 8);
+        named(&[spacing.clone()], &["Holes strict"], 1);
+        let both = [RuleType::Clearance, rings.clone()];
+        named(&both, &["Copper", "Ring strict"], 8);
+        named(&[RuleType::HoleSize], &[], 0);
+    }
+}
+
+#[test]
+fn a_mask_rule_that_is_not_evaluated_for_vias_is_named_by_the_mask_checks() {
+    let mut b = board_of_vias(true);
+    let scope = Scope::Query("ExistsOnLayer('Bottom Layer')".into());
+    let kind = RuleKind::SolderMaskExpansion {
+        expansion: 100 * UM,
+    };
+    b.add_rule("Mask", 1, scope, Scope::All, kind);
+    let b = b.build();
+    let sliver = RuleType::MinimumSolderMaskSliver;
+    assert_eq!(checked(&b, &[sliver]).1.len(), 1);
+    assert!(checked(&b, &[RuleType::MinimumAnnularRing]).1.is_empty());
+}
