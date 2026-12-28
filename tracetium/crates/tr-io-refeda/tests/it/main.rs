@@ -52,6 +52,7 @@ mod probe_rules;
 mod region_arcs;
 mod region_cavity;
 mod region_malformed;
+mod region_named;
 mod removed_component_reliefs;
 mod repeated_turns;
 mod robust_helpers;

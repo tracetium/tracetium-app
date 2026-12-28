@@ -21,6 +21,7 @@ pub enum BoardKind {
     PolygonCutout,
     BoardCutout,
     Cavity,
+    NamedRegion,
     Polygon,
     Text,
     Dimension,
@@ -30,7 +31,7 @@ pub enum BoardKind {
 }
 
 impl BoardKind {
-    pub const ALL: [BoardKind; 15] = [
+    pub const ALL: [BoardKind; 16] = [
         BoardKind::Track,
         BoardKind::Arc,
         BoardKind::Via,
@@ -40,6 +41,7 @@ impl BoardKind {
         BoardKind::PolygonCutout,
         BoardKind::BoardCutout,
         BoardKind::Cavity,
+        BoardKind::NamedRegion,
         BoardKind::Polygon,
         BoardKind::Text,
         BoardKind::Dimension,
@@ -63,6 +65,7 @@ impl BoardKind {
             BoardKind::PolygonCutout => "polygon cutout",
             BoardKind::BoardCutout => "board cutout",
             BoardKind::Cavity => "cavity",
+            BoardKind::NamedRegion => "named region",
             BoardKind::Polygon => "polygon pour",
             BoardKind::Text => "text",
             BoardKind::Dimension => "dimension",
@@ -84,6 +87,7 @@ impl BoardKind {
             | BoardKind::PolygonCutout
             | BoardKind::BoardCutout
             | BoardKind::Cavity
+            | BoardKind::NamedRegion
             | BoardKind::Polygon
             | BoardKind::Text
             | BoardKind::Dimension
@@ -264,6 +268,7 @@ pub fn inventory_with(board: &Board, undrawn: Option<BoardKind>) -> BoardInvento
             RegionKind::PolygonCutout => BoardKind::PolygonCutout,
             RegionKind::BoardCutout => BoardKind::BoardCutout,
             RegionKind::Cavity => BoardKind::Cavity,
+            RegionKind::Named => BoardKind::NamedRegion,
         };
         let flat = no_area(x.shape.bbox());
         items.push((O(x.id.0), kind, Some(x.layer), flat, drew(x.id.0)));

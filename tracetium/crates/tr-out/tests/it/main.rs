@@ -49,6 +49,7 @@ mod pour_holes;
 mod profile;
 mod pygerber;
 mod reference;
+mod region_kinds;
 mod text;
 mod truetype;
 mod unused_pads;
