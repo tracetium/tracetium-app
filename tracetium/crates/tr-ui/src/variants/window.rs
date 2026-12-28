@@ -578,7 +578,8 @@ impl crate::TracetiumApp {
 
 /// Copy, Rename and Remove of variant `v` in a right-click menu.
 fn variant_menu(ui: &mut Ui, v: usize, pick: &mut Option<Act>) {
-    let items: [(&str, fn(usize) -> Act); 3] = [
+    type Make = fn(usize) -> Act;
+    let items: [(&str, Make); 3] = [
         ("Copy Variant…", Act::Copy),
         ("Rename Variant…", Act::Rename),
         ("Remove Variant", Act::Remove),
