@@ -2041,21 +2041,31 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             type Target = (String, Option<String>, bool);
             let gen = &opts.class_gen;
             let mut open_end = false;
-            let targets: Result<Vec<Target>, &str> = match (&dir.net, &dir.bus, on_harness) {
+            let targets: Result<Vec<Target>, String> = match (&dir.net, &dir.bus, on_harness) {
                 (Some(net), _, _) => Ok(vec![(net.clone(), None, false)]),
                 (None, Some((label, members)), _) => {
-                    // the class of the bus: its own, or the one its section went into (PR 200 r1-2)
-                    let class = bus_class::class_of(label, &bus_classes);
-                    let made = class.filter(|c| !classes::bad_name(c));
-                    if let (true, Some(class), false) = (gen.net_bus, made, members.is_empty()) {
-                        Ok(vec![(String::new(), Some(class.to_string()), false)])
-                    } else {
-                        Err("is on a bus that has no net class")
+                    use bus_class::Holder;
+                    let usable = |c: &str| gen.net_bus && !classes::bad_name(c) && !members.is_empty();
+                    match bus_class::class_of(label, &bus_classes) {
+                        Some(Holder::Own(class)) if usable(class) => {
+                            Ok(vec![(String::new(), Some(class.to_string()), false)])
+                        }
+                        // the class its section went into: the rule's scope there is not measured, so no rule is
+                        // made up for the board (PR 200 r2-1); the rule stays, see `rules_left_out`
+                        Some(Holder::Sections(class)) if usable(class) => Err(format!(
+                            "is on the bus section {label}, whose nets are in the net class {class} together with \
+                             those of {}; which of these nets such a rule is for is not measured in the reference \
+                             tool",
+                            bus_class::sections_beside(label, &buses).join(", ")
+                        )),
+                        _ => Err("is on a bus that has no net class".into()),
                     }
                 }
-                (None, None, Some((_, true, _))) => Err("is on a harness that holds another harness"),
+                (None, None, Some((_, true, _))) => {
+                    Err("is on a harness that holds another harness".into())
+                }
                 (None, None, Some(_)) if gen.net_harness => {
-                    Err("is on a harness while net classes for named harnesses are on")
+                    Err("is on a harness while net classes for named harnesses are on".into())
                 }
                 (None, None, Some((nodes, _, open))) => {
                     open_end = open;
@@ -2065,12 +2075,12 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                         nodes.into_iter().filter_map(&mut net_of).collect();
                     nets.retain(|n| seen.insert(n.clone()));
                     if nets.is_empty() {
-                        Err("is on a harness whose entries on this sheet have no net")
+                        Err("is on a harness whose entries on this sheet have no net".into())
                     } else {
                         Ok(nets.into_iter().map(|n| (n, None, true)).collect())
                     }
                 }
-                (None, None, None) => Err("touches no net"),
+                (None, None, None) => Err("touches no net".into()),
             };
             for (param, unique_id, text) in rules {
                 let Some(keys) = classes::rule_text_keys(&text) else {
@@ -2104,8 +2114,15 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                         }
                     }
                     Err(why) => {
+                        let name = keys
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case("NAME"))
+                            .map(|(_, v)| v.trim())
+                            .filter(|v| !v.is_empty())
+                            .map(|v| format!(" {v}"))
+                            .unwrap_or_default();
                         rule_warnings.push(format!(
-                            "Directive on {} carries a rule but {why}: the rule is not given to the board",
+                            "Directive on {} carries a rule but {why}: the rule{name} is not given to the board",
                             dir.doc
                         ));
                         nl.rules_left_out.push(unique_id);
