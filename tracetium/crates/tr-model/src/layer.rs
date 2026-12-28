@@ -172,7 +172,7 @@ pub struct Stackup {
     /// Names of mechanical layers known to the file but not in [`Stackup::mechanical`] (disabled layers).
     #[serde(default)]
     pub mechanical_names: std::collections::BTreeMap<u16, String>,
-    /// Layer type of a mechanical layer as the file names it (1-based number → kind text; QUEUE Q-122): RefEDA
+    /// Layer type of a mechanical layer as the file names it (1-based number → kind text): RefEDA
     /// Board6 `LAYER<56+k>MECHKIND` / `V9_*_LAYERk_MECHKIND` (`CourtyardTop`, `CourtyardBottom`, `AssemblyTop`,
     /// `ComponentOutlineTop`, …); KiCad `F.CrtYd` / `B.CrtYd`. Use [`Stackup::courtyard_layer`].
     #[serde(default)]

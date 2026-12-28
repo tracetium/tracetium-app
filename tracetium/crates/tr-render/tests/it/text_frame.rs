@@ -1,5 +1,5 @@
 //! Tester issue #3 (text overflowed its box): a text frame with ClipToRect keeps its text inside – lines that do not
-//! fit are cut by the frame rectangle (QUEUE Q-229: geometrically, as measured in RefEDA Kind 7; before Q-229 whole
+//! fit are cut by the frame rectangle (geometrically, as measured in RefEDA Kind 7; before, whole
 //! rows were left out, a look the reference never shows); without ClipToRect nothing is cut. Synthetic frame, no
 //! private data.
 use egui::{Context, LayerId, Pos2, Rect};

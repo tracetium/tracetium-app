@@ -20,6 +20,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::board_models::{BoardModels, KicadModels, Missing};
+
 /// One world triangle (mm) with its linear RGB colour.
 #[derive(Debug, Clone, Copy)]
 pub struct Tri {
@@ -124,6 +126,8 @@ pub struct Scene3d {
     /// Embedded STEP models meshed / not readable.
     pub models_ok: usize,
     pub models_failed: usize,
+    /// Models the board names that are not on this computer (KiCad boards).
+    pub missing: Vec<Missing>,
     /// Triangles shaded by per-vertex normals (curved surfaces); the rest are flat (QUEUE Q-226).
     pub smooth: usize,
     /// Triangles of the solder-mask sheets of both sides (QUEUE Q-226, 18d).
@@ -133,6 +137,18 @@ pub struct Scene3d {
     /// The boards of a scene made of several placed boards (multi-board assembly, `assembly_3d`); empty = the
     /// scene is one board lying in the XY plane with its top side towards +Z.
     pub parts: Vec<Part>,
+    /// The board and the bodies on it, each as a range of `tris` (scene of one board).
+    pub solids: Vec<SceneSolid>,
+    /// Parts of the board nothing is drawn for.
+    pub without: Vec<String>,
+}
+
+/// `Scene3d::tris[start..end]` are the board (`part` is `None`) or a body of a part.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneSolid {
+    pub part: Option<String>,
+    pub start: usize,
+    pub end: usize,
 }
 
 /// One placed board of a scene of several boards: its triangles and where its top side points.
@@ -145,6 +161,8 @@ pub struct Part {
     pub normal: [f32; 3],
     /// Centre of the board's bounds, in the scene (the painter path draws the farther board first).
     pub center: [f32; 3],
+    /// How opaque it is drawn, 0 to 1.
+    pub alpha: f32,
 }
 
 impl Scene3d {
@@ -203,8 +221,45 @@ impl Scene3d {
     }
 }
 
+/// The colours of a STEP model as the scene has them. The file holds them as the author saw them on the screen
+/// (sRGB), the scene computes light in linear RGB; taken as they are, a full orange came out as a pale one.
+pub(crate) fn linear_colours(mesh: &mut tr_3d::mesh::Mesh) {
+    for v in mesh.colors.iter_mut().flatten() {
+        *v = linear(*v);
+    }
+}
+
+/// A component of an sRGB colour in linear RGB.
+pub(crate) fn linear(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The scene of one body that is no board (a mechanical part of an assembly).
+pub(crate) fn scene_of_mesh(mesh: &tr_3d::mesh::Mesh) -> Scene3d {
+    let mut s = Scene3d::default();
+    s.push_mesh(mesh, &tr_3d::geom::Transform::IDENTITY, TOP_BODY);
+    s.solids.push(SceneSolid {
+        part: None,
+        start: 0,
+        end: s.tris.len(),
+    });
+    s.finish();
+    s
+}
+
 /// Build the 3D scene of `board` (`path` = its PcbDoc, for the embedded model streams).
 pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
+    build_scene_of(&BoardModels::of(board, path, None))
+}
+
+/// Build the 3D scene of a board and its models.
+pub fn build_scene_of(models: &BoardModels) -> Scene3d {
+    let board = &models.board;
     use tr_3d::from_model as fm;
     let tol = 0.05;
     let opts = fm::ModelExportOptions::default();
@@ -212,6 +267,11 @@ pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
     let mut s = Scene3d::default();
     let id = tr_3d::geom::Transform::IDENTITY;
     s.push_mesh(&tr_3d::view::board_mesh(&spec, tol), &id, BOARD);
+    s.solids.push(SceneSolid {
+        part: None,
+        start: 0,
+        end: s.tris.len(),
+    });
     let lo = tr_3d::layers::LayerArtOptions {
         mask: Some(tr_3d::mask::MaskOptions::default()),
         ..Default::default()
@@ -246,74 +306,42 @@ pub fn build_scene(board: &tr_model::Board, path: Option<&Path>) -> Scene3d {
         m.paint([0.25, 0.25, 0.25]);
         meshes.insert(fm::extruded_key(body), m);
     }
-    if let Some(path) = path {
-        let mopts = tr_3d::mesh::MeshOptions {
-            deadline: Some(std::time::Duration::from_secs(10)),
-            ..Default::default()
-        };
-        for m in board.embedded_models() {
-            let Some(stream) = m.stream else { continue };
-            let mesh = tr_io_refeda::pcbdoc::read_embedded_model_raw(path, stream)
-                .ok()
-                .and_then(|raw| fm::embedded_step(&raw).ok())
-                .and_then(|t| tr_3d::mesh::tessellate(&t, &mopts).ok());
-            match mesh {
-                Some((mut mesh, _)) => {
-                    if mesh.colors.len() != mesh.positions.len() {
-                        mesh.paint([0.45, 0.45, 0.48]);
-                    }
-                    meshes.insert(m.id.clone(), mesh);
-                    s.models_ok += 1;
-                }
-                None => s.models_failed += 1,
-            }
-        }
-    }
-    // a part placed from a library and not saved yet: the board file has no stream of its model – the library
-    // records kept with the component hold it (QUEUE Q-096 phase 5)
-    {
-        let mopts = tr_3d::mesh::MeshOptions {
-            deadline: Some(std::time::Duration::from_secs(10)),
-            ..Default::default()
-        };
-        for body in board.bodies().iter() {
-            let tr_model::BodyModel::Step { model_id } = &body.model else {
-                continue;
-            };
-            if meshes.contains_key(model_id) {
-                continue;
-            }
-            let Some(rec) = body.component.and_then(|c| board.footprint_records(c)) else {
-                continue;
-            };
-            let mesh = tr_io_refeda::pcblib::footprint_model_raw(rec, model_id)
-                .and_then(|raw| fm::embedded_step(&raw).ok())
-                .and_then(|t| tr_3d::mesh::tessellate(&t, &mopts).ok());
-            match mesh {
-                Some((mut mesh, _)) => {
-                    if mesh.colors.len() != mesh.positions.len() {
-                        mesh.paint([0.45, 0.45, 0.48]);
-                    }
-                    meshes.insert(model_id.clone(), mesh);
-                    s.models_ok += 1;
-                }
-                None => s.models_failed += 1,
-            }
-        }
-    }
+    let (step, failed) = models.meshes();
+    s.models_ok = step.len();
+    s.models_failed = failed.len();
+    s.missing = models.missing.iter().cloned().chain(failed).collect();
     let (pls, _, _) = fm::placed_bodies(board, spec.thickness);
     for (side, pl) in &pls {
-        if let Some(m) = meshes.get(&pl.model) {
+        if let Some(m) = meshes
+            .get(&pl.model)
+            .or_else(|| step.get(&pl.model).map(|m| &**m))
+        {
             // the body's own side: the painter path draws the far side's bodies before the board (Q-249)
             let g = match side {
                 tr_model::Side::Bottom => BOTTOM_BODY,
                 tr_model::Side::Top => TOP_BODY,
             };
+            let start = s.tris.len();
             s.push_mesh(m, &pl.transform(spec.thickness), g);
+            s.solids.push(SceneSolid {
+                part: Some(pl.refdes.clone()),
+                start,
+                end: s.tris.len(),
+            });
             s.bodies += 1;
             s.bottom_bodies += usize::from(g == BOTTOM_BODY);
         }
     }
+    let drawn: std::collections::BTreeSet<&str> =
+        s.solids.iter().filter_map(|b| b.part.as_deref()).collect();
+    s.without = board
+        .components()
+        .iter()
+        .map(|c| c.designator.clone())
+        .filter(|d| !drawn.contains(d.as_str()))
+        .collect();
+    s.without
+        .sort_by(|a, b| tr_out::assembly::natural_cmp(a, b));
     s.finish();
     s
 }
@@ -436,7 +464,8 @@ type Drawn = (u8, f32, [egui::Pos2; 3], [egui::Color32; 3]);
 /// The triangles [`paint`] draws, back to front. A scene of several placed boards ([`Scene3d::parts`]) is drawn
 /// board by board, the board whose centre is farther from the viewer first, each in the order of a single board
 /// about its own top-side direction (boards that run through each other are not sorted triangle by triangle –
-/// the GPU path with its depth buffer is exact).
+/// the GPU path with its depth buffer is exact). What can be seen through comes after everything else, the part
+/// that reaches nearest to the viewer last: a part around another one is drawn over it.
 fn draw_order(scene: &Scene3d, cam: &Camera, rect: egui::Rect) -> Vec<Drawn> {
     let mut order: Vec<Drawn> = Vec::with_capacity(scene.tris.len());
     if scene.parts.is_empty() {
@@ -446,13 +475,31 @@ fn draw_order(scene: &Scene3d, cam: &Camera, rect: egui::Rect) -> Vec<Drawn> {
     let mut parts: Vec<(f32, &Part)> = scene
         .parts
         .iter()
-        .map(|p| (cam.view(p.center)[2], p))
+        .map(|p| {
+            let end = p.end.min(scene.tris.len());
+            let corners = scene.tris[p.start.min(end)..end].iter().flat_map(|t| t.p);
+            let depth = if p.alpha < 1.0 {
+                corners
+                    .map(|p| cam.view(p)[2])
+                    .fold(f32::NEG_INFINITY, f32::max)
+            } else {
+                cam.view(p.center)[2]
+            };
+            (depth, p)
+        })
         .collect();
-    parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let clear = |p: &Part| p.alpha < 1.0;
+    parts.sort_by(|a, b| clear(a.1).cmp(&clear(b.1)).then(a.0.total_cmp(&b.0)));
     for (_, p) in parts {
         let end = p.end.min(scene.tris.len());
         let tris = &scene.tris[p.start.min(end)..end];
+        let from = order.len();
         part_order(tris, p.normal, cam, rect, &mut order);
+        if clear(p) {
+            for c in order[from..].iter_mut().flat_map(|d| &mut d.3) {
+                *c = c.gamma_multiply(p.alpha);
+            }
+        }
     }
     order
 }
@@ -565,7 +612,14 @@ pub struct View3d {
 
 impl View3d {
     /// Start (or keep) building the scene for revision `rev`; collect a finished build.
-    pub fn update(&mut self, board: &tr_model::Board, path: Option<PathBuf>, rev: u64) {
+    /// `kicad` gives the models a KiCad board file names; it is asked only when a build starts.
+    pub fn update(
+        &mut self,
+        board: &tr_model::Board,
+        path: Option<PathBuf>,
+        kicad: impl FnOnce() -> Option<KicadModels>,
+        rev: u64,
+    ) {
         if let Some((r, rx)) = &self.pending {
             match rx.try_recv() {
                 Ok(s) => {
@@ -582,9 +636,10 @@ impl View3d {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         // one copy per model revision (the build runs on a snapshot – ARCHITECTURE §2 threads)
-        let b = board.clone();
+        let (b, kicad) = (board.clone(), kicad());
         std::thread::spawn(move || {
-            let _ = tx.send(build_scene(&b, path.as_deref()));
+            let models = BoardModels::of(&b, path.as_deref(), kicad.as_ref());
+            let _ = tx.send(build_scene_of(&models));
         });
         self.pending = Some((rev, rx));
     }
@@ -606,6 +661,21 @@ mod tests {
     /// QUEUE Q-249: a body on the bottom side was in the top bodies' draw group, so the painter path drew it over the
     /// board seen from the top. Two boxes of different heights at the same place, one on each side: the painter draws
     /// the far one before the board and the near one after it, from either side and tilted.
+    /// The colours of a STEP model are the author's screen colours: 0.5 there is 0.214 in linear light.
+    #[test]
+    fn step_colours_become_linear() {
+        let mut m = tr_3d::mesh::Mesh {
+            colors: vec![[0.0, 0.5, 1.0], [0.04, 2.0, -1.0]],
+            ..Default::default()
+        };
+        linear_colours(&mut m);
+        let want = [[0.0, 0.21404, 1.0], [0.0031, 1.0, 0.0]];
+        for (got, want) in m.colors.iter().flatten().zip(want.iter().flatten()) {
+            let want: f32 = *want;
+            assert!((got - want).abs() < 1e-4, "{got} {want}");
+        }
+    }
+
     #[test]
     fn bodies_are_painted_on_their_own_side_of_the_board() {
         use tr_model::units::{mm, Point};
@@ -742,6 +812,39 @@ mod tests {
                 .map(|d| (d.0, d.1, d.3))
                 .collect();
             assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn a_part_around_another_one_is_drawn_after_it() {
+        // both can be seen through; the middle of the inner one is nearer to the viewer than that of the outer one
+        let tri = |z: f32, x: f32| Tri {
+            p: [[0.0, 0.0, z], [10.0, 0.0, z], [0.0, 10.0, z]],
+            color: [x, 0.0, 0.0],
+            group: TOP_ART,
+            n: FLAT,
+        };
+        for swap in [false, true] {
+            let mut parts = vec![vec![tri(0.0, 1.0), tri(3.0, 1.0)], vec![tri(2.5, 0.2)]];
+            if swap {
+                parts.reverse();
+            }
+            let mut s = Scene3d::default();
+            for tris in &parts {
+                let start = s.tris.len();
+                s.tris.extend(tris);
+                s.parts.push(Part {
+                    start,
+                    end: s.tris.len(),
+                    normal: [0.0, 0.0, 1.0],
+                    center: [5.0, 5.0, if tris.len() == 2 { 1.5 } else { 2.5 }],
+                    alpha: 0.5,
+                });
+            }
+            s.finish();
+            let o = draw_order(&s, &Camera::fit(&s, rect()), rect());
+            let red: Vec<u8> = o.iter().map(|d| d.3[0].r()).collect();
+            assert!(red[0] < red[1] && red[1] == red[2], "{red:?}");
         }
     }
 

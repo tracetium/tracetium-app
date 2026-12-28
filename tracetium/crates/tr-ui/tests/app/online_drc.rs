@@ -95,6 +95,24 @@ fn off_by_default_nothing_is_checked() {
     );
 }
 
+/// Q-434: an object outside the coordinate range is not checked, and a row says so as long as it is there.
+#[test]
+fn an_object_outside_the_coordinate_range_is_said() {
+    let mut h = harness("range");
+    switch_on(&mut h);
+    assert!(online_rows(&h).is_empty());
+    let t = track(&mut h);
+    editor(&mut h).move_by(&[t], Point::new(mm(10_000.0), 0), "Move");
+    h.run();
+    h.run();
+    let said = "[Online DRC] Demo.PcbDoc: 1 track(s) left out – a place, size or angle is outside the coordinate range";
+    assert_eq!(online_rows(&h), [said]);
+    editor(&mut h).undo();
+    h.run();
+    h.run();
+    assert!(online_rows(&h).is_empty());
+}
+
 #[test]
 fn a_move_into_a_violation_adds_one_row_and_one_marker_and_undo_removes_both() {
     let mut h = harness("on");

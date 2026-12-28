@@ -15,8 +15,10 @@ pub enum PaletteCmd {
     FindText,
     ReplaceText,
     ParameterManager,
+    UpdateFromLibraries,
     Align,
     MoveBy,
+    FlipSelection,
     FitDocument,
     Home,
     ThemeDark,
@@ -29,12 +31,13 @@ pub enum PaletteCmd {
     DesignRuleCheck,
     RepourAll,
     CopyRoomLayout,
+    AddStitchingVias,
     CloseDocument,
     About,
 }
 
 impl PaletteCmd {
-    pub const ALL: [PaletteCmd; 25] = [
+    pub const ALL: [PaletteCmd; 28] = [
         PaletteCmd::OpenProject,
         PaletteCmd::OpenByPath,
         PaletteCmd::Save,
@@ -44,8 +47,10 @@ impl PaletteCmd {
         PaletteCmd::FindText,
         PaletteCmd::ReplaceText,
         PaletteCmd::ParameterManager,
+        PaletteCmd::UpdateFromLibraries,
         PaletteCmd::Align,
         PaletteCmd::MoveBy,
+        PaletteCmd::FlipSelection,
         PaletteCmd::FitDocument,
         PaletteCmd::Home,
         PaletteCmd::ThemeDark,
@@ -58,6 +63,7 @@ impl PaletteCmd {
         PaletteCmd::DesignRuleCheck,
         PaletteCmd::RepourAll,
         PaletteCmd::CopyRoomLayout,
+        PaletteCmd::AddStitchingVias,
         PaletteCmd::CloseDocument,
         PaletteCmd::About,
     ];
@@ -73,8 +79,10 @@ impl PaletteCmd {
             PaletteCmd::FindText => "Edit › Find Text…",
             PaletteCmd::ReplaceText => "Edit › Replace Text…",
             PaletteCmd::ParameterManager => "Tools › Parameter Manager…",
+            PaletteCmd::UpdateFromLibraries => "Tools › Update From Libraries…",
             PaletteCmd::Align => "Edit › Align › Align…",
             PaletteCmd::MoveBy => "Edit › Move › Move Selection by X, Y…",
+            PaletteCmd::FlipSelection => "Edit › Move › Flip Selection",
             PaletteCmd::FitDocument => "View › Fit Document",
             PaletteCmd::Home => "View › Home",
             PaletteCmd::ThemeDark => "View › Theme › Dark",
@@ -87,6 +95,7 @@ impl PaletteCmd {
             PaletteCmd::DesignRuleCheck => "Tools › Design Rule Check…",
             PaletteCmd::RepourAll => "Tools › Polygon Pours › Repour All",
             PaletteCmd::CopyRoomLayout => "Design › Copy Room Layout…",
+            PaletteCmd::AddStitchingVias => "Tools › Via Stitching › Add Stitching Vias…",
             PaletteCmd::CloseDocument => "Window › Close Document",
             PaletteCmd::About => "Help › About Tracetium…",
         }

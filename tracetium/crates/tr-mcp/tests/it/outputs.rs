@@ -121,6 +121,12 @@ fn outputs_are_written_into_the_project_outputs_folder() {
         let o = ok(&mut s, &mut app, "generate_outputs", json!({"kind": kind}));
         let files = o["files"].as_array().unwrap();
         assert!(!files.is_empty(), "{kind}");
+        // the lines of this output, whatever stood in the Messages panel before
+        let said = o["messages"].as_str().unwrap();
+        assert!(
+            kind == "netlist" || said.contains(" files → "),
+            "{kind}: {said}"
+        );
         for f in files {
             let rel = f["path"].as_str().unwrap();
             assert!(rel.starts_with("Project Outputs for Demo"), "{kind}: {rel}");

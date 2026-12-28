@@ -41,6 +41,56 @@ pub fn in_range(bb: BBox) -> BBox {
     }
 }
 
+/// Where copper lies for the overlay ([`place_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    InRange,
+    /// Beyond the range, but in it once moved by this much (whole grid steps).
+    Move(Pt),
+    /// Larger than the range, or beyond [`NO_PLACE`].
+    TooLarge,
+}
+
+/// Room left at the edge of the range: circumscribed polygons, slack and chord errors lie outside the box of a shape.
+const RANGE_MARGIN: Coord = 100 * crate::shape::UM;
+
+/// Farther from the origin (22 km) lies nothing: the number of a damaged file. Sums and products of places up to here
+/// stay in range.
+const NO_PLACE: Coord = 1 << 51;
+
+/// For questions whose answer does not depend on the place.
+pub(crate) fn place_of(boxes: impl IntoIterator<Item = BBox>) -> Place {
+    let Some(bb) = boxes.into_iter().reduce(|a, b| a.union(b)) else {
+        return Place::InRange;
+    };
+    let is_place = |v: Coord| (-NO_PLACE..=NO_PLACE).contains(&v);
+    if ![bb.min.x, bb.min.y, bb.max.x, bb.max.y]
+        .into_iter()
+        .all(is_place)
+    {
+        return Place::TooLarge;
+    }
+    let fits = |b: BBox| {
+        let b = b.inflate(RANGE_MARGIN);
+        in_range(b) == b
+    };
+    if fits(bb) {
+        return Place::InRange;
+    }
+    let mid = |a: Coord, b: Coord| -snap_down(a + (b - a) / 2);
+    let d = Pt::new(mid(bb.min.x, bb.max.x), mid(bb.min.y, bb.max.y));
+    let at = |p: Pt| Pt::new(p.x + d.x, p.y + d.y);
+    let moved = BBox {
+        min: at(bb.min),
+        max: at(bb.max),
+    };
+    if fits(moved) {
+        Place::Move(d)
+    } else {
+        Place::TooLarge
+    }
+}
+
 /// Boolean grid size in model units (1 nm).
 pub const GRID: Coord = NM;
 
@@ -219,8 +269,8 @@ fn arc_ring(
             .collect();
         return union_all(caps.iter());
     }
-    let ro = (radius + hw) as f64;
-    let ri = (radius - hw) as f64;
+    let ro = radius as f64 + hw as f64;
+    let ri = radius as f64 - hw as f64;
     let k = segments_for(ro, tol as f64, sw).max(1);
     let step = sw / k as f64;
     let ro_eff = if circ { ro / (step / 2.0).cos() } else { ro };
@@ -469,7 +519,9 @@ pub fn drop_ring_spikes(ring: &[Pt]) -> Vec<Pt> {
 /// (run 45): such a region or board cut-out contributes nothing to a pour.
 /// Cost: one exact shoelace sum; the overlay only runs when that is 0.
 pub fn ring_is_flat(ring: &[Pt]) -> bool {
-    let r = dedupe(ring);
+    let held = |v: Coord| v.clamp(-NO_PLACE, NO_PLACE);
+    let ring: Vec<Pt> = ring.iter().map(|p| Pt::new(held(p.x), held(p.y))).collect();
+    let r = dedupe(&ring);
     if r.len() < 3 {
         return true;
     }
@@ -482,7 +534,22 @@ pub fn ring_is_flat(ring: &[Pt]) -> bool {
     if acc != 0 {
         return false;
     }
-    let norm = normalize(vec![vec![r.iter().map(|p| ip(*p)).collect()]]);
+    let d = match place_of([BBox::of_points(&r)]) {
+        Place::InRange => Pt::ORIGIN,
+        Place::Move(d) => d,
+        // too large for the overlay: flat when every point lies on one line
+        Place::TooLarge => {
+            let far = r
+                .iter()
+                .max_by_key(|p| (p.x - r[0].x).abs() + (p.y - r[0].y).abs());
+            let along = far.map_or(Pt::ORIGIN, |p| *p - r[0]);
+            return r
+                .iter()
+                .all(|p| tr_model::units::cross(along, *p - r[0]) == 0);
+        }
+    };
+    let near = |p: &Pt| ip(Pt::new(p.x + d.x, p.y + d.y));
+    let norm = normalize(vec![vec![r.iter().map(near).collect()]]);
     norm.iter().flatten().all(|c| c.len() < 3) || area(&norm) == 0.0
 }
 
