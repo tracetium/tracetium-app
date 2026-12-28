@@ -1943,10 +1943,13 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     }
     // Q-233: the objects of the sheets with their nets (a pin that touches nothing has none)
     for (n, si, object) in net_objects {
-        let net = name_of_root.get(&d.find(n)).cloned();
+        let r = d.find(n);
+        let net = name_of_root.get(&r).cloned();
         nl.links.push(cross::SheetLink {
             doc: sheets[si].doc.to_string(),
             object,
+            net_ids: net.iter().map(|_| r).collect(),
+            island: Some(r),
             nets: net.into_iter().collect(),
             component: None,
             pads: Vec::new(),
@@ -1961,6 +1964,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         nl.links.push(cross::SheetLink {
             doc: sheets[si].doc.to_string(),
             object,
+            net_ids: net.iter().map(|_| r).collect(),
+            island: net.as_ref().map(|_| r),
             nets: net.into_iter().collect(),
             component: number_of.get(&designator).copied(),
             pads,
@@ -1977,17 +1982,26 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     });
     for (ii, object, nodes) in labelled.chain(bus_nodes) {
         let mut nets: Vec<String> = Vec::new();
+        let mut net_ids: Vec<usize> = Vec::new();
         let mut seen = HashSet::new();
         for r in nodes.iter().map(|n| d.find(*n)) {
             // a member without a pin anywhere is no net
-            if pins_in_root.contains_key(&r) && seen.insert(r) {
-                nets.extend(name_of_root.get(&r).cloned());
+            if let Some(name) = name_of_root
+                .get(&r)
+                .filter(|_| pins_in_root.contains_key(&r))
+            {
+                if seen.insert(r) {
+                    nets.push(name.clone());
+                    net_ids.push(r);
+                }
             }
         }
         nl.links.push(cross::SheetLink {
             doc: sheets[insts[ii].sheet].doc.to_string(),
             object,
             nets,
+            net_ids,
+            island: None,
             component: None,
             pads: Vec::new(),
             bus: true,

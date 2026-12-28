@@ -22,6 +22,7 @@ mod image_scripts;
 mod kicad3d_scripts;
 mod lib_update_scripts;
 mod net_colour_scripts;
+mod net_highlight_scripts;
 mod pdn_scripts;
 mod port_sheet_scripts;
 mod pour_edge_scripts;
@@ -62,6 +63,7 @@ pub(super) const MODULES: &[Lookup] = &[
     net_colour_scripts::script,
     lib_update_scripts::script,
     footprint_update_scripts::script,
+    net_highlight_scripts::script,
     placetab_scripts::script,
     reposition_scripts::script,
     report_scripts::script,
