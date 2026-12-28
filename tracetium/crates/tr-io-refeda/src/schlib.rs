@@ -457,6 +457,7 @@ pub fn read_schlib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibComponent>, V
             };
             // QUEUE Q-250: a point count above the record's length is a damaged record, not an allocation
             crate::schdoc::count_key(i, &props, "LocationCount", rec.len().saturating_sub(4))?;
+            crate::sheet_range::check(i, &props)?;
             recs.push(rec.to_vec());
             let k = objs.len() as u32;
             at.push(Some(k));

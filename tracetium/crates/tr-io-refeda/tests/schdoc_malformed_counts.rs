@@ -174,6 +174,67 @@ fn comp_count_larger_than_the_header_list_is_capped() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `bytes` with `from` in the stream `name` replaced by `to`; the length of its record follows.
+fn replaced(bytes: &[u8], name: &str, from: &str, to: &str) -> Vec<u8> {
+    let records = text_records(&stream(bytes, name));
+    assert!(records.iter().any(|r| r.contains(from)), "{from}");
+    let data: Vec<u8> = (records.iter())
+        .flat_map(|r| rec(&r.replace(from, to)))
+        .collect();
+    with_stream(bytes, name, &data)
+}
+
+/// A position or size that no coordinate holds is damage: the file is refused with the record and the key, also where the
+/// number itself is too long to be read.
+#[test]
+fn a_position_beyond_the_coordinate_range_is_an_error() {
+    let refused = |e: tr_io_refeda::Error, what: &str| {
+        let msg = e.to_string();
+        assert!(msg.contains(what) && msg.contains("out of range"), "{msg}");
+    };
+    let sheet = sheet_with("2", "1");
+    let long = "9".repeat(40);
+    for n in ["FIRST", "-FIRST", "9223372036854775807", &long] {
+        let n = &n.replace("FIRST", &(i64::MAX / 25_400_000 + 1).to_string());
+        for (from, key) in [("|X1=300", "X1"), ("|Y2=450", "Y2")] {
+            let bad = replaced(&sheet, "/FileHeader", from, &format!("|{key}={n}"));
+            let e = read_schdoc_bytes("t.SchDoc", &bad).unwrap_err();
+            refused(e, &format!("record 1: {key} {}", &n[..n.len().min(24)]));
+        }
+        for key in ["Location.X", "Corner.Y", "Radius", "XSize", "Width"] {
+            let bad = replaced(&sheet, "/FileHeader", "|X1=300", &format!("|{key}={n}"));
+            refused(read_schdoc_bytes("t.SchDoc", &bad).unwrap_err(), key);
+        }
+        // the harness objects are dropped, as with any damage of their stream
+        let harness = sheet_with_additional("2");
+        let bad = replaced(&harness, "/Additional", "|X2=300", &format!("|X2={n}"));
+        let s = read_schdoc_bytes("t.SchDoc", &bad).unwrap();
+        assert_eq!((s.additional.len(), s.objects.len()), (0, 2));
+        let data = [
+            stream(&sample_schlib(), "/RES/Data"),
+            rec(&format!("|RECORD=6|LOCATIONCOUNT=1|X1={n}|Y1=0")),
+        ];
+        let bad = with_stream(&sample_schlib(), "/RES/Data", &data.concat());
+        refused(read_schlib_bytes(&bad).unwrap_err(), "X1");
+    }
+    // only the sum is beyond: the fraction, and the corner of a sheet symbol
+    let last = i64::MAX / 25_400_000;
+    for (more, key) in [
+        (format!("|X1={last}|X1_Frac=99999"), "X1"),
+        ("|X1_Frac=9223372036854775807".to_string(), "X1"),
+        (format!("|Location.X={last}|XSize=1"), "XSize"),
+        (format!("|Location.Y=-{last}|YSize=1"), "YSize"),
+    ] {
+        let bad = replaced(&sheet, "/FileHeader", "|X1=300", &more);
+        refused(read_schdoc_bytes("t.SchDoc", &bad).unwrap_err(), key);
+    }
+    // the last number in the range, and a key that is no length
+    let more = format!("|X1={last}|UniqueID=99999999999999999999");
+    let good = replaced(&sheet, "/FileHeader", "|X1=300", &more);
+    let s = read_schdoc_bytes("t.SchDoc", &good).unwrap();
+    assert_eq!(s.objects[1].points[0].x, last * 25_400_000);
+}
+
 /// Fixed-seed fuzz case: 64 random counts in 0..=u32::MAX (half of them folded below 64 so the accepting path is
 /// exercised too) for each of the three keys. Counts within the record read with at most that many items; larger
 /// ones are errors (resp. no harness objects) – never an abort.

@@ -840,7 +840,7 @@ pub struct SheetSnap {
 fn sheet_num(p: &Props, k: &str) -> Coord {
     let whole = p.get_i64(k).unwrap_or(0);
     let frac = p.get_i64(&format!("{k}_Frac")).unwrap_or(0);
-    whole * 25_400_000 + frac * 254
+    (whole.saturating_mul(25_400_000)).saturating_add(frac.saturating_mul(254))
 }
 
 #[cfg(test)]

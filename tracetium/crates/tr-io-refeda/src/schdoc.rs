@@ -12,10 +12,9 @@ pub const UNIT: Coord = 25_400_000;
 /// One `_Frac` step (1e-5 unit) in internal units.
 pub const FRAC: Coord = 254;
 
+/// A length of a record. One beyond the range is 0; the readers refuse a file that holds one (`sheet_range::check`).
 fn num(p: &Props, k: &str) -> Coord {
-    let whole = p.get_i64(k).unwrap_or(0);
-    let frac = p.get_i64(&format!("{k}_Frac")).unwrap_or(0);
-    whole * UNIT + frac * FRAC
+    crate::sheet_range::length(p, k).unwrap_or(0)
 }
 
 fn pt(p: &Props, kx: &str, ky: &str) -> Point {
@@ -226,6 +225,7 @@ pub fn parse_file_header(file_name: &str, data: &[u8]) -> crate::Result<Sheet> {
             let body = &bytes[4..];
             let p = records::parse_props(body);
             count_key(i, &p, "LocationCount", body.len())?;
+            crate::sheet_range::check(i, &p)?;
             if i == 0 {
                 // the sheet record: its font table (`SchFont::table_from`)
                 count_key(i, &p, "FontIdCount", body.len())?;
@@ -265,6 +265,7 @@ pub fn parse_additional(data: &[u8]) -> crate::Result<Vec<SchObject>> {
                 let body = &bytes[4..];
                 let p = records::parse_props(body);
                 count_key(i, &p, "LocationCount", body.len())?;
+                crate::sheet_range::check(i, &p)?;
                 p
             } else {
                 Props(vec![
