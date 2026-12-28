@@ -4607,7 +4607,7 @@ mod string_moves;
 #[path = "pcbwrite_text_place.rs"]
 pub(crate) mod text_place;
 #[path = "pcbwrite_wide.rs"]
-mod wide;
+pub(crate) mod wide;
 use bodies::{finish_extruded_body, old_form_to_board};
 use text_place::blank_text_record;
 

@@ -59,6 +59,9 @@ pub struct PcbReadStats {
     /// The file has no Design Rule Checker options record (a board made by Add New before Q-114): the board got the
     /// default record ([`crate::sample::drc_options_record`]); the writer adds the section once the options change.
     pub drc_options_default: bool,
+    /// The file holds what an earlier version wrote wrong and every save repairs, also one without an edit: a wrong
+    /// count of its Unicode texts (Q-548) or texts with zeros as their second place (Q-137).
+    pub repaired_by_save: bool,
 }
 
 /// The settings of a polygon pour from its `Polygons6` record.
@@ -1446,9 +1449,11 @@ pub fn read_pcbdoc_mapped(
     // texts: type 5 | u32 len | geometry | u32 len | pascal string (special strings like ".Designator" kept raw)
     let tdata = stream(&mut comp, "/Texts6/Data").unwrap_or_default();
     // Unicode texts (LOUT 26a): the 8-bit pascal string is a stand-in where the text has non-Latin-1 characters
-    let wide = stream(&mut comp, "/WideStrings6/Data")
-        .map(|d| wide_strings(&d))
-        .unwrap_or_default();
+    let wide = stream(&mut comp, "/WideStrings6/Data").unwrap_or_default();
+    let header = stream(&mut comp, "/WideStrings6/Header").unwrap_or_default();
+    st.repaired_by_save = crate::pcbwrite::wide::wrong_count_of(&wide, &header).is_some()
+        || crate::pcbwrite::text_place::has_zero_place(&tdata);
+    let wide = wide_strings(&wide);
     let mut i = 0usize;
     let mut rec_ix = 0usize;
     while i + 5 <= tdata.len() {

@@ -5867,6 +5867,16 @@ $sdKindsOk = ((@($sdRecs | ForEach-Object { $_.Split('|')[1] }) | Sort-Object) -
 function Test-SdRec([string]$rec, [string[]]$keys) { @($sdRecs | Where-Object { $r = $_; $r.StartsWith($rec) -and -not (@($keys | Where-Object { -not $r.Contains($_) }).Count) }).Count -eq 1 }
 $savedelOk = $sdKindsOk -and ($sdRecs.Count -eq ($sdRef.Count - 1)) -and (Test-SdRec "|RECORD=22|" @("|Location.X=750|", "|Location.Y=250|")) -and (Test-SdRec "|RECORD=29|" @("|Location.X=300|", "|Location.Y=200|")) -and (Test-SdRec "|RECORD=28|" @("|Text=Note|", "|Location.X=600|", "|Location.Y=300|")) -and (Test-SdRec "|RECORD=43|" @("|Name=Directive|")) -and (Test-SdRec "|RECORD=41|" @("|Name=Rule|", "|OwnerIndex=13|"))
 $sheetsOk = $sheetsOk -and ($usd.ok -eq $true) -and ($usd.steps_done -eq $usd.steps_total) -and $savedelOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and ($usd.ok -eq $true) -and ($usd.steps_done -eq $usd.steps_total) -and $savedelOk'
+# Q-548: File > Save on a board of an earlier version, opened and not edited: every patched text has its bytes again
+$usrp = Read-Json (Join-Path $Out "ui_script_saverepair.json")
+$srpHitsF = Join-Path $Out "patch_saverepair.txt"
+$srpHits = ""
+if (Test-Path $srpHitsF) { $srpHits = (Get-Content $srpHitsF -Raw).Trim() }
+$srpText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_saverepair") "Demo.PcbDoc")))
+$srpTexts = [regex]::Matches($srpText, '\x00\x00\x00\x80\x00\x00\x00\x80').Count
+$saverepairOk = ($srpHits -eq "1 1 1 1") -and ($srpTexts -eq 4) -and ($usrp.ok -eq $true) -and ($usrp.steps_done -eq $usrp.steps_total)
+Write-Host "Q-548 saverepair $saverepairOk $($usrp.steps_done) / $($usrp.steps_total) patch hits $srpHits texts $srpTexts"
+$sheetsOk = $sheetsOk -and $saverepairOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $saverepairOk'
 # Q-235: the preset -5 points down, the smallest sheet symbol keeps its first corner, Space turned the sample's symbol
 $upsh = Read-Json (Join-Path $Out "ui_script_portsheet.json")
 $ptText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_portsheet") "Top.SchDoc")))

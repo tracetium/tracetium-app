@@ -398,6 +398,14 @@ savedel_ok = (sorted(x.split("|")[1] for x in _sd) == sorted(_sd_want) and len(_
               and _sd_one("|RECORD=41|", "|Name=Rule|", "|OwnerIndex=13|"))
 sheets_ok = sheets_ok and usd.get("ok") is True and usd.get("steps_done") == usd.get("steps_total") and savedel_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and usd.get(\"ok\") is True and usd.get(\"steps_done\") == usd.get(\"steps_total\") and savedel_ok")
+# Q-548: File › Save on a board of an earlier version, opened and not edited: every patched text has its bytes again
+usrp = json.load(open(os.path.join(sys.argv[6], "ui_script_saverepair.json")))
+_srp_hits = open(os.path.join(sys.argv[6], "patch_saverepair.txt")).read().strip()
+_srp_n = open(os.path.join(sys.argv[6], "sample_saverepair", "Demo.PcbDoc"), "rb").read().count(b"\0\0\0\x80" * 2)
+saverepair_ok = _srp_hits == "1 1 1 1" and _srp_n == 4 and usrp.get("ok") is True and usrp.get("steps_done") == usrp.get("steps_total")
+print("Q-548 saverepair", saverepair_ok, "patch hits", _srp_hits, "texts", _srp_n, file=sys.stderr)
+sheets_ok = sheets_ok and saverepair_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and saverepair_ok")
 # Q-235: the preset -5 points down, the smallest sheet symbol keeps its first corner, Space turned the sample's symbol
 upsh = json.load(open(os.path.join(sys.argv[6], "ui_script_portsheet.json")))
 _pt = open(os.path.join(sys.argv[6], "sample_portsheet", "Top.SchDoc"), "rb").read()

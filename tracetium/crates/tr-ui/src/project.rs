@@ -465,6 +465,13 @@ impl OpenProject {
             || matches!(self.boards.get(doc), Some(Ok(b)) if b.ed.is_dirty())
     }
 
+    /// File › Save has something to write for a document: its changes, or what every save repairs in a board file of an
+    /// earlier version ([`tr_io_refeda::pcbdoc::PcbReadStats::repaired_by_save`]; the board is not modified by that).
+    pub fn can_save(&self, doc: &str) -> bool {
+        self.is_dirty(doc)
+            || matches!(self.boards.get(doc), Some(Ok(b)) if b.stats.repaired_by_save)
+    }
+
     /// The selected dimensions of a board document that are still valid (see [`Project::board_dim_selection`]).
     pub fn dim_selection(&self, doc: &str) -> Vec<usize> {
         let n = match self.boards.get(doc) {
@@ -532,6 +539,7 @@ impl OpenProject {
             ));
         }
         lb.ed.mark_saved();
+        lb.stats.repaired_by_save = false;
         Ok(format!(
             "Saved {} ({} objects changed){}",
             path.display(),

@@ -4295,7 +4295,7 @@ impl TracetiumApp {
                 C::Save => {
                     let doc = self.active_doc.clone().or(self.active_sheet.clone());
                     if let Some(d) = doc {
-                        if self.project.as_ref().is_some_and(|p| p.is_dirty(&d)) {
+                        if self.project.as_ref().is_some_and(|p| p.can_save(&d)) {
                             self.save_interactive(&d);
                         }
                     }
@@ -4587,7 +4587,7 @@ impl TracetiumApp {
                 DraftCmd::Save => {
                     let doc = self.active_doc.clone().or(self.active_sheet.clone());
                     if let Some(d) = doc {
-                        if self.project.as_ref().is_some_and(|p| p.is_dirty(&d)) {
+                        if self.project.as_ref().is_some_and(|p| p.can_save(&d)) {
                             self.save_interactive(&d);
                         }
                     }
@@ -5364,7 +5364,7 @@ impl TracetiumApp {
         if save {
             let doc = self.active_doc.clone().or(self.active_sheet.clone());
             if let Some(d) = doc {
-                if self.project.as_ref().is_some_and(|p| p.is_dirty(&d)) {
+                if self.project.as_ref().is_some_and(|p| p.can_save(&d)) {
                     self.save_interactive(&d);
                 }
             }
@@ -8229,7 +8229,7 @@ impl TracetiumApp {
             // Q-215 ph2: so is a focused assembly tab (ph5: or the one whose board Properties is editing)
             let asm = self.edit_assembly();
             let power = self.focused_power_board();
-            let dirty = match (&hlib, &asm) {
+            let can_save = match (&hlib, &asm) {
                 _ if power.is_some() => {
                     let unsaved = self.unsaved_power_setups();
                     power.as_ref().is_some_and(|b| unsaved.contains(b))
@@ -8238,10 +8238,10 @@ impl TracetiumApp {
                 (None, Some(k)) => self.assembly_docs.get(k).is_some_and(|d| d.is_dirty()),
                 (None, None) => doc
                     .as_ref()
-                    .is_some_and(|d| self.project.as_ref().is_some_and(|p| p.is_dirty(d))),
+                    .is_some_and(|d| self.project.as_ref().is_some_and(|p| p.can_save(d))),
             };
             if ui
-                .add_enabled(dirty, egui::Button::new("Save  Ctrl+S"))
+                .add_enabled(can_save, egui::Button::new("Save  Ctrl+S"))
                 .clicked()
             {
                 if let Some(b) = &power {

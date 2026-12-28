@@ -62,6 +62,11 @@ pub(super) fn push_entry(table: &mut Vec<u8>, index: u32, text: &str) {
 pub(super) fn wrong_count(streams: &[(String, Vec<u8>)]) -> Option<(u32, u32)> {
     let (_, table) = streams.iter().find(|(n, _)| n == DATA)?;
     let (_, header) = streams.iter().find(|(n, _)| n == HEADER)?;
+    wrong_count_of(table, header)
+}
+
+/// [`wrong_count`] of the two streams of the table.
+pub(crate) fn wrong_count_of(table: &[u8], header: &[u8]) -> Option<(u32, u32)> {
     let held = u32::from_le_bytes(header.get(..4)?.try_into().ok()?);
     let entries = entries_in(table)?;
     (held != entries).then_some((held, entries))
