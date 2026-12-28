@@ -22,6 +22,11 @@ const MAX_NAME: usize = 31;
 /// odd angle has every point rounded to the file unit, once on the board and once when it is turned back.
 const NEAR: Coord = from_refeda(3);
 
+/// How far from the origin a component and its parts may lie to be taken: within it the flip, turn and move back to
+/// the origin cannot overflow. A file can state any number and the reader saturates what does not fit (review PR 210
+/// r1-1).
+const REACH: Coord = 1 << 50;
+
 /// The library of a board, not written yet, and what a user should know about it.
 #[derive(Debug, Clone, Default)]
 pub struct MadeLibrary {
@@ -77,6 +82,7 @@ pub fn make_pcblib(doc: &[u8], target: &Path) -> crate::Result<MadeLibrary> {
                         ));
                     }
                 }
+                out.lost.extend(source.models.missing(&data.models, &name));
                 let mut heights = k.of.iter().filter_map(|c| board.component(*c));
                 if k.settings_differ || heights.any(|c| c.height != data.height) {
                     out.values_differ.push(name.clone());
@@ -149,6 +155,11 @@ fn kinds_of(
     for c in board.components().iter() {
         if c.footprint.trim().is_empty() {
             left_out.push(format!("{} (it has no footprint name)", c.designator));
+            continue;
+        }
+        if !within_reach(c, &board.component_parts(c.id)) {
+            let why = "it lies too far from the origin to be put back to 0° on the top side";
+            left_out.push(format!("{} of {} ({why})", c.footprint, c.designator));
             continue;
         }
         let parts = unplaced(board, c, &without_own_texts(board.component_parts(c.id)));
@@ -257,6 +268,29 @@ fn without_own_texts(mut parts: ComponentParts) -> ComponentParts {
         .texts
         .retain(|t| t.role == tr_model::TextRole::Free || t.text.starts_with('.'));
     parts
+}
+
+/// Whether the place of component `c` and every place of its `parts` lie within [`REACH`] of the origin.
+fn within_reach(c: &Component, p: &ComponentParts) -> bool {
+    let ring = |r: &Contour| r.vertices.iter().map(|v| v.p).collect::<Vec<_>>();
+    let mut at = vec![c.position];
+    at.extend(p.pads.iter().map(|x| x.position));
+    at.extend(p.vias.iter().map(|x| x.position));
+    at.extend(p.texts.iter().map(|x| x.position));
+    at.extend(p.arcs.iter().map(|x| x.center));
+    at.extend(p.tracks.iter().flat_map(|x| [x.start, x.end]));
+    at.extend(p.fills.iter().flat_map(|x| [x.corner1, x.corner2]));
+    for r in &p.regions {
+        at.extend(ring(&r.shape.outer));
+        at.extend(r.shape.holes.iter().flat_map(ring));
+    }
+    for b in &p.bodies {
+        at.push(b.position);
+        at.extend(ring(&b.outline));
+    }
+    let reach = REACH.unsigned_abs();
+    at.iter()
+        .all(|q| q.x.unsigned_abs() <= reach && q.y.unsigned_abs() <= reach)
 }
 
 /// Component `c` with `parts` put back to the origin, 0° and the top side, on a board of its own.
@@ -423,6 +457,29 @@ fn same_footprint(a: &ComponentParts, b: &ComponentParts) -> bool {
         settle(x.position, &mut y.position);
     });
     a == b
+}
+
+impl LibModels {
+    /// One line per model of `ids` that the file lists without its data, for the footprint `name`: its 3D body
+    /// cannot be placed from the library (review PR 210 r1-2). A model the file does not list is not embedded and is
+    /// not looked for here.
+    fn missing(&self, ids: &[String], name: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for m in self.0.iter().filter(|m| m.stream.is_none()) {
+            if m.id.is_empty() || !ids.contains(&m.id) {
+                continue;
+            }
+            let named = parse_props(&m.record).get("NAME").map(str::to_string);
+            let line = format!(
+                "the 3D model {} of {name}: its data is not in the board file, the body cannot be placed",
+                named.filter(|n| !n.is_empty()).unwrap_or_else(|| m.id.clone())
+            );
+            if !out.contains(&line) {
+                out.push(line);
+            }
+        }
+        out
+    }
 }
 
 /// The streams of the board file the footprints are taken from.
