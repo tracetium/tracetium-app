@@ -1,4 +1,4 @@
-//! Connector references against a board read from its file (QUEUE Q-215 phase 3 step (a), spec §7c.1–§7c.3).
+//! Connector references against a board read from its file.
 
 use tr_model::assembly::{Assembly, ConnectorRef, ConnectorState, ErrorKind};
 use tr_model::assembly_link::{
@@ -33,6 +33,8 @@ fn part(b: &mut BoardBuilder, designator: &str, key: &str, pins: &[&str]) -> Com
 fn component(designator: &str, key: Option<&str>, pins: &[&str]) -> BoardComponent {
     BoardComponent {
         designator: designator.into(),
+        footprint: String::new(),
+        comment: String::new(),
         source_key: key.map(str::to_string),
         pins: pins.iter().map(|p| p.to_string()).collect(),
         system_connector: false,

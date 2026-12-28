@@ -1,4 +1,4 @@
-//! Special-string expressions of sheet texts (QUEUE Q-231, owner click-through 2026-11-21 §6: a title-block Part
+//! Special-string expressions of sheet texts (before, a title-block Part
 //! Number showed the raw `=A+'-'+B` instead of its value).
 //!
 //! Syntax as documented for schematic special strings (local reference notes, schematic text objects / parameters):

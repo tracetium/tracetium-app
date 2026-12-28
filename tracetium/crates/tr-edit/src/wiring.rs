@@ -1,4 +1,4 @@
-//! Wire placement modes (QUEUE Q-017, P-schematic-0054): 90 Degree, 45 Degree, Any Angle and Auto Wire, the
+//! Wire placement modes (P-schematic-0054): 90 Degree, 45 Degree, Any Angle and Auto Wire, the
 //! Start / End corner sub-mode of the first two (Space) and the point-to-point router behind Auto Wire.
 //!
 //! [`click_points`] answers "which vertices does one click add" for every mode; the editor keeps the vertices of each

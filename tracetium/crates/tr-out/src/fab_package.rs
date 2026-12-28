@@ -1,4 +1,4 @@
-//! The fabrication package of a board (QUEUE Q-116, File › Fabrication Outputs › Order PCB…): what a board maker
+//! The fabrication package of a board (File › Fabrication Outputs › Order PCB…): what a board maker
 //! needs in ONE set – the Gerber X2 layers, the drill files and the Gerber job file, the bill of materials and the
 //! pick-and-place file – plus the board's parameters as data (what a maker's order form asks for) and a
 //! `manifest.json` that lists every file. Built in memory by the functions the single output commands call, so the

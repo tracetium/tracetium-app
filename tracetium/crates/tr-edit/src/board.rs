@@ -10,6 +10,7 @@
 //! applies it once.
 
 use std::sync::Arc;
+use tr_io_refeda::pcbdoc::{follow_associative, follow_edit};
 use tr_model::{
     Board, BoardBuilder, Coord, Layer, NetId, ObjKind, ObjectId, Point, TrackId, ViaId,
 };
@@ -21,9 +22,9 @@ pub enum BoardOp {
     Move(Point),
     /// Rotate every listed COMPONENT by degrees (CCW) about its own reference point; other objects are ignored.
     Rotate(f64),
-    /// Flip every listed COMPONENT to the other board side about its own reference point (RefEDA `L` while
-    /// dragging); its own inverse.
-    Flip,
+    /// Flip every listed COMPONENT to the other board side about this vertical line, `None` = the one through its own
+    /// reference point; its own inverse.
+    Flip(Option<Coord>),
     /// Structural step (objects added / deleted): undone / redone by swapping whole-board snapshots (since R3
     /// writer v1; boards are shared `Arc`s, so a step costs one board copy).
     Snapshot,
@@ -48,7 +49,7 @@ struct BoardDrag {
 }
 
 /// A free region the board editors may copy / delete: no component, no custom pad shape – a solid copper region
-/// (Place › Solid Region), a polygon pour cutout or a board cutout (QUEUE Q-053).
+/// (Place › Solid Region), a polygon pour cutout or a board cutout.
 fn free_region(r: &tr_model::Region) -> bool {
     r.component.is_none() && r.pad.is_none()
 }
@@ -64,7 +65,7 @@ pub struct ClipComponent {
     pub arc_nets: Vec<Option<String>>,
     pub fill_nets: Vec<Option<String>>,
     pub region_nets: Vec<Option<String>>,
-    /// User component classes the original was a member of when copied (Q-059, Paste Special › Add to component
+    /// User component classes the original was a member of when copied (Paste Special › Add to component
     /// class).
     pub classes: Vec<String>,
 }
@@ -84,7 +85,7 @@ pub fn next_free_designator(d: &str, taken: &std::collections::HashSet<String>) 
     }
 }
 
-/// Edit › Paste Special options on a board (QUEUE Q-022, P-pcb-0514). [`Default`] is the plain Edit › Paste.
+/// Edit › Paste Special options on a board (P-pcb-0514). [`Default`] is the plain Edit › Paste.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PasteOptions {
     /// Paste on current layer: free single-layer primitives (tracks, arcs, fills, strings, regions) land on this layer
@@ -95,10 +96,10 @@ pub struct PasteOptions {
     pub keep_nets: bool,
     /// Duplicate designator: pasted components keep the copied designator (no next free number).
     pub duplicate_designator: bool,
-    /// With `keep_nets`: a net the board lacks is created (Paste Special › Keep net name, Q-059 / KB-0078); off =
+    /// With `keep_nets`: a net the board lacks is created (Paste Special › Keep net name, KB-0078); off =
     /// such a copy has no net (the plain Edit › Paste).
     pub create_nets: bool,
-    /// Add to component class (Q-059): each pasted component joins the user component classes its original was a
+    /// Add to component class: each pasted component joins the user component classes its original was a
     /// member of (by class name; a class this board lacks is created).
     pub add_to_class: bool,
 }
@@ -134,7 +135,7 @@ pub struct BoardClip {
     pub dimensions: Vec<(tr_model::Dimension, Vec<(String, String)>)>,
     /// Components with everything they own (UX baseline gap 7b): a paste adds a copy with the next free designator.
     pub components: Vec<ClipComponent>,
-    /// Polygon pours (QUEUE Q-023) with outline, settings and copper; a paste adds a copy with a free name, last in
+    /// Polygon pours with outline, settings and copper; a paste adds a copy with a free name, last in
     /// the pour order of its layer, moved with its copper (the editor pours it again at the new place).
     pub polygons: Vec<(tr_model::Polygon, Option<String>)>,
     /// Paste reference point (first copied object's reference point).
@@ -155,7 +156,7 @@ impl BoardClip {
             && self.polygons.is_empty()
     }
     /// Net names the clipboard's copper carries that `board` does not have (a paste with
-    /// [`PasteOptions::create_nets`] creates them – Q-059 – else those copies have no net), sorted, without repeats.
+    /// [`PasteOptions::create_nets`] creates them, else those copies have no net), sorted, without repeats.
     pub fn missing_nets(&self, board: &Board) -> Vec<String> {
         let mut names: Vec<&Option<String>> = Vec::new();
         names.extend(self.tracks.iter().map(|t| &t.4));
@@ -212,6 +213,14 @@ pub struct BoardEditor {
     /// when the step swapped whole boards, i.e. undo / redo of a snapshot step). See
     /// [`BoardEditor::changes_since`].
     journal: std::collections::VecDeque<(u64, Option<Vec<tr_model::Change>>)>,
+    /// See [`BoardEditor::take_lost_references`].
+    lost_references: usize,
+}
+
+/// [`BoardEditor::strings_stay`] for a board without its editor.
+pub fn strings_stay(board: &Board) -> bool {
+    let ext = std::path::Path::new(board.name()).extension();
+    ext.is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb"))
 }
 
 /// How many revision steps [`BoardEditor::changes_since`] can look back.
@@ -228,10 +237,11 @@ impl BoardEditor {
             edits: 0,
             revision: 0,
             journal: std::collections::VecDeque::new(),
+            lost_references: 0,
         }
     }
 
-    /// The board continues under another file name (File › Save As, Q-362): the name changes in the model and in every
+    /// The board continues under another file name (File › Save As): the name changes in the model and in every
     /// whole-board snapshot of the undo / redo history (an undo does not bring the old name back). Not an undo step;
     /// the saved state is unchanged.
     pub fn set_name(&mut self, name: &str) {
@@ -353,13 +363,13 @@ impl BoardEditor {
             BoardOp::Rotate(a) => {
                 self.rotate(ids, if inverse { -a } else { a });
             }
-            BoardOp::Flip => {
-                self.flip(ids);
+            BoardOp::Flip(axis) => {
+                self.flip(ids, axis);
             }
         }
     }
 
-    fn flip(&mut self, ids: &[ObjectId]) -> bool {
+    fn flip(&mut self, ids: &[ObjectId], axis: Option<Coord>) -> bool {
         let comps: Vec<tr_model::ComponentId> = ids
             .iter()
             .filter(|i| self.board.kind_of(**i) == Some(tr_model::ObjKind::Component))
@@ -371,8 +381,8 @@ impl BoardEditor {
         let empty = BoardBuilder::new(2, 0).build();
         let mut b = BoardBuilder::from_board(std::mem::replace(&mut self.board, empty));
         for c in comps {
-            let at = b.board().component(c).map(|x| x.position.x).unwrap_or(0);
-            b.flip_component(c, at);
+            let own = b.board().component(c).map(|x| x.position.x);
+            b.flip_component(c, axis.or(own).unwrap_or(0));
         }
         let changes = b.take_changes();
         self.board = b.build();
@@ -382,20 +392,33 @@ impl BoardEditor {
 
     /// Flip the selected components to the other board side (mirrored about their reference points), one step.
     pub fn flip_by(&mut self, ids: &[ObjectId], label: &str) -> bool {
-        if !self.flip(ids) {
+        self.flip_step(ids, None, label)
+    }
+
+    /// Flip the selected components to the other board side, all mirrored about the vertical line at `axis_x`, one
+    /// step.
+    pub fn flip_about(&mut self, ids: &[ObjectId], axis_x: Coord, label: &str) -> bool {
+        self.flip_step(ids, Some(axis_x), label)
+    }
+
+    fn flip_step(&mut self, ids: &[ObjectId], axis: Option<Coord>, label: &str) -> bool {
+        let before = self.before_edit();
+        if !self.flip(ids, axis) {
             return false;
         }
         self.push(BoardTxn {
             label: label.into(),
             objects: ids.to_vec(),
-            op: BoardOp::Flip,
+            op: BoardOp::Flip(axis),
             snap: None,
         });
+        self.follow_step(before);
         true
     }
 
     /// Rotate the selected components by `deg` (CCW, RefEDA Space = 90°) about their reference points, one step.
     pub fn rotate_by(&mut self, ids: &[ObjectId], deg: f64, label: &str) -> bool {
+        let before = self.before_edit();
         if !self.rotate(ids, deg) {
             return false;
         }
@@ -405,7 +428,36 @@ impl BoardEditor {
             op: BoardOp::Rotate(deg),
             snap: None,
         });
+        self.follow_step(before);
         true
+    }
+
+    /// The board before an edit, when it holds a dimension attached to an object. Every step ends in
+    /// `follow_edit` with it: the dimensions follow the objects they measure, whoever makes the edit.
+    fn before_edit(&self) -> Option<Board> {
+        let dimensions = 0..self.board.dimensions().len();
+        let attached = dimensions
+            .into_iter()
+            .any(|k| self.board.dimension_is_associative(k));
+        attached.then(|| self.board.clone())
+    }
+
+    /// Lets the dimensions follow the step just pushed, as part of that step.
+    fn follow_step(&mut self, before: Option<Board>) {
+        let Some(before) = before else {
+            return;
+        };
+        if follow_associative(&before, &self.board).is_empty() {
+            return;
+        }
+        let lost = self.amend(|b| follow_edit(&before, b));
+        self.lost_references += lost.unwrap_or(0);
+    }
+
+    /// How many dimensions lost an object they measured in the steps since the last call: the object was deleted and
+    /// the dimension stays with free points. For a message to the user.
+    pub fn take_lost_references(&mut self) -> usize {
+        std::mem::take(&mut self.lost_references)
     }
 
     fn push(&mut self, t: BoardTxn) {
@@ -430,6 +482,15 @@ impl BoardEditor {
     /// snapshot step). `None` (and nothing done) when there is no step to amend. For what an edit drags along by
     /// rule, e.g. the repour of the pours around a moved cutout.
     pub fn amend_last<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
+        let before = self.before_edit();
+        let r = self.amend(f);
+        if r.is_some() {
+            self.follow_step(before);
+        }
+        r
+    }
+
+    fn amend<R>(&mut self, f: impl FnOnce(&mut BoardBuilder) -> R) -> Option<R> {
         let t = self.undo.pop()?;
         let before = match (&t.op, &t.snap) {
             (BoardOp::Snapshot, Some((before, _))) => before.clone(),
@@ -461,17 +522,31 @@ impl BoardEditor {
     }
 
     /// Move objects by `d` as one undo step.
+    ///
+    /// Pads of components are left out ([`BoardEditor::movable`]).
     pub fn move_by(&mut self, ids: &[ObjectId], d: Point, label: &str) {
+        let ids = self.movable(ids);
         if d == Point::ORIGIN || ids.is_empty() {
             return;
         }
-        self.translate(ids, d);
+        if ids.iter().any(|id| self.is_own_string(*id)) {
+            // the board notes that the string was placed by hand; an undo takes the note back with the move
+            self.structural(label, |b| {
+                for id in &ids {
+                    b.translate(*id, d);
+                }
+            });
+            return;
+        }
+        let before = self.before_edit();
+        self.translate(&ids, d);
         self.push(BoardTxn {
             label: label.into(),
-            objects: ids.to_vec(),
+            objects: ids,
             op: BoardOp::Move(d),
             snap: None,
         });
+        self.follow_step(before);
     }
     /// Move objects and the dimensions at the indices `dims` by `d` as ONE undo step (UX baseline gap 8e slice 2);
     /// without dimensions the same as [`BoardEditor::move_by`].
@@ -489,7 +564,7 @@ impl BoardEditor {
         if d == Point::ORIGIN {
             return;
         }
-        let ids = ids.to_vec();
+        let ids = self.movable(ids);
         let dims = dims.to_vec();
         self.structural(label, |b| {
             for id in &ids {
@@ -500,6 +575,55 @@ impl BoardEditor {
             }
         });
     }
+    /// The objects among `ids` a move takes. A pad of a component can be selected on its own (Select Connected Copper,
+    /// Find Similar), but it moves only with the component. The designator / comment string does move on its own, and
+    /// only once when its component moves as well; on a KiCad board it stays ([`strings_stay`]). A free 3D body stays:
+    /// the PcbDoc writer cannot save a changed one, and one moved body made the whole board unsaveable (Q-473).
+    pub fn movable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let takes = |id: &ObjectId| match self.part_of(*id) {
+            Some(c) => self.is_own_string(*id) && !self.strings_stay() && !ids.contains(&c.into()),
+            None => !self.is_free_body(*id),
+        };
+        ids.iter().copied().filter(takes).collect()
+    }
+
+    /// Do the designator / comment strings of this board move only with their component? The writer of KiCad boards
+    /// refuses the whole board when one was moved on its own.
+    pub fn strings_stay(&self) -> bool {
+        strings_stay(&self.board)
+    }
+
+    /// The component the pad or string `id` belongs to.
+    fn part_of(&self, id: ObjectId) -> Option<tr_model::ComponentId> {
+        match self.board.kind_of(id)? {
+            ObjKind::Pad => self.board.pad(tr_model::PadId(id.0))?.component,
+            ObjKind::Text => self.board.texts().get(tr_model::TextId(id.0))?.component,
+            _ => None,
+        }
+    }
+
+    /// Is `id` the designator / comment string of a component (not another text of its footprint)?
+    fn is_own_string(&self, id: ObjectId) -> bool {
+        let t = self.board.texts().get(tr_model::TextId(id.0));
+        t.is_some_and(|t| t.component.is_some() && t.role != tr_model::TextRole::Free)
+    }
+
+    fn is_free_body(&self, id: ObjectId) -> bool {
+        let body = self.board.bodies().get(tr_model::BodyId(id.0));
+        body.is_some_and(|b| b.component.is_none())
+    }
+
+    /// The objects among `ids` a move leaves where they are: what [`BoardEditor::movable`] leaves out and no component
+    /// among `ids` takes along.
+    pub fn left_behind(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let movable = self.movable(ids);
+        let along = |id: &ObjectId| self.part_of(*id).is_some_and(|c| ids.contains(&c.into()));
+        ids.iter()
+            .copied()
+            .filter(|id| !movable.contains(id) && !along(id))
+            .collect()
+    }
+
     /// Number of undo steps (a cancelled gesture rolls back to the depth it started at).
     pub fn undo_depth(&self) -> usize {
         self.undo.len()
@@ -539,6 +663,7 @@ impl BoardEditor {
         let before = Arc::new(self.board.clone());
         let mut b = BoardBuilder::from_board(self.board.clone());
         let r = f(&mut b);
+        self.lost_references += follow_edit(&before, &mut b);
         let changes = b.take_changes();
         self.board = b.build();
         self.bump(Some(changes));
@@ -659,7 +784,7 @@ impl BoardEditor {
         true
     }
 
-    /// New designator or comment of a component typed in the Properties panel (owner click-test #4 item 2) as one
+    /// New designator or comment of a component typed in the Properties panel as one
     /// undo step: the component's flagged designator / comment text (not a special string such as ".Designator")
     /// gets the new string and the component its new designator / comment. A board designator that differs from the
     /// schematic one keeps the schematic designator as parameter `SourceDesignator` (the PcbDoc reader's rule:
@@ -718,7 +843,7 @@ impl BoardEditor {
                     cm.comment = text.clone();
                 }
             }
-            // component classes list designators: the classes of the component follow its new name (Q-054)
+            // component classes list designators: the classes of the component follow its new name
             if let Some(old) = renamed {
                 b.rename_component_class_member(&old, &text);
             }
@@ -821,7 +946,7 @@ impl BoardEditor {
         )
     }
 
-    /// [`BoardEditor::add_polygon`] with any outline – straight and arc edges (Q-043: the outline editor's corner
+    /// [`BoardEditor::add_polygon`] with any outline – straight and arc edges (the outline editor's corner
     /// modes).
     pub fn add_polygon_outline(
         &mut self,
@@ -906,7 +1031,7 @@ impl BoardEditor {
             .copied()
             .filter(|id| match self.board.kind_of(*id) {
                 Some(ObjKind::Polygon) => true,
-                // a via of a footprint goes only with its component (Q-096 phase 5)
+                // a via of a footprint goes only with its component
                 Some(ObjKind::Via) => self
                     .board
                     .via(ViaId(id.0))
@@ -946,7 +1071,7 @@ impl BoardEditor {
     }
 
     /// Objects among `ids` that Edit › Cut removes: the deletable ones the board clipboard can take
-    /// ([`BoardEditor::copy`]; polygon pours too since QUEUE Q-023).
+    /// ([`BoardEditor::copy`]; polygon pours too).
     pub fn cuttable(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
         self.deletable(ids)
     }
@@ -1152,7 +1277,7 @@ impl BoardEditor {
         self.paste_special(clip, offset, label, PasteOptions::default(), shift_record)
     }
 
-    /// Edit › Paste Special (QUEUE Q-022, P-pcb-0514): [`BoardEditor::paste_with_dimensions`] with `opts` – paste on
+    /// Edit › Paste Special (P-pcb-0514): [`BoardEditor::paste_with_dimensions`] with `opts` – paste on
     /// the current layer, keep net names or not, keep the copied designators. ONE undo step.
     pub fn paste_special(
         &mut self,
@@ -1166,7 +1291,7 @@ impl BoardEditor {
     }
 
     /// [`BoardEditor::paste_special`] with `then` run on the builder after the copies are added, inside the SAME undo
-    /// step (QUEUE Q-023: the editor pours pasted polygon pours again at their new place). `then` gets the new objects.
+    /// step (the editor pours pasted polygon pours again at their new place). `then` gets the new objects.
     pub fn paste_special_then(
         &mut self,
         clip: &BoardClip,
@@ -1181,7 +1306,7 @@ impl BoardEditor {
         }
         let keep = opts.keep_nets;
         let create = opts.create_nets;
-        // Keep net name: the net of that name; a missing one is created with `create_nets` (Q-059, KB-0078), else
+        // Keep net name: the net of that name; a missing one is created with `create_nets` (KB-0078), else
         // the copy has no net; off = no net
         let net = move |b: &mut BoardBuilder, n: &Option<String>| -> Option<NetId> {
             let n = n.as_deref().filter(|n| keep && !n.is_empty())?;
@@ -1353,6 +1478,10 @@ impl BoardEditor {
                 comp.designator = des;
                 let id = b.add_component_copy(&comp, &parts);
                 b.translate(id, offset);
+                // a PcbDoc needs both strings of a component; a KiCad footprint keeps its name without them
+                if tr_model::units::file_unit() == tr_model::units::FILE_UNIT_REFEDA {
+                    b.complete_component_texts(id);
+                }
                 out.push(id.into());
             }
             for (d, r) in dims {
@@ -1360,7 +1489,7 @@ impl BoardEditor {
                 b.translate_dimension(k, offset);
                 added.push(k);
             }
-            // polygon pours (QUEUE Q-023): outline, settings, flags and copper of the source; net by name (paste on
+            // polygon pours: outline, settings, flags and copper of the source; net by name (paste on
             // the current layer: a pour that leaves copper has no net); an auto-named copy is named by the scheme,
             // another name gets the first free `_<n>` suffix (ASSUMPTION: the reference's naming of a pasted pour is
             // UNVERIFIED); the copy is the last of its layer's pour order
@@ -1413,7 +1542,7 @@ impl BoardEditor {
 
     pub fn drag_begin(&mut self, ids: &[ObjectId], label: &str) {
         self.drag = Some(BoardDrag {
-            objects: ids.to_vec(),
+            objects: self.movable(ids),
             dims: Vec::new(),
             delta: Point::ORIGIN,
             label: label.into(),
@@ -1423,7 +1552,7 @@ impl BoardEditor {
     /// ONE undo step for objects and dimensions (UX baseline gap 8e slice 2).
     pub fn drag_begin_with_dimensions(&mut self, ids: &[ObjectId], dims: &[usize], label: &str) {
         self.drag = Some(BoardDrag {
-            objects: ids.to_vec(),
+            objects: self.movable(ids),
             dims: dims.to_vec(),
             delta: Point::ORIGIN,
             label: label.into(),
@@ -1465,7 +1594,94 @@ mod tests {
     use super::*;
     use tr_model::{mil, Layer};
 
-    /// QUEUE Q-053: a follow-up change folded into the last step – a move step and a snapshot step alike undo and
+    /// QUEUE Q-394: a pad of a component selected on its own is not moved out of its footprint, and one selected
+    /// together with its component moves once; undo brings everything back.
+    #[test]
+    fn a_pad_of_a_component_moves_only_with_the_component() {
+        let mut b = BoardBuilder::new(2, 0);
+        let comp = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, tr_model::Side::Top);
+        let shape = tr_model::PadShape::rect(mil(20.0), mil(20.0));
+        let at0 = Point::mil(30.0, 0.0);
+        let pad = b.add_smd_pad(Some(comp), "1", at0, Layer::Copper(0), shape, None);
+        let track = b.add_track(
+            Layer::Copper(0),
+            Point::mil(30.0, 0.0),
+            Point::mil(90.0, 0.0),
+            mil(10.0),
+            None,
+        );
+        let mut e = BoardEditor::new(b.build());
+        let at = |e: &BoardEditor| e.board.pad(pad).unwrap().position;
+        let d = Point::mil(5.0, 0.0);
+        e.move_by(&[pad.into()], d, "Move");
+        assert_eq!(e.undo_depth(), 0, "nothing to move, no undo step");
+        e.move_by(&[pad.into(), track.into()], d, "Move");
+        assert_eq!(at(&e), Point::mil(30.0, 0.0));
+        assert_eq!(e.board.track(track).unwrap().start, Point::mil(35.0, 0.0));
+        e.drag_begin(&[pad.into(), comp.into()], "Move");
+        e.drag_to(d);
+        e.drag_end();
+        assert_eq!(at(&e), Point::mil(35.0, 0.0), "once, with its component");
+        assert!(e.undo() && e.undo());
+        assert_eq!(at(&e), Point::mil(30.0, 0.0));
+        assert_eq!(e.board.track(track).unwrap().start, Point::mil(30.0, 0.0));
+    }
+
+    /// The designator string of a component moves on its own, and once when its component is selected with it.
+    #[test]
+    fn a_designator_string_moves_alone_and_once_with_its_component() {
+        let mut b = BoardBuilder::new(2, 0);
+        let top = tr_model::Side::Top;
+        let comp = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, top);
+        let text = b.add_text(Layer::Overlay(top), Point::ORIGIN, mil(60.0), "R1");
+        let t = b.text_mut(text).unwrap();
+        (t.component, t.role) = (Some(comp), tr_model::TextRole::Designator);
+        let mut e = BoardEditor::new(b.build());
+        let at = |e: &BoardEditor| {
+            let part = e.board.component(comp).unwrap().position;
+            (part.x, e.board.texts().get(text).unwrap().position.x)
+        };
+        let d = Point::mil(5.0, 0.0);
+        e.move_by(&[text.into()], d, "Move");
+        assert_eq!(at(&e), (0, mil(5.0)));
+        e.move_by(&[text.into(), comp.into()], d, "Move");
+        assert_eq!(at(&e), (mil(5.0), mil(10.0)));
+        assert!(e.undo() && e.undo());
+        assert_eq!(at(&e), (0, 0));
+        assert_eq!(e.delete(&[text.into()], "Delete"), 0, "it stays");
+        // a KiCad board cannot be saved with a string moved on its own: it moves only with its component
+        e.board.set_name("demo.kicad_pcb");
+        assert_eq!(e.left_behind(&[text.into()]), [text.into()]);
+        e.move_by(&[text.into()], d, "Move");
+        assert_eq!(at(&e), (0, 0));
+        assert!(e.left_behind(&[text.into(), comp.into()]).is_empty());
+        e.move_by(&[text.into(), comp.into()], d, "Move");
+        assert_eq!(at(&e), (mil(5.0), mil(5.0)));
+    }
+
+    /// Q-473: the PcbDoc writer refuses a board with a changed free 3D body, so a move leaves it, and says so.
+    #[test]
+    fn a_free_3d_body_stays_and_the_body_of_a_component_goes_with_it() {
+        let mut b = BoardBuilder::new(2, 0);
+        let top = tr_model::Side::Top;
+        let comp = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, top);
+        let mut body = |c| {
+            let model = tr_model::BodyModel::Extruded;
+            let layer = Layer::Mechanical(1);
+            b.add_body(c, layer, top, model, Point::ORIGIN, [0.0; 3], 0)
+        };
+        let (free, own) = (body(None), body(Some(comp)));
+        let mut e = BoardEditor::new(b.build());
+        let at = |e: &BoardEditor, id| e.board.bodies().get(id).unwrap().position;
+        let d = Point::mil(5.0, 0.0);
+        e.move_by(&[free.into()], d, "Move");
+        assert_eq!(e.undo_depth(), 0, "nothing to move, no undo step");
+        assert_eq!(e.left_behind(&[free.into(), comp.into()]), [free.into()]);
+        e.move_by(&[free.into(), comp.into()], d, "Move");
+        assert_eq!((at(&e, free), at(&e, own)), (Point::ORIGIN, d));
+    }
+
+    /// A follow-up change folded into the last step – a move step and a snapshot step alike undo and
     /// redo both changes as one, the label stays, undo / redo do not count as edits, cutouts are deletable.
     #[test]
     fn amend_last_folds_a_follow_up_into_the_last_step() {
@@ -1536,6 +1752,41 @@ mod tests {
             b.translate(t, Point::mil(1.0, 0.0));
         });
         assert!(e.is_dirty());
+    }
+
+    /// The board remembers a string moved by hand, not one that went along with its component; undo takes that back.
+    #[test]
+    fn a_string_moved_by_hand_is_noted_until_the_move_is_undone() {
+        let mut b = BoardBuilder::new(2, 0);
+        let part = b.add_component("R1", "R0603", Point::ORIGIN, 0.0, tr_model::Side::Top);
+        b.complete_component_texts(part);
+        let text = b.board().component_parts(part).texts[0].id;
+        let mut e = BoardEditor::new(b.build());
+        let noted = |e: &BoardEditor| e.board.hand_placed_strings().contains(&text);
+        let step = Point::mil(0.001, 0.0);
+        e.move_by(&[part.into()], step, "Move");
+        e.move_by(&[part.into(), text.into()], step, "Move");
+        e.rotate_by(&[part.into()], 1.7, "Rotate");
+        assert!(!noted(&e));
+        let before = e.board.texts().get(text).unwrap().position;
+        e.move_by(&[text.into()], step, "Move");
+        assert!(noted(&e));
+        assert_eq!(e.undo_depth(), 4);
+        assert!(e.undo());
+        assert!(!noted(&e));
+        assert_eq!(e.board.texts().get(text).unwrap().position, before);
+        assert!(e.redo());
+        assert!(noted(&e));
+        // a pasted copy keeps it for its own string
+        let clip = e.copy(&[part.into()]);
+        e.paste(&clip, Point::mil(100.0, 0.0), "Paste");
+        let copy = e.board.components().iter().last().unwrap().id;
+        assert_ne!(copy, part);
+        let own = e.board.component_parts(copy);
+        assert_eq!(
+            own.hand_placed.into_iter().collect::<Vec<_>>(),
+            [own.texts[0].id]
+        );
     }
 
     #[test]
@@ -1672,7 +1923,7 @@ mod tests {
         assert_eq!(e.board.track(ts[1]).unwrap().start, Point::mil(50.0, 0.0));
     }
 
-    /// The change journal per revision (online design rule check, Q-041 phase 7).
+    /// The change journal per revision (online design rule check).
     #[test]
     fn changes_since_names_the_touched_objects() {
         use tr_model::{Change, ObjKind};

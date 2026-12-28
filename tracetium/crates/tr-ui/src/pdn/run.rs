@@ -5,13 +5,13 @@
 //! shown as it is.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tr_conn::Netlist;
 use tr_model::{Board, NetId, ObjectId, PadId};
 use tr_pdn::{
-    Assumption, DcProblem, DcResult, Device, DeviceId, LayerIndex, NetKey, PdnError, PinRef,
+    Assumption, CancelToken, DcProblem, DcResult, Device, DeviceId, LayerIndex, NetKey, PdnError,
+    PinRef,
 };
 use tr_pdn_extract::{ExtractOptions, Extractor, Finding, Plating};
 use tr_pdn_tree::settings::{Copper, Detail, Limits, NetRole, PowerDevice, PowerNetwork};
@@ -27,6 +27,10 @@ pub enum Stage {
     /// The solver divides the copper and solves in one step.
     Solve,
     Tables,
+    /// The impedance: planes, vias and capacitors of the board.
+    Planes,
+    Frequencies,
+    Proposal,
 }
 
 impl Stage {
@@ -35,6 +39,9 @@ impl Stage {
             Stage::Copper => "Copper",
             Stage::Solve => "Mesh and Solve",
             Stage::Tables => "Tables",
+            Stage::Planes => "Planes and Capacitors",
+            Stage::Frequencies => "Frequencies",
+            Stage::Proposal => "Capacitor Proposal",
         }
     }
 }
@@ -71,6 +78,8 @@ pub struct Inputs {
     /// The analysed nets of the board, by the name they have in the problem.
     nets: BTreeMap<NetKey, NetId>,
     devices: Vec<Device>,
+    /// Pads of the devices on an analysed net that carry no current ([`left_out`]).
+    left_out: Vec<Assumption>,
     limits: Limits,
     copper: Copper,
     pub detail: Detail,
@@ -89,6 +98,7 @@ impl Inputs {
             .map_err(|e| in_words(&e, &[]))?;
         name_devices(doc, netlist, &mut devices);
         Ok(Inputs {
+            left_out: left_out(&nets, &devices, netlist, board),
             nets,
             devices,
             limits: doc.limits,
@@ -105,6 +115,61 @@ impl Inputs {
     pub fn temperature_assumed(&self) -> bool {
         self.copper.temperature_mc.is_none()
     }
+}
+
+/// The pads of the devices that lie on an analysed net and take no part of the current: the schematic, which gives the
+/// pins of a device, has theirs elsewhere, or the pad has no name and so belongs to no pin.
+fn left_out(
+    nets: &BTreeMap<NetKey, NetId>,
+    devices: &[Device],
+    netlist: &Netlist,
+    board: &Board,
+) -> Vec<Assumption> {
+    let terminals = devices.iter().flat_map(|d| d.kind.terminals());
+    let parts: BTreeSet<&str> = terminals
+        .flat_map(|t| t.pins.iter().map(|p| p.component.as_str()))
+        .collect();
+    let mut drawn = BTreeMap::new();
+    for n in &netlist.nets {
+        for p in n.pins.iter().filter(|p| parts.contains(&*p.designator)) {
+            drawn.insert((p.designator.as_str(), p.pin.as_str()), n.name.as_str());
+        }
+    }
+    let names: BTreeMap<NetId, &str> = nets.iter().map(|(k, id)| (*id, k.0.as_str())).collect();
+    let (mut differ, mut unnamed) = (BTreeSet::new(), BTreeSet::new());
+    for pad in board.pads().iter() {
+        let part = pad.component.and_then(|c| board.component(c));
+        let net = pad.net.and_then(|n| names.get(&n));
+        let (Some(part), Some(net)) = (part, net) else {
+            continue;
+        };
+        if !parts.contains(part.designator.as_str()) {
+            continue;
+        }
+        if pad.name.is_empty() {
+            unnamed.insert(format!(
+                "{net}: a pad of {} has no name; it belongs to no pin and carries no current here",
+                part.designator
+            ));
+            continue;
+        }
+        let there = match drawn.get(&(part.designator.as_str(), pad.name.as_str())) {
+            Some(n) if n == net => continue,
+            Some(n) => format!("on {n}"),
+            None => "on no net".into(),
+        };
+        differ.insert(format!(
+            "{}.{} is on {net} on the board and {there} in the schematic; it carries no current here",
+            part.designator, pad.name
+        ));
+    }
+    let as_code = |code| move |text| Assumption::new(code, text);
+    let differ = differ.into_iter();
+    let unnamed = unnamed.into_iter();
+    differ
+        .map(as_code(tr_pdn_report::SCHEMATIC_DIFFERS))
+        .chain(unnamed.map(as_code(tr_pdn_report::COPPER_NOTE)))
+        .collect()
 }
 
 /// Gives every device the designator the user knows: `U1`, `U1 pin 3` for a current per pin, with the net where a
@@ -176,15 +241,15 @@ fn layer_names(b: &Board) -> Vec<String> {
     copper.collect()
 }
 
-/// Calculates. `None`: cancelled. The solver itself does not stop half-way: a cancel during [`Stage::Solve`] drops its
-/// result when it is done.
+/// Calculates. `None`: cancelled. The solver looks at `cancel` too; reading the board and making the tables, each short
+/// beside the solver, run to their end.
 pub fn analyse(
     board: Arc<Board>,
     inputs: Inputs,
-    cancel: &AtomicBool,
+    cancel: &CancelToken,
     stage: &dyn Fn(Stage),
 ) -> Option<Result<Analysis, RunError>> {
-    let stopped = || cancel.load(Ordering::Relaxed);
+    let stopped = || cancel.is_cancelled();
     stage(Stage::Copper);
     let (problem, notes) = match copper(&board, &inputs, &stopped)? {
         Ok(p) => p,
@@ -194,7 +259,7 @@ pub fn analyse(
         return None;
     }
     stage(Stage::Solve);
-    let solved = tr_pdn::solve_dc(&problem);
+    let solved = tr_pdn::solve_dc_cancellable(&problem, cancel);
     if stopped() {
         return None;
     }
@@ -211,6 +276,10 @@ pub fn analyse(
     };
     stage(Stage::Tables);
     result.assumptions.extend(notes);
+    // these may mean that the result is about another circuit: they come first
+    result
+        .assumptions
+        .splice(..0, inputs.left_out.iter().cloned());
     let mut done = Analysis {
         layers: layer_names(&board),
         board,
