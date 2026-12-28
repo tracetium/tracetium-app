@@ -139,7 +139,11 @@ pub fn sanitize(s: &mut Stored) {
             b.via_hole = None;
         }
     }
-    if b.pad_designator.as_deref().is_some_and(|t| !name_ok(t)) {
+    // the rule of the Place › Pad Designator field (Q-537: Windows-1252 only, as the pad record stores it)
+    let pad_ok = |t: &str| {
+        crate::propfield::text_reason(t.trim(), crate::propfield::TextLimits::PAD_NAME).is_ok()
+    };
+    if b.pad_designator.as_deref().is_some_and(|t| !pad_ok(t)) {
         b.pad_designator = None;
     }
     // Interactive Differential Pair Routing width / gap typed while paused (Q-027)
@@ -183,6 +187,23 @@ mod tests {
                 (want, want),
                 "{v}"
             );
+        }
+    }
+
+    /// Q-537: a stored pad designator loads back only when the Place › Pad field would take it (Windows-1252).
+    #[test]
+    fn a_stored_pad_designator_outside_the_code_page_loads_as_none() {
+        for (v, kept) in [
+            ("Ž1", true),
+            ("€", true),
+            ("A|1", true),
+            ("Ω1", false),
+            ("", false),
+        ] {
+            let mut s = Stored::default();
+            s.board.pad_designator = Some(v.into());
+            sanitize(&mut s);
+            assert_eq!(s.board.pad_designator.is_some(), kept, "{v:?}");
         }
     }
 

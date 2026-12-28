@@ -81,10 +81,16 @@ fn pads(h: &Harness<'static, TracetiumApp>) -> Vec<(String, i64)> {
     v
 }
 
-#[test]
-fn a_new_footprint_pad_accepts_a_designator() {
+/// The sample project with R0603 opened by Edit Footprint from the library document: (harness, library path, view).
+fn edit_r0603(
+    tag: &str,
+) -> (
+    Harness<'static, TracetiumApp>,
+    std::path::PathBuf,
+    tr_render::View,
+) {
     let dir = std::env::temp_dir().join(format!(
-        "tr-ui-fpnewpad-{}-{:?}",
+        "tr-ui-fpnewpad-{tag}-{}-{:?}",
         std::process::id(),
         std::thread::current().id()
     ));
@@ -97,7 +103,6 @@ fn a_new_footprint_pad_accepts_a_designator() {
         .with_step_dt(0.005)
         .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
     h.run();
-    // Edit Footprint of R0603 from the library document
     h.get_by_label_contains("Other Documents").click();
     h.run();
     let at = h.get_by_label("Sample.PcbLib").rect().center();
@@ -107,6 +112,62 @@ fn a_new_footprint_pad_accepts_a_designator() {
     h.run();
     assert!(h.state().open_tabs().contains(&Tab::Document(KEY.into())));
     let view = *h.state().project.as_ref().unwrap().views.get(KEY).unwrap();
+    (h, lib, view)
+}
+
+/// Q-537: Place › Pad refuses a designator the pad record cannot store (outside Windows-1252) in the field itself,
+/// with the reason under it – before, it was taken and only File › Save refused it. A code-page letter outside
+/// Latin-1 (Ž) is taken, placed, saved and reads back unchanged.
+#[test]
+fn place_pad_refuses_a_designator_outside_the_code_page_when_typed() {
+    let (mut h, lib, view) = edit_r0603("cp");
+    let spot = view.to_screen(Point::new(0, mm(0.5)));
+    click(&mut h, spot);
+    key(&mut h, egui::Key::P);
+    key(&mut h, egui::Key::P);
+    assert_eq!(h.state().tool, Some(Tool::BoardPad));
+    key(&mut h, egui::Key::Tab);
+    assert!(h.state().placement_paused);
+    retype(&mut h, "3", "Ω1");
+    assert!(
+        h.query_all(by().label_contains("'Ω' cannot be stored in a pad designator"))
+            .next()
+            .is_some(),
+        "the field says why under it"
+    );
+    assert_eq!(h.state().board_defaults.pad_designator, None, "not taken");
+    retype(&mut h, "3", "Ž1");
+    assert_eq!(
+        h.state().board_defaults.pad_designator.as_deref(),
+        Some("Ž1")
+    );
+    h.get_by_label("Resume placement").click();
+    h.run();
+    click(&mut h, spot);
+    key(&mut h, egui::Key::Escape);
+    let names: Vec<String> = pads(&h).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["1", "2", "Ž1"]);
+    h.hover_at(spot);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::S);
+    h.run();
+    assert!(
+        h.state()
+            .messages
+            .iter()
+            .any(|m| m.starts_with("Saved R0603 in")),
+        "{:?}",
+        h.state().messages
+    );
+    let fps = tr_io_refeda::pcblib::read_pcblib(&lib).unwrap();
+    let fp = fps.iter().find(|f| f.name == "R0603").expect("R0603");
+    assert!(fp.board.pads().iter().any(|p| p.name == "Ž1"), "saved");
+}
+
+#[test]
+fn a_new_footprint_pad_accepts_a_designator() {
+    // Edit Footprint of R0603 from the library document
+    let (mut h, lib, view) = edit_r0603("des");
     assert_eq!(
         pads(&h),
         [("1".into(), mil(-30.0)), ("2".into(), mil(30.0))]
