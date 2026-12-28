@@ -418,7 +418,7 @@ pub(super) fn rounded(r: &mut Vec<u8>, p: &Pad) -> crate::Result<()> {
 /// A record of the file for the new pad `p` that no pad of the file equals: that of a pad of the same kind which
 /// differs in size, shape, hole or layer only, with these changed. `None` = the file has none.
 pub(super) fn from_other_size(
-    (p, ruled): (&Pad, bool),
+    p: &Pad,
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
@@ -426,7 +426,7 @@ pub(super) fn from_other_size(
     let like = |q: &&Pad| {
         q.is_smd() == p.is_smd()
             && q.rotation == p.rotation
-            && masks::source_solder(orig, q, ruled) == p.solder_mask
+            && orig.own_solder_mask(q) == p.solder_mask
             && q.paste_mask == p.paste_mask
             && q.mask_sides() == p.mask_sides()
             && q.clearance == p.clearance

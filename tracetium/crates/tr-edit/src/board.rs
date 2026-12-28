@@ -1150,7 +1150,11 @@ impl BoardEditor {
                 Some(ObjKind::Pad) => {
                     if let Some(p) = b.pad(tr_model::PadId(id.0)) {
                         c.anchor.get_or_insert(p.position);
-                        c.pads.push((p.clone(), name(p.net)));
+                        let mut p = p.clone();
+                        // an opening the mask rule closes is no setting of the pad: the copy asks the rule again
+                        p.solder_mask = b.own_solder_mask(&p);
+                        let net = name(p.net);
+                        c.pads.push((p, net));
                     }
                 }
                 Some(ObjKind::Fill) => {
@@ -1196,7 +1200,7 @@ impl BoardEditor {
             let Some(comp) = b.component(cid) else {
                 continue;
             };
-            let parts = b.component_parts(cid);
+            let parts = b.own_component_parts(cid);
             c.anchor.get_or_insert(comp.position);
             c.components.push(ClipComponent {
                 comp: comp.clone(),
@@ -1389,7 +1393,9 @@ impl BoardEditor {
             for ((p, _), n) in clip.pads.iter().zip(&nets.3) {
                 let mut like = p.clone();
                 like.net = *n;
-                out.push(b.add_pad_like(&like, mv(p.position), &p.name).into());
+                let id = b.add_pad_like(&like, mv(p.position), &p.name);
+                b.retent_by_rule(id);
+                out.push(id.into());
             }
             for t in &clip.texts {
                 let id = b.add_text(lay(t.layer), mv(t.position), t.height, &t.text);
@@ -1477,6 +1483,7 @@ impl BoardEditor {
                 let mut comp = cc.comp.clone();
                 comp.designator = des;
                 let id = b.add_component_copy(&comp, &parts);
+                b.retent_component_by_rule(id);
                 b.translate(id, offset);
                 // a PcbDoc needs both strings of a component; a KiCad footprint keeps its name without them
                 if tr_model::units::file_unit() == tr_model::units::FILE_UNIT_REFEDA {

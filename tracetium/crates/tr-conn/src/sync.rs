@@ -1814,7 +1814,7 @@ impl Footprint {
         }
         b.translate(c, Point::new(-comp.position.x, -comp.position.y));
         let nb = b.build();
-        let mut parts = nb.component_parts(c);
+        let mut parts = nb.own_component_parts(c);
         // turned back from an angle that is no multiple of 90°, coordinates fall between the units a board file
         // stores: rounded, as a file writer rounds a turned component
         // (a footprint with its own strings comes from a format with another grid – it stays as it was read)
@@ -2234,6 +2234,7 @@ pub(crate) fn swap_footprint(
             }
         }
     }
+    b.retent_component_by_rule(id);
     if fp.own_texts {
         // the new footprint's own strings say what the old ones said; the old ones go with the old footprint
         set_own_texts(b, id, &old.designator, &old.comment);
@@ -2397,6 +2398,7 @@ fn run(
                     in_range(&fp, &d.footprint)?;
                     let at = cursor.next(fp.bbox(), &d.doc, pl);
                     let id = place(b, &fp, d, at, pl);
+                    b.retent_component_by_rule(id);
                     added.insert(d.designator.clone(), id);
                     Ok(())
                 }

@@ -663,13 +663,11 @@ fn new_pad_record(
     map: &crate::pcbdoc::SourceMap,
 ) -> crate::Result<Vec<u8>> {
     // an opening the mask rule closes is no setting of the pad
-    let own = masks::own_solder(edited, p);
-    let ruled = own != p.solder_mask;
     let p = &tr_model::Pad {
-        solder_mask: own,
+        solder_mask: edited.own_solder_mask(p),
         ..p.clone()
     };
-    let (tpl_ix, patch_head) = match masks::pad_source((p, ruled), recs, orig, map)? {
+    let (tpl_ix, patch_head) = match masks::pad_source(p, recs, orig, map)? {
         Some((ix, patch_head)) => (Some(ix), patch_head),
         None => (None, true),
     };
@@ -682,7 +680,7 @@ fn new_pad_record(
         None => {
             other = match fresh_pad_record(p, map) {
                 Ok(r) => r,
-                Err(e) => pads::from_other_size((p, ruled), recs, orig, map).ok_or(e)?,
+                Err(e) => pads::from_other_size(p, recs, orig, map).ok_or(e)?,
             };
             &other
         }
@@ -822,7 +820,7 @@ pub(crate) fn fresh_pad_record_on(
         || p.connect.is_some()
         || p.connect_detail != tr_model::ConnectDetail::default()
         || p.layer_connects != tr_model::LayerConnects::default()
-        || p.solder_mask != tr_model::Expansion::FromRules
+        || matches!(p.solder_mask, tr_model::Expansion::Manual(_))
     {
         return Err(err(
             "a new pad with overrides needs a pad of the same kind in the file",
@@ -863,6 +861,10 @@ pub(crate) fn fresh_pad_record_on(
     // geometry @86 = paste-mask expansion (no opening for a through-hole pad), @90 = solder-mask expansion
     if paste_none {
         g[86..90].copy_from_slice(&(crate::pcbdoc::PAD_NO_OPENING).to_le_bytes());
+    }
+    if p.solder_mask == tr_model::Expansion::None {
+        g[90..94].copy_from_slice(&(crate::pcbdoc::PAD_NO_OPENING).to_le_bytes());
+        g[102] = 2; // set by hand
     }
     let mut out = vec![2u8];
     for blk in [vec![0u8], vec![0], b"|&|0".to_vec(), vec![0], g, Vec::new()] {
@@ -2735,7 +2737,7 @@ fn plan(
     let n_oc = orig.components().len();
     let mut added_owner: std::collections::HashSet<tr_model::ComponentId> = Default::default();
     for c in e.components().iter().skip(n_oc) {
-        let ep = e.component_parts(c.id);
+        let ep = e.own_component_parts(c.id);
         let same_fields = |t: &tr_model::Component| {
             let strip = |x: &tr_model::Component| {
                 let mut x = x.clone();
@@ -2766,7 +2768,7 @@ fn plan(
             if linked || !same_fields(t) {
                 continue;
             }
-            let tp = orig.component_parts(t.id);
+            let tp = orig.own_component_parts(t.id);
             if let Some(xf) = clone_xf(t, &tp, c, &ep, orig.copper_count()) {
                 found = Some((Tpl::File(ti), xf, None));
                 break;
@@ -2791,7 +2793,7 @@ fn plan(
                 {
                     continue;
                 }
-                let (tp, _) = split_own_texts(&orig.component_parts(t.id));
+                let (tp, _) = split_own_texts(&orig.own_component_parts(t.id));
                 if let Some(xf) = clone_xf(t, &tp, c, &ep_fp, orig.copper_count()) {
                     found = Some((Tpl::File(ti), xf, Some(own.clone())));
                     break;

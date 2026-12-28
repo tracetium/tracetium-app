@@ -403,7 +403,8 @@ fn a_pad_edited_under_a_tenting_rule_is_saved() {
     let mut b = BoardBuilder::from_board(read());
     let raw =
         "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
-        SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=1|EXPANSION=4mil|ISTENTINGBOTTOM=TRUE";
+        SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=1|EXPANSION=4mil|ISTENTINGTOP=FALSE|\
+        USESEPARATEEXPANSIONS=TRUE|EXPANSIONBOTTOM=4mil|ISTENTINGBOTTOM=TRUE";
     let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
     let kv = kv.map(|(k, v)| (k.to_string(), v.to_string())).collect();
     b.add_rule_record(Some(13), kv);
@@ -452,4 +453,108 @@ fn a_pad_edited_under_a_tenting_rule_is_saved() {
     assert_eq!(pad_named(&read(), "TP1").solder_mask, Expansion::None);
     assert_eq!(shown, Expansion::None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A copy of a pad the rule closes, taken to the open side before the first save.
+#[test]
+fn a_pasted_pad_under_a_tenting_rule_goes_to_the_open_side() {
+    use tr_model::{BoardBuilder, Expansion};
+    use tr_ui::pad_edit::{edit_pads, PadEdit};
+    let dir = temp_dir("tented-copy");
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let path = prj.with_file_name(BOARD);
+    let read = || tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap().0;
+    let write = |b: &tr_model::Board| {
+        let old = std::fs::read(&path).unwrap();
+        tr_io_refeda::pcbwrite::write_pcbdoc(b, &old, &path).unwrap();
+    };
+    let mut b = BoardBuilder::from_board(read());
+    let raw =
+        "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
+        SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=1|EXPANSION=4mil|ISTENTINGTOP=FALSE|\
+        USESEPARATEEXPANSIONS=TRUE|EXPANSIONBOTTOM=4mil|ISTENTINGBOTTOM=TRUE";
+    let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
+    let kv = kv.map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    b.add_rule_record(Some(13), kv);
+    b.refresh_rule_tenting();
+    write(&b.build());
+    let mut b = BoardBuilder::from_board(read());
+    let bottom = Layer::Copper(b.board().copper_count() - 1);
+    let mut free = b.board().pads().iter();
+    let id = free
+        .find(|p| p.component.is_none() && p.is_smd())
+        .unwrap()
+        .id;
+    edit_pads(&mut b, &[id], PadEdit::Layer(Some(bottom)));
+    write(&b.build());
+    let mut ed = tr_edit::board::BoardEditor::new(read());
+    let clip = ed.copy(&[id.into()]);
+    ed.paste(&clip, Point::mil(100.0, 0.0), "Paste");
+    let copy = ed.board.pads().iter().last().unwrap().id;
+    assert_eq!(ed.board.pad(copy).unwrap().solder_mask, Expansion::None);
+    let top = PadEdit::Layer(Some(Layer::Copper(0)));
+    ed.edit_with("Layer", |b| edit_pads(b, &[copy], top));
+    write(&ed.board);
+    let saved = read();
+    let copy = saved.pads().iter().last().unwrap();
+    assert_eq!(copy.solder_mask, Expansion::FromRules);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same for a component: its copy goes to the other side before the first save.
+#[test]
+fn a_pasted_component_under_a_tenting_rule_goes_to_the_open_side() {
+    use tr_model::{BoardBuilder, Expansion};
+    for (closed, flips) in [("TOP", 1), ("TOP", 2), ("BOTTOM", 1), ("BOTTOM", 0)] {
+        let dir = temp_dir(&format!("tented-part-{closed}{flips}"));
+        let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+        let path = prj.with_file_name(BOARD);
+        let read = || tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap().0;
+        let write = |b: &tr_model::Board| {
+            let old = std::fs::read(&path).unwrap();
+            tr_io_refeda::pcbwrite::write_pcbdoc(b, &old, &path).map_err(|e| e.to_string())
+        };
+        let mut b = BoardBuilder::from_board(read());
+        let raw = format!(
+            "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
+             SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=1|EXPANSION=4mil|ISTENTINGTOP={}|\
+             USESEPARATEEXPANSIONS=TRUE|EXPANSIONBOTTOM=4mil|ISTENTINGBOTTOM={}",
+            if closed == "TOP" { "TRUE" } else { "FALSE" },
+            if closed == "TOP" { "FALSE" } else { "TRUE" },
+        );
+        let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
+        let kv = kv.map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        b.add_rule_record(Some(13), kv);
+        b.refresh_rule_tenting();
+        write(&b.build()).unwrap();
+        let mut ed = tr_edit::board::BoardEditor::new(read());
+        let part = ed.board.components().iter().next().unwrap().id;
+        let clip = ed.copy(&[part.into()]);
+        ed.paste(&clip, Point::mil(0.0, 700.0), "Paste");
+        let copy = ed.board.components().iter().last().unwrap().id;
+        for _ in 0..flips {
+            ed.flip_by(&[copy.into()], "Flip");
+        }
+        let on_top = flips % 2 == 0;
+        let want = if on_top == (closed == "TOP") {
+            Expansion::None
+        } else {
+            Expansion::FromRules
+        };
+        let masks = |b: &tr_model::Board| -> Vec<Expansion> {
+            let c = b.components().iter().last().unwrap().id;
+            b.component_parts(c)
+                .pads
+                .iter()
+                .map(|p| p.solder_mask)
+                .collect()
+        };
+        write(&ed.board).unwrap();
+        assert!(
+            masks(&ed.board).iter().all(|m| *m == want),
+            "{closed} {flips}"
+        );
+        assert_eq!(masks(&read()), masks(&ed.board));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -279,7 +279,8 @@ fn a_pad_moved_under_a_tenting_rule_and_back_is_saved() {
     let mut b = BoardBuilder::from_board(read(&t.sample()));
     let raw =
         "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
-        SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=1|EXPANSION=4mil|ISTENTINGBOTTOM=TRUE";
+        SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=1|EXPANSION=4mil|ISTENTINGTOP=FALSE|\
+        USESEPARATEEXPANSIONS=TRUE|EXPANSIONBOTTOM=4mil|ISTENTINGBOTTOM=TRUE";
     let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
     let kv = kv.map(|(k, v)| (k.to_string(), v.to_string())).collect();
     b.add_rule_record(Some(13), kv);
@@ -337,6 +338,72 @@ fn a_pad_moved_under_a_tenting_rule_and_back_is_saved() {
         for k in [count - 2, count - 1] {
             assert_eq!(pad(&read(&out), k).solder_mask, Expansion::None);
             assert_ne!(blocks(&out, k).0[102], 2);
+        }
+    }
+}
+
+/// The pad of the file is closed by the rule; new pads closed by hand must not become pads that follow the rule. Same
+/// and another size, with and without a pad closed by hand to copy, surface and with a hole; then the rule goes.
+#[test]
+fn a_new_pad_closed_by_hand_stays_closed_without_the_rule() {
+    let t = Tmp::new("pad-closed");
+    let mut b = BoardBuilder::from_board(read(&t.sample()));
+    let raw =
+        "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
+        SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=1|EXPANSION=4mil|ISTENTINGTOP=TRUE";
+    let kv = raw.split('|').filter_map(|kv| kv.split_once('='));
+    let kv = kv.map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    b.add_rule_record(Some(13), kv);
+    b.refresh_rule_tenting();
+    let ruled = t.save(&b.build(), &t.sample()).unwrap();
+    assert!((read(&ruled).pads().iter()).all(|p| read(&ruled).rule_tented_pads().contains(&p.id)));
+    for k in [SMD_PAD, HOLE_PAD] {
+        // the pad itself, closed by hand
+        let open = edit_pad(&ruled, k, |p| p.solder_mask = Expansion::Manual(0));
+        let open = t.save(&open, &ruled).unwrap();
+        let by_hand = edit_pad(&open, k, |p| p.solder_mask = Expansion::None);
+        let by_hand = t.save(&by_hand, &open).unwrap();
+        for file in [&ruled, &by_hand] {
+            let mut b = BoardBuilder::from_board(read(file));
+            let like = pad(b.board(), k);
+            let first = b.board().pads().iter().count();
+            for (n, kind) in [None, Some(PadShapeKind::Octagon), Some(ROUNDED)]
+                .iter()
+                .enumerate()
+            {
+                let mut p = like.clone();
+                if let Some(kind) = kind {
+                    set_shape(&mut p, &shape(*kind, 63.0, 52.0));
+                }
+                p.solder_mask = Expansion::None;
+                let at = Point::new(mil(300.0 * (n + 1) as f64), mil(200.0));
+                b.add_pad_like(&p, at, "N");
+            }
+            // and one that follows the rule, next to them
+            let id = b.add_pad_like(&like, Point::new(mil(1300.0), mil(200.0)), "R");
+            b.pad_mut(id).unwrap().solder_mask = Expansion::FromRules;
+            b.retent_by_rule(id);
+            let out = t.save(&b.build(), file).unwrap();
+            let modes: Vec<_> = (first..first + 4).map(|k| blocks(&out, k).0[102]).collect();
+            assert_eq!(modes[..3], [2, 2, 2], "pad {k}");
+            assert_ne!(modes[3], 2, "pad {k}");
+            // without the rule only the last one opens
+            let mut b = BoardBuilder::from_board(read(&out));
+            assert!(b.remove_rule(
+                b.board()
+                    .rules()
+                    .iter()
+                    .find(|r| r.name == "Tent")
+                    .unwrap()
+                    .id
+            ));
+            b.refresh_rule_tenting();
+            let back = read(&t.save(&b.build(), &out).unwrap());
+            let masks: Vec<_> = (first..first + 4)
+                .map(|k| pad(&back, k).solder_mask)
+                .collect();
+            assert_eq!(masks[..3], [Expansion::None; 3], "pad {k}");
+            assert_eq!(masks[3], Expansion::FromRules, "pad {k}");
         }
     }
 }
