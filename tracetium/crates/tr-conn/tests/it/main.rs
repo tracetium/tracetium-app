@@ -26,4 +26,5 @@ mod off_sheet;
 mod project_levels;
 mod protel;
 mod repeat;
+mod single_pin;
 mod sync;

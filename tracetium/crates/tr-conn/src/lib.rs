@@ -134,6 +134,11 @@ pub fn sheet_numbers(prjpcb: &str) -> bool {
     design_value(prjpcb, "AppendSheetNumberToLocalNets") == Some("1")
 }
 
+/// The project option "Allow Single Pin Nets" (`NetlistSinglePinNets` of `[Design]`). Off without the key (MEASURED).
+pub fn single_pin_nets_allowed(prjpcb: &str) -> bool {
+    design_value(prjpcb, "NetlistSinglePinNets") == Some("1")
+}
+
 fn design_value<'a>(prjpcb: &'a str, key: &str) -> Option<&'a str> {
     options::section(prjpcb, "Design")
         .into_iter()
@@ -167,6 +172,21 @@ pub struct Net {
     /// – on one of its wires or exactly on the connection point of one of its pins / identifiers. The net checks of
     /// [`erc::check_with`] do not report such a net.
     pub no_erc: bool,
+}
+
+impl Net {
+    /// A net of one pin that the board gets although the project does not allow single pin nets: a net label, a power
+    /// port or an Off Sheet Connector is on it, or a port that is not joined to a sheet entry – also a port that may
+    /// not name it (MEASURED on one and on two sheets). A sheet entry alone does not keep it (UNVERIFIED).
+    pub fn kept_with_one_pin(&self) -> bool {
+        let entry = self.identifiers.iter().any(|(k, _)| *k == "Sheet Entry");
+        let keeps = |kind: &str| match kind {
+            "Sheet Entry" => false,
+            "Port" => !entry,
+            _ => true,
+        };
+        self.identifiers.iter().any(|(k, _)| keeps(k))
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -317,9 +337,8 @@ pub struct CompiledComponent {
     /// The part objects: (sheet document, component object).
     pub objects: Vec<(String, SchId)>,
     /// (PAD designator, net name) of every pin – the pad of the pin's own designator, or the pads the footprint
-    /// model's pin map gives the pin (one pin may feed several pads). `None`: the pin touches nothing (no wire, no
-    /// net identifier, no other pin), or its net reaches no other pad and the project does not allow single pin
-    /// nets ([`Options::single_pin_nets`]; on the corpus boards such pads carry no net – 4 of 4).
+    /// model's pin map gives the pin (one pin may feed several pads). `None`: the pin is alone on a
+    /// net that nothing names, and the project does not allow single pin nets ([`Options::single_pin_nets`]).
     pub pins: Vec<(String, Option<String>)>,
     /// Sheet objects behind the component – for changes that go back to the sheets (Q-050).
     pub back: SheetFacts,
@@ -494,9 +513,11 @@ pub struct Options {
     pub bus_aliases: HashMap<String, Vec<String>>,
     /// A sheet symbol that names its file with a folder (`sch/part.kicad_sch`) finds the sheet by its file name.
     pub sheet_files_by_name: bool,
-    /// PrjPcb `NetlistSinglePinNets` (Project Options "Allow Single Pin Nets", off by default): with it off a net
-    /// that reaches one pad only is not part of what a board is compared with ([`CompiledComponent::pins`]). The
-    /// netlist itself ([`Netlist::nets`]) lists such nets either way.
+    /// PrjPcb `NetlistSinglePinNets` (Project Options "Allow Single Pin Nets", [`single_pin_nets_allowed`]): with it on
+    /// every visible pin gives the board a net, also one without a wire (`NetR5_1`); a hidden pin that touches nothing
+    /// has none. Off: a net that reaches one pad only is part of what a board is compared with
+    /// ([`CompiledComponent::pins`]) when [`Net::kept_with_one_pin`] says so (all MEASURED). The netlist itself ([`Netlist::nets`]) lists such nets either way. With
+    /// [`Options::kicad_names`] a pin that touches nothing has no net in either case.
     pub single_pin_nets: bool,
     /// A port names a net that has no label or power port ([`ports_name_nets`]). Off = such a net is named after a
     /// pin. The nets themselves are the same either way.
@@ -578,7 +599,7 @@ impl Options {
             positional_buses: false,
             bus_aliases: HashMap::new(),
             sheet_files_by_name: false,
-            single_pin_nets: get("NetlistSinglePinNets=").is_some_and(|v| v == "1"),
+            single_pin_nets: single_pin_nets_allowed(text),
             port_names: ports_name_nets(text),
             entry_names: sheet_entries_name_nets(text),
             power_names_first: power_ports_first(text),
@@ -1773,6 +1794,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
         });
     }
     nl.nets.sort_by(|a, b| a.name.cmp(&b.name));
+    // "Allow Single Pin Nets": every visible pin has a net, one that touches nothing too
+    let every_pin = opts.single_pin_nets && opts.kicad_names.is_none();
     // Q-044: the physical components
     let mut nets_on_pins: HashMap<String, Vec<String>> = HashMap::new();
     let mut comps: BTreeMap<String, CompiledComponent> = BTreeMap::new();
@@ -1810,7 +1833,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             let named = nets_on_pins.entry(des.clone()).or_default();
             named.extend(root.and_then(name));
             let net = root
-                .filter(|r| touched.contains(r) || pins_in_root.get(r).copied().unwrap_or(0) > 1)
+                .filter(|r| {
+                    (every_pin && !p.hidden)
+                        || touched.contains(r)
+                        || pins_in_root.get(r).copied().unwrap_or(0) > 1
+                })
                 .and_then(name);
             part_pins.extend(
                 pads_of_pin(&map, &p.text)
@@ -1920,7 +1947,8 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 .iter()
                 .any(|o| users.get(o).copied().unwrap_or(0) > 1);
     }
-    // single-pin nets: not transferred unless the project allows them (counted in pads – one pin may feed several)
+    // single-pin nets that nothing names: not transferred unless the project allows them (counted in pads – one pin
+    // may feed several)
     if !opts.single_pin_nets {
         let mut pads_of_net: HashMap<String, usize> = HashMap::new();
         for c in &nl.components {
@@ -1930,9 +1958,13 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 }
             }
         }
+        let kept = nl.nets.iter().filter(|n| n.kept_with_one_pin());
+        let kept: HashSet<&str> = kept.map(|n| n.name.as_str()).collect();
         for c in &mut nl.components {
             for (_, n) in &mut c.pins {
-                if n.as_ref().is_some_and(|x| pads_of_net.get(x) == Some(&1)) {
+                if n.as_ref()
+                    .is_some_and(|x| pads_of_net.get(x) == Some(&1) && !kept.contains(x.as_str()))
+                {
                     *n = None;
                 }
             }
@@ -1958,9 +1990,11 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     }
     for (n, si, object, designator, pads) in pin_objects {
         let r = d.find(n);
-        let net = (touched.contains(&r) || pins_in_root.get(&r).copied().unwrap_or(0) > 1)
-            .then(|| name_of_root.get(&r).cloned())
-            .flatten();
+        let hidden = sheets[si].sheet.get(object).is_some_and(|p| p.hidden);
+        let has_net = (every_pin && !hidden)
+            || touched.contains(&r)
+            || pins_in_root.get(&r).copied().unwrap_or(0) > 1;
+        let net = has_net.then(|| name_of_root.get(&r).cloned()).flatten();
         nl.links.push(cross::SheetLink {
             doc: sheets[si].doc.to_string(),
             object,
