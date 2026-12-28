@@ -455,6 +455,8 @@ enum Action {
     ConnNets(String, Vec<tr_model::NetId>, bool, bool),
     /// Q-102: right-click › Net Actions › Edit Net… (board, net).
     EditNet(String, tr_model::NetId),
+    /// Q-384: right-click › Net Actions › Create NetClass from Selected Nets (board).
+    NetClassFromSelected(String),
     /// Q-093: a command of the N menu at the pointer (the accelerator typed so far ends).
     ConnCmd(connections::Cmd),
     /// Q-093: the N menu was closed (Esc / a press outside): the accelerator typed so far ends.
@@ -5924,6 +5926,7 @@ impl TracetiumApp {
                 Action::EditNet(d, n) => {
                     self.open_edit_net(&d, n);
                 }
+                Action::NetClassFromSelected(d) => self.net_class_from_selected(&d),
                 Action::Slice(d, layer, path) => self.slice_command(&d, layer, path),
                 Action::RedefineShape(d, c) => self.redefine_shape_command(&d, c),
                 Action::Subtract(d, base, clicked) => self.subtract_polygon(&d, base, clicked),
@@ -16828,6 +16831,7 @@ impl Viewer<'_> {
                 let mut manager = false;
                 let mut conn_cmd: Option<(bool, bool)> = None;
                 let mut edit_net: Option<tr_model::NetId> = None;
+                let mut class_cmd = false;
                 let filtered = rf.is_some();
                 let mut sel_conn: Option<PickCmd> = None;
                 let probe_refused = cross_probe::refusal(&p.project, Some(doc));
@@ -16873,6 +16877,15 @@ impl Viewer<'_> {
                                 .clicked()
                             {
                                 edit_net = sel_nets.iter().next().copied();
+                                ui.close();
+                            }
+                            // Q-384 (desktop-ux-review D5): the same command as Design › …
+                            if ui
+                                .button(net_classes::FROM_SELECTED)
+                                .on_hover_text("A new net class with the nets of the selected objects")
+                                .clicked()
+                            {
+                                class_cmd = true;
                                 ui.close();
                             }
                         });
@@ -16956,6 +16969,10 @@ impl Viewer<'_> {
                 }
                 if let Some(n) = edit_net {
                     self.actions.push(Action::EditNet(doc.to_string(), n));
+                }
+                if class_cmd {
+                    self.actions
+                        .push(Action::NetClassFromSelected(doc.to_string()));
                 }
                 if let Some((comp, show)) = conn_cmd {
                     let nets = if comp { &comp_nets } else { &sel_nets };

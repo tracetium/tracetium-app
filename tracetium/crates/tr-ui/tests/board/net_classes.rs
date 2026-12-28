@@ -296,7 +296,7 @@ fn the_classes_of_a_kicad_board_are_only_shown() {
     press(&mut h, &["Design"]);
     assert!(!enabled(&h, "Create NetClass from Selected Nets"));
     press(&mut h, &["Classes…"]);
-    h.get_by_label_contains("of a KiCad project are shown only");
+    h.get_by_label_contains("of a .kicad_pcb / .kicad_pro project are shown only");
     for b in [
         "New Class",
         "Delete Class",
@@ -314,4 +314,154 @@ fn the_window_stays_as_high_as_its_lists() {
     h.run_steps(20);
     let ok = h.get_by_label("OK").rect();
     assert!(ok.bottom() < 500.0, "{ok:?}");
+}
+
+/// Review r1-2: renaming back to the name a class has on the board still checks the other rows, and OK refuses two
+/// classes of one name.
+#[test]
+fn the_name_of_the_board_is_not_taken_back_when_another_class_has_it() {
+    let (_dir, mut h) = sample("swap");
+    editor(&mut h).edit_with("classes", |b| {
+        b.add_net_class("Alpha", Vec::new());
+        b.add_net_class("Beta", Vec::new());
+    });
+    press(&mut h, &["Design", "Classes…", "Alpha"]);
+    type_name(&mut h, "Gamma");
+    press(&mut h, &["Beta"]);
+    type_name(&mut h, "Alpha");
+    press(&mut h, &["Gamma"]);
+    type_name(&mut h, "Alpha");
+    h.get_by_label_contains("the board has a net class Alpha already");
+    assert!(!enabled(&h, "OK"));
+    let names: Vec<String> = h
+        .state()
+        .net_classes
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .map(|r| r.name.clone())
+        .collect();
+    assert_eq!(
+        names,
+        ["Gamma", "Alpha"],
+        "the shown class keeps its last name"
+    );
+    // the last check before the file: two rows of one name are refused by OK itself
+    let mut w = h.state().net_classes.clone().unwrap();
+    w.show(Some(0));
+    w.rows[0].name = "alpha".into();
+    assert!(w
+        .apply(editor(&mut h))
+        .unwrap_err()
+        .contains("Two net classes are named alpha"));
+    assert_eq!(
+        classes(board(&h)),
+        [class("Alpha", &[]), class("Beta", &[])]
+    );
+}
+
+/// Review r1-3: a board behind a sheet and a footprint tab are no target of the two commands.
+#[test]
+fn the_commands_need_a_board_in_front() {
+    let (_dir, mut h) = sample("front");
+    let via = board(&h).vias().iter().next().unwrap().id;
+    select(&mut h, vec![ObjectId(via.0)]);
+    assert_eq!(h.state().net_class_target().as_deref(), Ok(DOC));
+    for (doc, why) in [
+        ("Top.SchDoc", "the document in front is no board"),
+        ("Sample.PcbLib|R0603", "A footprint has no net classes"),
+    ] {
+        h.state_mut().open_document(doc);
+        h.run();
+        assert!(
+            h.state().net_class_target().unwrap_err().contains(why),
+            "{doc}"
+        );
+        press(&mut h, &["Design"]);
+        assert!(!enabled(&h, "Classes…"), "{doc}");
+        assert!(!enabled(&h, "Create NetClass from Selected Nets"), "{doc}");
+        h.key_press(egui::Key::Escape);
+        h.run();
+    }
+    assert!(!h.state_mut().open_net_classes("Sample.PcbLib|R0603"));
+    assert!(h.state().net_classes.is_none());
+}
+
+/// Review r1-4: all non-members in, all members out, the nets of the selection out, Shift marks a range, and the
+/// right-click menu of a class row.
+#[test]
+fn bulk_member_actions_range_marking_and_the_row_menu() {
+    let (_dir, mut h) = sample("bulk");
+    press(&mut h, &["Design", "Classes…", "New Class"]);
+    h.event(egui::Event::Text("HV".into()));
+    h.run();
+    press(&mut h, &["Add All Non-members"]);
+    h.get_by_label("Members (4)");
+    h.get_by_label("4 nets added.");
+    press(&mut h, &["Remove All Members"]);
+    h.get_by_label("Members (0)");
+    assert!(!enabled(&h, "Remove All Members"));
+    // Shift: from the first marked row to the clicked one, in the order shown
+    let others: Vec<String> = {
+        let mut n: Vec<String> = board(&h).nets().iter().map(|n| n.name.clone()).collect();
+        n.sort_by(|a, b| tr_conn::natural(a, b));
+        n
+    };
+    h.get_by_label(&others[0]).click();
+    h.run();
+    h.get_by_label(&others[2])
+        .click_modifiers(egui::Modifiers::SHIFT);
+    h.run();
+    press(&mut h, &["Add to Class"]);
+    h.get_by_label("Members (3)");
+    // right-click on a member row: Remove from Class takes it out
+    h.get_by_label(&others[1]).click_secondary();
+    h.run();
+    menu(&mut h, "Remove from Class");
+    h.get_by_label("Members (2)");
+    h.get_by_label(&others[1]).click_secondary();
+    h.run();
+    menu(&mut h, "Add to Class");
+    h.get_by_label("Members (3)");
+    // the nets of the selection leave the class
+    let via = board(&h).vias().iter().next().unwrap().id;
+    select(&mut h, vec![ObjectId(via.0)]);
+    let via_net = board(&h).via(via).unwrap().net.unwrap();
+    let was_member = h.state().net_classes.as_ref().unwrap().rows[0]
+        .nets
+        .contains(&via_net);
+    press(&mut h, &["Remove Nets of Selection"]);
+    h.get_by_label(if was_member {
+        "1 net removed."
+    } else {
+        "No net of the selection is a member."
+    });
+    assert!(!h.state().net_classes.as_ref().unwrap().rows[0]
+        .nets
+        .contains(&via_net));
+    // right-click on the row: Rename and Delete; New makes another class
+    h.get_by_label("HV").click_secondary();
+    h.run();
+    menu(&mut h, "Delete Class");
+    assert!(h.query_by_label("HV").is_none());
+    h.get_by_label("All Nets").click_secondary();
+    h.run();
+    assert!(
+        h.query_by_label("Rename Class").is_none(),
+        "All Nets has no menu"
+    );
+    press(&mut h, &["New Class"]);
+    h.event(egui::Event::Text("LV".into()));
+    h.run();
+    press(&mut h, &["OK"]);
+    assert_eq!(classes(board(&h)), [class("LV", &[])]);
+}
+
+/// Click the entry `label` of the open menu (the window has a button of the same name behind it).
+fn menu(h: &mut H, label: &str) {
+    let all: Vec<_> = h.query_all_by_label(label).collect();
+    assert_eq!(all.len(), 2, "{label}: the button and the menu entry");
+    all[1].click();
+    h.run();
 }

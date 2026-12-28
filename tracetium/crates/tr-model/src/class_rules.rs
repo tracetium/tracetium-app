@@ -10,7 +10,11 @@ fn stands_for(pattern: &str, class: &str) -> bool {
     pattern != "*" && query::wildcard(pattern, class, true)
 }
 
+/// The class name an argument stands for; `None` = it is computed from what is only known per object (or is no text).
 fn text_of(e: &Expr) -> Option<String> {
+    if !e.is_constant() {
+        return None;
+    }
     match e.eval(&Facts::default()) {
         Some(Value::Str(s)) => Some(s),
         _ => None,
@@ -18,7 +22,7 @@ fn text_of(e: &Expr) -> Option<String> {
 }
 
 /// `InNetClass('X')`, `NetClass = 'X'` and the like anywhere in the query. A class name that is computed from what is
-/// only known per object counts as this one.
+/// only known per object counts as this one: any class can be the one it selects.
 fn names(e: &Expr, class: &str) -> bool {
     let is = |e: &Expr| text_of(e).is_none_or(|s| stands_for(&s, class));
     let field = |e: &Expr| matches!(e, Expr::Call { name, args, .. } if name == "netclass" && args.is_empty());
@@ -98,8 +102,41 @@ mod tests {
         ] {
             assert!(!query_names(q, "HV"), "{q}");
         }
+        // a name computed per object stands for every class, both branches of the condition (review r1-1)
+        for q in [
+            "InNetClass(IIF(InNet('GND'), 'HV', 'LV'))",
+            "NetClass = IIF(InNet('GND'), 'HV', 'LV')",
+            "InNetClass(Net)",
+        ] {
+            for class in ["HV", "LV", "Power"] {
+                assert!(query_names(q, class), "{q} / {class}");
+            }
+        }
+        // a condition known without the object is still one name
+        assert!(query_names("InNetClass(IIF(1 = 1, 'HV', 'LV'))", "HV"));
+        assert!(!query_names("InNetClass(IIF(1 = 1, 'HV', 'LV'))", "LV"));
         assert!(query_names("InNetClass('it''s')", "it's"));
         // brackets of a bus name are plain characters
         assert!(query_names("InNetClass('D[0..3]')", "D[0..3]"));
+    }
+
+    /// Review r1-1: a rule whose class name is computed per object guards every class, in either scope.
+    #[test]
+    fn a_rule_with_a_computed_class_guards_every_class_in_both_scopes() {
+        use crate::rules::{RuleKind, Scope};
+        let q = || Scope::Query("InNetClass(IIF(InNet('GND'), 'HV', 'LV'))".into());
+        let mut b = crate::BoardBuilder::new(2, 1_000_000);
+        b.add_rule("First", 1, q(), Scope::All, RuleKind::Clearance { gap: 1 });
+        b.add_rule("Second", 2, Scope::All, q(), RuleKind::Clearance { gap: 1 });
+        b.add_rule(
+            "Plain",
+            3,
+            Scope::NetClass("LV".into()),
+            Scope::All,
+            RuleKind::Clearance { gap: 1 },
+        );
+        let board = b.build();
+        assert_eq!(board.rules_of_net_class("HV"), ["First", "Second"]);
+        assert_eq!(board.rules_of_net_class("LV"), ["First", "Second", "Plain"]);
     }
 }

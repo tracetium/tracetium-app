@@ -655,6 +655,21 @@ fn compare(op: BinOp, a: &Value, b: &Value) -> Option<bool> {
 }
 
 impl Expr {
+    /// Is the value the same for every object? Literals, operators and the system functions over such values are;
+    /// a keyword, a field or a function of the object is not (QUEUE Q-384: `IIF(InNet('GND'), 'HV', 'LV')`).
+    pub fn is_constant(&self) -> bool {
+        match self {
+            Expr::Bool(_) | Expr::Num(_) | Expr::Str(_) => true,
+            Expr::Not(a) | Expr::Neg(a) => a.is_constant(),
+            Expr::Bin(_, a, b) => a.is_constant() && b.is_constant(),
+            Expr::Between(a, b, c) => [a, b, c].into_iter().all(|x| x.is_constant()),
+            Expr::Call { name, args, .. } => {
+                args.iter().all(Expr::is_constant)
+                    && system(name, args, &Facts::default()).is_some()
+            }
+        }
+    }
+
     /// Does the object match? `None` = cannot be decided from `f` (or the query is not boolean).
     pub fn matches(&self, f: &Facts) -> Option<bool> {
         truth(self.eval(f))

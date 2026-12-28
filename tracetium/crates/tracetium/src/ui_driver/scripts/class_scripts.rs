@@ -180,6 +180,38 @@ fn net_classes(arg: &str) -> Vec<(String, Step)> {
         shows("Members (4)"),
         click("Mains"),
         shows("Members (2)"),
+        // review r1-4: the bulk member actions and the row menu; Cancel throws them away (the file stays as checked)
+        click("Remove All Members"),
+        shows("Members (0)"),
+        click("Add All Non-members"),
+        shows("Members (4)"),
+        k("right-click the class Mains", Step::RightClick(c("Mains"))),
+        k(
+            "row menu › Rename Class is on",
+            Step::WaitEnabled(c("Rename Class"), true),
+        ),
+        click("Rename Class"),
+        click("Cancel"),
+        k("settle", Step::Frames(5)),
+        // the same command from the board: right-click › Net Actions
+        k(
+            "pointer on the track",
+            Step::HoverWorld(board(), 800.0, 600.0),
+        ),
+        k(
+            "click the track on SIG",
+            Step::ClickWorld(board(), 800.0, 600.0),
+        ),
+        k("the track is selected", Step::WaitSelected(board(), 1)),
+        k(
+            "right-click the track",
+            Step::RightClickWorld(board(), 800.0, 600.0),
+        ),
+        click("Net Actions ⏵"),
+        click("Create NetClass from Selected Nets"),
+        k("settle", Step::Frames(3)),
+        shows("New Class"),
+        shows("Members (1)"),
         click("Cancel"),
         k("settle", Step::Frames(5)),
     ]

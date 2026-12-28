@@ -16,8 +16,9 @@ pub const FROM_SELECTED: &str = "Create NetClass from Selected Nets";
 /// The class of every net, which each board has.
 pub const ALL_NETS: &str = "All Nets";
 const LABEL: &str = "Edit Net Classes";
+const FOOTPRINT: &str = "A footprint has no net classes: open a board.";
 const KICAD: &str =
-    "The net classes of a KiCad project are shown only, they cannot be changed here yet.";
+    "The net classes of a .kicad_pcb / .kicad_pro project are shown only, they cannot be changed here yet.";
 /// Height of a list of nets.
 const LIST: f32 = 260.0;
 
@@ -81,6 +82,9 @@ pub struct NetClasses {
     filter_out: String,
     marked_in: BTreeSet<Member>,
     marked_out: BTreeSet<Member>,
+    /// The row a Shift click marks from, per list.
+    anchor_in: Option<Member>,
+    anchor_out: Option<Member>,
     status: String,
 }
 
@@ -113,6 +117,8 @@ impl NetClasses {
             filter_out: String::new(),
             marked_in: BTreeSet::new(),
             marked_out: BTreeSet::new(),
+            anchor_in: None,
+            anchor_out: None,
             status: String::new(),
         };
         w.show(w.rows.iter().position(|r| !r.auto));
@@ -131,6 +137,7 @@ impl NetClasses {
         self.name_error = None;
         self.marked_in.clear();
         self.marked_out.clear();
+        (self.anchor_in, self.anchor_out) = (None, None);
     }
 
     fn row(&self) -> Option<&Row> {
@@ -164,22 +171,29 @@ impl NetClasses {
                 "names with \"All …\" or \"<\" belong to classes the board keeps itself".into(),
             );
         }
+        self.unique(&name)?;
+        Ok(name)
+    }
+
+    /// Does another class (on the board or waiting) have the name `name`, without case?
+    fn unique(&self, name: &str) -> Result<(), String> {
         let same = |(i, r): (usize, &Row)| {
             Some(i) != self.pick && r.name.to_lowercase() == name.to_lowercase()
         };
         if self.rows.iter().enumerate().any(same) {
             return Err(format!("the board has a net class {name} already"));
         }
-        Ok(name)
+        Ok(())
     }
 
     /// Name the class shown; an unusable name is kept as typed with the reason and the class keeps its last one.
     pub fn rename(&mut self, name: &str) {
         self.name = name.to_string();
         let old = self.row().map(|r| r.name.clone());
-        // the name it has on the board is always taken back, even one this window would not give
+        // the name it has on the board is always taken back, even one this window would not give – unless another
+        // class took it meanwhile (review r1-2)
         let taken = match self.row().and_then(|r| self.base_of(r)) {
-            Some(b) if b.name == name => Ok(name.to_string()),
+            Some(b) if b.name == name => self.unique(name).map(|()| name.to_string()),
             _ => self.check_name(name),
         };
         match (taken, self.pick) {
@@ -244,6 +258,35 @@ impl NetClasses {
         n
     }
 
+    /// Every net of the board joins the class shown; returns how many are new in it.
+    pub fn add_all_nets(&mut self, board: &Board) -> usize {
+        let all: Vec<NetId> = board.nets().iter().map(|n| n.id).collect();
+        self.add_nets(&all)
+    }
+
+    /// The class shown loses all its members; returns how many.
+    pub fn remove_all_members(&mut self) -> usize {
+        let Some(i) = self.pick.filter(|_| self.editable()) else {
+            return 0;
+        };
+        let r = &mut self.rows[i];
+        let n = r.nets.len() + r.absent.len();
+        r.nets.clear();
+        r.absent.clear();
+        self.marked_in.clear();
+        n
+    }
+
+    /// The nets `nets` leave the class shown; returns how many were members.
+    pub fn remove_nets(&mut self, nets: &[NetId]) -> usize {
+        let Some(i) = self.pick.filter(|_| self.editable()) else {
+            return 0;
+        };
+        let before = self.rows[i].nets.len();
+        self.rows[i].nets.retain(|n| !nets.contains(n));
+        before - self.rows[i].nets.len()
+    }
+
     fn remove_members(&mut self, gone: &BTreeSet<Member>) {
         if let Some(i) = self.pick.filter(|_| self.editable()) {
             let r = &mut self.rows[i];
@@ -286,6 +329,17 @@ impl NetClasses {
         // the board changed behind the window (undo, Update PCB Document): the copy is of classes that are gone
         if rows_of(&ed.board) != self.base {
             return Err("The net classes of the board changed while this window was open. Cancel and open it again.".into());
+        }
+        // a new or renamed class never shares its name with another one (review r1-2: the last check before the file)
+        let changed = |r: &Row| self.base_of(r).is_none_or(|b| b.name != r.name);
+        for (i, r) in self.rows.iter().enumerate().filter(|(_, r)| changed(r)) {
+            let twin = |(j, o): (usize, &Row)| j != i && o.name.eq_ignore_ascii_case(&r.name);
+            if self.rows.iter().enumerate().any(twin) {
+                return Err(format!(
+                    "Two net classes are named {}: give one of them another name.",
+                    r.name
+                ));
+            }
         }
         let on_board = |n: &NetId| ed.board.net(*n).is_some();
         let mut counts = Counts::default();
@@ -341,6 +395,14 @@ impl NetClasses {
     }
 }
 
+/// "1 net added." / "3 nets removed."
+fn counted(n: usize, what: &str) -> String {
+    match n {
+        1 => format!("1 net {what}."),
+        n => format!("{n} nets {what}."),
+    }
+}
+
 /// The nets of the board objects in `selection`, by name; a component gives the nets of its pads.
 fn nets_of(board: &Board, selection: &[tr_model::ObjectId]) -> Vec<NetId> {
     let mut nets = crate::route::autotune::selected_nets(board, selection);
@@ -362,8 +424,15 @@ fn net_list(
     list: &[(Member, String)],
     filter: &mut String,
     marked: &mut BTreeSet<Member>,
+    anchor: &mut Option<Member>,
     enabled: bool,
 ) -> bool {
+    // the right-click entry moves the marked rows to the other list, like a double click
+    let action = if title == "Members" {
+        "Remove from Class"
+    } else {
+        "Add to Class"
+    };
     let mut twice = false;
     ui.vertical(|ui| {
         ui.set_width(210.0);
@@ -386,16 +455,55 @@ fn net_list(
                 for (m, name) in &shown[rows] {
                     let label = egui::Button::selectable(marked.contains(m), name.as_str());
                     let r = ui.add_enabled(enabled, label.min_size(egui::vec2(180.0, height)));
+                    let shift = ui.input(|i| i.modifiers.shift);
                     if r.double_clicked() {
                         marked.insert(m.clone());
                         twice = true;
-                    } else if r.clicked() && !marked.remove(m) {
-                        marked.insert(m.clone());
+                    } else if r.clicked() && shift {
+                        // Shift: every row shown from the last click to this one
+                        mark_range(&shown, anchor.as_ref(), m, marked);
+                    } else if r.clicked() {
+                        if !marked.remove(m) {
+                            marked.insert(m.clone());
+                        }
+                        *anchor = Some(m.clone());
                     }
+                    // right-click (desktop-ux-review D5): the row joins the marked ones, the menu moves them
+                    if r.secondary_clicked() && marked.insert(m.clone()) {
+                        *anchor = Some(m.clone());
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button(action).clicked() {
+                            twice = true;
+                            ui.close();
+                        }
+                    });
                 }
             });
     });
     twice
+}
+
+/// Mark the rows of `shown` from `anchor` (or the first row) to `to`, both included.
+fn mark_range(
+    shown: &[&(Member, String)],
+    anchor: Option<&Member>,
+    to: &Member,
+    marked: &mut BTreeSet<Member>,
+) {
+    let at = |m: &Member| shown.iter().position(|(x, _)| x == m);
+    let (Some(b), a) = (at(to), anchor.and_then(at).unwrap_or(0)) else {
+        return;
+    };
+    marked.extend(shown[a.min(b)..=a.max(b)].iter().map(|(m, _)| m.clone()));
+}
+
+/// A command of the right-click menu of a class row.
+#[derive(Clone, Copy)]
+enum RowCmd {
+    New,
+    Rename,
+    Delete,
 }
 
 /// What the buttons of the window ask for.
@@ -413,6 +521,7 @@ impl NetClasses {
             ui.set_width(200.0);
             ui.strong("Classes");
             let mut pick = None;
+            let mut context = None;
             egui::ScrollArea::vertical()
                 .id_salt("net_classes")
                 .max_height(LIST)
@@ -426,13 +535,23 @@ impl NetClasses {
                             continue;
                         }
                         let on = self.pick == Some(i);
-                        if ui.selectable_label(on, r.name.as_str()).clicked() && !on {
+                        let row = ui.selectable_label(on, r.name.as_str());
+                        if (row.clicked() || row.secondary_clicked()) && !on {
                             pick = Some(Some(i));
                         }
+                        row.context_menu(|ui| context = self.row_menu(ui, board, r));
                     }
                 });
             if let Some(p) = pick {
                 self.show(p);
+            }
+            match context {
+                Some(RowCmd::New) => self.add_class(Vec::new()),
+                Some(RowCmd::Rename) => self.focus_name = true,
+                Some(RowCmd::Delete) => {
+                    self.delete(board);
+                }
+                None => {}
             }
             let new = ui.add_enabled(!self.read_only, egui::Button::new("New Class"));
             if new.on_disabled_hover_text(KICAD).clicked() {
@@ -450,6 +569,37 @@ impl NetClasses {
                 self.delete(board);
             }
         });
+    }
+
+    /// Right-click on a class row (desktop-ux-review D5): New, Rename, Delete – off with the reason where not allowed.
+    fn row_menu(&self, ui: &mut egui::Ui, board: &Board, r: &Row) -> Option<RowCmd> {
+        let mut cmd = None;
+        let rules = self
+            .base_of(r)
+            .map_or_else(Vec::new, |b| board.rules_of_net_class(&b.name));
+        let why = match rules.first() {
+            _ if self.read_only => KICAD.to_string(),
+            Some(rule) => format!("The rule {rule} names this class."),
+            None => "The board keeps this class itself.".to_string(),
+        };
+        let can = !self.read_only && !r.auto && rules.is_empty();
+        let new = ui.add_enabled(!self.read_only, egui::Button::new("New Class"));
+        if new.on_disabled_hover_text(KICAD).clicked() {
+            cmd = Some(RowCmd::New);
+        }
+        for (label, c) in [
+            ("Rename Class", RowCmd::Rename),
+            ("Delete Class", RowCmd::Delete),
+        ] {
+            let b = ui.add_enabled(can, egui::Button::new(label));
+            if b.on_disabled_hover_text(why.as_str()).clicked() {
+                cmd = Some(c);
+            }
+        }
+        if cmd.is_some() {
+            ui.close();
+        }
+        cmd
     }
 
     /// Name and members of the class shown; true while a text field takes the Enter key.
@@ -494,6 +644,7 @@ impl NetClasses {
                 &members,
                 &mut self.filter_in,
                 &mut self.marked_in,
+                &mut self.anchor_in,
                 can,
             );
             let mut give = false;
@@ -505,6 +656,15 @@ impl NetClasses {
                 give = ui.add_enabled(some(&self.marked_out), add).clicked();
                 let remove = egui::Button::new("Remove from Class");
                 take |= ui.add_enabled(some(&self.marked_in), remove).clicked();
+                ui.add_space(6.0);
+                let all = egui::Button::new("Add All Non-members");
+                if ui.add_enabled(can && !others.is_empty(), all).clicked() {
+                    self.status = counted(self.add_all_nets(board), "added");
+                }
+                let none = egui::Button::new("Remove All Members");
+                if ui.add_enabled(can && !members.is_empty(), none).clicked() {
+                    self.status = counted(self.remove_all_members(), "removed");
+                }
                 ui.add_space(12.0);
                 let button = egui::Button::new("Add Nets of Selection");
                 let r = ui
@@ -516,11 +676,24 @@ impl NetClasses {
                         "This class cannot be changed here."
                     });
                 if r.clicked() {
-                    let n = self.add_nets(selected);
-                    self.status = match n {
+                    self.status = match self.add_nets(selected) {
                         0 => "The nets of the selection are members already.".into(),
-                        1 => "1 net added.".into(),
-                        n => format!("{n} nets added."),
+                        n => counted(n, "added"),
+                    };
+                }
+                let button = egui::Button::new("Remove Nets of Selection");
+                let r = ui
+                    .add_enabled(can && !selected.is_empty(), button)
+                    .on_hover_text("The nets of the objects selected on the board leave the class")
+                    .on_disabled_hover_text(if can {
+                        "Select tracks, pads, vias or components with a net on the board first."
+                    } else {
+                        "This class cannot be changed here."
+                    });
+                if r.clicked() {
+                    self.status = match self.remove_nets(selected) {
+                        0 => "No net of the selection is a member.".into(),
+                        n => counted(n, "removed"),
                     };
                 }
             });
@@ -530,6 +703,7 @@ impl NetClasses {
                 &others,
                 &mut self.filter_out,
                 &mut self.marked_out,
+                &mut self.anchor_out,
                 can,
             );
             if give {
@@ -593,8 +767,24 @@ impl TracetiumApp {
         Some((lb.board(), lb.ed.revision, nets_of(lb.board(), selection)))
     }
 
+    /// The board the Design commands work on: the document in front, when it is a board and no footprint (review
+    /// r1-3: a board behind a sheet keeps `active_board`). `Err` = why there is none.
+    pub fn net_class_target(&self) -> Result<String, &'static str> {
+        let front = self.active_doc.as_deref();
+        let Some(b) = self.active_board.as_deref().filter(|b| front == Some(*b)) else {
+            return Err("Open a board first: the document in front is no board.");
+        };
+        if crate::project::footprint_key(b).is_some() {
+            return Err(FOOTPRINT);
+        }
+        Ok(b.to_string())
+    }
+
     /// Design › Classes… on the board `doc`. A window that is open on it stays as it is.
     pub fn open_net_classes(&mut self, doc: &str) -> bool {
+        if crate::project::footprint_key(doc).is_some() {
+            return false;
+        }
         if self.net_classes.as_ref().is_some_and(|w| w.doc == doc) {
             return true;
         }
@@ -611,6 +801,9 @@ impl TracetiumApp {
 
     /// Why Create NetClass from Selected Nets is not offered; `None` = it is.
     pub fn net_class_from_selected_refused(&self, doc: Option<&str>) -> Option<&'static str> {
+        if doc.and_then(crate::project::footprint_key).is_some() {
+            return Some(FOOTPRINT);
+        }
         let Some((_, _, nets)) = doc.and_then(|d| self.net_class_board(d)) else {
             return Some("Open a board first.");
         };
@@ -635,12 +828,16 @@ impl TracetiumApp {
 
     /// The two items of the Design menu.
     pub(crate) fn net_class_menu(&mut self, ui: &mut egui::Ui) {
-        let board = self.active_board.clone();
+        let target = self.net_class_target();
+        let board = target.clone().ok();
         let classes = ui
             .add_enabled(board.is_some(), egui::Button::new("Classes…"))
             .on_hover_text("The net classes of the board and their members")
-            .on_disabled_hover_text("Open a board first.");
-        let refused = self.net_class_from_selected_refused(board.as_deref());
+            .on_disabled_hover_text(target.clone().err().unwrap_or_default());
+        let refused = match &target {
+            Ok(b) => self.net_class_from_selected_refused(Some(b)),
+            Err(why) => Some(*why),
+        };
         let create = ui
             .add_enabled(refused.is_none(), egui::Button::new(FROM_SELECTED))
             .on_hover_text("A new net class with the nets of the objects selected on the board")
