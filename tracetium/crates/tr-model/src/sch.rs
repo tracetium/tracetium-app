@@ -322,6 +322,14 @@ pub struct SchObject {
 }
 
 impl SchObject {
+    /// Where the object starts: its location, or the first point of a wire, a curve or a polygon, which has no
+    /// location of its own (the field then holds the unused sheet origin).
+    pub fn anchor(&self) -> Point {
+        match self.points.first() {
+            Some(p) if self.kind.is_drawn_by_points() => *p,
+            _ => self.location,
+        }
+    }
     pub fn new(id: SchId, kind: SchKind) -> SchObject {
         SchObject {
             id,

@@ -84,6 +84,14 @@ fn sheet_sig(sh: &Sheet, o: &SchObject) -> String {
     )
 }
 
+/// Does `b` lie somewhere else than `a`? A wire with a corner dragged is changed, not moved.
+fn has_moved(a: &SchObject, b: &SchObject) -> bool {
+    let d = b.anchor() - a.anchor();
+    let along = a.points.len() == b.points.len()
+        && a.points.iter().zip(&b.points).all(|(p, q)| *p + d == *q);
+    d != Point::ORIGIN && along
+}
+
 fn top_level(sh: &Sheet) -> Vec<&SchObject> {
     sh.objects
         .iter()
@@ -112,17 +120,13 @@ pub fn sheets(a: &Sheet, b: &Sheet) -> Vec<PhysDiff> {
         {
             Some(x) => {
                 if sheet_sig(a, o) != sheet_sig(b, x) {
-                    let what = if o.location != x.location {
-                        "moved"
-                    } else {
-                        "changed"
-                    };
+                    let what = if has_moved(o, x) { "moved" } else { "changed" };
                     out.push(PhysDiff {
                         kind: PhysKind::Changed,
                         text: format!("{} {what}", sheet_name(o)),
                         first: Some(PhysRef::Sheet(o.id)),
                         second: Some(PhysRef::Sheet(x.id)),
-                        at: o.location,
+                        at: o.anchor(),
                     });
                 }
             }
@@ -131,7 +135,7 @@ pub fn sheets(a: &Sheet, b: &Sheet) -> Vec<PhysDiff> {
                 text: sheet_name(o),
                 first: Some(PhysRef::Sheet(o.id)),
                 second: None,
-                at: o.location,
+                at: o.anchor(),
             }),
         }
     }
@@ -142,7 +146,7 @@ pub fn sheets(a: &Sheet, b: &Sheet) -> Vec<PhysDiff> {
                 text: sheet_name(x),
                 first: None,
                 second: Some(PhysRef::Sheet(x.id)),
-                at: x.location,
+                at: x.anchor(),
             });
         }
     }
@@ -292,4 +296,24 @@ pub fn boards(a: &Board, b: &Board) -> Vec<PhysDiff> {
     }
     out.sort_by(|x, y| x.kind.cmp(&y.kind).then_with(|| x.text.cmp(&y.text)));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wire_is_moved_only_when_all_of_it_lies_elsewhere() {
+        let wire = |points: &[(f64, f64)]| {
+            let mut o = SchObject::new(SchId(1), SchKind::Wire);
+            o.points = points.iter().map(|p| Point::mil(p.0, p.1)).collect();
+            o
+        };
+        let before = wire(&[(100.0, 100.0), (400.0, 100.0)]);
+        let moved = wire(&[(100.0, 300.0), (400.0, 300.0)]);
+        let longer = wire(&[(0.0, 100.0), (400.0, 100.0)]);
+        assert!(has_moved(&before, &moved));
+        assert!(!has_moved(&before, &longer));
+        assert!(!has_moved(&before, &before));
+    }
 }

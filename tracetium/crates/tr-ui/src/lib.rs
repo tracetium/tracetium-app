@@ -14430,16 +14430,17 @@ impl Viewer<'_> {
                         ui.label("Location X");
                         let len =
                             |t: &str| propfield::length_reason(t, tr_model::units::UNITS_PER_MIL);
-                        let x = fmt_mil(o.location.x);
+                        let at = o.anchor();
+                        let x = fmt_mil(at.x);
                         if let Some(v) = prop_value(ui, ("px", o.id.0), &x, "Location X", len) {
-                            let d = tr_model::units::Point::new(v - o.location.x, 0);
+                            let d = tr_model::units::Point::new(v - at.x, 0);
                             ed.move_by(&[o.id], d, "Move");
                         }
                         ui.end_row();
                         ui.label("Location Y");
-                        let y = fmt_mil(o.location.y);
+                        let y = fmt_mil(at.y);
                         if let Some(v) = prop_value(ui, ("py", o.id.0), &y, "Location Y", len) {
-                            let d = tr_model::units::Point::new(0, v - o.location.y);
+                            let d = tr_model::units::Point::new(0, v - at.y);
                             ed.move_by(&[o.id], d, "Move");
                         }
                         ui.end_row();

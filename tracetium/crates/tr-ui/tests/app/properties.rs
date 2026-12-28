@@ -293,3 +293,24 @@ fn wire_width_for_one_and_many_saved() {
     let back = tr_io_refeda::schdoc::read_schdoc(&dir.join(DOC)).unwrap();
     assert!(back.of_kind(SchKind::Wire).all(|w| w.line_width == 2));
 }
+
+#[test]
+fn location_of_a_wire_is_where_it_starts() {
+    let (mut h, dir) = harness();
+    let wire = sheet(&h).of_kind(SchKind::Wire).next().unwrap().clone();
+    let first = wire.points[0];
+    let state = h.state_mut().project.as_mut().unwrap();
+    state.selection.insert(DOC.into(), vec![wire.id]);
+    h.run();
+    let shown = |c: i64| format!("{}mil", tr_model::units::to_mil(c));
+    retype(&mut h, &shown(first.x), "4100mil");
+    let points = sheet(&h).get(wire.id).unwrap().points.clone();
+    assert_eq!(points[0], tr_model::Point::new(mil(4100.0), first.y));
+    assert_eq!(points.len(), wire.points.len());
+    assert!(
+        h.query_all(by().role(Role::TextInput))
+            .any(|n| n.value().as_deref() == Some("4100mil")),
+        "the field keeps showing where the wire starts"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
