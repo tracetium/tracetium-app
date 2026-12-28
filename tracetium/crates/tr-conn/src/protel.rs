@@ -3,7 +3,7 @@
 //! lines `)`. Lines end with CR LF. Clean room: written from the public format description; nets come from
 //! [`crate::compile`] (equal to the reference tool's own netlists on the corpus, a local reference test).
 use crate::{natural, Netlist, SheetIn};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tr_model::sch::{SchKind, SchObject, Sheet};
 
 /// A component line of the netlist.
@@ -54,8 +54,17 @@ pub(crate) fn pin_map(sh: &Sheet, c: &SchObject) -> BTreeMap<String, Vec<String>
                     let Some(pin) = e.props.get("DesIntf") else {
                         continue;
                     };
-                    let n = e.props.get_i64("DesImpCount").unwrap_or(0).max(0) as usize;
-                    let pads: Vec<String> = (0..n)
+                    // the numbers the record really has below its count: a damaged count can be any number
+                    let n = e.props.get_i64("DesImpCount").unwrap_or(0);
+                    let number = |k: &str| -> Option<i64> {
+                        let (head, tail) = k.split_at_checked(6)?;
+                        let k = tail.parse::<i64>().ok()?;
+                        (head.eq_ignore_ascii_case("DesImp") && (0..n).contains(&k)).then_some(k)
+                    };
+                    let at: BTreeSet<i64> =
+                        e.props.0.iter().filter_map(|(k, _)| number(k)).collect();
+                    let pads: Vec<String> = at
+                        .into_iter()
                         .filter_map(|k| e.props.get(&format!("DesImp{k}")))
                         .map(String::from)
                         .collect();
@@ -290,8 +299,18 @@ pub fn parts(sheets: &[SheetIn<'_>], nl: &Netlist) -> Vec<SchPart> {
     v
 }
 
-/// The Protel netlist text.
-pub fn protel(nl: &Netlist, comps: &[NetlistComponent]) -> String {
+/// The nets the Protel netlist lists, in its order. Without the project option Allow Single Pin Nets
+/// ([`crate::Options::single_pin_nets`]) every net of one pin is left out, also one with a net label, power port or
+/// port (MEASURED; Update PCB does take such a named net).
+pub fn listed_nets(nl: &Netlist, single_pin_nets: bool) -> Vec<&crate::Net> {
+    let least = if single_pin_nets { 1 } else { 2 };
+    let mut nets: Vec<&crate::Net> = nl.nets.iter().filter(|n| n.pins.len() >= least).collect();
+    nets.sort_by(|a, b| natural(&a.name, &b.name));
+    nets
+}
+
+/// The Protel netlist text of the components and [`listed_nets`].
+pub fn protel(nets: &[&crate::Net], comps: &[NetlistComponent]) -> String {
     let mut s = String::new();
     let mut line = |t: &str| {
         s.push_str(t);
@@ -307,8 +326,6 @@ pub fn protel(nl: &Netlist, comps: &[NetlistComponent]) -> String {
         line("");
         line("]");
     }
-    let mut nets: Vec<&crate::Net> = nl.nets.iter().filter(|n| !n.pins.is_empty()).collect();
-    nets.sort_by(|a, b| natural(&a.name, &b.name));
     for n in nets {
         line("(");
         line(&n.name);

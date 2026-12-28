@@ -1,4 +1,4 @@
-//! Silk clipped at solder-mask openings (run 22, `tr_out::silk_clip`, DESIGN §6f).
+//! Silk clipped at solder-mask openings (`tr_out::silk_clip`).
 //!
 //! - the default fabrication set is unchanged (byte for byte) and a board without silk near openings gives the same
 //!   bytes with the clip on;
@@ -331,8 +331,28 @@ fn gerbonara_raster_check() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Clip both silk sides of `b`: `(clipped, removed)`.
+fn clip_both_sides(b: &Board) -> (usize, usize) {
+    let (mut cl, mut rm) = (0, 0);
+    for s in [Side::Top, Side::Bottom] {
+        let mut silk = layer_image(b, OutLayer::Silk(s));
+        let mask = layer_image(b, OutLayer::Mask(s));
+        let r = clip_silk_to_mask(&mut silk, &mask, ClipOptions { clearance: 100_000 });
+        cl += r.clipped;
+        rm += r.removed;
+    }
+    (cl, rm)
+}
+
 #[test]
-fn budget_clip_20k() {
+fn the_silk_of_a_20k_object_board_is_clipped() {
+    let b = synth_board(42, 6, 20_000);
+    assert!(clip_both_sides(&b).0 > 0);
+    assert!(fabrication_set_with(&b, &GerberOptions::default(), &clip(0.1)).len() > 10);
+}
+
+#[test]
+fn timing_budget_clip_20k() {
     let b = synth_board(42, 6, 20_000);
     let o = GerberOptions::default();
     let mut best = u128::MAX;
@@ -344,16 +364,8 @@ fn budget_clip_20k() {
         best = best.min(t.elapsed().as_micros());
         assert!(files.len() > 10);
         let t = Instant::now();
-        let (mut cl, mut rm) = (0, 0);
-        for s in [Side::Top, Side::Bottom] {
-            let mut silk = layer_image(&b, OutLayer::Silk(s));
-            let mask = layer_image(&b, OutLayer::Mask(s));
-            let r = clip_silk_to_mask(&mut silk, &mask, ClipOptions { clearance: 100_000 });
-            cl += r.clipped;
-            rm += r.removed;
-        }
+        notes = clip_both_sides(&b);
         best_sides = best_sides.min(t.elapsed().as_micros());
-        notes = (cl, rm);
     }
     let release = !cfg!(debug_assertions);
     eprintln!(
@@ -393,7 +405,7 @@ fn clearance_from_the_board_rule() {
     );
 }
 
-/// Run 23: `output_package_with` clips the Gerber silk, IPC-2581 and ODB++ silk alike and reports it per file;
+/// `output_package_with` clips the Gerber silk, IPC-2581 and ODB++ silk alike and reports it per file;
 /// the default package is unchanged and the result is reproducible.
 #[test]
 fn output_package_with_clip() {
@@ -421,7 +433,7 @@ fn output_package_with_clip() {
         "default options = output_package"
     );
     let get = |v: &[tr_out::OutFile], n: &str| v.iter().find(|f| f.name == n).cloned().unwrap();
-    // the package's Gerber set is the fabrication set of its variant (Q-288: paste without the not-fitted parts)
+    // the package's Gerber set is the fabrication set of its variant (paste without the not-fitted parts)
     for f in tr_out::fabrication_set_variant(&board, &variant, &opts, &fab) {
         assert_eq!(get(&with, &f.name).bytes, f.bytes, "{}", f.name);
     }

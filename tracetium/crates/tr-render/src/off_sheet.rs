@@ -1,4 +1,4 @@
-//! Look of an Off Sheet Connector (QUEUE Q-400 step 2): a stem and two chevrons, with the net name beyond them. The
+//! Look of an Off Sheet Connector: a stem and two chevrons, with the net name beyond them. The
 //! file stores it as a power port record ([`SchObject::is_off_sheet_connector`]), but it draws none of the power
 //! symbols of [`crate::power`]. The painter, the hit box and the selection frame all take the geometry from here.
 //!

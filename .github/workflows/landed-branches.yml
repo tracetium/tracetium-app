@@ -1,0 +1,41 @@
+# Deletes the branches of landed pull requests: the work is in `main`, the branch is only clutter.
+# What counts as landed, and what always stays: tracetium/tools/landed_branches.py. A run by hand only lists by default.
+name: landed-branches
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+    inputs:
+      delete:
+        description: delete the branches (otherwise only list them)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: landed-branches
+jobs:
+  landed-branches:
+    if: github.repository == 'tracetium/tracetium-app' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DELETE: ${{ (github.event_name != 'workflow_dispatch' || inputs.delete) && '--delete' || '' }}
+    steps:
+      - name: the pull requests are closed right after the push
+        if: github.event_name == 'push'
+        run: sleep 180
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0   # every branch and the whole history
+      - name: delete the branches of landed pull requests
+        run: |
+          set -o pipefail
+          python3 tracetium/tools/landed_branches.py "$GITHUB_REPOSITORY" $DELETE | tee branches.txt
+          { echo '```'; cat branches.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

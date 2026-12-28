@@ -271,7 +271,7 @@ fn cdt_triangles(pts: &[[f64; 2]], holes: &[u32]) -> Option<Vec<u32>> {
     }
     let verts: Vec<Point2<f64>> = pts.iter().map(|p| Point2::new(p[0], p[1])).collect();
     // vertices and constraints one by one in input order, not spade's bulk load: that inserts the vertices it
-    // skipped by iterating a std hash set (seeded per process), so the triangle order changed run to run (Q-226)
+    // skipped by iterating a std hash set (seeded per process), so the triangle order changed run to run
     let mut cdt = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
     let mut at = Vec::with_capacity(verts.len());
     for v in verts {

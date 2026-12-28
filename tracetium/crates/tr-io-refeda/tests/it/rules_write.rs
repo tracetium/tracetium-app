@@ -422,7 +422,7 @@ fn priority_swap_round_trips() {
 fn a_value_the_format_cannot_hold_is_refused() {
     let (dir, bytes) = sample("refuse");
     let (board, _) = read_pcbdoc_bytes("t", &bytes).unwrap();
-    for bad in ["a|b", "Ω"] {
+    for bad in ["a|b", "a\0b"] {
         let mut b = BoardBuilder::from_board(board.clone());
         let id = rule(b.board(), "Width").id;
         b.set_rule_param(id, "COMMENT", bad);
@@ -478,4 +478,35 @@ fn mask_rule_edit_keeps_via_tenting_and_pad_openings_in_step_with_the_file() {
         .all(|p| p.solder_mask == tr_model::Expansion::None));
     assert_eq!(back.rule_tented_pads().len(), back.pads().len());
     assert_eq!(back.rules().iter().filter(|r| !r.is_derived()).count(), 8);
+}
+
+/// Q-250: a rule length that cannot be used reads as 0, is named once in the notes of the file, and stays as it is
+/// stored when the board is saved.
+#[test]
+fn a_rule_length_that_cannot_be_used_is_named_and_kept() {
+    let (_, sound) = sample("sound_lengths");
+    assert!(read_pcbdoc_bytes("t", &sound).unwrap().1.notes.is_empty());
+    let dir = std::env::temp_dir().join(format!("tr_rules_lengths_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("rules.PcbDoc");
+    let damaged = width_rule("Width", 1, "All", 10.0).replace("=5mil", "=5e99mil");
+    write_probe_p1_rules(&f, false, true, &[(0, clearance_rule(8.0)), (2, damaged)]).unwrap();
+    let bytes = std::fs::read(&f).unwrap();
+    let (board, st) = read_pcbdoc_bytes("t", &bytes).unwrap();
+    assert_eq!(
+        st.notes,
+        ["rule Width: not a usable length, read as 0: MINLIMIT \"5e99mil\""]
+    );
+    assert!(st.skipped.is_empty(), "{:?}", st.skipped);
+    let RuleKind::Width { width } = &rule(&board, "Width").kind else {
+        panic!("no width rule");
+    };
+    assert_eq!(
+        (width.min, width.preferred, width.max),
+        (0, mil(10.0), mil(100.0))
+    );
+    let out = dir.join("out.PcbDoc");
+    write_pcbdoc(&board, &bytes, &out).unwrap();
+    assert_eq!(records(&std::fs::read(&out).unwrap()), records(&bytes));
+    let _ = std::fs::remove_dir_all(&dir);
 }

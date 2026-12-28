@@ -1,5 +1,6 @@
 //! The board document: read-only query API ([`Board`]) and the construction / edit entry ([`BoardBuilder`]).
 
+use crate::dimension::Dimension;
 use crate::ids::*;
 use crate::layer::{Layer, LayerSet, Side, Stackup};
 use crate::pcb::*;
@@ -112,6 +113,9 @@ pub struct Board {
     pub(crate) shape: BoardShape,
     /// User origin (RefEDA "relative origin"); coordinates stay absolute.
     pub(crate) origin: Point,
+    /// The board shows its lengths in mil (RefEDA `DISPLAYUNIT` 1).
+    #[serde(default)]
+    pub(crate) shows_mil: bool,
     pub(crate) defaults: Defaults,
     pub(crate) kinds: BTreeMap<u64, ObjKind>,
     pub(crate) nets: Store<Net>,
@@ -175,6 +179,12 @@ pub struct Board {
     /// back when the rules change.
     #[serde(default)]
     pub(crate) rule_tented_pads: std::collections::BTreeSet<PadId>,
+    /// See [`Board::hand_placed_strings`].
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(crate) hand_placed_strings: std::collections::BTreeSet<TextId>,
+    /// See [`Board::pours_pass_edge`].
+    #[serde(default)]
+    pub(crate) pours_pass_edge: bool,
     /// Component classes in file order (since 0.26.0; see [`ComponentClass`]).
     #[serde(default)]
     pub(crate) component_classes: Vec<ComponentClass>,
@@ -249,7 +259,7 @@ impl SmartUnion {
 
 /// Everything a component owns (UX baseline gap 7b – component copy / paste): its pads, tracks, arcs, fills, regions,
 /// texts (designator / comment / other) and 3D bodies in board order, each with its own ID and `component` set.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ComponentParts {
     pub pads: Vec<Pad>,
     pub tracks: Vec<Track>,
@@ -264,6 +274,9 @@ pub struct ComponentParts {
     /// the board the parts are given to. A library footprint is described on the library's own stack:
     /// [`BoardBuilder::add_component_copy`] refits its vias to the board's ([`Via::refit`]).
     pub copper: u8,
+    /// Those of `texts` that were placed by hand ([`Board::hand_placed_strings`]); a copy keeps that.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub hand_placed: std::collections::BTreeSet<TextId>,
 }
 
 impl ComponentParts {
@@ -281,44 +294,6 @@ impl ComponentParts {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-}
-
-/// One line RefEDA generates for a dimension object (extension line, dimension line piece, arrow stroke).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DimLine {
-    pub start: Point,
-    pub end: Point,
-    pub width: Coord,
-}
-
-/// A dimension object (RefEDA `Dimensions6`) and the lines RefEDA draws for it. The member lines are NOT primitives
-/// of the board (no `Tracks6` records): RefEDA rebuilds them from the dimension parameters, so they live here and
-/// never reach the track store / writer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Dimension {
-    pub layer: Layer,
-    /// RefEDA `DIMENSIONKIND` (1 = linear).
-    pub kind: u8,
-    pub lines: Vec<DimLine>,
-    /// The value text RefEDA generates (prefix + measured value + suffix) with its placement; `None` when the
-    /// reader did not generate one. Old JSON loads as `None`.
-    #[serde(default)]
-    pub text: Option<DimText>,
-}
-
-/// The text RefEDA generates for a dimension object (read-only, like the lines).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DimText {
-    /// The displayed string, e.g. `53.00mm` (decimal point `.`).
-    pub text: String,
-    /// The text location (RefEDA `XLocation` / `YLocation` of the text: the anchor every board text uses).
-    pub position: Point,
-    pub height: Coord,
-    /// Stroke width (stroke font; RefEDA `TEXTLINEWIDTH`).
-    pub stroke_width: Coord,
-    /// Degrees, counter-clockwise.
-    pub rotation: Angle,
-    pub font: Font,
 }
 
 /// The drill symbol a hole tool gets on the Drill Drawing layer (RefEDA `DrillManager` record `HOLEMARK`).
@@ -389,6 +364,10 @@ impl Board {
     /// coordinates, so moving the origin moves nothing.
     pub fn origin(&self) -> Point {
         self.origin
+    }
+    /// The unit of the board is mil, not mm: a dimension whose unit is automatic shows its length in it.
+    pub fn shows_mil(&self) -> bool {
+        self.shows_mil
     }
     /// Snap grids as stored (index 0 = global). Empty when the file had no grid records.
     pub fn grids(&self) -> &[crate::grid::BoardGrid] {
@@ -507,13 +486,16 @@ impl Board {
                     .collect()
             };
         }
+        let texts: Vec<Text> = own!(texts);
+        let noted = |t: &&Text| self.hand_placed_strings.contains(&t.id);
         ComponentParts {
+            hand_placed: texts.iter().filter(noted).map(|t| t.id).collect(),
             pads: own!(pads),
             tracks: own!(tracks),
             arcs: own!(arcs),
             fills: own!(fills),
             regions: own!(regions),
-            texts: own!(texts),
+            texts,
             bodies: own!(bodies),
             vias: own!(vias),
             copper: self.copper_count(),
@@ -738,7 +720,7 @@ impl Board {
         v.extend(
             self.regions
                 .iter()
-                .filter(|t| t.layer == l && t.kind == RegionKind::Copper && !t.flags.keepout)
+                .filter(|t| t.layer == l && t.kind.rules_as_copper() && !t.flags.keepout)
                 .map(CopperRef::Region),
         );
         v.extend(
@@ -1182,7 +1164,8 @@ impl Board {
 
     /// Plane connection of a pad (since 0.5.0, LOUT request 16b/d): the highest-priority `PlaneConnectFull` rule
     /// (else `PlaneConnect`) matching the pad's net / classes / component. `Pad::connect` is a POUR override only –
-    /// planes always follow the rules. Default when no rule matches: relief 10 mil spokes, 4 entries, 10 mil gap,
+    /// planes always follow the rules (measured in RefEDA, Q-438). Default when no rule matches: relief 10 mil spokes,
+    /// 4 entries, 10 mil gap,
     /// 20 mil expansion (RefEDA's default rule).
     pub fn plane_connection_pad(&self, pad: &Pad) -> PlaneConnection {
         let comp = pad
@@ -1310,7 +1293,7 @@ pub enum Change {
 
 #[derive(Debug, Clone)]
 pub struct BoardBuilder {
-    b: Board,
+    pub(crate) b: Board,
     journal: Vec<Change>,
 }
 
@@ -1333,7 +1316,9 @@ impl BoardBuilder {
                 stackup: Stackup::simple(copper_layers, thickness),
                 shape: BoardShape::default(),
                 origin: Point::ORIGIN,
+                shows_mil: false,
                 defaults: Defaults::default(),
+                pours_pass_edge: false,
                 kinds: BTreeMap::new(),
                 nets: Store::default(),
                 classes: Store::default(),
@@ -1361,6 +1346,7 @@ impl BoardBuilder {
                 dimension_file_records: Vec::new(),
                 smart_unions: Vec::new(),
                 rule_tented_pads: Default::default(),
+                hand_placed_strings: Default::default(),
                 component_classes: Vec::new(),
                 diff_pair_classes: Vec::new(),
                 polygon_classes: Vec::new(),
@@ -1410,6 +1396,10 @@ impl BoardBuilder {
     }
     pub fn origin(&mut self, p: Point) -> &mut Self {
         self.b.origin = p;
+        self
+    }
+    pub fn shows_mil(&mut self, yes: bool) -> &mut Self {
+        self.b.shows_mil = yes;
         self
     }
     /// Replace the snap grids (reader; Grid Manager, G menu). Not an object – no journal entry.
@@ -1545,14 +1535,7 @@ impl BoardBuilder {
         let Some(dm) = self.b.dimensions.get_mut(index) else {
             return false;
         };
-        let sh = |p: Point| Point::new(p.x + d.x, p.y + d.y);
-        for l in dm.lines.iter_mut() {
-            l.start = sh(l.start);
-            l.end = sh(l.end);
-        }
-        if let Some(t) = dm.text.as_mut() {
-            t.position = sh(t.position);
-        }
+        dm.shift(d);
         true
     }
     /// Replace the dimension at `index` by `d` with the `Dimensions6` record it was generated from (Properties edit of
@@ -1751,6 +1734,8 @@ impl BoardBuilder {
             paste_mask: Expansion::FromRules,
             clearance: None,
             connect: None,
+            connect_detail: ConnectDetail::default(),
+            layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
             read_sides: Default::default(),
         });
@@ -1786,6 +1771,8 @@ impl BoardBuilder {
             paste_mask: Expansion::None,
             clearance: None,
             connect: None,
+            connect_detail: ConnectDetail::default(),
+            layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
             read_sides: Default::default(),
         });
@@ -1892,6 +1879,8 @@ impl BoardBuilder {
             tented_bottom: false,
             flags: PrimFlags::default(),
             component: None,
+            connect: None,
+            connect_detail: ConnectDetail::default(),
         });
         // a new via follows the board's SolderMaskExpansion rule tenting (RefEDA; since 0.17.0)
         let t = self.b.vias.get(id).map(|v| self.b.via_tenting_by_rule(v));
@@ -2473,7 +2462,15 @@ impl BoardBuilder {
             x.pad = x.pad.and_then(|p| pad_map.get(&p).copied());
             self.b.regions.insert(x);
         }
-        copy!(texts, texts, TextId, Text);
+        for o in &parts.texts {
+            let n = TextId(self.alloc(ObjKind::Text));
+            let mut x = o.clone();
+            (x.id, x.component) = (n, Some(id));
+            self.b.texts.insert(x);
+            if parts.hand_placed.contains(&o.id) {
+                self.b.hand_placed_strings.insert(n);
+            }
+        }
         copy!(bodies, bodies, BodyId, Body);
         // vias of the footprint: the span counted on this board's stack, the mask opening of a "from rule" via as
         // this board's rules give it (what a file reader gives every via of the board)
@@ -2531,7 +2528,16 @@ impl BoardBuilder {
     /// (since Q-043; the copper is stale at the new place until the pour is poured again – the editor does that).
     /// Returns false for unknown IDs / kinds that cannot move.
     pub fn translate(&mut self, id: impl Into<ObjectId>, d: Point) -> bool {
-        let raw = id.into().0;
+        let id = id.into();
+        if d != Point::ORIGIN {
+            self.note_hand_placed(TextId(id.0));
+        }
+        self.shift(id, d)
+    }
+
+    /// [`BoardBuilder::translate`] of an object or of a part that goes along with its owner.
+    fn shift(&mut self, id: ObjectId, d: Point) -> bool {
+        let raw = id.0;
         let Some(k) = self.b.kinds.get(&raw).copied() else {
             return false;
         };
@@ -2564,7 +2570,7 @@ impl BoardBuilder {
                     x.position = x.position + d;
                 }
                 for p in parts {
-                    self.translate(p, d);
+                    self.shift(p, d);
                 }
             }
             ObjKind::Pad => {
@@ -2615,7 +2621,7 @@ impl BoardBuilder {
                     .map(|t| t.id)
                     .collect();
                 for t in owned {
-                    self.translate(t, d);
+                    self.shift(t.into(), d);
                 }
             }
             ObjKind::Text => {
@@ -2639,7 +2645,7 @@ impl BoardBuilder {
     /// [`Point::rotated`] (exact for multiples of 90°). A fill keeps its size and turns about its own centre.
     /// Returns false for anything that is not a component.
     pub fn rotate_component(&mut self, id: ComponentId, center: Point, deg: Angle) -> bool {
-        use crate::units::norm_deg;
+        use crate::units::{norm_deg, turned_arc};
         if self.b.kind_of(id) != Some(ObjKind::Component) {
             return false;
         }
@@ -2674,8 +2680,7 @@ impl BoardBuilder {
         for i in owned!(arcs) {
             if let Some(x) = self.arc_mut(i) {
                 x.center = r(x.center);
-                x.start_angle = norm_deg(x.start_angle + deg);
-                x.end_angle = norm_deg(x.end_angle + deg);
+                (x.start_angle, x.end_angle) = turned_arc(x.start_angle, x.end_angle, deg);
             }
         }
         for i in owned!(fills) {
@@ -2722,192 +2727,6 @@ impl BoardBuilder {
         for i in owned!(vias) {
             if let Some(x) = self.via_mut(i) {
                 x.position = r(x.position);
-            }
-        }
-        true
-    }
-
-    /// Flip a component to the other board side (RefEDA `L`): everything it owns is mirrored in X about the vertical
-    /// line through `axis_x` and moved to the opposite layer (copper top ↔ bottom, overlay / paste / mask sides,
-    /// a mechanical layer of a pair of `Stackup::mechanical_pairs` ↔ its partner – tracks, arcs, fills, regions and
-    /// texts; through-hole stacks swap top / bottom), texts toggle `mirrored`, angles become their mirror images, the
-    /// component's side flips and its rotation becomes `180 − rotation` (RefEDA's own flip; see
-    /// [`Component::rotation`], since 0.13.1 – was `360 − rotation`); 3D bodies are turned over (`rotation[2] + 180°`, see [`ComponentBody`], since 0.13.1); an extruded body only
-    /// mirrors its outline and keeps `rotation` ([`ComponentBody::extruded_origin`], Q-319).
-    /// Flipping twice restores every value; pad-only custom shapes go along (Q-289). Since 0.11.0 (additive).
-    pub fn flip_component(&mut self, id: ComponentId, axis_x: Coord) -> bool {
-        use crate::units::norm_deg;
-        if self.b.kind_of(id) != Some(ObjKind::Component) {
-            return false;
-        }
-        let c = id;
-        let n = self.b.copper_count();
-        let m = |p: Point| p.mirrored_x(axis_x);
-        let ma = |a: Angle| norm_deg(-a);
-        // a mechanical layer that has a partner (`Stackup::mechanical_pairs`: courtyard, fabrication, … of the two
-        // sides) goes to its partner – what the board's own tool does with a paired layer when a part changes sides
-        let pairs = self.b.stackup().mechanical_pairs.clone();
-        let fl = move |l: Layer| match l {
-            Layer::Mechanical(k) => pairs
-                .iter()
-                .find_map(|&(a, b)| {
-                    if a == k {
-                        Some(b)
-                    } else if b == k {
-                        Some(a)
-                    } else {
-                        None
-                    }
-                })
-                .map_or(l, Layer::Mechanical),
-            l => l.flipped(n),
-        };
-        macro_rules! owned {
-            ($store:ident) => {
-                self.b
-                    .$store
-                    .iter()
-                    .filter(|o| o.component == Some(c))
-                    .map(|o| o.id)
-                    .collect::<Vec<_>>()
-            };
-        }
-        if let Some(x) = self.component_mut(c) {
-            x.position = m(x.position);
-            // RefEDA stores a flipped part as 180° − θ (its own flip, oracle R20261103T0108: 180→0, 0→180, 90→90,
-            // 270→270): bottom placement = T · Rz(θ) · MirrorY (see `Component::rotation`). Was 360° − θ before 0.13.1.
-            x.rotation = norm_deg(180.0 - x.rotation);
-            x.side = x.side.flip();
-        }
-        for i in owned!(pads) {
-            if let Some(x) = self.pad_mut(i) {
-                x.position = m(x.position);
-                // world = T · R(θ) · local; its mirror image is T' · R(−θ) · Mx · local = T' · R(180° − θ) · My · local.
-                // RefEDA stores the second form (its own flip: pad 270° → 270°, i.e. 180° − θ; oracle R20261103T0108),
-                // so the pad-local frame is mirrored in Y (offset lands, chamfered corners, custom shapes, hole offset /
-                // slot angle – LGEO #21; 0.13.1, was R(−θ) · Mx – the same world geometry).
-                x.rotation = norm_deg(180.0 - x.rotation);
-                x.read_sides = x.read_sides.flipped();
-                if let Some(h) = x.hole.as_mut() {
-                    h.offset.y = -h.offset.y;
-                    if let HoleKind::Slot { rotation, .. } = &mut h.kind {
-                        *rotation = norm_deg(-*rotation);
-                    }
-                }
-                match &mut x.stack {
-                    PadStack::Smd { layer, shape } => {
-                        *layer = layer.flipped(n);
-                        mirror_pad_local_y(shape);
-                    }
-                    PadStack::Through {
-                        top,
-                        mid,
-                        bottom,
-                        per_layer,
-                        ..
-                    } => {
-                        for s in [&mut *top, &mut *mid, &mut *bottom] {
-                            mirror_pad_local_y(s);
-                        }
-                        for s in per_layer.values_mut() {
-                            mirror_pad_local_y(s);
-                        }
-                        std::mem::swap(top, bottom);
-                        if n > 0 {
-                            *per_layer = std::mem::take(per_layer)
-                                .into_iter()
-                                .map(|(k, v)| (n - 1 - k.min(n - 1), v))
-                                .collect();
-                        }
-                    }
-                }
-            }
-        }
-        for i in owned!(tracks) {
-            if let Some(x) = self.track_mut(i) {
-                x.start = m(x.start);
-                x.end = m(x.end);
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in owned!(arcs) {
-            if let Some(x) = self.arc_mut(i) {
-                x.center = m(x.center);
-                let (s, e) = (x.start_angle, x.end_angle);
-                x.start_angle = norm_deg(180.0 - e);
-                x.end_angle = norm_deg(180.0 - s);
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in owned!(fills) {
-            if let Some(x) = self.fill_mut(i) {
-                let mid = Point::new(
-                    (x.corner1.x + x.corner2.x) / 2,
-                    (x.corner1.y + x.corner2.y) / 2,
-                );
-                let nm = m(mid);
-                x.corner1 = nm + (x.corner1 - mid);
-                x.corner2 = nm + (x.corner2 - mid);
-                x.rotation = ma(x.rotation);
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in self.part_regions(c) {
-            if let Some(x) = self.region_mut(i) {
-                x.shape = Shape {
-                    outer: x.shape.outer.mirrored_x(axis_x),
-                    holes: x.shape.holes.iter().map(|h| h.mirrored_x(axis_x)).collect(),
-                };
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in owned!(texts) {
-            if let Some(x) = self.text_mut(i) {
-                x.position = m(x.position);
-                x.rotation = ma(x.rotation);
-                x.mirrored = !x.mirrored;
-                x.layer = fl(x.layer);
-            }
-        }
-        for i in owned!(bodies) {
-            if let Some(x) = self.body_mut(i) {
-                let extruded = x.model == crate::BodyModel::Extruded;
-                x.position = m(x.position);
-                // A 3D body is turned over, not mirrored: the flipped body is the half turn of the unflipped one about
-                // the line x = axis in the board mid-plane. With the bottom convention S = Rx(180°) (see
-                // `ComponentBody`) and Rx(180°)·Ry(180°) = Rz(180°) that is rotation[2] + 180° in both directions,
-                // tilt angles unchanged (L3D 8; 0.13.1 – was 360° − r, which left the body turned 180° on its pads).
-                // An extruded body is no model: its outline is mirrored, ROTZ stays and the origin is the centre of
-                // the mirrored outline's box (RefEDA session Item 6i, Q-319).
-                if !extruded {
-                    x.rotation[2] = norm_deg(x.rotation[2] + 180.0);
-                }
-                x.outline = x.outline.mirrored_x(axis_x);
-                if let Some(o) = x.extruded_origin() {
-                    x.position = o;
-                }
-                x.side = x.side.flip();
-                x.layer = x.layer.flipped(n);
-            }
-        }
-        // a via of the footprint: mirrored place, the span and the per-layer lands counted from the other side
-        for i in owned!(vias) {
-            if let Some(x) = self.via_mut(i) {
-                x.position = m(x.position);
-                if n > 0 {
-                    let f = |k: u8| n - 1 - k.min(n - 1);
-                    let (a, b) = (f(x.to), f(x.from));
-                    x.from = a;
-                    x.to = b;
-                    x.per_layer = std::mem::take(&mut x.per_layer)
-                        .into_iter()
-                        .map(|(k, v)| (f(k), v))
-                        .collect();
-                }
-                // a manual mask opening goes over with the via; a "from rule" via keeps what the rules give each side
-                if x.solder_mask != Expansion::FromRules {
-                    std::mem::swap(&mut x.tented_top, &mut x.tented_bottom);
-                }
             }
         }
         true
@@ -3054,6 +2873,9 @@ pub fn rotate_fill(c1: Point, c2: Point, center: Point, deg: Angle) -> (Point, P
     (c1 + d, c2 + d)
 }
 
+mod flip;
+mod hand_placed;
+
 #[cfg(test)]
 #[path = "board_plane_tests.rs"]
 mod plane_connection_tests;
@@ -3139,61 +2961,6 @@ impl ObjDesc {
             ObjKind::Polygon => "Polygon",
             ObjKind::Text => "Text",
             _ => "Object",
-        }
-    }
-}
-
-/// Mirror a pad shape about its own local x = 0 (the pad-local half of a flip): offset x negated, chamfered corner bits
-/// swapped left ↔ right (bit 0 top-left ↔ bit 1 top-right, bit 2 bottom-left ↔ bit 3 bottom-right), custom contours
-/// mirrored (orientation kept by `mirrored_x`).
-pub fn mirror_pad_local(s: &mut PadShape) {
-    match s {
-        PadShape::Simple { kind, offset, .. } => {
-            offset.x = -offset.x;
-            if let PadShapeKind::Chamfered { corners, .. } = kind {
-                let c = *corners;
-                *corners = (c & !0x0f)
-                    | ((c & 0x01) << 1)
-                    | ((c & 0x02) >> 1)
-                    | ((c & 0x04) << 1)
-                    | ((c & 0x08) >> 1);
-            }
-        }
-        PadShape::Custom { shape } => {
-            *shape = Shape {
-                outer: shape.outer.mirrored_x(0),
-                holes: shape.holes.iter().map(|h| h.mirrored_x(0)).collect(),
-            };
-        }
-    }
-}
-
-/// Mirror a pad shape's local frame in Y ((x, y) → (x, −y)): offset, chamfered corners (top ↔ bottom), custom
-/// contour. Used by `flip_component` since 0.13.1 (pad rotation 180° − θ, RefEDA's form); [`mirror_pad_local`] is the
-/// X variant.
-pub fn mirror_pad_local_y(s: &mut PadShape) {
-    match s {
-        PadShape::Simple { kind, offset, .. } => {
-            offset.y = -offset.y;
-            if let PadShapeKind::Chamfered { corners, .. } = kind {
-                let c = *corners;
-                *corners = (c & !0x0f)
-                    | ((c & 0x01) << 2)
-                    | ((c & 0x04) >> 2)
-                    | ((c & 0x02) << 2)
-                    | ((c & 0x08) >> 2);
-            }
-        }
-        PadShape::Custom { shape } => {
-            // My = R(180°) · Mx
-            *shape = Shape {
-                outer: shape.outer.mirrored_x(0).rotated(Point::ORIGIN, 180.0),
-                holes: shape
-                    .holes
-                    .iter()
-                    .map(|h| h.mirrored_x(0).rotated(Point::ORIGIN, 180.0))
-                    .collect(),
-            };
         }
     }
 }

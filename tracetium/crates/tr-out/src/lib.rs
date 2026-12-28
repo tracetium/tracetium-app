@@ -22,6 +22,7 @@ pub mod image;
 pub mod ipc2581;
 pub mod netlist;
 pub mod odbpp;
+mod odbpp_rout;
 pub mod pads;
 pub mod pdf;
 pub mod plane;
@@ -31,6 +32,8 @@ pub mod silk_clip;
 pub mod synth;
 pub mod ttfont;
 pub mod unused;
+#[cfg(feature = "xlsx")]
+pub mod workbook;
 
 use gerber::GerberOptions;
 use image::OutLayer;

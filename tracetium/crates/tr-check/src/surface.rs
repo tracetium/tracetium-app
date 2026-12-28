@@ -75,8 +75,19 @@ impl Set {
     /// The objects with an item near the box.
     fn near(&self, bb: BBox) -> BTreeSet<u64> {
         let mut out = self.big.clone();
-        for x in bb.min.x.div_euclid(CELL)..=bb.max.x.div_euclid(CELL) {
-            for y in bb.min.y.div_euclid(CELL)..=bb.max.y.div_euclid(CELL) {
+        let xs = bb.min.x.div_euclid(CELL)..=bb.max.x.div_euclid(CELL);
+        let ys = bb.min.y.div_euclid(CELL)..=bb.max.y.div_euclid(CELL);
+        // a box over more cells than are filled (a limit as large as the board): the filled ones alone
+        if (xs.end() - xs.start() + 1) * (ys.end() - ys.start() + 1) > self.cells.len() as i64 {
+            for ((x, y), v) in &self.cells {
+                if xs.contains(x) && ys.contains(y) {
+                    out.extend(v);
+                }
+            }
+            return out;
+        }
+        for x in xs {
+            for y in ys.clone() {
                 out.extend(self.cells.get(&(x, y)).into_iter().flatten());
             }
         }
