@@ -16,8 +16,12 @@ tr-ui = { path = "../tr-ui" }
 tr-edit = { path = "../tr-edit" }
 tr-conn = { path = "../tr-conn" }
 tr-pdn-tree = { path = "../tr-pdn-tree" }
+tr-pdn-ac = { path = "../tr-pdn-ac" }
+tr-pdn-report = { path = "../tr-pdn-report" }
 tr-check = { path = "../tr-check" }
 tr-render = { path = "../tr-render" }
+# get_mcad_snapshot and `tracetium --mcad-snapshot` (Q-237)
+tr-mcad = { path = "../tr-mcad" }
 tr-model = { workspace = true }
 serde_json = { workspace = true }
 egui = "0.36"

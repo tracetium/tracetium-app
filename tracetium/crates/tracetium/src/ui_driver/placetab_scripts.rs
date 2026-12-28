@@ -62,8 +62,8 @@ pub(super) fn placetabp(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitLabel(paused.clone(), 1),
         ),
         k(
-            "Properties shows the comment state",
-            Step::WaitLabel(c("— (none in the library part)"), 1),
+            "Properties › Comment holds the part\'s name (RES has none in the library)",
+            Step::WaitLabel(c("RES"), 1),
         ),
         k(
             "click while paused (places nothing)",
@@ -969,10 +969,7 @@ pub(super) fn placetabw(arg: &str) -> Option<Vec<(String, Step)>> {
         k("settle", Step::Frames(3)),
         key("Tab pauses the bus placement", egui::Key::Tab),
         k("paused", Step::WaitLabel(paused.clone(), 1)),
-        k(
-            "Properties › Width combo (Medium)",
-            Step::Click(c("Medium")),
-        ),
+        k("Properties › Width combo (Small)", Step::Click(c("Small"))),
         k("settle (list open)", Step::Frames(5)),
         k("Width list › Smallest", Step::Click(c("Smallest"))),
         k("settle", Step::Frames(5)),

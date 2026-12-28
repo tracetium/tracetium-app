@@ -1,4 +1,4 @@
-//! Editing a closed outline (QUEUE Q-043, spec §2.1): the geometry behind the vertex / edge handles of polygon pours
+//! Editing a closed outline: the geometry behind the vertex / edge handles of polygon pours
 //! and the board shape. Everything here is pure geometry on a [`Contour`]; it knows nothing about copper or layers.
 //!
 //! Vocabulary: edge `i` runs from vertex `i` to vertex `i + 1` (wrapping). An arc edge is stored on its start vertex

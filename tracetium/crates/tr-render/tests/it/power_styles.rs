@@ -1,4 +1,4 @@
-//! QUEUE Q-056 (P-schematic-0060): every power port draws the symbol of its Style – 11 styles (Circle, Arrow, Bar, Wave,
+//! Every power port draws the symbol of its Style – 11 styles (Circle, Arrow, Bar, Wave,
 //! Power Ground, Signal Ground, Earth, GOST Arrow / Power Ground / Earth / Bar) – on the canvas and on the Smart PDF
 //! page, and is hit on that symbol. Synthetic sheet, no private data. Glyph proportions are UNVERIFIED (no oracle).
 use egui::{Context, LayerId, Pos2, Rect, Shape};

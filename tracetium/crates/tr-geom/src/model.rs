@@ -10,6 +10,8 @@ use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
 use crate::board_edge::{self, BoardEdge};
 use crate::boolean::{self, Shapes};
 use crate::check::{chord_slack, short_of, EDGE_SLACK};
+use crate::contours::rings_of;
+pub use crate::contours::{poly_of, ring_of};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 pub use crate::land_connect::connect_of;
@@ -132,20 +134,7 @@ pub enum TextCopper {
     Box,
 }
 
-/// Closed ring of a contour; arcs flattened with chord error ≤ `tol`.
-pub fn ring_of(c: &Contour, tol: Coord) -> Vec<Pt> {
-    c.flatten(tol)
-}
-
-/// tr-model area → geometry polygon (even-odd rings).
-pub fn poly_of(s: &tr_model::Shape, tol: Coord) -> Poly {
-    Poly {
-        outer: ring_of(&s.outer, tol),
-        holes: s.holes.iter().map(|h| ring_of(h, tol)).collect(),
-    }
-}
-
-/// Pad copper shape at `pos` rotated by `rot` (degrees).
+/// Pad copper shape at `pos` rotated by `rot` (degrees). A custom shape without a corner is a point.
 pub fn pad_shape(ps: &PadShape, pos: Pt, rot: f64) -> Shape {
     match ps {
         PadShape::Simple {
@@ -238,6 +227,9 @@ pub fn pad_shape(ps: &PadShape, pos: Pt, rot: f64) -> Shape {
                 }
             }
         }
+        PadShape::Custom { shape } if shape.outer.vertices.is_empty() => {
+            Shape::Circle { c: pos, r: 0 }
+        }
         PadShape::Custom { shape } => {
             let moved = tr_model::Shape {
                 outer: shape.outer.rotated(Pt::new(0, 0), rot).translated(pos),
@@ -281,9 +273,12 @@ fn group_parts_h(items: Vec<(LayerId, Shape, PartTag)>) -> Vec<Part> {
         .collect()
 }
 
-/// A pad land that is no copper at all (zero size).
+/// A pad land that is no copper at all (zero size, or a custom shape without a corner).
 fn degenerate_land(s: &PadShape) -> bool {
-    matches!(s, PadShape::Simple { size_x, size_y, .. } if *size_x <= 0 || *size_y <= 0)
+    match s {
+        PadShape::Simple { size_x, size_y, .. } => *size_x <= 0 || *size_y <= 0,
+        PadShape::Custom { shape } => shape.outer.vertices.is_empty(),
+    }
 }
 
 /// Per-layer shapes of a pad incl. its drill (DESIGN.md §6b): the land where
@@ -495,9 +490,13 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
             // the computed fill (if poured) is copper; all pieces as one even-odd area
             let fill = p.fill.as_ref().filter(|f| !f.is_empty())?;
             let mut rings: Vec<Vec<Pt>> = Vec::new();
-            for s in fill {
+            // a piece without a corner (a damaged file) is no copper
+            for s in fill.iter().filter(|s| !s.outer.vertices.is_empty()) {
                 rings.push(ring_of(&s.outer, CONTOUR_TOL));
-                rings.extend(s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL)));
+                rings.extend(rings_of(&s.holes, CONTOUR_TOL));
+            }
+            if rings.is_empty() {
+                return None;
             }
             let outer = rings.remove(0);
             one(
@@ -616,7 +615,7 @@ pub fn copper_ref(b: &Board, id: ObjectId) -> Option<CopperRef<'_>> {
         ObjKind::Fill => CopperRef::Fill(b.fill(FillId(raw))?),
         ObjKind::Region => {
             let r = b.region(RegionId(raw))?;
-            if r.kind != RegionKind::Copper || r.flags.keepout {
+            if !r.kind.rules_as_copper() || r.flags.keepout {
                 return None;
             }
             CopperRef::Region(r)
@@ -906,7 +905,7 @@ pub(crate) fn is_copper_obj(c: &CopperRef<'_>) -> bool {
         CopperRef::Track(t) => !t.flags.keepout,
         CopperRef::Arc(t) => !t.flags.keepout,
         CopperRef::Fill(t) => !t.flags.keepout,
-        CopperRef::Region(r) => r.kind == RegionKind::Copper && !r.flags.keepout,
+        CopperRef::Region(r) => r.kind.rules_as_copper() && !r.flags.keepout,
         _ => true,
     }
 }
@@ -1933,8 +1932,8 @@ pub fn pour_all(g: &mut GeomBoard, b: &mut tr_model::BoardBuilder, rule: &dyn Cl
     }
 }
 
-/// The area a polygon may pour into: its outline ∩ board outline − board
-/// cut-outs − polygon cut-out regions on its layer − keepouts that restrict
+/// The area a polygon may pour into: its outline ∩ board outline
+/// (see [`Board::pours_pass_edge`]) − board cut-outs − polygon cut-out regions on its layer − keepouts that restrict
 /// pours on its layer.
 pub fn zone_of(b: &Board, p: &tr_model::Polygon, tol: Coord) -> Zone {
     zone_of_slits(b, p, tol, OUTLINE_SLITS)
@@ -1967,7 +1966,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // circumscribed N-gon of the rule (`boolean::ngon_erode`), as RefEDA does
     // (main's R3 corpus comparison, run 15): straight edges then keep between
     // the rule and rule / cos(π/N) (≤ rule + tol) depending on direction.
-    if !b.outline().is_empty() {
+    if !b.outline().is_empty() && (edge > 0 || !b.pours_pass_edge()) {
         let d = edge + slack + arc_extra(b.outline());
         let o = if edge > 0 {
             boolean::ngon_erode(&poly(b.outline()), d, tol)
@@ -1976,11 +1975,12 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
+    let cut_edge = crate::pour_edge::cutout_gap(b, p, edge);
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {
-            if edge > 0 {
-                boolean::ngon_dilate(&poly(c), edge + slack + arc_extra(c), tol)
+            if cut_edge > 0 {
+                boolean::ngon_dilate(&poly(c), cut_edge + slack + arc_extra(c), tol)
             } else {
                 boolean::inflated_area(&poly(c), arc_extra(c).max(boolean::GRID), tol)
             }
@@ -1988,7 +1988,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         .collect();
     // zero-area contour parts (outline slits / spikes, flat cut-outs) are
     // lost by the overlay but measured by the board-edge check (run 24)
-    let lost_hw = |c: &Contour| {
+    let lost_hw = |c: &Contour, edge: Coord| {
         if edge > 0 {
             edge + slack + arc_extra(c)
         } else {
@@ -1999,7 +1999,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(b.outline(), tol),
             true,
-            lost_hw(b.outline()),
+            lost_hw(b.outline(), edge),
             tol,
         ));
     }
@@ -2007,7 +2007,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(c, tol),
             false,
-            lost_hw(c),
+            lost_hw(c, cut_edge),
             tol,
         ));
     }
@@ -2098,7 +2098,7 @@ pub fn keepout_ids(b: &Board) -> std::collections::BTreeSet<u64> {
     s.extend(
         b.regions()
             .iter()
-            .filter(|t| t.kind == RegionKind::Copper && is_keepout_for(t.layer, &t.flags, None))
+            .filter(|t| t.kind.rules_as_copper() && is_keepout_for(t.layer, &t.flags, None))
             .map(|t| t.id.0),
     );
     s
@@ -2117,7 +2117,7 @@ pub fn is_keepout_prim(b: &Board, id: ObjectId) -> bool {
         return is_keepout_for(t.layer, &t.flags, None);
     }
     if let Some(t) = b.region(RegionId(id.0)) {
-        return t.kind == RegionKind::Copper && is_keepout_for(t.layer, &t.flags, None);
+        return t.kind.rules_as_copper() && is_keepout_for(t.layer, &t.flags, None);
     }
     false
 }
@@ -2172,7 +2172,7 @@ pub fn keepout_prims(
     for r in b
         .regions()
         .iter()
-        .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
+        .filter(|r| r.kind.rules_as_copper() && ko(r.layer, &r.flags))
     {
         out.push((
             Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
@@ -2266,7 +2266,8 @@ pub type KeepoutPrim = (
 
 /// Keep-out primitives of the board with their ids: (id, copper layer it
 /// restricts – `None` = every copper layer (Keep-Out layer), shape, rule-query
-/// kind, component).
+/// kind, component). A named region with the keep-out flag is left out: pours
+/// avoid it ([`keepout_prims`]), the rule check says nothing (Q-520, measured).
 pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
     let on = |l: Layer| if l == Layer::KeepOut { None } else { Some(l) };
     let ko = |l: Layer, f: &tr_model::PrimFlags| is_keepout_for(l, f, None);
@@ -2312,7 +2313,8 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
     for r in b
         .regions()
         .iter()
-        .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
+        .filter(|r| r.kind.rules_as_copper() && ko(r.layer, &r.flags))
+        .filter(|r| r.kind != RegionKind::Named || !r.flags.keepout)
     {
         out.push((
             gid(r.id),

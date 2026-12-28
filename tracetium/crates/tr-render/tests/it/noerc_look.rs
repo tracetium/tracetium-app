@@ -1,4 +1,4 @@
-//! QUEUE Q-228: a No ERC marker is drawn as measured in the reference – the glyph of its stored `Symbol` (Thin / Thick
+//! A No ERC marker is drawn as measured in the reference – the glyph of its stored `Symbol` (Thin / Thick
 //! / Small Cross, Checkbox, Triangle; `tr_render::noerc`), on screen and in the vector output. The layout of the
 //! reference scratch sheet: the five markers at x = 1000 + 400·i mil, y = 1000 mil, Orientation 1. Synthetic objects
 //! only.

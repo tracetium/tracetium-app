@@ -1,5 +1,6 @@
 //! Open project state: document list, loaded sheets, per-document views.
 
+use tr_io_refeda::library_name::same_name;
 use tr_model::sch::{DocKind, Project, SchKind, Sheet};
 use tr_render::View;
 
@@ -21,11 +22,17 @@ pub struct LoadedBoard {
     /// is left out of `scene` and kept in `ghost_meshes`, drawn at 30 %.
     pub ghost: Vec<tr_model::PolygonId>,
     pub ghost_meshes: Vec<tr_render::board::LayerMesh>,
+    /// The data at the pointer (Q-495).
+    pub cursor_info: crate::cursor_info::CursorInfo,
 }
 
 impl LoadedBoard {
     pub fn board(&self) -> &tr_model::Board {
         &self.ed.board
+    }
+    /// `scene` when it shows the board as it is, with every pour in it.
+    pub fn whole_scene(&self) -> Option<&tr_render::board::BoardScene> {
+        (self.scene_rev == self.ed.revision && self.ghost.is_empty()).then_some(&self.scene)
     }
     /// Rebuild the tessellated scene after a model change.
     pub fn refresh(&mut self) {
@@ -34,13 +41,13 @@ impl LoadedBoard {
         }
     }
     fn rebuild_scene(&mut self) {
-        if self.ghost.is_empty() {
-            self.scene = tr_render::board::build_scene(&self.ed.board);
-            self.ghost_meshes.clear();
-        } else {
-            (self.scene, self.ghost_meshes) =
-                tr_render::board::build_scene_ghosted(&self.ed.board, &self.ghost);
-        }
+        // pours the edit left alone keep their triangles: cutting a large one again takes seconds
+        (self.scene, self.ghost_meshes) = tr_render::board::rebuild_scene(
+            &self.ed.board,
+            &self.ghost,
+            &self.scene,
+            &self.ghost_meshes,
+        );
         self.scene_rev = self.ed.revision;
     }
     /// Say which pours are drawn ghosted from now on (an empty list = none); the scene follows at once.
@@ -142,6 +149,8 @@ pub struct OpenProject {
     pub cross: crate::cross_map::CrossCache,
     /// What Cross Select Mode has carried over ([`crate::cross_select`]). Session state.
     pub(crate) cross_seen: Option<crate::cross_select::Seen>,
+    /// The colours of nets set with View › Set Net Colors ([`crate::net_colours`]). Session state, never in a file.
+    pub net_colours: crate::net_colours::NetColours,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -375,6 +384,7 @@ impl OpenProject {
             loads: 0,
             cross: Default::default(),
             cross_seen: None,
+            net_colours: Default::default(),
             kicad,
         })
     }
@@ -427,8 +437,12 @@ impl OpenProject {
             let path = self.resolve(doc);
             let r = match &self.kicad {
                 Some(k) => k.sheet(doc).map(tr_edit::SheetEditor::new),
-                None => tr_io_refeda::schdoc::read_schdoc(&path)
-                    .map(tr_edit::SheetEditor::new)
+                None => tr_io_refeda::schdoc::read_schdoc_reported(&path)
+                    .map(|(sheet, notes)| {
+                        let part = crate::reader_notes::Part::Harness;
+                        self.reader_notes.add(&path, part, notes);
+                        tr_edit::SheetEditor::new(sheet)
+                    })
                     .map_err(|e| format!("{}: {e}", path.display())),
             };
             self.sheets.insert(doc.to_string(), r);
@@ -449,6 +463,13 @@ impl OpenProject {
         self.new_docs.contains_key(doc)
             || matches!(self.sheets.get(doc), Some(Ok(e)) if e.is_dirty())
             || matches!(self.boards.get(doc), Some(Ok(b)) if b.ed.is_dirty())
+    }
+
+    /// File › Save has something to write for a document: its changes, or what every save repairs in a board file of an
+    /// earlier version ([`tr_io_refeda::pcbdoc::PcbReadStats::repaired_by_save`]; the board is not modified by that).
+    pub fn can_save(&self, doc: &str) -> bool {
+        self.is_dirty(doc)
+            || matches!(self.boards.get(doc), Some(Ok(b)) if b.stats.repaired_by_save)
     }
 
     /// The selected dimensions of a board document that are still valid (see [`Project::board_dim_selection`]).
@@ -509,18 +530,21 @@ impl OpenProject {
                 sel.clear();
             }
             return Ok(format!(
-                "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting)",
+                "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting){}",
                 path.display(),
                 st.patched,
                 st.added,
-                st.deleted
+                st.deleted,
+                st.notes_text()
             ));
         }
         lb.ed.mark_saved();
+        lb.stats.repaired_by_save = false;
         Ok(format!(
-            "Saved {} ({} objects changed)",
+            "Saved {} ({} objects changed){}",
             path.display(),
-            st.patched
+            st.patched,
+            st.notes_text()
         ))
     }
 
@@ -600,6 +624,7 @@ impl OpenProject {
                             cutout_watch: Default::default(),
                             ghost: Vec::new(),
                             ghost_meshes: Vec::new(),
+                            cursor_info: Default::default(),
                             stats: Default::default(),
                         })
                         .ok_or_else(|| format!("{lib}: no footprint {name}")),
@@ -636,6 +661,7 @@ impl OpenProject {
                         cutout_watch: Default::default(),
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
+                        cursor_info: Default::default(),
                     }
                 });
                 self.boards.insert(doc.to_string(), r);
@@ -652,6 +678,7 @@ impl OpenProject {
                         cutout_watch: Default::default(),
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
+                        cursor_info: Default::default(),
                         stats,
                     }
                 })
@@ -728,23 +755,6 @@ impl OpenProject {
     }
 }
 
-/// Child sheet file named by the sheet symbol under `p` (world), if any.
-pub fn sheet_symbol_target(sheet: &Sheet, p: tr_model::units::Point) -> Option<String> {
-    for sym in sheet.of_kind(SchKind::SheetSymbol) {
-        let Some(c) = sym.corner else { continue };
-        let r = tr_model::units::Rect::new(sym.location, c);
-        if r.contains(p) {
-            if let Some(f) = sheet
-                .children(sym.id)
-                .find(|o| o.kind == SchKind::SheetFileName)
-            {
-                return Some(f.text.clone());
-            }
-        }
-    }
-    None
-}
-
 impl OpenProject {
     /// Load a schematic library document once (R5).
     pub fn load_lib(
@@ -794,18 +804,33 @@ impl OpenProject {
     }
 }
 
+/// The name of a new item of a library that holds `names`: `typed` when it is free, else `<stem><n>` with the first
+/// free n.
+fn new_item_name(typed: &str, stem: &str, names: &[String]) -> Result<String, String> {
+    let taken = |n: &str| names.iter().any(|x| same_name(x, n));
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return (1..)
+            .map(|n| format!("{stem}{n}"))
+            .find(|n| !taken(n))
+            .ok_or_else(|| "Not added – no free name".to_string());
+    }
+    if taken(typed) {
+        return Err(format!("Not added – the library already has {typed}"));
+    }
+    Ok(typed.to_string())
+}
+
 impl OpenProject {
-    /// SCH Library › Add (R5): a new component `Component_<n>` (first free n) written into the library at once.
-    pub fn add_lib_component(&mut self, doc: &str) -> Result<String, String> {
+    /// SCH Library › Add (R5): a new component named `typed`, or `Component_<n>` (first free n) when nothing was typed,
+    /// written into the library at once.
+    pub fn add_lib_component(&mut self, doc: &str, typed: &str) -> Result<String, String> {
         let path = self.resolve(doc);
         let names: Vec<String> = match self.load_lib(doc) {
             Ok(l) => l.iter().map(|c| c.name.clone()).collect(),
             Err(e) => return Err(e.clone()),
         };
-        let name = (1..)
-            .map(|n| format!("Component_{n}"))
-            .find(|n| !names.iter().any(|x| x.eq_ignore_ascii_case(n)))
-            .unwrap();
+        let name = new_item_name(typed, "Component_", &names)?;
         let t = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         tr_io_refeda::schlib::add_schlib_component(&t, &name, &path)
             .map_err(|e| format!("Not added – {}: {e}", path.display()))?;
@@ -855,7 +880,7 @@ impl PinSide {
     }
     /// The pin's orientation bits (`PinConglomerate` & 3): the electrical end points away from the body
     /// ([`tr_model::sch::SchObject::pin_end`] = location + length in this direction, y up).
-    fn orientation(self) -> u8 {
+    pub(crate) fn orientation(self) -> u8 {
         match self {
             PinSide::Right => 0,
             PinSide::Top => 1,
@@ -1099,7 +1124,7 @@ impl OpenProject {
                 Ok(l) => l.iter().map(|c| c.name.clone()).collect(),
                 Err(e) => return Err(Failed(e.clone())),
             };
-            if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            if names.iter().any(|n| same_name(n, name)) {
                 return Err(Invalid(format!("{d} already has a part {name}")));
             }
         }
@@ -1355,18 +1380,15 @@ impl OpenProject {
 }
 
 impl OpenProject {
-    /// PCB Library › Add (R5): a new empty footprint `PCBComponent_<n>` (the reference's default name pattern) written
-    /// into the library at once.
-    pub fn add_footprint(&mut self, doc: &str) -> Result<String, String> {
+    /// PCB Library › Add (R5): a new empty footprint named `typed`, or `PCBComponent_<n>` (the reference's default name
+    /// pattern) when nothing was typed, written into the library at once.
+    pub fn add_footprint(&mut self, doc: &str, typed: &str) -> Result<String, String> {
         let path = self.resolve(doc);
         let names: Vec<String> = match self.load_fplib(doc) {
             Ok(l) => l.iter().map(|f| f.name.clone()).collect(),
             Err(e) => return Err(e.clone()),
         };
-        let name = (1..)
-            .map(|n| format!("PCBComponent_{n}"))
-            .find(|n| !names.iter().any(|x| x.eq_ignore_ascii_case(n)))
-            .unwrap();
+        let name = new_item_name(typed, "PCBComponent_", &names)?;
         let t = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         tr_io_refeda::pcblib::add_pcblib_footprint(&t, &name, &path)
             .map_err(|e| format!("Not added – {}: {e}", path.display()))?;

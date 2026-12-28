@@ -9,6 +9,7 @@
 //! for simple pads and vias; the item of a single layer keeps the conductors of its other values and that is reported.
 //! A copy and a flipped land have no points of their own, so their records say that nothing was moved.
 use crate::moved_conductors::Points;
+use crate::pcbdoc::Rec;
 use std::collections::HashMap;
 use tr_model::units::from_refeda;
 use tr_model::{ConnectDetail, ConnectStyle, LayerConnect, LayerConnects};
@@ -66,6 +67,8 @@ fn i32_at(b: &[u8], at: usize) -> Option<i32> {
 fn item_range(r: &[u8], place: &Place, plain: usize) -> Option<std::ops::Range<usize>> {
     let count = match r.get(place.count) {
         Some(n) if r.len() > plain => usize::from(*n),
+        // items announced in a record too short to hold them: damaged, never "no items"
+        Some(n) if *n != 0 => return None,
         _ => 0,
     };
     let from = place.size + 4;
@@ -239,6 +242,30 @@ pub(crate) fn pad_can_be_copied(record: &[u8]) -> bool {
         .is_some_and(|geometry| items(geometry, &PAD, PAD_PLAIN).is_some())
 }
 
+/// A pad or via record of a copied component keeps no conductors moved by hand (`g` = where its head starts). One whose
+/// own connection cannot be read is refused, the copy would silently get it.
+pub(crate) fn forget_moved_on_copy(rec: Rec, r: &mut [u8], g: usize) -> crate::Result<()> {
+    let unreadable = |what: &str| {
+        crate::Error::Format(format!(
+            "a copied component has a {what} whose own polygon connection cannot be read"
+        ))
+    };
+    match rec {
+        Rec::Pads => {
+            let geometry = crate::pcbwrite::masks::pad_geometry(r)?;
+            items(geometry, &PAD, PAD_PLAIN).ok_or_else(|| unreadable("pad"))?;
+            forget_moved_on_pad(geometry);
+        }
+        Rec::Vias => {
+            let record = r.get_mut(g..).ok_or_else(|| unreadable("via"))?;
+            via_connect(record).map_err(|_| unreadable("via"))?;
+            forget_moved_on_via(record);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub(crate) fn forget_moved_on_pad(geometry: &mut [u8]) {
     forget_moved(geometry, &PAD, PAD_PLAIN);
 }
@@ -247,19 +274,19 @@ pub(crate) fn forget_moved_on_via(record: &mut [u8]) {
     forget_moved(record, &VIA, VIA_PLAIN);
 }
 
-/// In a copied record of any kind; `head` = where its head (a pad's geometry block) starts.
-pub(crate) fn forget_moved_in(rec: crate::pcbdoc::Rec, record: &mut [u8], head: usize) {
+/// In a pad or via record of the file itself; `head` = where its head (a pad's geometry block) starts.
+pub(crate) fn forget_moved_in(rec: Rec, record: &mut [u8], head: usize) {
     let end = match rec {
-        crate::pcbdoc::Rec::Pads => {
+        Rec::Pads => {
             i32_at(record, head - 4).and_then(|n| head.checked_add(usize::try_from(n).ok()?))
         }
-        crate::pcbdoc::Rec::Vias => Some(record.len()),
+        Rec::Vias => Some(record.len()),
         _ => None,
     };
     let Some(block) = end.and_then(|end| record.get_mut(head..end)) else {
         return;
     };
-    if rec == crate::pcbdoc::Rec::Pads {
+    if rec == Rec::Pads {
         forget_moved_on_pad(block);
     } else {
         forget_moved_on_via(block);
