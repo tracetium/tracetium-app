@@ -33,9 +33,8 @@ const M1_ROW_X: [f64; 20] = [
 ];
 const M1_ROW_Y: f64 = 75.438;
 /// M1 scenario step 10: what the save of PCB1 reports as added – 20 components with 2 pads, a silk line, a
-/// designator and a comment string each (120 records) and the two free pads (the 18 net records are not part of
-/// this count).
-const M1_SAVED: &str = "122 added, 0 deleted";
+/// designator and a comment string each (120 records), the two free pads and the 18 nets.
+const M1_SAVED: &str = "140 added, 0 deleted";
 
 /// The part of a canvas rect a scripted pointer may use: the canvas minus the Active Bar band at its top
 /// (tr_ui::activebar::BAR_BAND, full width – the bar is centred and its width depends on the editor).
@@ -19605,8 +19604,9 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 key("close the menu (Escape)", egui::Key::Escape),
                 k(
-                    "click a free spot inside the first pour (600,650) mil",
-                    Step::ClickWorld(pcb.clone(), 600.0, 650.0),
+                    // not on the designator of R1 at (600,640) mil: a click there selects the designator
+                    "click a free spot inside the first pour (300,650) mil",
+                    Step::ClickWorld(pcb.clone(), 300.0, 650.0),
                 ),
                 k(
                     "Properties shows the polygon pour",
