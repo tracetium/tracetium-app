@@ -65,7 +65,8 @@ pub struct RouteSession {
 }
 
 /// The sizes chosen for Interactive Routing on a board: what was typed in the panel and where keys `3` and `4` stand.
-/// The board keeps them when the command ends, so the next one starts with them; Use rule values clears them.
+/// The board keeps them when the command ends, so the next one starts with them; Use rule values clears them. Min and Max
+/// are kept as such: their numbers are those of the net being routed ([`RouteSession::settings`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RouteSizes {
     width: Option<tr_model::Coord>,
@@ -433,14 +434,22 @@ impl RouteSession {
     ) -> tr_route::router::RouteSettings {
         let mut s =
             tr_route::router::RouteSettings::from_rules(board, net, layer, self.mode.router());
-        if let Some(w) = self.width {
+        // Min and Max are the ones of the rule for this net and layer; only a typed size is a fixed number
+        use super::RulePick::{Max, Min};
+        if let Some(p @ (Min | Max)) = self.width_pick {
+            s.width = p.of(board.width_rule(net, tr_model::Layer::Copper(layer)), None);
+        } else if let Some(w) = self.width {
             s.width = w;
         }
-        if let Some(d) = self.via.0 {
-            s.via_diameter = d;
-        }
-        if let Some(h) = self.via.1 {
-            s.via_hole = h;
+        if let Some(p @ (Min | Max)) = self.via_pick {
+            let (d, h) = board.via_style(net);
+            (s.via_diameter, s.via_hole) = (p.of(d, None), p.of(h, None));
+        } else {
+            // (a typed diameter leaves the hole to the rule, and the other way round)
+            let typed = self.via_pick == Some(super::RulePick::User);
+            let (d, h) = if typed { self.user_via } else { self.via };
+            s.via_diameter = d.unwrap_or(s.via_diameter);
+            s.via_hole = h.unwrap_or(s.via_hole);
         }
         match self.corner {
             RouteCorner::C45 => {}
