@@ -4583,6 +4583,8 @@ mod bodies;
 pub(crate) mod masks;
 #[path = "pcbwrite_text_place.rs"]
 pub(crate) mod text_place;
+#[path = "pcbwrite_wide.rs"]
+mod wide;
 use bodies::{finish_extruded_body, old_form_to_board};
 use text_place::blank_text_record;
 
@@ -4719,6 +4721,13 @@ fn write_pcbdoc_on(
         streams.push((n, data));
     }
     let mut kept_dims = crate::pcbwrite_dims::KeptRecords::new();
+    if edited
+        .texts()
+        .iter()
+        .any(|t| t.text.chars().any(|c| c > '\u{ff}'))
+    {
+        wide::add_table(&mut streams)?;
+    }
     let mut stats = PcbWriteStats {
         patched: plan.len(),
         deleted: removed,
@@ -5207,22 +5216,18 @@ fn write_pcbdoc_on(
     };
     let model_angles = angles::of_body_records(edited, &map);
     let mut wide_done: std::collections::HashSet<u32> = Default::default();
+    let mut wide_edited = false;
     for (name, data) in streams.iter_mut() {
         let key = name.trim_start_matches('/');
         if key == "WideStrings6/Data"
             && !(wide_new.is_empty() && wide_add.is_empty() && clone_wide_add.is_empty())
         {
             *data = with_wide_strings(data, &wide_new, &mut wide_done)?;
+            wide_edited = true;
             // entries of added texts (board Place › String) and copied component texts: appended with the next free
             // indices
             for (ix, t) in wide_add.iter().chain(&clone_wide_add) {
-                let mut units: Vec<u16> = t.encode_utf16().collect();
-                units.push(0);
-                data.extend(ix.to_le_bytes());
-                data.extend(((units.len() * 2) as u32).to_le_bytes());
-                for u in units {
-                    data.extend(u.to_le_bytes());
-                }
+                wide::push_entry(data, *ix, t);
             }
             stats.streams.push(name.clone());
             continue;
@@ -5597,6 +5602,10 @@ fn write_pcbdoc_on(
         out.extend_from_slice(&data[end..]);
         *data = out;
         stats.streams.push(key.to_string());
+    }
+    // an unchanged table keeps its header as read (bytes the model does not hold are not dropped)
+    if wide_edited {
+        wide::count_entries(&mut streams)?;
     }
     // an edited text without a Unicode entry is read from its 8-bit string: Latin-1 only
     for (ix, t) in &wide_new {
