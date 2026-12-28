@@ -205,11 +205,6 @@ fn a_position_beyond_the_coordinate_range_is_an_error() {
             let bad = replaced(&sheet, "/FileHeader", "|X1=300", &format!("|{key}={n}"));
             refused(read_schdoc_bytes("t.SchDoc", &bad).unwrap_err(), key);
         }
-        // the harness objects are dropped, as with any damage of their stream
-        let harness = sheet_with_additional("2");
-        let bad = replaced(&harness, "/Additional", "|X2=300", &format!("|X2={n}"));
-        let s = read_schdoc_bytes("t.SchDoc", &bad).unwrap();
-        assert_eq!((s.additional.len(), s.objects.len()), (0, 2));
         let data = [
             stream(&sample_schlib(), "/RES/Data"),
             rec(&format!("|RECORD=6|LOCATIONCOUNT=1|X1={n}|Y1=0")),
@@ -228,11 +223,54 @@ fn a_position_beyond_the_coordinate_range_is_an_error() {
         let bad = replaced(&sheet, "/FileHeader", "|X1=300", &more);
         refused(read_schdoc_bytes("t.SchDoc", &bad).unwrap_err(), key);
     }
-    // the last number in the range, and a key that is no length
+    // the last number in the range, also as a larger one less a fraction, and a key that is no length
+    let more = format!("|X1={}|X1_Frac=-100000", last + 1);
+    let good = replaced(&sheet, "/FileHeader", "|X1=300", &more);
+    let s = read_schdoc_bytes("t.SchDoc", &good).unwrap();
+    assert_eq!(s.objects[1].points[0].x, last * 25_400_000);
     let more = format!("|X1={last}|UniqueID=99999999999999999999");
     let good = replaced(&sheet, "/FileHeader", "|X1=300", &more);
     let s = read_schdoc_bytes("t.SchDoc", &good).unwrap();
     assert_eq!(s.objects[1].points[0].x, last * 25_400_000);
+}
+
+/// Of the harness objects only the damaged ones are left out, with those they own; the rest stays at its index. It is
+/// said, and a save of the sheet keeps the whole stream.
+#[test]
+fn a_harness_object_beyond_the_coordinate_range_is_left_out_alone_and_said() {
+    let records = [
+        "|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0|Weight=5",
+        "|RECORD=218|LocationCount=2|X1=100|Y1=240|X2=99999999999999|Y2=240",
+        "|RECORD=215|Location.X=100|Location.Y=99999999999999999999|XSize=60|YSize=50",
+        "|RECORD=216|OwnerIndex=1|OwnerIndexAdditionalList=T|Name=SCL",
+        "|RECORD=218|LocationCount=2|X1=100|Y1=300|X2=300|Y2=300",
+        "|RECORD=215|Location.X=100|Location.Y=500|XSize=60|YSize=50",
+    ];
+    let data: Vec<u8> = records.iter().flat_map(|r| rec(r)).collect();
+    let bytes = with_stream(&sheet_with("2", "1"), "/Additional", &data);
+    let mut s = read_schdoc_bytes("t.SchDoc", &bytes).unwrap();
+    assert_eq!(s.objects.len(), 2);
+    let gone: Vec<bool> = s.additional.iter().map(|o| o.deleted).collect();
+    assert_eq!(gone, [true, true, true, false, false]);
+    assert_eq!(s.additional[3].points[1].x, 300 * 25_400_000);
+    let said = tr_io_refeda::sheet_range::left_out(&s);
+    assert_eq!(said.len(), 3);
+    assert!(said[0].contains("record 0: X2 99999999999999 is out of range"));
+    assert!(said[1].contains("record 1: Location.Y 99999999999999999999"));
+    assert!(said[2].contains("record 2 belongs to one"));
+    let whole = read_schdoc_bytes("t.SchDoc", &sheet_with_additional("2")).unwrap();
+    assert!(tr_io_refeda::sheet_range::left_out(&whole).is_empty());
+
+    s.objects[1].deleted = true;
+    let path = std::env::temp_dir().join(format!("tr_far_harness_{}.SchDoc", std::process::id()));
+    tr_io_refeda::schdoc::write_schdoc(&s, Some(&bytes), &path).unwrap();
+    let saved = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        read_schdoc_bytes("t.SchDoc", &saved).unwrap().objects.len(),
+        1
+    );
+    assert_eq!(stream(&saved, "/Additional"), data);
 }
 
 /// Fixed-seed fuzz case: 64 random counts in 0..=u32::MAX (half of them folded below 64 so the accepting path is

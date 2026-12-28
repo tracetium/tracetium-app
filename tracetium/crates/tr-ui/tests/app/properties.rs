@@ -293,3 +293,31 @@ fn wire_width_for_one_and_many_saved() {
     let back = tr_io_refeda::schdoc::read_schdoc(&dir.join(DOC)).unwrap();
     assert!(back.of_kind(SchKind::Wire).all(|w| w.line_width == 2));
 }
+
+/// The Messages name a harness object that was left out because its place is out of range; the sheet opens.
+#[test]
+fn a_harness_object_left_out_of_a_sheet_is_said() {
+    use std::io::Write;
+    let dir = std::env::temp_dir().join(format!("tr-ui-far-harness-{}", std::process::id()));
+    let prj = tr_io_refeda::sample::write_harness_project(&dir).unwrap();
+    let mut data = tr_io_refeda::sample::harness_additional_bytes();
+    let bad = b"|RECORD=218|LocationCount=2|X1=100|Y1=240|X2=99999999999999|Y2=240\0";
+    data.extend((bad.len() as u32).to_le_bytes());
+    data.extend(bad);
+    let mut file = cfb::open_rw(prj.with_file_name("Harness.SchDoc")).unwrap();
+    let mut stream = file.create_stream("/Additional").unwrap();
+    stream.write_all(&data).unwrap();
+    drop(stream);
+    drop(file);
+
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document("Harness.SchDoc");
+    let mut h = Harness::builder().build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    let said = h.state().messages.join("\n");
+    let line =
+        "Harness.SchDoc: damaged, not everything could be read – harness object left out: record";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+    let _ = std::fs::remove_dir_all(dir);
+}
