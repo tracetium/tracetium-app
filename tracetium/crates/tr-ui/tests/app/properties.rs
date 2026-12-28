@@ -314,3 +314,22 @@ fn location_of_a_wire_is_where_it_starts() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_location_too_far_away_to_move_from_is_said() {
+    let (mut h, dir) = harness();
+    let wire = sheet(&h).of_kind(SchKind::Wire).next().unwrap().clone();
+    let project = h.state_mut().project.as_mut().unwrap();
+    let objects = &mut project.editor(DOC).unwrap().sheet.objects;
+    let o = objects.iter_mut().find(|o| o.id == wire.id).unwrap();
+    o.points[0].x = i64::MIN + mil(100_000.0);
+    let before = o.points.clone();
+    project.selection.insert(DOC.into(), vec![wire.id]);
+    h.run();
+    let shown = format!("{}mil", tr_model::units::to_mil(before[0].x));
+    retype(&mut h, &shown, "300000mil");
+    assert_eq!(sheet(&h).get(wire.id).unwrap().points, before);
+    let said = h.state().messages.join("\n");
+    assert!(said.contains("too far away to be moved"), "{said}");
+    let _ = std::fs::remove_dir_all(dir);
+}

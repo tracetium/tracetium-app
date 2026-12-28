@@ -14428,27 +14428,22 @@ impl Viewer<'_> {
                     .num_columns(2)
                     .show(ui, |ui| {
                         ui.label("Location X");
-                        let len =
-                            |t: &str| propfield::length_reason(t, tr_model::units::UNITS_PER_MIL);
                         let at = o.anchor();
-                        let x = fmt_mil(at.x);
-                        if let Some(v) = prop_value(ui, ("px", o.id.0), &x, "Location X", len) {
-                            // a damaged file can hold a place too far away to measure from
-                            if let Some(d) = v.checked_sub(at.x) {
-                                let d = tr_model::units::Point::new(d, 0);
-                                ed.move_by(&[o.id], d, "Move");
-                            }
-                        }
+                        // a damaged file can hold a place too far away to move from
+                        let mut go = |t: &str, from: i64, along: fn(i64) -> tr_model::Point| {
+                            let v = propfield::length_reason(t, tr_model::units::UNITS_PER_MIL)?;
+                            let d = v.checked_sub(from).map(along);
+                            d.filter(|d| ed.move_by(&[o.id], *d, "Move"))
+                                .ok_or_else(|| "the object is too far away to be moved".to_string())
+                        };
+                        prop_value(ui, ("px", o.id.0), &fmt_mil(at.x), "Location X", |t| {
+                            go(t, at.x, |d| tr_model::Point::new(d, 0))
+                        });
                         ui.end_row();
                         ui.label("Location Y");
-                        let y = fmt_mil(at.y);
-                        if let Some(v) = prop_value(ui, ("py", o.id.0), &y, "Location Y", len) {
-                            // a damaged file can hold a place too far away to measure from
-                            if let Some(d) = v.checked_sub(at.y) {
-                                let d = tr_model::units::Point::new(0, d);
-                                ed.move_by(&[o.id], d, "Move");
-                            }
-                        }
+                        prop_value(ui, ("py", o.id.0), &fmt_mil(at.y), "Location Y", |t| {
+                            go(t, at.y, |d| tr_model::Point::new(0, d))
+                        });
                         ui.end_row();
                         if o.kind == SchKindAlias::Component {
                             component_properties(ui, ed, &o);

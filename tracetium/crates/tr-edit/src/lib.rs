@@ -514,8 +514,22 @@ impl SheetEditor {
         });
     }
 
-    /// Move the dragged objects to snapshot + `delta` (absolute from the drag start – no drift).
+    /// Can everything the drag takes along go by `delta`? Not when a place in a damaged file is so far away that the sum
+    /// leaves the coordinate range.
+    fn drag_fits(&self, delta: Point) -> bool {
+        let Some(d) = &self.drag else {
+            return true;
+        };
+        let stretched = d.stretch.values().map(|(o, _)| o);
+        d.rigid.values().chain(stretched).all(|o| fits(o, delta))
+    }
+
+    /// Move the dragged objects to snapshot + `delta` (absolute from the drag start – no drift). They stay together
+    /// where they are when one of them would leave the coordinate range.
     pub fn drag_to(&mut self, delta: Point) {
+        if !self.drag_fits(delta) {
+            return;
+        }
         let Some(d) = self.drag.as_ref() else {
             return;
         };
@@ -748,11 +762,14 @@ impl SheetEditor {
         self.drag.as_ref().is_some_and(|d| d.resize.is_some())
     }
 
-    /// Move objects by `delta` as one step (keyboard nudge, Move dialog).
-    pub fn move_by(&mut self, ids: &[SchId], delta: Point, label: &str) {
+    /// Move objects by `delta` as one step (keyboard nudge, Move dialog). `false`: they would leave the coordinate range
+    /// and stay where they are.
+    pub fn move_by(&mut self, ids: &[SchId], delta: Point, label: &str) -> bool {
         self.drag_begin(ids, label);
+        let fits = self.drag_fits(delta);
         self.drag_to(delta);
         self.drag_end();
+        fits
     }
 
     /// Change one object with a closure as one step (properties panel).
@@ -1441,7 +1458,19 @@ fn has_location(o: &SchObject) -> bool {
         || (o.location != Point::default() && o.points.contains(&o.location))
 }
 
+/// Does every place of `o` stay in the coordinate range when it goes by `d`?
+fn fits(o: &SchObject, d: Point) -> bool {
+    let places = o.points.iter().chain(&o.corner).chain([&o.location]);
+    places
+        .into_iter()
+        .all(|p| p.x.checked_add(d.x).is_some() && p.y.checked_add(d.y).is_some())
+}
+
+/// Move `o` by `d`. An object that would leave the coordinate range stays as it is.
 pub fn translate(o: &mut SchObject, d: Point) {
+    if !fits(o, d) {
+        return;
+    }
     if has_location(o) {
         o.location = o.location + d;
     }

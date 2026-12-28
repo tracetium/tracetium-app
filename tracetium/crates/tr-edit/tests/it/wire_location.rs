@@ -68,7 +68,7 @@ fn a_mirrored_wire_is_stored_without_a_location() {
 #[test]
 fn a_line_with_a_point_at_the_sheet_origin_is_stored_without_a_location() {
     let edits: [fn(&mut SheetEditor); 3] = [
-        |ed| ed.move_by(&[WIRE], Point::mil(300.0, 200.0), "Move"),
+        |ed| assert!(ed.move_by(&[WIRE], Point::mil(300.0, 200.0), "Move")),
         |ed| ed.rotate_quarters(&[WIRE], Point::mil(1000.0, 500.0), 1, "Rotate"),
         |ed| ed.mirror(&[WIRE], Point::mil(1000.0, 500.0), true, "Mirror"),
     ];
@@ -87,4 +87,19 @@ fn a_line_with_a_point_at_the_sheet_origin_is_stored_without_a_location() {
             assert_eq!((points[0], located), (first, false), "record {kind}");
         }
     }
+}
+
+/// A damaged file can hold a point so far away that a move leaves the coordinate range: nothing moves, not even in part.
+#[test]
+fn a_wire_that_would_leave_the_coordinate_range_stays() {
+    let mut ed = sheet_with_a_wire();
+    ed.sheet.objects[0].points[1].x = i64::MAX - 5;
+    let before = ed.sheet.objects[0].clone();
+    assert!(!ed.move_by(&[WIRE], Point::new(6, 0), "Move"));
+    assert_eq!(ed.sheet.objects[0], before);
+    assert!(!ed.undo(), "no undo step");
+    tr_edit::translate(&mut ed.sheet.objects[0], Point::new(6, 0));
+    assert_eq!(ed.sheet.objects[0], before);
+    assert!(ed.move_by(&[WIRE], Point::new(5, 0), "Move"));
+    assert_eq!(ed.sheet.objects[0].points[1].x, i64::MAX);
 }
