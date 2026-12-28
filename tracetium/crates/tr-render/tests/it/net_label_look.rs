@@ -1,4 +1,4 @@
-//! A net label with backslash negation (QUEUE Q-338): bars over the negated characters, no backslashes, the text
+//! A net label with backslash negation: bars over the negated characters, no backslashes, the text
 //! itself where it was. Expected numbers = values measured in the reference tool's vector output (text NRST, every
 //! character negated, unless a case says otherwise; accuracy about ±3 mil). Synthetic data only.
 use egui::{Context, LayerId, Pos2, Rect, Shape};

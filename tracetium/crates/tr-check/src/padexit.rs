@@ -15,6 +15,7 @@ use crate::more::{entry_fault, EntryAllow};
 use crate::{BoardFacts, RuleSet};
 use tr_geom::dist::intersects;
 use tr_geom::shape::Shape;
+use tr_model::bounds::{clamp, fits};
 use tr_model::{
     Board, Coord, Layer, ObjectId, Pad, PadShape, PadShapeKind, PadStack, Point, RuleKind, RuleType,
 };
@@ -34,6 +35,9 @@ pub struct ExitRules {
 /// The SMD To Corner / SMD Entry rules of pad `pad` (an SMD pad – one copper layer – with a simple shape), or
 /// `None` when the pad is no such pad or neither rule applies to it.
 pub fn exit_rules(board: &Board, pad: &Pad) -> Option<ExitRules> {
+    if !fits(pad) {
+        return None;
+    }
     let PadStack::Smd {
         layer: Layer::Copper(_),
         shape: PadShape::Simple { .. },
@@ -55,6 +59,7 @@ pub fn exit_rules(board: &Board, pad: &Pad) -> Option<ExitRules> {
         Some(RuleKind::SmdToCorner { distance }) => (*distance).max(0),
         _ => 0,
     };
+    let distance = clamp(distance);
     let allow = match entry.map(|r| &r.kind) {
         Some(RuleKind::SmdEntry {
             any_angle,
@@ -131,6 +136,10 @@ pub fn exit_stubs(
     toward: Point,
     width: Coord,
 ) -> Vec<Stub> {
+    // a pad of a damaged file outside the coordinate range has no exits
+    if !fits(pad) || !fits(&toward) || !fits(&width) {
+        return Vec::new();
+    }
     let PadStack::Smd {
         layer: Layer::Copper(l),
         ..

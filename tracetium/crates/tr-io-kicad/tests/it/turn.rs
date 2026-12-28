@@ -4,11 +4,12 @@
 //! `spin` / `flip` mode of `tools/kicad/blackbox.sh`.
 
 use std::path::Path;
-use tr_edit::{mirror_object, rotate_object_quarters};
+use tr_edit::{mirror_object, rotate_object_quarters, translate};
 use tr_io_kicad::project::read_design;
 use tr_io_kicad::sch_read::{read_sch_bytes, SheetFile};
 use tr_io_kicad::sch_write::patch;
 use tr_model::sch::{SchId, SchKind, Sheet};
+use tr_model::Point;
 
 fn fixture(folder: &str) -> String {
     std::fs::read_to_string(
@@ -319,4 +320,41 @@ fn a_turned_power_symbol_keeps_its_pin_on_the_spot_and_reads_back_turned() {
     let again = read(&p.text);
     assert_eq!(again.sheet.objects[i].location, c);
     assert_eq!(again.sheet.objects[i].orientation, 0);
+}
+
+/// A line of a symbol whose first point lies at the origin of the sheet: its location says nothing then, and the
+/// symbol is still found as moved and turned.
+#[test]
+fn a_symbol_with_a_line_from_the_sheet_origin_is_moved_and_turned() {
+    let shift = |s: &mut Sheet, members: &[usize], d: Point| {
+        for i in members {
+            translate(&mut s.objects[*i], d);
+        }
+    };
+    let body = r#"(symbol "R_0_1""#;
+    let text = fixture("demo7");
+    assert!(text.contains(body));
+    let line = "(polyline (pts (xy -1.27 0) (xy 1.27 0) (xy 1.27 1.27)) (stroke (width 0) (type default)) (fill (type none)))";
+    let f = read(&text.replace(body, &format!("{body} {line}")));
+    let line = (f.sheet.live())
+        .find(|o| o.kind == SchKind::Polyline && o.owner.is_some())
+        .unwrap();
+    let top = line.owner.unwrap();
+    let members: Vec<usize> = (0..f.sheet.objects.len())
+        .filter(|i| *i == top.0 as usize || f.sheet.objects[*i].owner == Some(top))
+        .collect();
+    let at = line.id.0 as usize;
+    let mut s = f.sheet.clone();
+    shift(&mut s, &members, Point::default() - line.points[0]);
+    let f = read(&patch(&f, &s).unwrap().text);
+    assert_eq!(f.sheet.objects[at].points[0], Point::default());
+
+    let mut s = f.sheet.clone();
+    shift(&mut s, &members, Point::mil(1000.0, 1000.0));
+    let centre = s.objects[top.0 as usize].location;
+    for i in &members {
+        rotate_object_quarters(&mut s.objects[*i], centre, 1);
+    }
+    let again = read(&patch(&f, &s).unwrap().text);
+    assert_eq!(again.sheet.objects[at].points, s.objects[at].points);
 }

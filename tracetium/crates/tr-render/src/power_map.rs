@@ -328,7 +328,7 @@ impl PowerScene {
         let filled: BTreeSet<(&NetKey, &str)> = problem
             .nets
             .iter()
-            .flat_map(|n| n.pin_holes().into_iter().map(move |id| (&n.net, id)))
+            .flat_map(|n| n.pin_holes(result).into_iter().map(move |id| (&n.net, id)))
             .collect();
         let mut vias = Vec::new();
         for b in result.barrels.iter().filter(|b| wanted(&b.net)) {

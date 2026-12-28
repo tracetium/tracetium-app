@@ -105,7 +105,7 @@ impl Rig {
             self.h.step();
             if let Some(v) = self.out.lines().into_iter().find(|v| v["id"] == id) {
                 assert!(v.get("error").is_none(), "{name}: {v}");
-                // Q-359: the last text block is the structured content as JSON
+                // the last text block is the structured content as JSON
                 let r = v["result"].clone();
                 let last = r["content"].as_array().and_then(|c| c.last()).unwrap();
                 let json: Value = serde_json::from_str(last["text"].as_str().unwrap()).unwrap();
@@ -423,7 +423,7 @@ fn unbase64(s: &str) -> Vec<u8> {
     out
 }
 
-/// Q-378: the owner asked for width_px 2000 of a whole A4 sheet and got 774 px (the window's canvas). A sheet the window
+/// A request for width_px 2000 of a whole A4 sheet and got 774 px (the window's canvas). A sheet the window
 /// shows narrower than asked is drawn again off-screen: the PNG is exactly width_px wide, shows the same area as the
 /// window and the sheet is drawn in it (the frame the host hands in is plain grey, so nothing comes from it).
 #[test]
@@ -497,8 +497,8 @@ fn a_sheet_picture_wider_than_the_window_is_drawn_at_the_asked_width() {
     );
 }
 
-/// Q-363: the frame a picture is cut from has nothing floating over the canvas – no Active Bar, no beta notice, no
-/// toast (the owner's picture of 2026-12-16 had all three); they are back as soon as the picture is answered.
+/// The frame a picture is cut from has nothing floating over the canvas – no Active Bar, no beta notice, no
+/// toast (a reported picture had all three); they are back as soon as the picture is answered.
 #[test]
 fn the_picture_frame_has_no_bar_notice_or_toast_over_the_canvas() {
     use egui_kittest::kittest::Queryable;
@@ -560,7 +560,7 @@ fn the_picture_frame_has_no_bar_notice_or_toast_over_the_canvas() {
     );
 }
 
-/// Phase 7: `update_pcb` in the running window. The tool leaves no Engineering Change Order window behind, the board
+/// `update_pcb` in the running window. The tool leaves no Engineering Change Order window behind, the board
 /// comes to the front with the placed parts selected, the user's Ctrl+Z takes the whole transfer back; and while
 /// the user has the window open himself, the tool waits for him.
 #[test]
@@ -627,7 +627,7 @@ fn the_transfer_to_the_board_runs_in_the_window_and_waits_for_the_user_s_own_cha
     assert_eq!(comps(&r), n);
 }
 
-/// Phase 21: the Properties form of a pour and `set_polygon_pour` are one implementation – the user's click on
+/// The Properties form of a pour and `set_polygon_pour` are one implementation – the user's click on
 /// Obey Rules in the running window and the tool call on a second application leave the same pour and the same
 /// undo label.
 #[test]
@@ -686,7 +686,7 @@ fn the_pour_form_s_obey_rules_click_and_the_tool_leave_the_same_pour() {
     assert!(!pour_of(&t, id2).0.settings.neck_from_rule);
 }
 
-/// Phase 22: `filter` in the running window – the user reads the call in the status bar, sees the masked result,
+/// `filter` in the running window – the user reads the call in the status bar, sees the masked result,
 /// and ends it himself with Shift+C (Clear Filter).
 #[test]
 fn the_filter_tool_masks_in_the_window_and_the_user_clears_it() {
@@ -734,7 +734,7 @@ fn the_filter_tool_masks_in_the_window_and_the_user_clears_it() {
     assert_eq!(masked(&r), None, "Clear Filter");
 }
 
-/// Phase 29: `measure_distance` in the running window – the measurement is drawn on the board as an overlay (the
+/// `measure_distance` in the running window – the measurement is drawn on the board as an overlay (the
 /// result window does not open), the next one joins it, `clear` is Shift+C; hidden connection lines are counted
 /// by the window's own state.
 #[test]

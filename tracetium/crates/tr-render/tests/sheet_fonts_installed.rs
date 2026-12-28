@@ -1,4 +1,4 @@
-//! QUEUE Q-055, Windows installed-app test 2026-11-12 (ui-script sheetfont, step "sheet text drawn in Arial
+//! Windows installed-app test (ui-script sheetfont, step "sheet text drawn in Arial
 //! (installed) or Arimo (bundled)" reported the face as "arial"): an INSTALLED face is named in the font file's own
 //! spelling, whatever spelling asked for it first. The painter requests a face under its lower-case cache key and
 //! the binder resolves it with that key before anything else asks, so the name must not come from the request.

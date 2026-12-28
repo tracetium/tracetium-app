@@ -13,7 +13,7 @@
 //! * Pieces smaller than [`SLIVER_AREA`] are dropped and counted.
 
 use crate::boolean::{self, Shapes, IP};
-use crate::shape::{Coord, Pt, Shape, UM};
+use crate::shape::{BBox, Coord, Pt, Shape, UM};
 use std::collections::HashMap;
 use tr_model::Contour;
 
@@ -258,8 +258,35 @@ fn encloses(c: &Contour) -> bool {
     c.len() >= 3 || (c.len() == 2 && c.has_arcs())
 }
 
-/// Area of a contour as the operations see it (arcs flattened within `tol`), model units².
+/// Area of a contour as the operations see it (arcs flattened within `tol`), model units². A contour larger than
+/// the range of the overlay is summed from the corners: the same when it does not cross itself. 0 for one with a place no
+/// board file can store ([`tr_model::bounds::fits`]).
 pub fn area(c: &Contour, tol: Coord) -> f64 {
+    if !tr_model::bounds::fits(c) {
+        return 0.0;
+    }
+    let ring = c.flatten(tol.clamp(1, ARC_FLAT));
+    let place = if ring.len() > 2 {
+        boolean::place_of([BBox::of_points(&ring)])
+    } else {
+        boolean::Place::InRange
+    };
+    if let boolean::Place::Move(d) = place {
+        // the first corner on the grid: the area does not depend on the place
+        let on_grid = |v: Coord, d: Coord| d - (v + d).rem_euclid(boolean::GRID);
+        let d = Pt::new(on_grid(ring[0].x, d.x), on_grid(ring[0].y, d.y));
+        return boolean::area(&Back::default().shapes(&c.translated(d), tol));
+    }
+    if place == boolean::Place::TooLarge {
+        let from = ring[0];
+        let next = ring.iter().cycle().skip(1);
+        let twice: i128 = ring
+            .iter()
+            .zip(next)
+            .map(|(p, q)| tr_model::units::cross(*p - from, *q - from))
+            .sum();
+        return (twice as f64 / 2.0).abs();
+    }
     boolean::area(&Back::default().shapes(c, tol))
 }
 

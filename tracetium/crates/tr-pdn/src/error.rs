@@ -52,7 +52,7 @@ pub enum PdnError {
         /// The device.
         device: DeviceId,
     },
-    /// Paths of series parts with different `v_drop`s give a net more distinct reference voltages than the role
+    /// Paths of series parts with different `v_drop`s give a net more distinct reference voltages of one supply than the role
     /// search keeps (each can decide a verdict, so none is dropped): the circuit is too complex to judge against the
     /// given drop limit (without a limit the net is left unjudged and named instead).
     TooManyReferences {

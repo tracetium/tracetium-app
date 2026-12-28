@@ -7,23 +7,25 @@ use crate::pcb::ConnectStyle;
 use crate::rules::{NetScope, Range3, RuleKind, Scope};
 use crate::units::{mil, mm, read_refeda, to_refeda, Coord, MAX_REFEDA};
 
-/// Length text of a record: `12.5mil`, `0.2mm`, or a bare number in 1/10000 mil. Unreadable text and a
-/// length no file can hold ([`MAX_REFEDA`]) = 0.
-pub fn parse_length(s: &str) -> Coord {
+/// Length text of a record: `12.5mil`, `0.2mm`, or a bare number in 1/10000 mil. `None` = the text is no number, or a
+/// length no file can hold ([`MAX_REFEDA`]).
+pub fn read_length(s: &str) -> Option<Coord> {
     let t = s.trim();
+    let number = |v: &str| v.trim().parse().ok().filter(|v: &f64| v.is_finite());
     let c = if let Some(v) = t.strip_suffix("mil") {
-        mil(v.trim().parse().unwrap_or(0.0))
+        mil(number(v)?)
     } else if let Some(v) = t.strip_suffix("mm") {
-        mm(v.trim().parse().unwrap_or(0.0))
+        mm(number(v)?)
     } else {
-        t.parse().ok().and_then(read_refeda).unwrap_or(0)
+        number(t).and_then(read_refeda)?
     };
     // `unsigned_abs`: a number far too large ends at the limits of 64 bits
-    if c.unsigned_abs() > MAX_REFEDA as u64 {
-        0
-    } else {
-        c
-    }
+    (c.unsigned_abs() <= MAX_REFEDA as u64).then_some(c)
+}
+
+/// [`read_length`] with 0 for a text that is no length of a record.
+pub fn parse_length(s: &str) -> Coord {
+    read_length(s).unwrap_or(0)
 }
 
 /// Length as the records write it: mils with up to four decimals, trailing zeros dropped (`5.9055mil`, `10mil`).

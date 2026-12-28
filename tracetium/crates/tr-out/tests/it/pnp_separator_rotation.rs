@@ -1,5 +1,5 @@
 //! Pick-and-place: coordinates use the chosen decimal separator (and only that one), whole-turn rotations are
-//! printed as 0 – 360°, 720°, −360° and a rotation that rounds up to 360° – and other rotations land in [0, 360).
+//! printed as 0 – 360°, 720°, −360°, in the plain file also one that rounds up to 360° – and other rotations land in [0, 360).
 
 use tr_model::{mm, Board, Layer, PadShape, Point, Rect, Side};
 use tr_out::assembly::{pick_and_place_csv, PlacePoint, PnpOptions, Variant};
@@ -11,7 +11,8 @@ const PARTS: &[(&str, f64, &str, &str)] = &[
     ("R2", 360.0, "0", "0.000"),
     ("R3", 720.0, "0", "0.000"),
     ("R4", -360.0, "0", "0.000"),
-    ("R5", 359.9996, "0", "0.000"),
+    // the report keeps the decimals (measured), the plain file has three
+    ("R5", 359.9996, "359.9996", "0.000"),
     ("R6", -90.0, "270", "270.000"),
     ("R7", 450.0, "90", "90.000"),
 ];
