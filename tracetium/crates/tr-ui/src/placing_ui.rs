@@ -767,7 +767,7 @@ pub fn placement_pad_ui(
         .show(ui, |ui| {
             ui.label("Designator");
             if let Some(t) = prop_value(ui, "pl_pad_des", &cur, "Designator", |t| {
-                text_reason(t.trim(), TextLimits::NAME)
+                text_reason(t.trim(), TextLimits::PAD_NAME)
             }) {
                 d.pad_designator = Some(t);
             }
