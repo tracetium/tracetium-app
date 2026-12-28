@@ -2,7 +2,9 @@
 
 - **SolidCraft:** the live link is part of Tracetium: Assembly or Tools › Live Link to SolidCraft…. It installs the plugin
   `crates/tr-solidcraft-plugin` into SolidCraft, places boards and assemblies in the open design and updates them after a
-  save. `solidcraft_plugin.sh` builds the plugin package; a program built with `TRACETIUM_SOLIDCRAFT_PLUGIN=<package>`
+  save. A board or part moved in SolidCraft and a board cut there are offered in the same window; nothing changes in
+  Tracetium until the offer is accepted, and nothing is written until the document is saved. Holes and cutouts made in
+  SolidCraft are not taken over yet. `solidcraft_plugin.sh` builds the plugin package; a program built with `TRACETIUM_SOLIDCRAFT_PLUGIN=<package>`
   carries it.
 - **Fusion:** Tools › Live Link to Fusion… installs the add-in below.
 

@@ -6,10 +6,15 @@
 //! Agents through MCP). Each request is one line of JSON, each answer too; the first one carries the token of the
 //! running program, which it keeps in a file only its user can read.
 //!
+//! The other way nothing is written: a board that was moved in the design ([`Row::at`]) or cut there
+//! ([`Row::outline`]) is only told, the user takes it over in the application or not.
+//!
 //! The design itself says what is linked to what, so nothing is stored here: a component belongs to a board of an
 //! assembly when it is linked to the board's file and has the designator of the board as its name.
 
 use crate::snapshot::{Transform4x4, IDENTITY_4X4};
+use crate::solidcraft_outline as outline;
+pub use crate::solidcraft_outline::same as same_outline;
 use crate::source::{listed_file, matrix};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -17,7 +22,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
+use tr_model::assembly::{check_origin, Transform, ROTATION_ONE};
 use tr_model::our_id::OurId;
+use tr_model::shape::Contour;
 
 /// The id of our plugin in SolidCraft (`plugin.json` of `tr-solidcraft-plugin`).
 pub const PLUGIN: &str = "tracetium";
@@ -298,14 +305,22 @@ struct Linked {
     ours: bool,
     /// The placement, when there is exactly one, in the design itself.
     at: Option<(u64, Transform4x4)>,
+    /// The body of the board itself, for a board.
+    board: Option<String>,
 }
 
 fn linked(links: &Value, components: &Value) -> Vec<Linked> {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let mut places: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
+    let mut boards: BTreeMap<u64, String> = BTreeMap::new();
     for c in list(&components["components"]) {
         if let Some(id) = c["id"].as_u64() {
             places.insert(id, list(&c["occurrences"]));
+            // our plugin names it so; SolidCraft numbers the names of a design with several boards
+            let bodies = list(&c["bodies"]);
+            let board = bodies.iter().filter_map(Value::as_str);
+            let mut board = board.filter(|b| *b == "PCB" || b.starts_with("PCB ("));
+            boards.extend(board.next().map(|b| (id, b.to_string())));
         }
     }
     let one = |l: &Value| -> Option<Linked> {
@@ -328,6 +343,7 @@ fn linked(links: &Value, components: &Value) -> Vec<Linked> {
             },
             ours: l["importer"]["plugin"].as_str() == Some(PLUGIN),
             at,
+            board: boards.get(&id).cloned(),
         })
     };
     list(&links["links"]).iter().filter_map(one).collect()
@@ -350,6 +366,17 @@ fn by_rows(m: &Value) -> Option<Transform4x4> {
 /// The first three rows, as the commands take them.
 fn rows(m: &Transform4x4) -> Vec<f64> {
     m[..3].iter().flatten().copied().collect()
+}
+
+/// The placement as an assembly stores it; `None` when it cannot.
+fn stored(m: &Transform4x4) -> Option<Transform> {
+    let origin = [0, 1, 2].map(|i| (m[i][3] * tr_model::units::UNITS_PER_MM as f64).round() as i64);
+    let turn = |i: usize| [0, 1, 2].map(|k| (m[i][k] * ROTATION_ONE as f64).round() as i64);
+    let t = Transform {
+        origin,
+        rotation: [turn(0), turn(1), turn(2)],
+    };
+    (check_origin(origin).is_ok() && t.check().is_ok()).then_some(t)
 }
 
 /// Whether two placements are the same to a tenth of a micrometre and a ten-thousandth of a degree.
@@ -399,9 +426,34 @@ pub enum Place {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
+    /// The board or part in the assembly; `None`: a board opened alone.
+    pub id: Option<OurId>,
     pub name: String,
     pub file: PathBuf,
     pub place: Place,
+    /// Where the design has it, when that is elsewhere ([`Place::Elsewhere`]) and the assembly could have it there too.
+    pub at: Option<Transform>,
+    /// The placement in the saved assembly.
+    pub saved: Transform,
+    /// What became of the board in the design when it was cut there.
+    pub outline: Option<Outline>,
+}
+
+/// The outline of a board that is not that of its file any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outline {
+    /// In the coordinates of the board, or why it cannot be taken over.
+    pub new: Result<Contour, String>,
+    /// The design has more holes in the board than the file; they are not taken over.
+    pub holes: bool,
+}
+
+/// The outline of a board file.
+#[derive(Debug, Clone)]
+struct BoardFile {
+    outline: Contour,
+    thickness: f64,
+    holes: usize,
 }
 
 /// What is known after a [`LiveLink::look`].
@@ -465,6 +517,14 @@ pub struct LiveLink {
     refused: BTreeMap<(String, PathBuf, String), (Instant, String)>,
     /// (design, document, item) that was moved on both sides; it is left to the user.
     both: BTreeSet<(String, PathBuf, String)>,
+    /// (design, component) of an item that was taken out of its document; another one may have its designator now.
+    left: BTreeSet<(String, u64)>,
+    /// Board files as they were read last.
+    boards: BTreeMap<PathBuf, (Stamp, Option<BoardFile>)>,
+    /// The state of the design and the files `outlines` was made from.
+    outlines_of: (Value, Vec<Stamp>),
+    /// Component → its outline, where that is another one than in the file.
+    outlines: BTreeMap<u64, Outline>,
 }
 
 impl LiveLink {
@@ -565,8 +625,9 @@ impl LiveLink {
                 .unwrap_or("Untitled".into());
         }
         let links = self.run("component.links", json!({}))?;
-        let components = self.run("component.list", json!({"compact": true}))?;
+        let components = self.run("component.list", json!({"compact": true, "bodies": true}))?;
         self.links = linked(&links, &components);
+        self.sort_left();
         self.seen = now;
         // read again by hand, or deleted: the reason is out of date
         let design = self.document();
@@ -608,6 +669,14 @@ impl LiveLink {
             .or_else(|| of_file().next().filter(|_| alone))
     }
 
+    /// The first component with a name is taken for the item: those of items that are gone come last.
+    fn sort_left(&mut self) {
+        let design = self.document();
+        let left = &self.left;
+        self.links
+            .sort_by_key(|l| left.contains(&(design.clone(), l.id)));
+    }
+
     /// The component of a file with exactly this name.
     fn named(&self, name: &str, file: &Path) -> Option<&Linked> {
         let file = same_file(file);
@@ -634,6 +703,7 @@ impl LiveLink {
         }
         if !status.connected {
             (status.plugin, self.links) = (Plugin::Unknown, Vec::new());
+            self.outlines.clear();
         }
         for doc in docs {
             let items = match self.items.get(doc) {
@@ -642,10 +712,21 @@ impl LiveLink {
             };
             let alone = is_board(doc);
             let state = items.map(|(items, left_out)| {
-                let row = |i: &Item| Row {
-                    name: i.name.clone(),
-                    file: i.file.clone(),
-                    place: self.place_of(i, alone),
+                let row = |i: &Item| {
+                    let place = self.place_of(i, alone);
+                    let there = self.component(i, alone);
+                    let at = there.and_then(|l| l.at.as_ref());
+                    Row {
+                        id: i.id,
+                        name: i.name.clone(),
+                        file: i.file.clone(),
+                        at: at
+                            .filter(|_| place == Place::Elsewhere)
+                            .and_then(|(_, m)| stored(m)),
+                        saved: stored(&i.place).unwrap_or_default(),
+                        outline: there.and_then(|l| self.outlines.get(&l.id)).cloned(),
+                        place,
+                    }
                 };
                 let rows = items.iter().map(row).collect();
                 DocStatus { rows, left_out }
@@ -698,13 +779,102 @@ impl LiveLink {
                 self.given.remove(&(self.document(), doc.clone()));
                 let _ = self.items(doc);
             }
+        } else {
+            self.read_again(&busy, docs, said)?;
+            for doc in docs {
+                self.follow(doc, said)?;
+            }
+        }
+        self.look_at_outlines(docs, &busy)
+    }
+
+    /// Reads the boards that were cut in the design. Asks only when the design or a file changed.
+    fn look_at_outlines(
+        &mut self,
+        docs: &[PathBuf],
+        busy: &BTreeSet<PathBuf>,
+    ) -> Result<(), LinkError> {
+        let files: BTreeSet<PathBuf> = docs
+            .iter()
+            .filter_map(|d| self.items.get(d)?.1.as_ref().ok())
+            .flat_map(|(items, _)| items)
+            .filter(|i| !i.part)
+            .map(|i| same_file(&i.file))
+            .collect();
+        let of = (self.seen.clone(), files.iter().map(|f| stamp(f)).collect());
+        if of == self.outlines_of {
             return Ok(());
         }
-        self.read_again(&busy, docs, said)?;
-        for doc in docs {
-            self.follow(doc, said)?;
+        let design = self.document();
+        if !self.in_front(&design)? {
+            return Ok(());
+        }
+        let mut found = BTreeMap::new();
+        let mut whole = true;
+        for l in self.links.clone() {
+            let (Some(body), Some((_, at))) = (&l.board, &l.at) else {
+                continue;
+            };
+            if !l.ours || !files.contains(&l.file) || l.closed.is_some() {
+                continue;
+            }
+            if l.changed || busy.contains(&l.file) {
+                // the design has an older board than the file: nothing to compare yet
+                whole = false;
+                continue;
+            }
+            match self.outline_of(body, at, &l.file) {
+                Ok(o) => found.extend(o.map(|o| (l.id, o))),
+                Err(LinkError::Refused(_)) => {} // e.g. the body was deleted there
+                Err(e) => return Err(e),
+            }
+        }
+        self.outlines = found;
+        if whole {
+            self.outlines_of = of;
         }
         Ok(())
+    }
+
+    /// The outline of the board body `body` when it was cut in the design and is another one than in `file`.
+    fn outline_of(
+        &mut self,
+        body: &str,
+        at: &Transform4x4,
+        file: &Path,
+    ) -> Result<Option<Outline>, LinkError> {
+        // the link itself is the first feature of the body
+        let made = self.run("model.body_features", json!({"body": body}))?;
+        let features = made["bodies"][0]["features"].as_array().map_or(0, Vec::len);
+        if features < 2 {
+            return Ok(None);
+        }
+        let now = stamp(file);
+        if self.boards.get(file).is_none_or(|(of, _)| *of != now) {
+            let read = board_file(file);
+            self.boards.insert(file.to_path_buf(), (now, read));
+        }
+        let Some(old) = self.boards[file].1.clone() else {
+            return Ok(None);
+        };
+        let edges = self.run("model.edges", json!({"body": body}))?;
+        Ok(match outline::read(&edges, at, old.thickness) {
+            Err(why) => Some(Outline {
+                new: Err(why),
+                holes: false,
+            }),
+            Ok(new) => {
+                let holes = new.holes > old.holes;
+                let same = outline::same(&new.outline, &old.outline);
+                (holes || !same).then(|| Outline {
+                    new: match same {
+                        true => Err("holes and cutouts made there are not taken over yet".into()),
+                        false => Ok(outline::like(&new.outline, &old.outline)),
+                    },
+                    holes,
+                })
+            }
+        })
     }
 
     /// Has SolidCraft read the changed files again.
@@ -952,13 +1122,32 @@ impl LiveLink {
             }
         }
         let mut gone: Vec<String> = Vec::new();
-        given.retain(|id, (name, _)| {
+        for (id, (name, _)) in &before {
             let there = items.iter().any(|i| i.id == *id);
-            if !there && !items.iter().any(|i| i.name == *name) {
+            if there
+                || items
+                    .iter()
+                    .any(|i| i.name == *name && !before.contains_key(&i.id))
+            {
+                // a new item with the designator has got the component
+                continue;
+            }
+            if !items.iter().any(|i| i.name == *name) {
                 gone.push(name.clone());
             }
-            there
-        });
+            // renamed ones have their new designator in the list by now
+            let of_name = theirs.links.iter().filter(|l| l.name == *name);
+            let of_name = of_name.filter(|l| !items.iter().any(|i| theirs.owns(i, l)));
+            self.left.extend(of_name.map(|l| (design.clone(), l.id)));
+        }
+        self.sort_left();
+        given.retain(|id, _| items.iter().any(|i| i.id == *id));
+        for i in items {
+            if let Some(id) = self.component(i, false).map(|l| l.id) {
+                self.left.remove(&(design.clone(), id));
+            }
+        }
+        self.sort_left();
         gone.sort();
         for name in gone {
             if self.links.iter().any(|l| l.name == name) {
@@ -1040,6 +1229,21 @@ impl LiveLink {
         what: Do,
         go_on: &mut dyn FnMut(&str, usize, usize) -> bool,
     ) -> Result<Vec<String>, String> {
+        self.place_some(doc, what, None, go_on)
+    }
+
+    /// Puts one board or part back to where the saved document `doc` has it.
+    pub fn put_back(&mut self, doc: &Path, name: &str) -> Result<Vec<String>, String> {
+        self.place_some(doc, Do::Move, Some(name), &mut |_, _, _| true)
+    }
+
+    fn place_some(
+        &mut self,
+        doc: &Path,
+        what: Do,
+        only: Option<&str>,
+        go_on: &mut dyn FnMut(&str, usize, usize) -> bool,
+    ) -> Result<Vec<String>, String> {
         let text = |e: LinkError| e.to_string();
         self.connect().map_err(text)?;
         self.look_at_plugin().map_err(text)?;
@@ -1049,7 +1253,8 @@ impl LiveLink {
                     .into(),
             );
         }
-        let (items, left_out) = items_of(doc)?;
+        let (mut items, left_out) = items_of(doc)?;
+        items.retain(|i| only.is_none_or(|n| n == i.name));
         self.look_at_design(true).map_err(text)?;
         let alone = is_board(doc);
         let design = self.document();
@@ -1095,8 +1300,13 @@ impl LiveLink {
         }
         self.look_at_design(true).map_err(text)?;
         if !stopped {
-            let now = items.iter().map(given_of).collect();
-            self.given.insert((design, doc.to_path_buf()), now);
+            let now = items.iter().map(given_of);
+            let key = (design, doc.to_path_buf());
+            if only.is_none() {
+                self.given.insert(key, now.collect());
+            } else if let Some(given) = self.given.get_mut(&key) {
+                given.extend(now);
+            }
         }
         Ok(said)
     }
@@ -1140,10 +1350,16 @@ impl Handed<'_> {
 
     /// Whether the component belongs to another item, which has got a new designator now.
     fn taken(&self, l: &Linked, item: &Item) -> bool {
-        self.items.iter().any(|i| {
-            let theirs = self.given.get(&i.id).and_then(|(n, _)| self.get(n, i));
-            i.id != item.id && theirs.is_some_and(|t| t.id == l.id)
-        })
+        self.items
+            .iter()
+            .any(|i| i.id != item.id && self.owns(i, l))
+    }
+
+    /// Whether the item was handed to the design as this component.
+    fn owns(&self, item: &Item, l: &Linked) -> bool {
+        let given = self.given.get(&item.id);
+        let own = given.and_then(|(name, _)| self.get(name, item));
+        own.is_some_and(|own| own.id == l.id)
     }
 
     /// Where the item `name` was that is not in the document any more.
@@ -1152,6 +1368,19 @@ impl Handed<'_> {
         let mut gone = self.given.iter().filter(|(id, _)| !there(id));
         gone.find(|(_, (n, _))| n == name).map(|(_, (_, m))| m)
     }
+}
+
+/// What is compared of a board file; `None`: it cannot be read.
+fn board_file(file: &Path) -> Option<BoardFile> {
+    let name = file.file_name()?.to_string_lossy();
+    let bytes = std::fs::read(file).ok()?;
+    let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes(&name, &bytes).ok()?;
+    let (spec, _) = tr_3d::from_model::board_spec(&board, &Default::default());
+    Some(BoardFile {
+        outline: board.outline().clone(),
+        thickness: spec.thickness,
+        holes: spec.loops().len().saturating_sub(1),
+    })
 }
 
 fn given_of(i: &Item) -> (Option<OurId>, (String, Transform4x4)) {

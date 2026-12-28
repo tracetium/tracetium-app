@@ -141,6 +141,7 @@ mod sheet_images;
 mod sheet_props;
 pub mod sheetgrid;
 pub mod sheetnum;
+pub mod solidcraft_back;
 pub mod solidcraft_live;
 pub mod spreadsheet_csv;
 pub mod step_live;
@@ -5937,6 +5938,7 @@ impl TracetiumApp {
         let mut viewer = Viewer {
             capture_canvas: self.capture_canvas,
             sheet_images: &self.sheet_images,
+            offered_outlines: &self.solidcraft.back.preview,
             variant: self.variant.as_deref(),
             messages: &self.messages,
             message_targets: &self.message_targets,
@@ -6781,6 +6783,7 @@ impl TracetiumApp {
                 let line = self.open_folder_message(&dir);
                 self.messages.push(line);
             }
+            toast::ToastAction::SolidCraft(doc) => self.solidcraft.show(doc),
         }
     }
 
@@ -10373,6 +10376,8 @@ struct Viewer<'a> {
     capture_canvas: bool,
     /// The images each sheet embeds.
     sheet_images: &'a sheet_images::LoadedImages,
+    /// The outlines Live Link to SolidCraft offers, by board document.
+    offered_outlines: &'a [(String, tr_model::Contour)],
     /// The current project variant (`=VariantName`).
     variant: Option<&'a str>,
     messages: &'a [String],
@@ -19828,6 +19833,7 @@ impl Viewer<'_> {
             }
         }
         messages::focus_overlay(ui, &painter, view, &resp, doc, ids.is_empty());
+        solidcraft_back::paint(&painter, view, doc, self.offered_outlines);
         // Q-043 spec §3.2 / §5: handles of the edited outline – the one selected pour's, or the board's while Edit Board
         // Shape is on (drawn green) – corners solid, edge middles hollow; while one is held the live outline is drawn
         // over the copper with the handle's mode next to the pointer

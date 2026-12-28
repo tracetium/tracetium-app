@@ -391,6 +391,18 @@ impl AssemblyEditor {
         self.set_placement(id, &label, to)
     }
 
+    /// Gives board entry or part `id` the placement `to` it has in the program `other` as one transaction "Place
+    /// <designator> as in <other>". The placement it already has is no edit; a place out of range is refused.
+    pub fn place_as_in(
+        &mut self,
+        id: OurId,
+        other: &str,
+        to: Transform,
+    ) -> Result<(), AssemblyError> {
+        let label = format!("Place {} as in {other}", self.placed(id)?.0);
+        self.set_placement(id, &label, to)
+    }
+
     /// Designator and placement of a board entry or a mechanical part.
     fn placed(&self, id: OurId) -> Result<(&str, Transform), AssemblyError> {
         self.asm.placed(id).ok_or_else(|| no_board(id))

@@ -3,6 +3,8 @@
 //! shows how the design stands to it; after a save SolidCraft gets the change without a command and without a file in
 //! between. What talks to SolidCraft is [`tr_mcad::solidcraft_link`], on a thread of its own.
 //!
+//! What was changed in SolidCraft is offered in the same window ([`crate::solidcraft_back`]).
+//!
 //! The files on disk decide, as for Update STEP on Save: a board saved in another program counts as well.
 
 use std::path::{Path, PathBuf};
@@ -13,6 +15,7 @@ use std::time::Duration;
 
 use tr_mcad::solidcraft_link::{Do, LiveLink, Place, Plugin, Status};
 
+use crate::solidcraft_back::{self, Back, Offer};
 use crate::toast::{Toast, ToastAction, ToastKind};
 use crate::{recent, TracetiumApp};
 
@@ -45,6 +48,8 @@ const LOOK: Duration = Duration::from_secs(1);
 enum Job {
     Install,
     Place(PathBuf, Do),
+    /// One board or part of the document back to where the document has it.
+    Back(PathBuf, String),
 }
 
 /// What the window and the thread tell each other.
@@ -58,6 +63,8 @@ struct Shared {
     /// The jobs that are not done yet, the running one included.
     open: usize,
     said: Vec<String>,
+    /// The status is another one than the application has seen.
+    news: bool,
 }
 
 struct Worker {
@@ -107,6 +114,7 @@ impl Worker {
                     ctx.request_repaint();
                 }
                 s.said.extend(said);
+                s.news |= s.status.as_ref() != Some(&status);
                 s.status = Some(status);
                 // a job asked for during the look waits; it is shown until it is done
                 if s.open == 0 {
@@ -149,6 +157,9 @@ fn run(
             link.place(&doc, what, &mut go_on)
                 .unwrap_or_else(|why| vec![format!("[Error] SolidCraft: {why}")])
         }
+        Job::Back(doc, name) => link
+            .put_back(&doc, &name)
+            .unwrap_or_else(|why| vec![format!("[Error] SolidCraft: {why}")]),
     }
 }
 
@@ -181,6 +192,7 @@ pub struct SolidCraftLive {
     /// The document of the window when the user chose one.
     doc: Option<PathBuf>,
     worker: Option<Worker>,
+    pub(crate) back: Back,
 }
 
 impl SolidCraftLive {
@@ -189,6 +201,11 @@ impl SolidCraftLive {
             update: dir.is_some_and(|d| d.join(FILE).is_file()),
             ..Default::default()
         }
+    }
+
+    /// Opens the window for `doc`.
+    pub(crate) fn show(&mut self, doc: PathBuf) {
+        (self.open, self.doc) = (true, Some(doc));
     }
 
     fn set_update(&mut self, on: bool, dir: Option<&Path>) -> Result<(), String> {
@@ -296,6 +313,7 @@ impl TracetiumApp {
         if !self.solidcraft.open && !self.solidcraft.update {
             // the running command ends, then the thread
             self.solidcraft.worker = None;
+            self.solidcraft.back.preview.clear();
             return;
         }
         let docs = self.solidcraft_docs();
@@ -303,16 +321,24 @@ impl TracetiumApp {
         let worker = live
             .worker
             .get_or_insert_with(|| Worker::start(ctx, LiveLink::new(VERSION)));
-        let said = {
+        let (said, news) = {
             let mut s = lock(&worker.shared);
             s.docs = docs.iter().map(|(d, _)| d.clone()).collect();
             s.update = live.update;
-            std::mem::take(&mut s.said)
+            let news = std::mem::take(&mut s.news).then(|| s.status.clone());
+            (std::mem::take(&mut s.said), news.flatten())
         };
+        let news = news.and_then(|status| self.solidcraft_news(&status));
         if let Some(t) = toast_of(&said) {
             self.toast = Some(t);
         }
         self.messages.extend(said);
+        self.solidcraft.back.preview.clear();
+        if let Some((doc, text)) = news.filter(|_| !self.solidcraft.open) {
+            self.messages.push(format!("[Info] {text}"));
+            let look = ToastAction::SolidCraft(doc);
+            self.toast = Some(Toast::new(text, ToastKind::Warning).with_action("Look", look));
+        }
         if self.solidcraft.open {
             self.solidcraft_live_window(ctx, &docs);
         }
@@ -329,6 +355,19 @@ impl TracetiumApp {
             let s = lock(&worker.shared);
             (s.status.clone(), s.doing.clone())
         };
+        let doc = live.doc.clone();
+        let offers = match (&doc, &status) {
+            (Some(doc), Some(status)) => self.solidcraft_offers(doc, status),
+            _ => Vec::new(),
+        };
+        let outline = |o: &Offer| match &o.what {
+            solidcraft_back::What::Outline(new, Some(board)) => Some((board.clone(), new.clone())),
+            _ => None,
+        };
+        let live = &mut self.solidcraft;
+        live.back.preview = offers.iter().filter_map(outline).collect();
+        let Some(worker) = &live.worker else { return };
+        let mut answer = None;
         let mut open = true;
         let mut update = live.update;
         let mut to_open = None;
@@ -351,7 +390,10 @@ impl TracetiumApp {
                     ask = Some((Job::Install, "Installing the plugin…"));
                 }
                 ui.add_space(6.0);
-                let place = document(ui, docs, &mut live.doc, status.as_ref(), doing.is_none(), &mut to_open);
+                let idle = doing.is_none();
+                let place = document(ui, docs, &mut live.doc, status.as_ref(), idle, &mut to_open, |ui| {
+                    answer = solidcraft_back::show(ui, &offers, idle);
+                });
                 if let (Some(what), Some(doc)) = (place, &live.doc) {
                     ask = Some((Job::Place(doc.clone(), what), "Placing…"));
                 }
@@ -382,6 +424,14 @@ impl TracetiumApp {
         }
         if let Some(what) = to_open {
             self.open_from_window(what);
+        }
+        let Some((doc, answer)) = doc.zip(answer) else {
+            return;
+        };
+        if let Some(name) = self.solidcraft_answer(&doc, answer) {
+            if let Some(worker) = &self.solidcraft.worker {
+                worker.ask(Job::Back(doc, name), "Putting it back…");
+            }
         }
     }
 }
@@ -497,6 +547,7 @@ fn document(
     status: Option<&Status>,
     idle: bool,
     to_open: &mut Option<Open>,
+    offers: impl FnOnce(&mut egui::Ui),
 ) -> Option<Do> {
     let name = |p: &Path| {
         p.file_name()
@@ -562,6 +613,7 @@ fn document(
             }
         }
     });
+    offers(ui);
     let files: Vec<PathBuf> = state.rows.iter().map(|r| r.file.clone()).collect();
     if let Some(folder) = folder_for(status.design_file.as_deref(), &files) {
         ui.label(format!(

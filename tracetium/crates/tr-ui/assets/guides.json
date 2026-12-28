@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": 5,
+  "revision": 6,
   "groups": [
     {
       "title": "First steps",
@@ -177,7 +177,8 @@
             {"text": "The window connects by itself. The first time choose Install Plugin.", "menu": ["Assembly", "Live Link to SolidCraft…"]},
             {"text": "Place in SolidCraft puts all boards with their parts, and the mechanical parts, into the design that is open there. A single board can be placed too."},
             {"text": "Save the design in SolidCraft in the folder that holds your board projects, and draw the mechanics around the boards."},
-            {"text": "Save a board or the assembly in Tracetium: it changes in SolidCraft, and what you drew stays."}
+            {"text": "Save a board or the assembly in Tracetium: it changes in SolidCraft, and what you drew stays."},
+            {"text": "Move a board in SolidCraft or cut its edge there: the window offers the change, with the new outline drawn over the board. Accept takes it over as one step you can undo; save to keep it. Holes made in SolidCraft are not taken over yet."}
           ]
         },
         {
