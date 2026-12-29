@@ -759,6 +759,71 @@ pub(crate) fn scans(
     out
 }
 
+/// The rules of the ticked checks that are passed over for vias: their scope asks for `ExistsOnLayer` and the board has
+/// blind or buried vias. Only the checks that ask the board for the rule of a via; the others know its layers.
+fn via_scope_warnings(board: &Board, types: &BTreeSet<RuleType>) -> Vec<String> {
+    let has = |t: &RuleType| types.contains(t);
+    let looks_at_vias = |t: RuleType| match t {
+        RuleType::Clearance
+        | RuleType::BoardOutlineClearance
+        | RuleType::HoleToHoleClearance
+        | RuleType::MinimumAnnularRing => has(&t),
+        // the mask opening of a via
+        RuleType::SolderMaskExpansion => {
+            has(&RuleType::MinimumSolderMaskSliver) || has(&RuleType::SilkToSolderMaskClearance)
+        }
+        _ => false,
+    };
+    let mut rules: Vec<_> = board
+        .rules()
+        .iter()
+        .filter(|r| r.enabled && looks_at_vias(r.rule_type()))
+        // named by `clearance_warnings`: not checked at all
+        .filter(|r| {
+            !matches!(r.kind, RuleKind::Clearance { .. })
+                || r.net_scope != tr_model::NetScope::SameNet
+        })
+        .filter(|r| {
+            board.scope_unknown_for_vias(&r.scope1) || board.scope_unknown_for_vias(&r.scope2)
+        })
+        .collect();
+    rules.sort_by_key(|r| (r.rule_type(), r.priority, r.id));
+    let say = |r: &tr_model::Rule| {
+        format!(
+            "Rule \"{}\": ExistsOnLayer is not evaluated for vias, the board has blind or buried ones",
+            r.name
+        )
+    };
+    rules.into_iter().map(say).collect()
+}
+
+/// What the copper clearance check leaves out: rules for objects of the same net and rules beyond the number the
+/// geometry takes.
+fn clearance_warnings(board: &Board) -> Vec<String> {
+    use tr_geom::model::MAX_CLEARANCE_RULES;
+    let (same, rest): (Vec<_>, Vec<_>) = board
+        .rules()
+        .iter()
+        .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
+        .partition(|r| r.net_scope == tr_model::NetScope::SameNet);
+    let mut out: Vec<String> = same
+        .iter()
+        .map(|r| {
+            format!(
+                "Rule \"{}\" is for objects of the same net: not checked in this version",
+                r.name
+            )
+        })
+        .collect();
+    if rest.len() > MAX_CLEARANCE_RULES {
+        out.push(format!(
+            "Clearance: {} rules are enabled, only the {MAX_CLEARANCE_RULES} with the highest priority are checked",
+            rest.len()
+        ));
+    }
+    out
+}
+
 /// The smaller land size of a pad: the smaller side of its top shape (a surface-mount pad: its one shape).
 fn pad_land(p: &tr_model::Pad) -> Option<Coord> {
     let shape = match &p.stack {
@@ -1218,6 +1283,10 @@ pub fn run_batch(
 
     stop_if_cancelled!("Object limits");
     all.extend(scans(&ctx, &opts.types, &mut res.warnings));
+    res.warnings.extend(via_scope_warnings(board, &opts.types));
+    if has(RuleType::Clearance) {
+        res.warnings.extend(clearance_warnings(board));
+    }
     all.extend(pad_hole_options(&ctx, opts));
     all.extend(crate::copper::copper_options(
         &ctx,
