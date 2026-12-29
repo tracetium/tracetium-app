@@ -222,19 +222,75 @@ fn cut_with_reference_from_the_right_click_menu_removes_after_the_click() {
 }
 
 #[test]
-fn cut_with_reference_is_off_for_parts_and_without_a_selection() {
+fn cut_and_copy_with_reference_are_off_without_a_selection() {
     let (mut h, _dir) = harness("off");
     let r1 = part(&board(&h), None);
     use egui_kittest::kittest::NodeT;
-    for (sel, copy) in [(vec![], false), (vec![r1.id.into()], true)] {
+    for (sel, on) in [(vec![], false), (vec![r1.id.into()], true)] {
         select(&mut h, sel);
         h.get_by_label("Edit").click();
         h.run();
         let off = |l: &str| h.get_by_label(l).accesskit_node().is_disabled();
-        assert!(off("Cut With Reference"));
-        assert_eq!(off("Copy With Reference"), !copy);
+        assert_eq!(off("Cut With Reference"), !on);
+        assert_eq!(off("Copy With Reference"), !on);
         h.key_press(egui::Key::Escape);
         h.run();
+    }
+}
+
+/// A part can be cut with a reference point, as with the plain Cut: it goes with the click, comes back with the point
+/// on the cursor, and the saved file holds the moved part with its pads and nets once.
+#[test]
+fn cut_with_reference_takes_a_part_and_the_paste_is_saved() {
+    let (mut h, dir) = harness("cut_part");
+    let b0 = board(&h);
+    let r1 = part(&b0, None);
+    let old = b0.component_parts(r1.id);
+    let n0 = b0.components().iter().count();
+    select(&mut h, vec![r1.id.into()]);
+    edit(&mut h, "Cut With Reference");
+    assert!(board(&h).component(r1.id).is_some(), "waits for the click");
+    let picked = snapped(&h, r1.position);
+    left(&mut h, r1.position);
+    let gone = board(&h);
+    assert!(gone.component(r1.id).is_none(), "cut by the click");
+    assert_eq!(
+        gone.pads()
+            .iter()
+            .filter(|p| p.component == Some(r1.id))
+            .count(),
+        0
+    );
+    let to = r1.position + Point::mil(300.0, 400.0);
+    let cursor = snapped(&h, to);
+    hover(&mut h, to);
+    paste_key(&mut h);
+    left(&mut h, to);
+    save(&mut h);
+    let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(DOC)).unwrap();
+    for b in [board(&h), back] {
+        assert_eq!(b.components().iter().count(), n0);
+        let place = r1.position + (cursor - picked);
+        let own = |c: &&Component| c.footprint == r1.footprint && c.position == place;
+        let c = b.components().iter().find(own).unwrap();
+        assert_eq!((c.rotation, c.side), (r1.rotation, r1.side));
+        let pads = |b: &tr_model::Board, pads: &[tr_model::Pad], by: Point| -> Vec<_> {
+            let one = |p: &tr_model::Pad| {
+                let shape = format!("{:?} {:?}", p.stack, p.hole);
+                (
+                    p.name.clone(),
+                    p.position + by,
+                    shape,
+                    b.net_name(p.net).map(str::to_string),
+                )
+            };
+            pads.iter().map(one).collect()
+        };
+        assert!(!old.pads.is_empty());
+        assert_eq!(
+            pads(&b, &b.component_parts(c.id).pads, Point::ORIGIN),
+            pads(&b0, &old.pads, cursor - picked)
+        );
     }
 }
 

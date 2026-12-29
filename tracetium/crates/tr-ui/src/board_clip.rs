@@ -10,9 +10,7 @@ use crate::region_segments::region_shape;
 use crate::{dim_edit, BoardRefPick, BoardStamp};
 use tr_edit::{BoardClip, BoardEditor};
 use tr_model::units::Point;
-use tr_model::{
-    Board, BoardBuilder, Component, ComponentParts, Contour, Layer, ObjKind, ObjectId, Side,
-};
+use tr_model::{Board, BoardBuilder, Component, ComponentParts, Contour, Layer, ObjectId, Side};
 
 impl BoardRefPick {
     /// The command as the user started it.
@@ -38,7 +36,7 @@ pub(crate) struct Can {
 }
 
 impl Can {
-    /// Free objects and free dimensions can be copied and cut, components only copied (as with plain Copy / Cut).
+    /// Free objects, free dimensions and components can be copied and cut (as with plain Copy / Cut).
     pub(crate) fn of(ed: &BoardEditor, sel: &[ObjectId], dims: &[usize]) -> Can {
         let b = &ed.board;
         let cut = !ed.cuttable(sel).is_empty()
@@ -46,28 +44,20 @@ impl Can {
                 !b.dimension_is_associative(k)
                     && (b.dimension_record(k).is_some() || b.dimension_file_record(k).is_some())
             });
-        let part = |id: &ObjectId| b.kind_of(*id) == Some(ObjKind::Component);
-        Can {
-            copy: cut || sel.iter().any(part),
-            cut,
-        }
+        Can { copy: cut, cut }
     }
 }
 
 /// The two menu items; `Some(cut)` when one was clicked.
 pub(crate) fn menu_items(ui: &mut egui::Ui, can: Can) -> Option<bool> {
     let mut picked = None;
-    let no_cut = if can.copy {
-        "Components are copied, not cut – use Copy With Reference"
-    } else {
-        "Select objects on the board first"
-    };
+    let none = "Select objects on the board first";
     for (label, cut, on, why, hover) in [
         (
             "Cut With Reference",
             true,
             can.cut,
-            no_cut,
+            none,
             "Click the point that sits exactly on the cursor when you paste; the objects are removed after the click",
         ),
         (

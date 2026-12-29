@@ -393,7 +393,7 @@ fn a_pasted_pad_whose_mask_follows_the_rule_takes_the_rule_of_its_new_side() {
         let raw = format!(
             "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
             SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=0|EXPANSION=4mil|\
-            ISTENTINGTOP={}|ISTENTINGBOTTOM={}",
+            USESEPARATEEXPANSIONS=TRUE|EXPANSIONBOTTOM=4mil|ISTENTINGTOP={}|ISTENTINGBOTTOM={}",
             if top { "TRUE" } else { "FALSE" },
             if bottom { "TRUE" } else { "FALSE" }
         );
