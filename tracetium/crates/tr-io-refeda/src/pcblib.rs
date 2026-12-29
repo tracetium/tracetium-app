@@ -1265,8 +1265,10 @@ fn close_shape(a: &tr_model::pcb::PadShape, b: &tr_model::pcb::PadShape) -> bool
     }
 }
 
-/// The same kind of hole; a slot with its length within one file unit and along the same line (a half turn is the same).
-fn close_hole_kind(a: tr_model::HoleKind, b: tr_model::HoleKind) -> bool {
+/// The same kind of hole. The file rounds the length of a slot to its unit and keeps the angle as it is, so the lengths
+/// are the same number of file units and the angles are equal or a half turn apart.
+fn same_hole_kind(a: tr_model::HoleKind, b: tr_model::HoleKind) -> bool {
+    use tr_model::units::to_refeda;
     use tr_model::HoleKind::Slot;
     match (a, b) {
         (
@@ -1279,8 +1281,9 @@ fn close_hole_kind(a: tr_model::HoleKind, b: tr_model::HoleKind) -> bool {
                 rotation: rb,
             },
         ) => {
-            let turn = (ra - rb).rem_euclid(180.0);
-            (la - lb).abs() <= 254 && turn.min(180.0 - turn) <= 0.001
+            // the subtraction itself rounds in the last digits
+            let half_turn = ((ra - rb).abs() - 180.0).abs() < 1e-9;
+            to_refeda(la) == to_refeda(lb) && (ra == rb || half_turn)
         }
         _ => a == b,
     }
@@ -1319,7 +1322,7 @@ fn same_pad_stack(a: &tr_model::Pad, b: &tr_model::Pad) -> bool {
                 && close_shape(ba, bb)
                 && match (&a.hole, &b.hole) {
                     (Some(h), Some(g)) => {
-                        close_hole_kind(h.kind, g.kind)
+                        same_hole_kind(h.kind, g.kind)
                             && h.plated == g.plated
                             && (h.diameter - g.diameter).abs() <= 254
                     }
@@ -1878,5 +1881,50 @@ mod unpack_tests {
         assert_eq!(left, 400);
         let e = super::unpack("/PCBLib/1.pcblib", &z, &mut left).unwrap_err();
         assert!(e.to_string().contains("/PCBLib/1.pcblib: "), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod slot_read_back_tests {
+    use tr_model::pcb::{Hole, HoleKind, PadShape, PadShapeKind};
+    use tr_model::{mm, Coord, Pad, Point};
+
+    fn pad(length: Coord, rotation: f64) -> Pad {
+        let mut hole = Hole::round(mm(0.635), true);
+        hole.kind = HoleKind::Slot { length, rotation };
+        let shape = PadShape::Simple {
+            kind: PadShapeKind::Round,
+            size_x: mm(2.54),
+            size_y: mm(2.54),
+            offset: Point::ORIGIN,
+        };
+        let mut b = tr_model::BoardBuilder::new(2, 0);
+        b.add_th_pad(None, "1", Point::ORIGIN, shape, hole, None);
+        let pad = b.build().pads().iter().next().unwrap().clone();
+        pad
+    }
+
+    /// One file unit is 254 of ours: 600000 of them are a slot of 1.524 mm.
+    #[test]
+    fn a_slot_of_another_length_or_angle_is_not_the_pad_asked_for() {
+        let same = |read: Pad, asked: &Pad| super::same_pad_stack(&read, asked);
+        let asked = pad(600_000 * 254, 33.3);
+        assert!(same(pad(600_000 * 254, 33.3), &asked));
+        for units in [599_998, 599_999, 600_001, 600_002] {
+            assert!(!same(pad(units * 254, 33.3), &asked), "{units}");
+        }
+        for angle in [33.3005, 33.2995, 34.3, 123.3, -33.3] {
+            assert!(!same(pad(600_000 * 254, angle), &asked), "{angle}");
+        }
+        // a half turn is the same slot
+        for angle in [33.3 + 180.0, 33.3 - 180.0] {
+            assert!(same(pad(600_000 * 254, angle), &asked), "{angle}");
+        }
+        // 1.6 mm = 629921.26 file units: only the nearest one is right
+        let metric = pad(160_000_000, 90.0);
+        assert!(same(pad(629_921 * 254, 90.0), &metric));
+        for units in [629_920, 629_922] {
+            assert!(!same(pad(units * 254, 90.0), &metric), "{units}");
+        }
     }
 }
