@@ -105,3 +105,27 @@ fn a_shape_with_too_many_pieces_is_refused_at_once() {
     assert!(shape(&lines).unwrap_err().text.contains("6000 loose lines"));
     assert!(t.elapsed().as_secs() < 5);
 }
+
+#[test]
+fn an_outline_with_too_many_corners_on_a_straight_edge_is_refused_at_once() {
+    // review PR 209 r1-3: corners on one straight edge were dropped one by one before they were counted
+    let mut corners: String = (0..120_000)
+        .map(|i| format!("|10 {}|20 0", f64::from(i) / 1000.0))
+        .collect();
+    corners += "|10 130|20 30|10 0|20 30";
+    let outline = format!("0 LWPOLYLINE|8 E|70 1{corners}");
+    let t = std::time::Instant::now();
+    let e = shape(&[&outline]).unwrap_err();
+    assert!(e.text.contains("too many corners"), "{}", e.text);
+    assert!(t.elapsed().as_secs() < 3, "{:?}", t.elapsed());
+    // below the limit the same edge still becomes one
+    let mut corners: String = (0..9_000)
+        .map(|i| format!("|10 {}|20 0", f64::from(i) / 100.0))
+        .collect();
+    corners += "|10 100|20 30|10 0|20 30";
+    let outline = format!("0 LWPOLYLINE|8 E|70 1{corners}");
+    let t = std::time::Instant::now();
+    let s = shape(&[&outline]).unwrap().unwrap();
+    assert_eq!(s.outline.vertices.len(), 4);
+    assert!(t.elapsed().as_secs() < 3, "{:?}", t.elapsed());
+}

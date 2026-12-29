@@ -263,3 +263,66 @@ fn a_layer_that_is_off_or_frozen_is_marked() {
         .collect();
     assert_eq!(got, [("A", true, 1), ("B", true, 1), ("C", false, 1)]);
 }
+
+#[test]
+fn a_3d_polyline_is_read_on_the_sheet_and_says_so() {
+    // review PR 209 r1-1: the corners of a 3D polyline carry their own Z
+    let d = drawing(&[
+        "0 POLYLINE|8 A|70 8|30 0",
+        "0 VERTEX|8 A|70 32|10 1|20 2|30 100",
+        "0 VERTEX|8 A|70 32|10 3|20 4|30 200",
+        "0 SEQEND",
+    ]);
+    assert_eq!(d.entities.len(), 1, "{:?}", d.left_out);
+    assert!(
+        d.notes
+            .iter()
+            .any(|n| n.starts_with("1 object lies above or below the sheet")),
+        "{:?}",
+        d.notes
+    );
+    // a flat one says nothing, one whose corner Z is no number is damaged
+    let flat = drawing(&[
+        "0 POLYLINE|8 A|70 8",
+        "0 VERTEX|8 A|70 32|10 1|20 2|30 0",
+        "0 VERTEX|8 A|70 32|10 3|20 4|30 0",
+        "0 SEQEND",
+    ]);
+    assert!(
+        flat.notes.is_empty() && flat.entities.len() == 1,
+        "{:?}",
+        flat.notes
+    );
+    let bad = drawing(&[
+        "0 POLYLINE|8 A|70 8",
+        "0 VERTEX|8 A|70 32|10 1|20 2|30 x",
+        "0 VERTEX|8 A|70 32|10 3|20 4|30 0",
+        "0 SEQEND",
+    ]);
+    assert!(bad.entities.is_empty(), "{:?}", bad.notes);
+    assert_eq!(bad.left_out.get("damaged objects"), Some(&1));
+}
+
+#[test]
+fn an_aligned_text_is_placed_from_its_second_point() {
+    // review PR 209 r1-2: the first point is the writer's own measure, the second one is what the text is aligned to
+    let d = drawing(&["0 TEXT|8 A|10 3|20 5|11 10|21 5|40 2|72 1|73 0|1 abcd"]);
+    let p = plan(&d, &options(&d, Target::Layer(L)), &measure);
+    // 4 letters of half the height = 4 mm, centred on 10 / 5
+    assert!(is_at(p.texts[0].at, 8.0, 5.0), "{:?}", p.texts[0].at);
+    assert!(d.notes.is_empty(), "{:?}", d.notes);
+    // right on the base line
+    let p = on(L, &["0 TEXT|8 A|10 3|20 5|11 10|21 5|40 2|72 2|1 abcd"]);
+    assert!(is_at(p.texts[0].at, 6.0, 5.0), "{:?}", p.texts[0].at);
+    // fitted between two points: from the first one, and said
+    let d = drawing(&["0 TEXT|8 A|10 3|20 5|11 10|21 5|40 2|72 5|1 abcd"]);
+    let p = plan(&d, &options(&d, Target::Layer(L)), &measure);
+    assert!(is_at(p.texts[0].at, 3.0, 5.0), "{:?}", p.texts[0].at);
+    assert!(
+        d.notes
+            .iter()
+            .any(|n| n.starts_with("1 text is fitted between two points")),
+        "{:?}",
+        d.notes
+    );
+}

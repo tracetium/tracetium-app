@@ -149,6 +149,37 @@ const FLAT: f64 = 0.5 * UNITS_PER_UM as f64;
 /// Chord error of the checks on outlines.
 const CHECK: Coord = 10 * UNITS_PER_UM;
 
+/// How many points [`Contour::flatten`] gives for `c` with `tol`, without making them: one per corner and the inner
+/// points of each arc, split as [`tr_model::shape::arc_points`] splits it.
+fn flat_len(c: &Contour, tol: Coord) -> usize {
+    let n = c.vertices.len();
+    let mut count = 0usize;
+    for (i, v) in c.vertices.iter().enumerate() {
+        count = count.saturating_add(1);
+        let Some(a) = v.arc else { continue };
+        let r = (v.p - a.center).len();
+        if r < 1.0 {
+            continue;
+        }
+        let tol = tol.max(1) as f64;
+        let step = if tol >= r {
+            std::f64::consts::FRAC_PI_2
+        } else {
+            2.0 * (1.0 - tol / r).acos()
+        };
+        let next = c.vertices[(i + 1) % n].p;
+        let parts = (arc_sweep(a.center, v.p, next, a.ccw).abs() / step).ceil();
+        // NaN and huge counts are as many as the limit can never take
+        let inner = if parts.is_finite() && parts < 1e15 {
+            (parts as usize).saturating_sub(1)
+        } else {
+            usize::MAX
+        };
+        count = count.saturating_add(inner);
+    }
+    count
+}
+
 const OUTSIDE: &str = "objects beyond the largest size of a board";
 const TINY: &str = "objects smaller than the grid of the file";
 const WIDE: &str = "objects with an arc too large for a board file";
@@ -731,18 +762,22 @@ fn shape_of(
     if all.is_empty() {
         return Err(problem(None, "The layer for the board shape has no lines."));
     }
-    let mut flat: Vec<(Contour, Vec<Point>)> = Vec::with_capacity(all.len());
+    // counted before anything is computed or allocated: dropping corners on a straight edge takes long for many of
+    // them, and the count is an upper bound of the points flattening gives after it
     let mut points = 0usize;
-    for c in all {
-        let c = c.normalised().ccw();
-        let f = c.flatten(CHECK);
-        points = points.saturating_add(f.len());
+    for c in &all {
+        points = points.saturating_add(flat_len(c, CHECK));
         if points > limits.outline_points {
             return Err(problem(
                 None,
                 "The outlines for the board shape have too many corners.",
             ));
         }
+    }
+    let mut flat: Vec<(Contour, Vec<Point>)> = Vec::with_capacity(all.len());
+    for c in all {
+        let c = c.normalised().ccw();
+        let f = c.flatten(CHECK);
         flat.push((c, f));
     }
     // the joined ones were checked already, the closed ones were not

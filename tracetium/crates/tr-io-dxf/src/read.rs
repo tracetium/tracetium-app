@@ -87,6 +87,8 @@ struct Reader {
     wrapped: usize,
     shortened: usize,
     lost_letters: usize,
+    /// Texts fitted between two points, placed from the first one.
+    fitted: usize,
 }
 
 struct Poly {
@@ -96,6 +98,8 @@ struct Poly {
     closed: bool,
     width: (f64, f64),
     corners: Vec<Corner>,
+    /// The polyline or one of its corners does not lie at height 0.
+    raised: bool,
 }
 
 /// The values of one object.
@@ -425,11 +429,7 @@ impl Reader {
 
     /// Notes an object that does not lie at height 0.
     fn height(&mut self, v: &Values, codes: &[i32]) -> Result<(), Skip> {
-        let mut up = false;
-        for c in codes {
-            up |= v.or(*c, 0.0)?.abs() > 1e-9;
-        }
-        self.raised += usize::from(up);
+        self.raised += usize::from(off_the_sheet(v, codes)?);
         Ok(())
     }
 
@@ -501,6 +501,7 @@ impl Reader {
             closed: false,
             width: (0.0, 0.0),
             corners: Vec::new(),
+            raised: false,
         };
         p.head = (|| {
             on_the_sheet(v)?;
@@ -511,7 +512,7 @@ impl Reader {
             p.closed = flags & 1 != 0;
             p.flip = v.seen_from_below()?;
             p.width = (v.or(40, 0.0)?, v.or(41, 0.0)?);
-            self.height(v, &[30])?;
+            p.raised = off_the_sheet(v, &[30])?;
             self.layer(v)
         })();
         self.poly = Some(p);
@@ -522,11 +523,13 @@ impl Reader {
             return;
         };
         if p.head.is_ok() {
-            // 16 = a control point of a smoothed polyline, not a corner of the drawn one
+            // 16 = a control point of a smoothed polyline, not a corner of the drawn one; the corners of a 3D
+            // polyline (flag 8) have their own Z, which is projected onto the sheet and noted like any other height
             let corner = v.whole(70).and_then(|f| {
                 if f & 16 != 0 {
                     return Ok(None);
                 }
+                p.raised |= off_the_sheet(v, &[30])?;
                 let width = self.width(v.or(40, p.width.0)?, v.or(41, p.width.1)?);
                 Ok(Some(Corner {
                     x: v.need(10)?,
@@ -553,6 +556,7 @@ impl Reader {
                 if p.flip {
                     mirror(&mut p.corners);
                 }
+                self.raised += usize::from(p.raised);
                 let (corners, closed) = (p.corners, p.closed);
                 self.add(layer, Shape::Path { corners, closed });
             }
@@ -593,11 +597,14 @@ impl Reader {
         let mut rotation = v.or(50, 0.0)?;
         let drawn = v.whole(71)?;
         let (mut across, mut up) = (Across::Left, Up::Baseline);
-        // the first point is the left end of the base line for every alignment; some writers leave it at 0 / 0 and
-        // give the second one, which the alignment is about, only
-        if let (Some(ax), Some(ay)) = (v.raw(11).and_then(number), v.raw(21).and_then(number)) {
-            let (h, w) = (v.whole(72)?, v.whole(73)?);
-            if (x, y) == (0.0, 0.0) && (h != 0 || w != 0) && h != 3 && h != 5 {
+        // with any alignment but left on the base line the second point is the one the text is aligned to; the
+        // first one is the left end of the base line as the writer's font measured it, which need not be ours (some
+        // writers leave it at 0 / 0). Aligned (3) and fit (5) stretch the text from the first point to the second.
+        let (h, w) = (v.whole(72)?, v.whole(73)?);
+        let fitted = h == 3 || h == 5;
+        let second = (v.raw(11).and_then(number), v.raw(21).and_then(number));
+        if let (false, (Some(ax), Some(ay))) = (fitted, second) {
+            if h != 0 || w != 0 {
                 (x, y) = (ax, ay);
                 across = match h {
                     1 | 4 => Across::Centre,
@@ -613,6 +620,7 @@ impl Reader {
             }
         }
         self.height(v, &[30])?;
+        self.fitted += usize::from(fitted);
         // 2 = backwards, 4 = upside down (backwards and turned by half a turn)
         let mut mirrored = drawn & 2 != 0;
         if drawn & 4 != 0 {
@@ -754,8 +762,22 @@ impl Reader {
             "text has letters the code page of the file does not define.",
             "texts have letters the code page of the file does not define.",
         );
+        note(
+            self.fitted,
+            "text is fitted between two points; it is placed from the first one with its own height and letters.",
+            "texts are fitted between two points; they are placed from the first one with their own height and letters.",
+        );
         Ok(self.out)
     }
+}
+
+/// Whether one of the heights `codes` is not 0; a height that is no number makes the object damaged.
+fn off_the_sheet(v: &Values, codes: &[i32]) -> Result<bool, Skip> {
+    let mut up = false;
+    for c in codes {
+        up |= v.or(*c, 0.0)?.abs() > 1e-9;
+    }
+    Ok(up)
 }
 
 /// Objects of the paper sheet and invisible ones are not part of the drawing.
