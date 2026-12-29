@@ -17193,7 +17193,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     "Properties › Layer combo (Mechanical 1; the layer tab below the board is node 0)",
                     Step::ClickNth(c("Mechanical 1"), 1),
                 ),
-                k("Layer › Top Overlay", Step::Click(c("Top Overlay"))),
+                k("Layer › Top Overlay", Step::ClickNth(c("Top Overlay"), 1)),
                 k("Edit", Step::Click(c("Edit"))),
                 k(
                     "Edit shows Undo Change Dimension Layer",
@@ -19442,11 +19442,12 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // sample folder (pads A1 (300,600) / A2 (800,600) mil, an associative dimension A1 – A2 at y = 750 mil
             // reading 12.70mm). Pad A2 selected by a click, Ctrl+→ (one 0.1 mm step) and Ctrl+Shift+→ (ten): the
             // dimension follows in the move's own step – clicked, Properties › Value reads 13.80mm and its Rotation
-            // is a label (associative); Edit › Undo → 12.80mm, Redo → 13.80mm. Then P, D, L, numpad + twice (Bottom
-            // Layer, then Mechanical 1), Shift+Space (clockwise: vertical), clicks (100,100) (200,500) (150,300) mil, Esc, Esc;
-            // the new dimension clicked: Value 10.20mm, Rotation field 270.000 → 0 (Enter): Value 2.60mm, Edit shows
-            // Undo Change Dimension Rotation; File › Save (install_test checks the moved pad reference
-            // REFERENCE1POINTX ≈ 843.307 mil, still Pad, and the third record on MECHANICAL1 with ANGLE 0)
+            // is a label (associative); Edit › Undo → 12.80mm, Redo → 13.80mm. Then P, D, L, numpad + four times
+            // (Bottom Layer, both overlays, Mechanical 1), Shift+Space (clockwise: vertical), clicks (100,100)
+            // (200,500) (150,300) mil, Esc, Esc; the new dimension clicked: Value 10.20mm, Rotation field 270.000 → 0
+            // (Enter): Value 2.60mm, Edit shows Undo Change Dimension Rotation; File › Save (install_test checks the
+            // moved pad reference REFERENCE1POINTX ≈ 843.307 mil, still Pad, and the third record on MECHANICAL1 with
+            // ANGLE 0)
             let pcb = c("Dimensions.PcbDoc");
             let project = std::path::Path::new(arg)
                 .with_file_name("Dimensions")
@@ -19531,6 +19532,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 key("L (P, D, L = Place Linear Dimension)", egui::Key::L),
                 // the layer tabs list every copper layer since Q-099: Top Layer → Bottom Layer → Mechanical 1
                 key("numpad + (next layer: Bottom Layer)", egui::Key::Plus),
+                key("numpad + (next layer: Top Overlay)", egui::Key::Plus),
+                key("numpad + (next layer: Bottom Overlay)", egui::Key::Plus),
                 key("numpad + (next layer: Mechanical 1)", egui::Key::Plus),
                 k(
                     "the current layer is Mechanical 1",

@@ -11281,11 +11281,15 @@ impl Viewer<'_> {
                 // Q-146: the colour swatch of a layer edits its colour (the configuration in use); a set colour shows
                 // its #RRGGBB and Default takes it back
                 let n = copper;
-                // a board with many layers scrolls its layer list (the sections below stay in view)
+                // a board with many layers scrolls its layer list (the sections below stay in view). It is a child of
+                // its own: a pair wider than the panel must not widen the rows below, their fields would leave the
+                // panel
+                let room = ui.available_rect_before_wrap();
+                let mut list = ui.new_child(egui::UiBuilder::new().max_rect(room));
                 egui::ScrollArea::vertical()
                     .id_salt("vc_layers")
                     .max_height(320.0)
-                    .show(ui, |ui| {
+                    .show(&mut list, |ui| {
                         // a set colour: its #RRGGBB and Default (back to the default colour); on the line under a
                         // pair the layer is named first
                         let value_line = |ui: &mut egui::Ui,
@@ -11359,6 +11363,8 @@ impl Viewer<'_> {
                             }
                         }
                     });
+                let used = list.min_rect();
+                ui.advance_cursor_after_rect(used.with_max_x(used.right().min(room.right())));
                 // Q-234 (owner click-through 2026-11-21 §17): colours are picked with the swatches; typing a colour as
                 // #RRGGBB stays available in a closed section
                 egui::CollapsingHeader::new("Colours by Value (#RRGGBB)")

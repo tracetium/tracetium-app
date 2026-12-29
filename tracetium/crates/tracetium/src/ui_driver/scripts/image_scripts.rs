@@ -120,7 +120,10 @@ fn place_image(arg: &str) -> Vec<(String, Step)> {
             "copper: the warning",
             Step::WaitContains(c("conductive object without a net")),
         ),
-        k("Layer › Bottom Overlay", Step::Click(c("Bottom Overlay"))),
+        k(
+            "Layer › Bottom Overlay",
+            Step::ClickNth(c("Bottom Overlay"), 1),
+        ),
         k("settle", Step::Frames(5)),
         k("Place on Board", Step::Click(c("Place on Board"))),
         k(
