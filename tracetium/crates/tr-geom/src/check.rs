@@ -209,7 +209,7 @@ pub fn check_all(
         );
     }
     if opts.board_edge {
-        for v in check_board_edge_poured(g, b, opts.pour_from) {
+        for v in check_board_edge_poured(g, b, opts.pour_from, Default::default()) {
             let mut f = from_violation(g, FindingKind::BoardEdge, v);
             f.nets = nets_of(g, &f.objs[..1]);
             out.push(f);
@@ -949,13 +949,28 @@ impl OnlineCheck {
         pours: Option<&PourCache>,
         opts: &CheckOpts,
     ) -> Self {
+        Self::full_owned(g, b, rule, pours, opts, Default::default())
+    }
+
+    /// [`OnlineCheck::full`] of a view whose pieces of poured copper ([`CheckOpts::pour_from`]) came from the
+    /// polygons `owners` (the board-edge check asks of them what their pour kept).
+    pub fn full_owned(
+        g: &GeomBoard,
+        b: &Board,
+        rule: &ModelClearance,
+        pours: Option<&PourCache>,
+        opts: &CheckOpts,
+        owners: crate::model::PourOwners,
+    ) -> Self {
         let mut s = OnlineCheck {
             opts: *opts,
             drc: opts.clearance.then(|| OnlineDrc::full(g, rule)),
             conn: (opts.shorts || opts.opens).then(|| OnlineConn::full(g)),
-            edge: opts
-                .board_edge
-                .then(|| EdgeChecker::new(b).pour_pieces_from(opts.pour_from)),
+            edge: opts.board_edge.then(|| {
+                EdgeChecker::new(b)
+                    .pour_pieces_from(opts.pour_from)
+                    .pour_owners(owners)
+            }),
             edge_v: BTreeMap::new(),
             ko: opts.keepouts.then(|| KeepoutChecker::new(b)),
             ko_v: BTreeMap::new(),
@@ -1555,7 +1570,8 @@ impl OnlineCheck {
         pours: Option<&PourCache>,
     ) -> FindingDelta {
         let old = std::mem::take(&mut self.index);
-        *self = OnlineCheck::full(g, b, rule, pours, &self.opts);
+        let owners = self.edge.as_ref().map(|ec| ec.owners.clone());
+        *self = OnlineCheck::full_owned(g, b, rule, pours, &self.opts, owners.unwrap_or_default());
         let mut d = FindingDelta::default();
         d.removed
             .extend(old.keys().filter(|k| !self.index.contains_key(*k)).cloned());
@@ -1581,7 +1597,10 @@ impl OnlineCheck {
                 .or_insert(None);
         }
         let from = self.edge.as_ref().map_or(ObjId::MAX, |ec| ec.pour_from);
-        let mut ec = EdgeChecker::new(b).pour_pieces_from(from);
+        let owners = self.edge.as_ref().map(|ec| ec.owners.clone());
+        let mut ec = EdgeChecker::new(b)
+            .pour_pieces_from(from)
+            .pour_owners(owners.unwrap_or_default());
         let mut v = Vec::new();
         for o in g.iter() {
             v.clear();

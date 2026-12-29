@@ -441,7 +441,8 @@ impl OnlineState {
             pour_from: piece_base,
             ..CheckOpts::none()
         };
-        let check1 = OnlineCheck::full(&g1, board, &rule, None, &opts1);
+        let owners = tr_geom::model::pour_owners(board, &pieces);
+        let check1 = OnlineCheck::full_owned(&g1, board, &rule, None, &opts1, owners);
         let (g2, planes2) =
             tr_geom::model::from_model_planes(board, tr_geom::plane::PlaneOpts::default());
         let opts2 = CheckOpts {

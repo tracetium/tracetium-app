@@ -314,3 +314,57 @@ fn an_unreadable_value_for_all_kinds_takes_the_other_one() {
         assert_eq!(v, [(900.0, 20.0), (900.0, 885.0)], "{generic:?}");
     }
 }
+
+/// The check asks of poured copper what its pour kept: the rule for which `IsPolygon` is true at the outline, the one
+/// for which `InPolygon` is true at a cut-out (tracetium-app#310-r1-1): freshly poured copper is clean, and copper
+/// poured under 20 mil is reported once that rule asks for 60.
+#[test]
+fn poured_copper_is_checked_with_the_rules_of_its_pour() {
+    let query = |q: &str| Scope::Query(q.into());
+    // the first rule (20 mil, at the outline for IsPolygon, at the cut-out for InPolygon, also with a layer named in
+    // it: tracetium-app#310-r1-2) and a second one
+    let cases = [
+        (query("IsPolygon"), None),
+        (query("InPolygon"), Some((Scope::All, 40.0))),
+        (
+            query("InPolygon And OnLayer('Top Layer')"),
+            Some((Scope::All, 40.0)),
+        ),
+    ];
+    for (scope, second) in cases {
+        let build = |first: f64| {
+            let mut b = Board::builder(2, mil(63.0));
+            b.pours_pass_edge(true);
+            b.outline(rect(0.0, 0.0, 2000.0, 2000.0));
+            b.add_cutout(rect(1000.0, 800.0, 1200.0, 1200.0));
+            let net = b.net("GND");
+            let kind = RuleKind::BoardOutlineClearance { gap: mil(first) };
+            b.add_rule("First", 1, scope.clone(), Scope::All, kind);
+            if let Some((s, g)) = second.clone() {
+                let kind = RuleKind::BoardOutlineClearance { gap: mil(g) };
+                b.add_rule("Second", 2, s, Scope::All, kind);
+            }
+            let settings = PourSettings {
+                remove_dead_copper: false,
+                ..PourSettings::default()
+            };
+            let all = rect(-100.0, -100.0, 2100.0, 2100.0);
+            let id = b.add_polygon("P", TOP, all, Some(net), settings);
+            (b, id)
+        };
+        let what = format!("{scope:?}");
+        let (mut b, id) = build(20.0);
+        let clearance = tr_geom::model::ModelClearance::new(b.board());
+        let mut g = tr_geom::model::from_model(b.board());
+        tr_geom::model::pour_all(&mut g, &mut b, &clearance);
+        let fill = b.board().polygon(id).unwrap().fill.clone().unwrap();
+        let v = values(&found(b));
+        assert!(v.is_empty(), "{what}: freshly poured {v:?}");
+        let (mut b, id) = build(60.0);
+        b.polygon_mut(id).unwrap().fill = Some(fill);
+        let v = values(&found(b));
+        assert!(!v.is_empty(), "{what}: raised");
+        let poured_at_20 = |x: &(f64, f64)| x.0 == 60.0 && (20.0..20.5).contains(&x.1);
+        assert!(v.iter().all(poured_at_20), "{what}: {v:?}");
+    }
+}

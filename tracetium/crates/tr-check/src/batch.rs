@@ -237,9 +237,10 @@ pub fn drc_violations(
     Vec<tr_geom::drc::Violation>,
     Vec<tr_geom::drc::Violation>,
 ) {
-    let (poured, _) = poured_board(board);
+    let (poured, owner) = poured_board(board);
     let g = tr_geom::model::from_model(&poured);
-    let (v, edge) = clearance_and_edge(board, &poured, &g, true, true, false);
+    let owners = tr_geom::model::pour_owners(board, &owner);
+    let (v, edge) = clearance_and_edge(board, &poured, &g, true, true, false, owners);
     (poured, v, edge)
 }
 
@@ -251,6 +252,7 @@ fn clearance_and_edge(
     clearance: bool,
     edge: bool,
     parallel: bool,
+    owners: tr_geom::model::PourOwners,
 ) -> (Vec<tr_geom::drc::Violation>, Vec<tr_geom::drc::Violation>) {
     let b = poured;
     // the regions `poured_board` added are poured copper
@@ -281,7 +283,7 @@ fn clearance_and_edge(
             .collect();
     }
     let e = if edge {
-        tr_geom::model::check_board_edge_poured(g, b, pour_from)
+        tr_geom::model::check_board_edge_poured(g, b, pour_from, owners)
     } else {
         Vec::new()
     };
@@ -1121,7 +1123,8 @@ pub fn run_batch(
     // the geometry of the poured board; the next step makes the one of `board` out of it
     let geometry = (clearance || outline).then(|| tr_geom::model::from_model(&poured));
     let (clr, edge) = geometry.as_ref().map_or_else(Default::default, |g| {
-        clearance_and_edge(board, &poured, g, clearance, outline, opts.parallel)
+        let owners = tr_geom::model::pour_owners(board, &owner);
+        clearance_and_edge(board, &poured, g, clearance, outline, opts.parallel, owners)
     });
     all.extend(clr.iter().map(|v| {
         ctx.pair(

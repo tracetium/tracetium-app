@@ -13,6 +13,7 @@ use crate::check::{chord_slack, EDGE_SLACK};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
+pub use crate::pour_edge::{pour_edge_gaps, pour_owners, PourOwner, PourOwners};
 use crate::shape::*;
 use crate::spokes::{spoke_angle, AutoSpokes};
 use std::collections::HashMap;
@@ -2690,17 +2691,20 @@ pub const OUTLINE_ID: ObjId = ObjId::MAX;
 /// Outline and cut-out edges sit in an R-tree; a part whose bbox (+ rule) meets
 /// no edge is entirely inside or outside, which one representative point decides.
 pub fn check_board_edge(g: &GeomBoard, b: &Board) -> Vec<crate::drc::Violation> {
-    check_board_edge_poured(g, b, ObjId::MAX)
+    check_board_edge_poured(g, b, ObjId::MAX, Default::default())
 }
 
 /// [`check_board_edge`] of a view whose regions with the id `pour_from` or
-/// above are pieces of poured copper.
+/// above are pieces of poured copper, of the polygons `owners`.
 pub fn check_board_edge_poured(
     g: &GeomBoard,
     b: &Board,
     pour_from: ObjId,
+    owners: PourOwners,
 ) -> Vec<crate::drc::Violation> {
-    let mut ec = EdgeChecker::new(b).pour_pieces_from(pour_from);
+    let mut ec = EdgeChecker::new(b)
+        .pour_pieces_from(pour_from)
+        .pour_owners(owners);
     let mut out = Vec::new();
     for o in g.iter() {
         ec.check_obj(b, g.n_layers, o, &mut out);
@@ -2725,6 +2729,9 @@ pub struct EdgeChecker {
     gaps: std::collections::HashMap<EdgeKey, EdgeGaps>,
     /// Region ids from here on are pieces of poured copper.
     pub(crate) pour_from: ObjId,
+    /// The polygon of each piece of poured copper, and by polygon what its pieces keep from the edge.
+    pub(crate) owners: PourOwners,
+    pour_gaps: HashMap<u64, EdgeGaps>,
     /// Whether plane pieces are checked ([`PLANE_EDGE_RULE`]).
     plane_rule: bool,
 }
@@ -2771,6 +2778,8 @@ impl EdgeChecker {
             outline_k,
             gaps: Default::default(),
             pour_from: ObjId::MAX,
+            owners: Default::default(),
+            pour_gaps: Default::default(),
             plane_rule,
         }
     }
@@ -2778,6 +2787,12 @@ impl EdgeChecker {
     /// Regions with the id `first` or above are pieces of poured copper.
     pub fn pour_pieces_from(mut self, first: ObjId) -> Self {
         self.pour_from = first;
+        self
+    }
+
+    /// The polygon each piece of poured copper came from: a piece is checked with the distances its pour kept.
+    pub fn pour_owners(mut self, owners: PourOwners) -> Self {
+        self.owners = owners;
         self
     }
 
@@ -2798,10 +2813,15 @@ impl EdgeChecker {
         for part in o.parts.iter().filter(|p| !p.npth) {
             for l in part.layers.iter().filter(|l| *l < n_layers) {
                 let key = (o.net, l, kc, o.comp, pour);
-                let need = *self.gaps.entry(key).or_insert_with(|| {
-                    let kind = KIND_NAMES[kc as usize];
-                    edge_clearance_in(b, o.net, Layer::Copper(l), kind, o.comp, pour)
-                });
+                let need = match self.owners.get(&o.id).filter(|_| pour) {
+                    Some(w) => {
+                        *(self.pour_gaps.entry(w.polygon)).or_insert_with(|| pour_edge_gaps(b, w))
+                    }
+                    None => *self.gaps.entry(key).or_insert_with(|| {
+                        let kind = KIND_NAMES[kc as usize];
+                        edge_clearance_in(b, o.net, Layer::Copper(l), kind, o.comp, pour)
+                    }),
+                };
                 let slack = || EDGE_SLACK + chord_slack(b, o.id, l);
                 let found = self.short_edges(&part.core, o.kind == Kind::Text, need, slack);
                 out.extend(found.into_iter().map(|e| crate::drc::Violation {
