@@ -11288,7 +11288,7 @@ impl Viewer<'_> {
                 // panel
                 let room = ui.available_rect_before_wrap();
                 let mut list = ui.new_child(egui::UiBuilder::new().max_rect(room));
-                egui::ScrollArea::vertical()
+                egui::ScrollArea::both()
                     .id_salt("vc_layers")
                     .max_height(320.0)
                     .show(&mut list, |ui| {
@@ -11364,6 +11364,8 @@ impl Viewer<'_> {
                                 ui.horizontal_wrapped(|ui| cells(ui));
                             }
                         }
+                        // the bar for scrolling sideways lies over the end of the list
+                        ui.add_space(ui.spacing().scroll.allocated_width().max(ui.spacing().scroll.bar_width));
                     });
                 let used = list.min_rect();
                 ui.advance_cursor_after_rect(used.with_max_x(used.right().min(room.right())));
