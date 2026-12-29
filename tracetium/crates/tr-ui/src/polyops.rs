@@ -802,8 +802,8 @@ fn exploded_beside_far(board: &Board, p: &tr_model::Polygon) -> Result<Exploded,
 /// solid pieces `exploded` gives as regions) is NOT saved – how RefEDA keeps such copper of a hatched pour is not
 /// measured. `Ok(None)` = nothing to change. A poured hatched / outline-only pour that cannot be taken apart
 /// ([`copper_out_of_reach`]) is refused with the reason: the engine would panic, and its copper cannot be written. Any
-/// other far object is no reason to refuse by itself: a pour beside it keeps the copper it had, and its tracks are looked
-/// for in that copper ([`exploded_beside_far`]).
+/// other far object is no reason to refuse by itself: a pour beside it keeps the copper it had, and its tracks are
+/// looked for in that copper ([`exploded_beside_far`]).
 pub fn file_form(board: &Board) -> Result<Option<Board>, String> {
     let poured: Vec<&tr_model::Polygon> = board
         .polygons()

@@ -2,6 +2,7 @@
 //! from the origin): a board far from the origin, or one far object of a damaged file. Such a pour is left alone and
 //! named; an object out of range that lies nowhere near a pour does not hinder it.
 use crate::boolean::{place_of, Place};
+use crate::land_connect::{pad_gap, via_gap};
 use crate::model::{pour_opts, ModelClearance};
 use crate::shape::BBox;
 use std::borrow::Cow;
@@ -19,7 +20,7 @@ pub fn contours_in_reach<'a>(contours: impl IntoIterator<Item = &'a Contour>) ->
     contours.into_iter().all(|c| in_reach(c.bbox()))
 }
 
-/// Does the board shape keep pour `p` from being computed: it leaves the range of the polygon engine and limits the pour?
+/// Does the board shape keep pour `p` from being computed: does it leave the range of the polygon engine and limit it?
 pub fn shape_hinders(b: &Board, p: &tr_model::Polygon) -> bool {
     !in_reach(b.outline().bbox()) && crate::pour_edge::outline_limits(b, p)
 }
@@ -60,6 +61,8 @@ pub(crate) struct Far {
     /// The pour whose copper it is: poured again, it goes.
     pour: Option<PolygonId>,
     bbox: Rect,
+    /// The gap it keeps from copper by a setting of its own, which the rules do not know.
+    gap: Coord,
 }
 
 pub(crate) fn far_objects(b: &Board) -> Vec<Far> {
@@ -73,6 +76,7 @@ pub(crate) fn far_objects(b: &Board) -> Vec<Far> {
                 layer,
                 pour: None,
                 bbox,
+                gap: 0,
             });
         }
     };
@@ -124,6 +128,13 @@ pub(crate) fn far_objects(b: &Board) -> Vec<Far> {
     for f in &mut out {
         let own = |t: &tr_model::Track| t.pour;
         f.pour = b.track(tr_model::TrackId(f.id.0)).and_then(own);
+        // the shape of a custom pad connects as its pad
+        let region = b.region(tr_model::RegionId(f.id.0));
+        let pad = region.map_or(Some(tr_model::PadId(f.id.0)), |r| r.pad);
+        let pad = pad.and_then(|p| b.pad(p)).map(pad_gap);
+        f.gap = pad
+            .or_else(|| b.via(tr_model::ViaId(f.id.0)).map(via_gap))
+            .unwrap_or(0);
     }
     out
 }
@@ -158,12 +169,12 @@ pub fn pourable(b: &Board) -> Pourable<'_> {
         } else {
             // more than the pour looks at: twice its own reach
             let reach = crate::pour::pour_reach(&rule, &pour_opts(b, p));
-            let near = p.outline.bbox().inflate(2 * reach);
+            let near = p.outline.bbox().inflate(reach.saturating_mul(2));
             let hit = |f: &&Far| {
                 f.id != ObjectId::from(p.id)
                     && f.pour != Some(p.id)
                     && f.layer.is_none_or(|l| l == p.layer)
-                    && f.bbox.intersects(&near)
+                    && f.bbox.inflate(f.gap.saturating_mul(2)).intersects(&near)
             };
             far.iter().find(hit).map(|f| {
                 let mid = |a: Coord, b: Coord| a / 2 + b / 2;

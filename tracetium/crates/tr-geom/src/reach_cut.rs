@@ -26,13 +26,14 @@ impl Window {
         let size = (bb.max.x - bb.min.x).max(bb.max.y - bb.min.y);
         Window {
             at: bb.center(),
-            half: size / 2 + 2 * reach + tr_model::units::mm(1.0),
+            half: (size / 2)
+                .saturating_add(reach.saturating_mul(2))
+                .saturating_add(tr_model::units::mm(1.0)),
         }
     }
 
     fn rect(&self) -> Rect {
-        let half = Point::new(self.half, self.half);
-        Rect::new(self.at - half, self.at + half)
+        Rect::new(self.at, self.at).inflate(self.half)
     }
 }
 
@@ -191,8 +192,8 @@ fn cut_shape(s: &Shape, w: &Window) -> Option<Shape> {
 /// The part of the line a–b, `hw` wide to each side, that touches `w` and keeps all its width in range.
 fn cut_line(a: Point, b: Point, hw: Coord, w: &Window) -> Option<(Point, Point)> {
     let hw = hw.max(0);
-    let (a, b) = clip_line(a - w.at, b - w.at, w.half + hw)?;
-    clip_line(a + w.at, b + w.at, FAR - hw - GRID)
+    let (a, b) = clip_line(a - w.at, b - w.at, w.half.saturating_add(hw))?;
+    clip_line(a + w.at, b + w.at, FAR.saturating_sub(hw) - GRID)
 }
 
 /// The part of the line a–b whose coordinates are at most `max`.

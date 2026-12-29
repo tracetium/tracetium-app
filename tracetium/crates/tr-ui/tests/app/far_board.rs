@@ -736,3 +736,86 @@ fn a_hatch_that_is_not_found_in_its_copper_beside_a_far_object_is_not_saved() {
     says("reaches farther than 1.07 m");
     says("then repour");
 }
+
+/// Gaps set on the pad or via itself, 5 mm, more than twice what the rules ask for.
+type OwnGap = (&'static str, fn(&mut BoardBuilder, Point, Coord));
+
+const OWN_GAPS: [OwnGap; 6] = [
+    ("relief of a pad", |b, at, len| {
+        let id = wide_pad(b, at, len);
+        b.pad_mut(id).unwrap().connect = Some(relief_5());
+    }),
+    ("relief of a pad on one layer", |b, at, len| {
+        let id = wide_pad(b, at, len);
+        b.pad_mut(id).unwrap().layer_connects.top = Some(LayerConnect {
+            style: relief_5(),
+            detail: Default::default(),
+        });
+    }),
+    ("closed gap of a pad", |b, at, len| {
+        let id = wide_pad(b, at, len);
+        let p = b.pad_mut(id).unwrap();
+        p.connect = Some(ConnectStyle::NoConnect);
+        p.connect_detail.closed_gap = Some(mm(5.0));
+    }),
+    ("clearance of a pad", |b, at, len| {
+        let id = wide_pad(b, at, len);
+        let p = b.pad_mut(id).unwrap();
+        (p.net, p.clearance) = (None, Some(mm(5.0)));
+    }),
+    ("relief of a via", |b, at, len| {
+        let net = b.board().nets().iter().next().map(|n| n.id);
+        let id = b.add_via(at, len, mm(1.0), net);
+        b.via_mut(id).unwrap().connect = Some(relief_5());
+    }),
+    ("closed gap of a via", |b, at, len| {
+        let net = b.board().nets().iter().next().map(|n| n.id);
+        let id = b.add_via(at, len, mm(1.0), net);
+        let v = b.via_mut(id).unwrap();
+        v.connect = Some(ConnectStyle::NoConnect);
+        v.connect_detail.closed_gap = Some(mm(5.0));
+    }),
+];
+
+fn relief_5() -> ConnectStyle {
+    ConnectStyle::Relief {
+        conductor_width: mm(0.3),
+        entries: 4,
+        air_gap: mm(5.0),
+    }
+}
+
+/// A pad of the net of the pour, `len` long to the right and left of `at`.
+fn wide_pad(b: &mut BoardBuilder, at: Point, len: Coord) -> PadId {
+    let net = b.board().nets().iter().next().map(|n| n.id);
+    let shape = PadShape::rect(len, mm(4.0));
+    b.add_smd_pad(None, "1", at, Layer::Copper(0), shape, net)
+}
+
+#[test]
+fn a_far_pad_with_a_gap_of_its_own_is_not_passed_over_by_the_pour() {
+    // the near edge 2 mm beside the pour, `len` mm long
+    let made = |add: fn(&mut BoardBuilder, Point, Coord), len: f64| {
+        let mut a = app("own-gap", |b| {
+            b.outline(square(-5.0, 60.0));
+            let id = pour(b, "NEAR", 0.0);
+            b.polygon_mut(id).unwrap().settings.connect = Some(ConnectStyle::Direct);
+            add(b, Point::new(mm(12.0 + len / 2.0), mm(5.0)), mm(len));
+        });
+        a.repour_all(DOC);
+        let line = a.messages.last().unwrap().clone();
+        // is there copper 3 mm from the object?
+        let at = Point::new(mm(9.0), mm(5.0));
+        let there = |f: Vec<Shape>| f.iter().any(|s| tr_ui::pour_edit::inside(&s.outer, at));
+        (fill_of(&a, "NEAR").map(there), line)
+    };
+    for (what, add) in OWN_GAPS {
+        // in range the pour keeps the gap of the object
+        let (near, line) = made(add, 100.0);
+        assert!(!line.contains("[Warning]"), "{what}: {line}");
+        assert_eq!(near, Some(false), "{what}: copper in the gap");
+        let (far, line) = made(add, 1500.0);
+        assert!(far.is_none(), "{what}: poured without the far object");
+        assert!(line.contains("NEAR (a "), "{what}: {line}");
+    }
+}
