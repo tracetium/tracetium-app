@@ -254,7 +254,10 @@ fn summary_with_height(stream: &[u8], name: &str, height: Coord) -> Option<Vec<u
     let mut at = 4;
     for line in text.split_inclusive(|b| *b == b'\n') {
         let mut field_at = at;
-        let mut fields = line.split(|b| *b == b'|').map(|f| {
+        // without the line end, which would go with the value of the last field
+        let row_end = line.iter().rposition(|b| !matches!(b, b'\r' | b'\n' | 0));
+        let row = &line[..row_end.map_or(0, |i| i + 1)];
+        let mut fields = row.split(|b| *b == b'|').map(|f| {
             let start = field_at;
             field_at += f.len() + 1;
             (start, f)

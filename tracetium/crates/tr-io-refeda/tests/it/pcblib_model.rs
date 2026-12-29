@@ -489,3 +489,37 @@ fn a_height_in_a_copy_of_the_key_is_read_and_stays() {
         assert_eq!(parameters(&out, "R0603B"), parameters(&lib, "R0603B"));
     }
 }
+
+#[test]
+fn a_height_at_the_end_of_its_summary_line_keeps_the_line_end() {
+    let zero = with_height_key(&sample(), "R0603B", Some("0mil"));
+    let (next, line) = (
+        "Name=C0603M|Pad Count=2|Height=20",
+        "Name=R0603B|Pad Count=2|Height=",
+    );
+    for (text, new) in [
+        (
+            format!("{line}0\r\n{next}\r\n"),
+            format!("{line}35.4331\r\n{next}\r\n\0"),
+        ),
+        (
+            format!("{line}0\n{next}\n"),
+            format!("{line}35.4331\n{next}\n\0"),
+        ),
+        // the last line, closed by the NUL only
+        (
+            format!("{next}\r\n{line}0"),
+            format!("{next}\r\n{line}35.4331\0"),
+        ),
+        (
+            format!("{next}\r\n{line}"),
+            format!("{next}\r\n{line}35.4331\0"),
+        ),
+    ] {
+        let lib = with_summary(&zero, &text);
+        let out = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+        let d = &streams(&out)[SUMMARY];
+        assert_eq!(d[..4], (new.len() as u32).to_le_bytes());
+        assert_eq!(std::str::from_utf8(&d[4..]).unwrap(), new);
+    }
+}
