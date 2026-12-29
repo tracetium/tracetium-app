@@ -448,12 +448,12 @@ fn a_new_library_footprint_keeps_through_hole_and_bottom_pads() {
     }
 }
 
-/// Q-301 step 2: what the fresh pad form cannot hold (a slot hole, a rotated pad) and a region (library record form
-/// not measured, D-106) are a typed `NotWritable` error, and the library file is not touched.
+/// Q-301 step 2: what the fresh pad form cannot hold (a hole beside the middle, cut corners) and a region (library
+/// record form not measured, D-106) are a typed `NotWritable` error, and the library file is not touched.
 #[test]
 fn a_library_footprint_with_an_unwritable_object_is_refused_as_not_writable() {
     use tr_io_refeda::pcblib::{add_pcblib_footprint_from, empty_pcblib_bytes};
-    use tr_model::pcb::{Hole, HoleKind, PadShape, PadShapeKind, PadStack};
+    use tr_model::pcb::{Hole, PadShape, PadShapeKind, PadStack};
     let shape = PadShape::Simple {
         kind: PadShapeKind::Round,
         size_x: mil(60.0),
@@ -470,36 +470,36 @@ fn a_library_footprint_with_an_unwritable_object_is_refused_as_not_writable() {
         None,
     );
     let smd = b.build().pads().iter().next().unwrap().clone();
-    let mut slot = smd.clone();
-    slot.stack = PadStack::Through {
+    let mut beside = smd.clone();
+    beside.stack = PadStack::Through {
         top: shape.clone(),
         mid: shape.clone(),
         bottom: shape.clone(),
         per_layer: Default::default(),
         remove_unused_inner: false,
     };
-    slot.hole = Some(Hole {
-        diameter: mil(30.0),
-        kind: HoleKind::Slot {
-            length: mil(50.0),
-            rotation: 0.0,
-        },
-        plated: true,
-        offset: Point::ORIGIN,
-        tol_plus: 0,
-        tol_minus: 0,
+    beside.hole = Some(Hole {
+        offset: Point::new(mil(5.0), 0),
+        ..Hole::round(mil(30.0), true)
     });
-    let mut rotated = smd.clone();
-    rotated.stack = PadStack::Smd {
+    let mut cut = smd.clone();
+    cut.stack = PadStack::Smd {
         layer: Layer::Copper(1),
-        shape: shape.clone(),
+        shape: PadShape::Simple {
+            kind: PadShapeKind::Chamfered {
+                chamfer_pct: 20,
+                corners: 1,
+            },
+            size_x: mil(60.0),
+            size_y: mil(60.0),
+            offset: Point::ORIGIN,
+        },
     };
-    rotated.rotation = 45.0;
     let dir = std::env::temp_dir().join(format!("tr_pcblib_nw_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("Imp.PcbLib");
     let empty = empty_pcblib_bytes().unwrap();
-    for (label, pad) in [("slot", &slot), ("rotated", &rotated)] {
+    for (label, pad) in [("hole", &beside), ("corners", &cut)] {
         let mut b = tr_model::BoardBuilder::new(2, 0);
         b.add_pad_like(pad, Point::ORIGIN, "7");
         let e = add_pcblib_footprint_from(&empty, "BAD", "", 0, &b.build(), &path).unwrap_err();

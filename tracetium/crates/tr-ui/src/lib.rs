@@ -930,6 +930,8 @@ pub struct BoardPlaceDefaults {
     pub pad_side: Option<tr_model::Side>,
     /// Its hole is not plated.
     pub pad_unplated: bool,
+    /// The kind of its hole; `None` = round.
+    pub pad_hole_kind: Option<tr_model::HoleKind>,
     /// The next pad of a footprint that has pads, once Properties changed it while the placement was paused: the
     /// document and the pad. Without it the next pad is like the last one.
     #[serde(skip)]

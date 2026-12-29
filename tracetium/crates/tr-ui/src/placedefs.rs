@@ -152,6 +152,11 @@ pub fn sanitize(s: &mut Stored) {
     } {
         b.pad_shape = None;
     }
+    if let Some(tr_model::HoleKind::Slot { length, rotation }) = b.pad_hole_kind {
+        if !len_ok(&Some(length)) || !rotation.is_finite() {
+            b.pad_hole_kind = None;
+        }
+    }
     if b.pad_designator.as_deref().is_some_and(|t| !name_ok(t)) {
         b.pad_designator = None;
     }

@@ -208,3 +208,56 @@ fn synthetic_pcbdoc_bodies_embedded_model_to_step_and_scene() {
     assert_eq!((lrep.tracks, lrep.vias), (1, 2), "{lrep:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A slot set in this program goes through the board where the saved file has it, turned by its own angle and by that
+/// of its pad.
+#[test]
+fn a_saved_slot_is_cut_through_the_board() {
+    use tr_model::{BoardBuilder, Hole, HoleKind, PadShape, Point};
+    let dir = std::env::temp_dir().join(format!("tr_3d_slot_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Slot.PcbDoc");
+    tr_io_refeda::sample::write_sample_pcbdoc(&path).unwrap();
+    let sample = std::fs::read(&path).unwrap();
+    let read = |bytes: &[u8]| {
+        tr_io_refeda::pcbdoc::read_pcbdoc_bytes("t", bytes)
+            .unwrap()
+            .0
+    };
+    let mut b = BoardBuilder::from_board(read(&sample));
+    let len = |v: f64| tr_model::units::file_len(tr_model::mm(v));
+    let r = b.board().outline().bbox();
+    let on_grid = tr_model::units::file_len;
+    let at = Point::new(
+        on_grid(r.min.x / 2 + r.max.x / 2),
+        on_grid(r.min.y + tr_model::mm(3.0)),
+    );
+    for (dx, pad, slot) in [(-3.0, 0.0, 90.0), (3.0, 90.0, 90.0)] {
+        let hole = Hole {
+            kind: HoleKind::Slot {
+                length: len(1.6),
+                rotation: slot,
+            },
+            ..Hole::round(len(0.6), true)
+        };
+        let place = Point::new(at.x + len(dx), at.y);
+        let id = b.add_th_pad(None, "S", place, PadShape::round(len(2.0)), hole, None);
+        b.pad_mut(id).unwrap().rotation = pad;
+    }
+    tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &sample, &path).unwrap();
+    let board = read(&std::fs::read(&path).unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+    let (spec, _) = tr_3d::from_model::board_spec(&board, &Default::default());
+    let (x, y) = (tr_model::units::to_mm(at.x), tr_model::units::to_mm(at.y));
+    let mut got = spec.slots.clone();
+    got.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let want = [
+        (x - 3.0, y - 0.5, x - 3.0, y + 0.5, 0.6),
+        (x + 3.5, y, x + 2.5, y, 0.6),
+    ];
+    assert_eq!(got.len(), 2, "{got:?}");
+    for (g, w) in got.iter().zip(want) {
+        let far = [g.0 - w.0, g.1 - w.1, g.2 - w.2, g.3 - w.3, g.4 - w.4];
+        assert!(far.iter().all(|d| d.abs() < 1e-4), "{got:?} {want:?}");
+    }
+}

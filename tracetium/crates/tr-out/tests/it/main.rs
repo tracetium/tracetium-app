@@ -53,6 +53,7 @@ mod profile;
 mod pygerber;
 mod reference;
 mod region_kinds;
+mod saved_slots;
 mod text;
 mod truetype;
 mod unused_pads;

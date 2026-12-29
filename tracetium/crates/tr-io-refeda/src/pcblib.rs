@@ -1175,11 +1175,12 @@ fn wizard_form_pad(p: &tr_model::Pad) -> bool {
     )
 }
 
-/// Q-301: a new library pad the wizard form does not cover – a through-hole pad with a round hole, a bottom-side SMD
-/// pad, an octagonal SMD pad – as the PcbDoc writer's fresh `Pads6` record (`pcbwrite::fresh_pad_record_on`; same
-/// record type and reader in a PcbLib footprint), no net; file copper ids 1 = top, 32 = bottom of the library stack.
-/// Anything that form cannot hold (slot / square hole, hole offset, per-layer stack, rotation, paste / clearance
-/// overrides, custom shapes) is [`crate::Error::NotWritable`]. RefEDA-opens UNVERIFIED (no oracle lane), as for the
+/// Q-301: a new library pad the wizard form does not cover – a through-hole pad with a round hole or a slot, a
+/// bottom-side SMD pad, an octagonal SMD pad – as the PcbDoc writer's fresh `Pads6` record
+/// (`pcbwrite::fresh_pad_record_on`; same record type and reader in a PcbLib footprint), no net; file copper ids
+/// 1 = top, 32 = bottom of the library stack.
+/// Anything that form cannot hold (square hole, hole offset, per-layer stack, paste / clearance overrides, custom
+/// shapes) is [`crate::Error::NotWritable`]. RefEDA-opens UNVERIFIED (no oracle lane), as for the
 /// fresh PcbDoc pad.
 fn new_free_other_pad(p: &tr_model::Pad, copper_count: u8) -> crate::Result<Vec<u8>> {
     let copper: std::collections::HashMap<u8, u8> = [(1u8, 0u8), (32u8, copper_count.max(2) - 1)]
