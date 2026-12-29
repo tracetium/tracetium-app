@@ -211,13 +211,24 @@ fn write_transform(out: &mut String, t: &Transform) {
 
 fn part_connector(c: &PartConnector) -> String {
     let pins: Vec<String> = c.pins().iter().map(|p| quoted(p)).collect();
-    let lines = [
+    let mut lines = vec![
         format!("\"id\": \"{}\"", c.id()),
         format!("\"designator\": {}", quoted(&c.designator)),
         format!("\"pins\": [{}]", pins.join(", ")),
         format!("\"at\": {}", int_row(&c.at)),
         format!("\"out\": {}", int_row(&c.out())),
     ];
+    let place = |pin: &String| {
+        let at = c.pin_place(pin)?;
+        Some(format!("            [{}, {}]", quoted(pin), int_row(&at)))
+    };
+    let places: Vec<String> = c.pins().iter().filter_map(place).collect();
+    if !places.is_empty() {
+        lines.push(format!(
+            "\"places\": [\n{}\n          ]",
+            places.join(",\n")
+        ));
+    }
     format!(
         "        {{\n          {}\n        }}",
         lines.join(",\n          ")
@@ -847,7 +858,7 @@ fn read_part(
             let c = Fields::of(
                 item,
                 &join(&list_path, &format!("[{i}]")),
-                &["id", "designator", "pins", "at", "out"],
+                &["id", "designator", "pins", "at", "out", "places"],
             )?;
             let mut made = PartConnector::with_id(
                 c.id("id", IdKind::PartConnector)?,
@@ -861,6 +872,21 @@ fn read_part(
                 pins.push(text_of(pin, &join(&pins_path, &format!("[{k}]")))?.to_string());
             }
             made.set_pins(pins);
+            if c.items.iter().any(|(k, _)| k == "places") {
+                let list_path = c.path_of("places");
+                for (k, row) in c.list("places")?.iter().enumerate() {
+                    let path = join(&list_path, &format!("[{k}]"));
+                    let [pin, at] = pair_of(row, &path, "[pin, [x, y, z]]")?;
+                    let pin = text_of(pin, &path)?;
+                    let wrong = |why: String| error(ErrorKind::Value, &path, row.line, why);
+                    if made.pin_place(pin).is_some() {
+                        return Err(wrong(format!("pin {pin} has two places")));
+                    }
+                    if !made.set_pin_place(pin, Some(int3(at, &path)?)) {
+                        return Err(wrong(format!("the connector has no pin {pin}")));
+                    }
+                }
+            }
             entry.connectors.push(made);
         }
     }

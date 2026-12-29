@@ -5757,8 +5757,9 @@ $mbpartOk = $mptFile -and $mptReadOnly -and $mptStep -and $mptBom -and ($umpt.ok
 Write-Host "mbpart $mbpartOk $($umpt.steps_done) / $($umpt.steps_total) parts [$mptText] file $mptFile STEP $mptStep BOM $mptBom boards and STEP file unchanged $mptReadOnly"
 $sheetsOk = $sheetsOk -and $mbpartOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbpartOk'
 # A cable to a mechanical part: mbplug - the script places the box in the middle of the 3D view, puts a connector on it
-# with a click there, names it Lead with the pins 1, 2, 3 and joins it to MB1:J1 with Connect with Harness. Here: the
-# saved part has that connector on its top face, the cable leaving upwards; W1 is plugged into both and has a wire for
+# with a click there, names it Lead with the pins 1, 2, 3, gives the wire of pin 3 a place of its own and joins it to
+# MB1:J1 with Connect with Harness. Here: the saved part has that connector on its top face, the cable leaving upwards,
+# and the place of pin 3 (Y 0.3 mm) there too; W1 is plugged into both and has a wire for
 # each pin; the board files and the STEP file are only read (CRLF fixture texts)
 $umpg = Read-Json (Join-Path $Out "ui_script_mbplug.json")
 $mpgDir = Join-Path $Out "sample_mbplug"
@@ -5770,7 +5771,7 @@ $mpgRead = {
 }
 $mpg = & $mpgRead "Stack.TrMbd"
 $mpgH = & $mpgRead (Join-Path "Harnesses" "W1.TrHar")
-$mpgP = @{}; $mpgB = @{}; $mpgC = @{}; $mpgAt = @(); $mpgTop = $false
+$mpgP = @{}; $mpgB = @{}; $mpgC = @{}; $mpgAt = @(); $mpgTop = $false; $mpgPin = @(); $mpgPinOk = $false
 if ($mpgH) { foreach ($x in @($mpgH.connectors)) { if ($x) { $mpgP[$x.id] = $x.designator } } }
 if ($mpg) {
   foreach ($x in @($mpg.boards)) { if ($x) { $mpgB[$x.id] = $x.designator } }
@@ -5782,12 +5783,20 @@ if ($mpg) {
           $mpgC[$c.id] = "$($x.designator):$($c.designator)"
           $mpgAt += "$($c.designator) $(@($c.pins) -join ',') $(@($c.out) -join ',')"
           $mpgTop = ([Math]::Abs([long]$c.at[0]) -le 80000000) -and ([Math]::Abs([long]$c.at[1]) -le 40000000) -and ([long]$c.at[2] -eq 45000000)
+          foreach ($r in @($c.places)) {
+            if ($r) {
+              $mpgPin += "$($r[0]) $(@($r[1]) -join ',')"
+              $mpgPinOk = ("$($r[0])" -ceq '3') -and ([Math]::Abs([long]$r[1][0]) -le 80000000) -and ([long]$r[1][1] -eq 30000000) -and ([long]$r[1][2] -eq 45000000)
+            }
+          }
         }
       }
     }
   }
 }
 $mpgAtText = @($mpgAt) -join '; '
+$mpgPinText = @($mpgPin) -join '; '
+$mpgPinOk = $mpgPinOk -and (@($mpgPin).Count -eq 1)
 $mpgTop = $mpgTop -and ($mpgAtText -ceq 'Lead 1,2,3 0,0,1000000000')
 $mpgUses = @(); $mpgWires = @()
 if ($mpg) {
@@ -5810,8 +5819,8 @@ foreach ($mpgName in $mptWant.Keys) {
   $mpgHex = ""; if (Test-Path $mpgFx) { $mpgHex = ($hlSha.ComputeHash([System.IO.File]::ReadAllBytes($mpgFx)) | ForEach-Object { $_.ToString('x2') }) -join '' }
   if ($mpgHex -ne $mptWant[$mpgName]) { $mpgReadOnly = $false }
 }
-$mbplugOk = $mpgFile -and $mpgTop -and $mpgReadOnly -and ($umpg.ok -eq $true) -and ($umpg.steps_done -eq $umpg.steps_total)
-Write-Host "mbplug $mbplugOk $($umpg.steps_done) / $($umpg.steps_total) harnesses [$mpgUsesText] wires [$mpgWiresText] file $mpgFile connector [$mpgAtText] on top $mpgTop boards and STEP file unchanged $mpgReadOnly"
+$mbplugOk = $mpgFile -and $mpgTop -and $mpgPinOk -and $mpgReadOnly -and ($umpg.ok -eq $true) -and ($umpg.steps_done -eq $umpg.steps_total)
+Write-Host "mbplug $mbplugOk $($umpg.steps_done) / $($umpg.steps_total) harnesses [$mpgUsesText] wires [$mpgWiresText] file $mpgFile connector [$mpgAtText] on top $mpgTop place of pin 3 [$mpgPinText] $mpgPinOk boards and STEP file unchanged $mpgReadOnly"
 $sheetsOk = $sheetsOk -and $mbplugOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $mbplugOk'
 # QUEUE Q-237: mbcollide - two boards of an assembly at the same place are named as a collision under the 3D view,
 # 20 mm up there is none, with Stop at Collisions MB2 stops in front of MB1 (all asserted by the script). Here:

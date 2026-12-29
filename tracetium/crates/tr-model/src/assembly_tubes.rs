@@ -52,6 +52,9 @@ pub struct Strand {
     pub radius: f64,
     /// The pins it goes to, in the space of the assembly, in the order of [`RunId::connectors`].
     pub pins: [[f64; 3]; 2],
+    /// Per end: it goes all the way to its pin, a place of its own on a mechanical part. `false`: it ends over the pin,
+    /// level with the end of the cable.
+    pub to_pin: [bool; 2],
 }
 
 /// A cable between two connectors.
@@ -129,6 +132,12 @@ fn pin_place(
     };
     let t = &asm.board(c.board())?.transform;
     Some(t.apply_mm([to_mm(p[0]), to_mm(p[1]), z]))
+}
+
+/// The own place of a pin of a connector of a mechanical part.
+fn own_place(asm: &Assembly, connector: OurId, pin: &str) -> Option<[f64; 3]> {
+    let (part, c) = asm.part_connector(connector)?;
+    Some(part.transform.apply_mm(c.pin_place(pin)?.map(to_mm)))
 }
 
 /// The end of wire `n` at a connector whose pins have no places of their own (one of a mechanical part): the wires lie
@@ -229,9 +238,11 @@ pub fn runs(
             };
             let radii: Vec<f64> = wires.iter().map(|w| wire_radius(w)).collect();
             let place = |exit: &Exit, wire: usize, pin: &str| {
-                let on_board = pin_place(asm, boards, exit.connector, pin);
-                on_board.unwrap_or_else(|| beside(exit, wire, &radii))
+                own_place(asm, exit.connector, pin)
+                    .or_else(|| pin_place(asm, boards, exit.connector, pin))
+                    .unwrap_or_else(|| beside(exit, wire, &radii))
             };
+            let own = |exit: &Exit, pin: &str| own_place(asm, exit.connector, pin).is_some();
             let (places, radius) = bundle(&radii);
             let name = |id: OurId| harness.connector(id).map_or("?", |c| c.designator.as_str());
             let [a, b] = connectors;
@@ -253,6 +264,7 @@ pub fn runs(
                     .enumerate()
                     .map(|(i, ((w, offset), radius))| Strand {
                         pins: [place(&first, i, pins[0][i]), place(&second, i, pins[1][i])],
+                        to_pin: [own(&first, pins[0][i]), own(&second, pins[1][i])],
                         wire: w.id,
                         colour: w.colour.clone(),
                         offset,

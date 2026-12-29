@@ -245,6 +245,31 @@ fn cable_to_a_part(arg: &str) -> Vec<(String, Step)> {
     v.extend(typed("Connector J1 name", "Lead"));
     v.extend(typed("Connector Lead pins", "1, 2, 3"));
     v.extend([
+        k("Wire places of Lead", Step::Click(c("Wire places of Lead"))),
+        settle(),
+        k(
+            "Pin 3 › Place Wire",
+            Step::Click(c("Connector Lead pin 3 place")),
+        ),
+        k(
+            "the view asks for the end of its wire",
+            Step::WaitLabel(
+                c("Click the place on Case where the wire of pin 3 ends · Escape stops"),
+                1,
+            ),
+        ),
+        k(
+            "click on the part in the 3D view",
+            Step::ClickMods(c(view), egui::Modifiers::NONE),
+        ),
+        k(
+            "the pin has a place of its own",
+            Step::WaitLabel(c("Connector Lead pin 3 clear"), 1),
+        ),
+        settle(),
+    ]);
+    v.extend(typed("Connector Lead pin 3 Y", "0.3"));
+    v.extend([
         k("Show: Tables", Step::Click(c("Tables"))),
         k(
             "the connector is in the table",

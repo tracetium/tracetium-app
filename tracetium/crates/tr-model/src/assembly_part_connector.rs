@@ -4,10 +4,12 @@
 //!
 //! * The place and the direction the cable leaves in are in the coordinates of the STEP file, so they move with the
 //!   part.
+//! * A pin can have a place of its own, e.g. each of the two tags of a motor. Its wire goes there from the end of the
+//!   cable. The wires of the other pins end side by side.
 //! * An end of a harness is plugged into one as into a connector of a board ([`crate::assembly_harness`]). Its pins
 //!   have no nets.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::assembly::{
     check_origin, check_text, pin_order, Assembly, AssemblyError, ErrorKind, Fault, ROTATION_ONE,
@@ -26,6 +28,8 @@ pub struct PartConnector {
     /// User text, unique among the connectors of the part, e.g. `J1`.
     pub designator: String,
     pins: Vec<String>,
+    /// Where the wires of single pins end; the keys are in `pins`.
+    places: BTreeMap<String, [Coord; 3]>,
     /// Where the cable ends, in the coordinates of the STEP file.
     pub at: [Coord; 3],
     /// The direction the cable leaves in, a vector of length [`ROTATION_ONE`] in the coordinates of the STEP file.
@@ -42,6 +46,7 @@ impl PartConnector {
             id,
             designator: designator.to_string(),
             pins: Vec::new(),
+            places: BTreeMap::new(),
             at,
             out: [0, 0, ROTATION_ONE],
         }
@@ -56,9 +61,26 @@ impl PartConnector {
         &self.pins
     }
 
+    /// The place of a pin that is not in `pins` is forgotten.
     pub fn set_pins(&mut self, mut pins: Vec<String>) {
         pins.sort_by(|a, b| pin_order(a, b));
+        self.places.retain(|pin, _| pins.contains(pin));
         self.pins = pins;
+    }
+
+    /// Where the wire of `pin` ends, in the coordinates of the STEP file; `None`: beside the others at [`Self::at`].
+    pub fn pin_place(&self, pin: &str) -> Option<[Coord; 3]> {
+        self.places.get(pin).copied()
+    }
+
+    /// Gives `pin` a place of its own or takes it away; `false`: the connector has no such pin.
+    pub fn set_pin_place(&mut self, pin: &str, at: Option<[Coord; 3]>) -> bool {
+        match at {
+            _ if !self.pins.iter().any(|p| p == pin) => return false,
+            Some(at) => self.places.insert(pin.to_string(), at),
+            None => self.places.remove(pin),
+        };
+        true
     }
 
     pub fn out(&self) -> [i64; 3] {
@@ -86,6 +108,11 @@ impl PartConnector {
         }
         if let Err(why) = check_origin(self.at) {
             return Some(("at", why));
+        }
+        for (pin, at) in &self.places {
+            if let Err(why) = check_origin(*at) {
+                return Some(("places", format!("pin {pin}: {why}")));
+            }
         }
         let mut seen = BTreeSet::new();
         for pin in &self.pins {
