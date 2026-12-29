@@ -815,15 +815,34 @@ fn middle(a: Point, b: Point) -> Point {
 
 impl FabSet {
     /// Copper layers of the board: the highest copper layer among the files used, the job file or a drill span.
+    /// A bottom layer lies below every copper layer known by its file name: `.GTL`, `.G1`, `.G2`, `.GBL` without a
+    /// job file are 4 layers. A layer number stated by an attribute, the job file or the user is the count as it is.
     pub fn copper_count(&self) -> u8 {
         let mut n = self.job_layers.unwrap_or(0);
+        let mut bottom = false;
         for f in self.files.iter().filter(|f| f.unused_reason().is_none()) {
             n = n.max(match f.function {
                 FabFunction::Copper(i) => i.saturating_add(1),
-                FabFunction::CopperBottom => 2,
+                FabFunction::CopperBottom => {
+                    bottom = true;
+                    2
+                }
                 FabFunction::Drill { span, .. } => span.map_or(0, |(a, b)| a.max(b)),
                 _ => 0,
             });
+        }
+        if bottom {
+            let above = self
+                .files
+                .iter()
+                .filter(|f| f.unused_reason().is_none() && f.source == FunctionSource::Name)
+                .filter_map(|f| match f.function {
+                    FabFunction::Copper(i) => Some(i.saturating_add(2)),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
+            n = n.max(above);
         }
         n
     }

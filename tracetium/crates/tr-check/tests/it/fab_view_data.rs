@@ -199,6 +199,36 @@ fn every_file_says_what_it_is_from_attributes_job_file_or_name() {
     assert_eq!(order[13], "fabrication.gbrjob");
 }
 
+/// PR 50 r1-1: plain Gerber with the usual extensions and no job file or drill span: the `.GBL` lies below the inner
+/// layers `.G1` and `.G2`, so the set has 4 copper layers and the bottom is L4, not a second L3.
+#[test]
+fn a_bottom_layer_by_extension_lies_below_the_inner_layers() {
+    let mut b = BoardBuilder::new(4, 1_600 * UM);
+    b.outline(Contour::rect(Rect::new(p(0, 0), p(40_000, 30_000))));
+    for l in 0..4u8 {
+        let y = 2_000 + i64::from(l) * 2_000;
+        b.add_track(Layer::Copper(l), p(2_000, y), p(10_000, y), 200 * UM, None);
+    }
+    let files = files_with(
+        &b.build(),
+        &GerberOptions {
+            attributes: false,
+            names: tr_out::gerber_names::GerberNames::with_extensions("Plain4"),
+            ..Default::default()
+        },
+    );
+    let mut plain = without_job(&files);
+    plain.retain(|f| !f.0.ends_with(".drl"));
+    let set = read_fab_set(&plain);
+    let (g2, gbl) = (index(&set, "Plain4.G2"), index(&set, "Plain4.GBL"));
+    assert_eq!(
+        (set.copper_count(), set.what(g2), set.what(gbl)),
+        (4, "copper L3".to_string(), "copper L4".to_string())
+    );
+    let built = build_fab_board(&set, MM).unwrap();
+    assert_eq!(built.board.copper_count(), 4);
+}
+
 #[test]
 fn plain_gerber_gives_the_same_layers_and_nets_from_touching_copper() {
     let b = board();
