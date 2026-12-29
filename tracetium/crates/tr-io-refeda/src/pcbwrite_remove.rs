@@ -1,6 +1,8 @@
 //! PcbDoc writer v9 (QUEUE Q-096): components and nets REMOVED from a board file (Engineering Change Order rows
 //! Remove Component, Remove Net and the old half of Change Component Footprint).
 //!
+//! Pads deleted one by one, and parts deleted from a component that stays, go the same way (Q-518).
+//!
 //! ONE pass over the raw streams, run before every other part of the writer: the records of the removed components
 //! (the `Components6` record and every primitive that names it) and the removed `Nets6` records are dropped, and
 //! every place of the file that names a record by its INDEX is shifted. The rest of the writer then works on a
@@ -34,7 +36,7 @@ use crate::pcbdoc::{Rec, SourceMap};
 use std::collections::BTreeSet;
 use tr_model::{Board, BoardBuilder};
 
-fn err(m: impl Into<String>) -> crate::Error {
+pub(crate) fn err(m: impl Into<String>) -> crate::Error {
     crate::Error::Format(m.into())
 }
 
@@ -65,7 +67,7 @@ const PLAIN: &[&str] = &[
 ];
 
 /// Thermal relief conductors moved by hand (Q-438), one text record per pad or via.
-const CUSTOM_RELIEFS: &str = "CustomReliefs";
+pub(crate) const CUSTOM_RELIEFS: &str = "CustomReliefs";
 
 /// Streams the pass rewrites.
 const HANDLED: &[&str] = &[
@@ -112,30 +114,33 @@ const MUST_BE_EMPTY: &[&str] = &[
     "SimbeorCacheSection",
 ];
 
-fn stem(name: &str) -> &str {
+pub(crate) fn stem(name: &str) -> &str {
     let n = name.trim_start_matches('/');
     n.split('/').next().unwrap_or(n)
 }
 
-fn is_violation(stem: &str) -> bool {
+pub(crate) fn is_violation(stem: &str) -> bool {
     stem.len() > 10 && stem.starts_with('T') && stem.ends_with("Violation")
 }
 
-fn find<'a>(streams: &'a [(String, Vec<u8>)], key: &str) -> Option<&'a Vec<u8>> {
+pub(crate) fn find<'a>(streams: &'a [(String, Vec<u8>)], key: &str) -> Option<&'a Vec<u8>> {
     streams
         .iter()
         .find(|(n, _)| n.trim_start_matches('/') == key)
         .map(|(_, d)| d)
 }
 
-fn find_mut<'a>(streams: &'a mut [(String, Vec<u8>)], key: &str) -> Option<&'a mut Vec<u8>> {
+pub(crate) fn find_mut<'a>(
+    streams: &'a mut [(String, Vec<u8>)],
+    key: &str,
+) -> Option<&'a mut Vec<u8>> {
     streams
         .iter_mut()
         .find(|(n, _)| n.trim_start_matches('/') == key)
         .map(|(_, d)| d)
 }
 
-fn u32_le(d: &[u8], o: usize) -> Option<usize> {
+pub(crate) fn u32_le(d: &[u8], o: usize) -> Option<usize> {
     d.get(o..o + 4)
         .map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize)
 }
@@ -206,12 +211,17 @@ fn names_pads_and_vias(d: &[u8]) -> bool {
     text_frames(d, CUSTOM_RELIEFS).is_ok_and(|f| f.into_iter().all(named))
 }
 
-/// [`refusal`] of a board file's bytes.
+/// Why nothing can be removed from a board file: [`refusal`], or what the pass finds in the lists when it reads all of
+/// them and takes nothing out (Q-518).
 pub fn removal_refusal(template: &[u8]) -> Option<String> {
-    match read_streams(template) {
-        Ok(s) => refusal(&s),
-        Err(e) => Some(e.to_string()),
-    }
+    let mut streams = match read_streams(template) {
+        Ok(s) => s,
+        Err(e) => return Some(e.to_string()),
+    };
+    refusal(&streams).or_else(|| match pass(&mut streams, &Removal::default()) {
+        Err(crate::Error::Format(why)) => Some(why),
+        other => other.err().map(|e| e.to_string()),
+    })
 }
 
 /// Every stream of a compound file, in walk order.
@@ -260,6 +270,8 @@ pub(crate) struct Removal {
     pub comps: BTreeSet<usize>,
     /// `Nets6` record indices.
     pub nets: BTreeSet<usize>,
+    /// Records of single pads, and of parts of a component that stays (Q-518).
+    pub parts: Dropped,
     comp_ids: Vec<tr_model::ComponentId>,
     net_ids: Vec<tr_model::NetId>,
     /// The objects that the dimensions of the file measure.
@@ -290,6 +302,19 @@ impl Dropped {
             + self.bodies.len()
             + self.vias.len()
     }
+    fn of_mut(&mut self, r: Rec) -> Option<&mut BTreeSet<usize>> {
+        Some(match r {
+            Rec::Pads => &mut self.pads,
+            Rec::Tracks => &mut self.tracks,
+            Rec::Arcs => &mut self.arcs,
+            Rec::Fills => &mut self.fills,
+            Rec::Regions => &mut self.regions,
+            Rec::Texts => &mut self.texts,
+            Rec::Bodies => &mut self.bodies,
+            Rec::Vias => &mut self.vias,
+            Rec::Components => return None,
+        })
+    }
     fn of(&self, r: Rec) -> Option<&BTreeSet<usize>> {
         Some(match r {
             Rec::Pads => &self.pads,
@@ -305,7 +330,7 @@ impl Dropped {
     }
 }
 
-fn shift(set: &BTreeSet<usize>, ix: usize) -> Option<usize> {
+pub(crate) fn shift(set: &BTreeSet<usize>, ix: usize) -> Option<usize> {
     if set.contains(&ix) {
         None
     } else {
@@ -343,11 +368,37 @@ impl Removal {
                 r.net_ids.push(*id);
             }
         }
+        r.find_parts(orig, e, map)?;
         Ok(r)
     }
 
+    /// Pads, free ones too, and other parts of components that are gone while their component stays. The designator
+    /// and the comment are left to the writer, which refuses to lose them.
+    fn find_parts(&mut self, orig: &Board, e: &Board, map: &SourceMap) -> crate::Result<()> {
+        let stays = |c: Option<tr_model::ComponentId>| c.is_some_and(|c| e.component(c).is_some());
+        let mut gone: Vec<tr_model::ObjectId> = Vec::new();
+        let pads = orig.pads().iter().filter(|p| e.pad(p.id).is_none());
+        let pads = pads.filter(|p| p.component.is_none() || stays(p.component));
+        gone.extend(pads.map(|p| tr_model::ObjectId::from(p.id)));
+        macro_rules! parts {
+            ($($store:ident),*) => {$(
+                let lost = orig.$store().iter().filter(|x| e.$store().get(x.id).is_none());
+                let lost = lost.filter(|x| stays(x.component));
+                gone.extend(lost.map(|x| tr_model::ObjectId::from(x.id)));
+            )*};
+        }
+        parts!(tracks, arcs, vias, fills, regions, bodies);
+        for id in gone {
+            let record = map.recs.get(&id.0);
+            let set = record.and_then(|(rec, ix)| Some((self.parts.of_mut(*rec)?, *ix)));
+            let (set, ix) = set.ok_or_else(|| err("a deleted object has no source record"))?;
+            set.insert(ix);
+        }
+        Ok(())
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.comps.is_empty() && self.nets.is_empty()
+        self.comps.is_empty() && self.nets.is_empty() && self.parts.count() == 0
     }
 
     /// Records of `Components6` and `Nets6` dropped.
@@ -412,10 +463,10 @@ fn bin_frames(d: &[u8], what: &str) -> crate::Result<Vec<(usize, usize)>> {
     let mut i = 0usize;
     while i < d.len() {
         let n = u32_le(d, i + 1).ok_or_else(|| err(format!("{what}: a record ends early")))?;
-        let e = i + 5 + n;
-        if e > d.len() {
+        let e = (i + 5).checked_add(n).filter(|e| *e <= d.len());
+        let Some(e) = e else {
             return Err(err(format!("{what}: a record ends early")));
-        }
+        };
         out.push((i, e));
         i = e;
     }
@@ -430,10 +481,10 @@ fn block_frames(d: &[u8], blocks: usize, what: &str) -> crate::Result<Vec<(usize
         i += 1;
         for _ in 0..blocks {
             let n = u32_le(d, i).ok_or_else(|| err(format!("{what}: a record ends early")))?;
-            i += 4 + n;
-        }
-        if i > d.len() {
-            return Err(err(format!("{what}: a record ends early")));
+            i = (i + 4)
+                .checked_add(n)
+                .filter(|e| *e <= d.len())
+                .ok_or_else(|| err(format!("{what}: a record ends early")))?;
         }
         out.push((s, i));
     }
@@ -445,10 +496,10 @@ fn text_frames(d: &[u8], what: &str) -> crate::Result<Vec<(usize, usize)>> {
     let mut i = 0usize;
     while i < d.len() {
         let n = u32_le(d, i).ok_or_else(|| err(format!("{what}: a record ends early")))?;
-        let e = i + 4 + n;
-        if e > d.len() {
+        let e = (i + 4).checked_add(n).filter(|e| *e <= d.len());
+        let Some(e) = e else {
             return Err(err(format!("{what}: a record ends early")));
-        }
+        };
         out.push((i, e));
         i = e;
     }
@@ -495,6 +546,46 @@ fn index_of(v: &[u8]) -> Option<usize> {
     std::str::from_utf8(v).ok()?.trim().parse::<usize>().ok()
 }
 
+/// The kinds of objects the side streams name.
+const KINDS: &[&[u8]] = &[
+    b"Pad",
+    b"Track",
+    b"Arc",
+    b"Fill",
+    b"Text",
+    b"Region",
+    b"Component",
+    b"Net",
+    b"Via",
+    b"Polygon",
+    b"Dimension",
+];
+
+/// What an entry has whose `key` holds `value` in place of a record number, for a sentence.
+pub(crate) fn unreadable(key: &str, value: &[u8], kind: &[u8]) -> String {
+    format!(
+        "{key}={}, {}",
+        String::from_utf8_lossy(value).trim_end_matches('\0'),
+        String::from_utf8_lossy(kind)
+    )
+}
+
+/// The one sentence for all entries of stream `st` that were kept although their record number cannot be read, each
+/// as [`unreadable`] has it.
+pub(crate) fn unread_note(st: &str, entries: &[String]) -> Option<String> {
+    let first = entries.first()?;
+    let (what, kept) = match entries.len() {
+        1 => ("an entry".to_string(), "it was saved as it was"),
+        n => (format!("{n} entries"), "they were saved as they were"),
+    };
+    Some(format!(
+        "the board file's stream {st} has {what} without a readable record number ({first}); {kept}"
+    ))
+}
+
+/// The new number of record `.2` of the kind named `.1`, which stream `.0` names; `None` = the record is gone.
+pub(crate) type Moved<'a> = &'a dyn Fn(&str, &[u8], usize) -> crate::Result<Option<usize>>;
+
 /// The set a kind NAME of a side stream shifts by: `Ok(None)` = a kind this pass never drops.
 fn set_by_name<'a>(
     name: &[u8],
@@ -538,7 +629,7 @@ fn framed_text(body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn set_header(streams: &mut [(String, Vec<u8>)], stem: &str, n: usize) {
+pub(crate) fn set_header(streams: &mut [(String, Vec<u8>)], stem: &str, n: usize) {
     if let Some(h) = find_mut(streams, &format!("{stem}/Header")) {
         if h.len() >= 4 {
             h[0..4].copy_from_slice(&(n as u32).to_le_bytes());
@@ -547,14 +638,15 @@ fn set_header(streams: &mut [(String, Vec<u8>)], stem: &str, n: usize) {
 }
 
 /// A text side stream whose records name primitives by kind name + index: `keys(pairs, text)` gives, per index key,
-/// the kind name. A record that names a dropped primitive is dropped; the header counts the records.
-fn text_side_stream(
+/// the kind name. A record that names a dropped primitive is dropped; the header counts the records. An entry
+/// whose record number is not a number stays as it is and is put in `unread` once; without `unread` it is an error.
+pub(crate) fn text_side_stream(
     streams: &mut [(String, Vec<u8>)],
     st: &str,
-    d: &Dropped,
-    rm: &Removal,
+    moved: Moved,
     kind_key: &dyn Fn(&str) -> Option<String>,
     fixed: Option<&[u8]>,
+    mut unread: Option<&mut Vec<String>>,
 ) -> crate::Result<()> {
     let key = format!("{st}/Data");
     let Some(data) = find(streams, &key).cloned() else {
@@ -567,6 +659,7 @@ fn text_side_stream(
         let ps = pairs(body);
         let mut edits = Vec::new();
         let mut drop = false;
+        let mut bad = None;
         for (k, vs, ve) in &ps {
             let name: Option<Vec<u8>> = match fixed {
                 Some(f) if k == "PRIMITIVEINDEX" => Some(f.to_vec()),
@@ -575,12 +668,25 @@ fn text_side_stream(
             };
             let Some(name) = name else { continue };
             let Some(ix) = index_of(&body[*vs..*ve]) else {
+                // an index of a kind the pass renumbers must be a number, or the entry would outlive its object
+                let what = unreadable(k, &body[*vs..*ve], &name);
+                match unread {
+                    Some(_) if KINDS.contains(&&name[..]) => {
+                        bad.get_or_insert(what);
+                    }
+                    None if !matches!(&name[..], b"Polygon" | b"Dimension")
+                        && moved(st, &name, 0).is_ok() =>
+                    {
+                        return Err(err(format!(
+                            "the board file's stream {st} has an entry whose {k} is not a record number ({what}) – \
+                             nothing can be removed from this file yet"
+                        )))
+                    }
+                    _ => {}
+                }
                 continue;
             };
-            let Some(set) = set_by_name(&name, d, rm, st)? else {
-                continue;
-            };
-            match shift(set, ix) {
+            match moved(st, &name, ix)? {
                 None => drop = true,
                 Some(nix) if nix != ix => edits.push((*vs, *ve, nix.to_string())),
                 Some(_) => {}
@@ -588,6 +694,9 @@ fn text_side_stream(
         }
         if drop {
             continue;
+        }
+        if let Some(all) = unread.as_deref_mut() {
+            all.extend(bad);
         }
         n += 1;
         if edits.is_empty() {
@@ -631,6 +740,20 @@ const PRIMS: &[(&str, Option<usize>)] = &[
     ("Texts6", Some(2)),
 ];
 
+/// The kind of the records of a primitive stream; the twin streams share it.
+fn stream_kind(st: &str) -> Rec {
+    match st {
+        "Pads6" => Rec::Pads,
+        "Tracks6" => Rec::Tracks,
+        "Arcs6" => Rec::Arcs,
+        "Vias6" => Rec::Vias,
+        "Fills6" => Rec::Fills,
+        "Regions6" | "ShapeBasedRegions6" => Rec::Regions,
+        "Texts6" => Rec::Texts,
+        _ => Rec::Bodies,
+    }
+}
+
 fn prim_frames(st: &str, blocks: Option<usize>, d: &[u8]) -> crate::Result<Vec<(usize, usize)>> {
     match blocks {
         Some(k) => block_frames(d, k, st),
@@ -650,13 +773,14 @@ fn region_pad(rec: &[u8]) -> Option<(usize, usize, usize)> {
 
 fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Dropped> {
     let mut d = Dropped::default();
-    // 1. which primitive records go: the ones that name a removed component, and the custom shape regions of the
-    //    pads that go
+    let records = crate::pcbwrite_lists::Records::of(streams);
+    // 1. which primitive records go: the parts deleted one by one, the ones that name a removed component, and the
+    //    custom shape regions of the pads that go
     for (st, blocks) in PRIMS {
         let Some(data) = find(streams, &format!("{st}/Data")) else {
             continue;
         };
-        let mut set = BTreeSet::new();
+        let mut set = rm.parts.of(stream_kind(st)).cloned().unwrap_or_default();
         for (ix, (s, e)) in prim_frames(st, *blocks, data)?.into_iter().enumerate() {
             let rec = &data[s..e];
             let h = head_at(rec, *st == "Pads6")?;
@@ -845,6 +969,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
                 _ => None,
             };
             let nix = match set {
+                Some(_) if records.past_guid(kind as u32, ix) => ix,
                 Some(set) => match shift(set, ix) {
                     Some(x) => x,
                     None => continue,
@@ -862,58 +987,45 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
         set_header(streams, "PrimitiveGuids", n);
     }
     // 6. text side streams
+    let moved = |st: &str, kind: &[u8], ix: usize| {
+        Ok(match set_by_name(kind, &d, rm, st)? {
+            Some(set) => shift(set, ix),
+            None => Some(ix),
+        })
+    };
+    let moved = records.within(&moved);
     text_side_stream(
         streams,
         "UniqueIDPrimitiveInformation",
-        &d,
-        rm,
+        &moved,
         &|k| (k == "PRIMITIVEINDEX").then(|| "PRIMITIVEOBJECTID".to_string()),
         None,
+        None,
     )?;
-    text_side_stream(streams, "CustomShapes", &d, rm, &|_| None, Some(b"Pad"))?;
-    text_side_stream(streams, "CustomMaskShapes", &d, rm, &|_| None, Some(b"Pad"))?;
+    text_side_stream(
+        streams,
+        "CustomShapes",
+        &moved,
+        &|_| None,
+        Some(b"Pad"),
+        None,
+    )?;
+    text_side_stream(
+        streams,
+        "CustomMaskShapes",
+        &moved,
+        &|_| None,
+        Some(b"Pad"),
+        None,
+    )?;
     text_side_stream(
         streams,
         CUSTOM_RELIEFS,
-        &d,
-        rm,
+        &moved,
         &|k| (k == "PRIMITIVEINDEX").then(|| "OBJECTID".to_string()),
         None,
-    )?;
-    text_side_stream(
-        streams,
-        "SharedUnion",
-        &d,
-        rm,
-        &|k| {
-            if k == "PRIMITIVEINDEX" {
-                return Some("OBJECTID".to_string());
-            }
-            let n = k.strip_prefix("REF")?.strip_suffix("INDEX")?;
-            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| format!("REF{n}OBJID"))
-        },
         None,
     )?;
-    let violations: Vec<String> = streams
-        .iter()
-        .map(|(n, _)| stem(n).to_string())
-        .filter(|s| is_violation(s))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    for v in violations {
-        text_side_stream(
-            streams,
-            &v,
-            &d,
-            rm,
-            &|k| {
-                let n = k.strip_prefix("PRIM")?.strip_suffix("INDEX")?;
-                Some(format!("PRIM{n}ID"))
-            },
-            None,
-        )?;
-    }
     // 7. PrimitiveParameters: groups of the removed components go, the others are renumbered
     if let Some(data) = find(streams, "PrimitiveParameters/Data").cloned() {
         let fr = text_frames(&data, "PrimitiveParameters")?;
@@ -966,91 +1078,12 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
         }
         set_header(streams, "PrimitiveParameters", groups);
     }
-    // 8. PadViaCacheLibraryLinksSection
-    if let Some(data) = find(streams, "PadViaCacheLibraryLinksSection/Data").cloned() {
-        let st = "PadViaCacheLibraryLinksSection";
-        if data.len() % 10 != 0 {
-            return Err(err(format!(
-                "the board file's stream {st} cannot be read – nothing can be removed from this file yet"
-            )));
-        }
-        let mut out = Vec::with_capacity(data.len());
-        let mut n = 0usize;
-        for c in data.chunks(10) {
-            let ix = u32_le(c, 1).unwrap_or(0);
-            let nix = match c[5] {
-                2 => match shift(&d.pads, ix) {
-                    Some(x) => x,
-                    None => continue,
-                },
-                3 => match shift(&d.vias, ix) {
-                    Some(x) => x,
-                    None => continue,
-                },
-                k => {
-                    return Err(err(format!(
-                    "the board file's stream {st} names an object kind this version does not know ({k}) – nothing can be removed from this file yet"
-                )))
-                }
-            };
-            out.push(c[0]);
-            out.extend_from_slice(&(nix as u32).to_le_bytes());
-            out.extend_from_slice(&c[5..10]);
-            n += 1;
-        }
-        if let Some(dst) = find_mut(streams, "PadViaCacheLibraryLinksSection/Data") {
-            *dst = out;
-        }
-        set_header(streams, st, n);
+    // 8. the unions, the stored violations, the library links and the drill table
+    for list in crate::pcbwrite_lists::names(streams) {
+        crate::pcbwrite_lists::renumber(streams, &list, &moved, None)?;
     }
-    // 9. DrillManager: the pad lists of its tools
-    if let Some(data) = find(streams, "DrillManager/Data").cloned() {
-        if !data.is_empty() {
-            let bad = || {
-                err("the board file's stream DrillManager cannot be read – nothing can be removed from this file yet")
-            };
-            let tools = u32_le(&data, 4).ok_or_else(bad)?;
-            let mut out = data[..8].to_vec();
-            let mut o = 8usize;
-            for _ in 0..tools {
-                let ln = u32_le(&data, o).ok_or_else(bad)?;
-                let name_end = o + 4 + ln;
-                out.extend_from_slice(data.get(o..name_end).ok_or_else(bad)?);
-                o = name_end;
-                let np = u32_le(&data, o).ok_or_else(bad)?;
-                let mut pads = Vec::with_capacity(np);
-                for k in 0..np {
-                    let p = u32_le(&data, o + 4 + 4 * k).ok_or_else(bad)?;
-                    if let Some(x) = shift(&d.pads, p) {
-                        pads.push(x as u32);
-                    }
-                }
-                o += 4 + 4 * np;
-                out.extend_from_slice(&(pads.len() as u32).to_le_bytes());
-                for p in pads {
-                    out.extend_from_slice(&p.to_le_bytes());
-                }
-                let nv = u32_le(&data, o).ok_or_else(bad)?;
-                let mut vias = Vec::with_capacity(nv);
-                for k in 0..nv {
-                    let v = u32_le(&data, o + 4 + 4 * k).ok_or_else(bad)?;
-                    if let Some(x) = shift(&d.vias, v) {
-                        vias.push(x as u32);
-                    }
-                }
-                o += 4 + 4 * nv;
-                out.extend_from_slice(&(vias.len() as u32).to_le_bytes());
-                for v in vias {
-                    out.extend_from_slice(&v.to_le_bytes());
-                }
-            }
-            out.extend_from_slice(data.get(o..).ok_or_else(bad)?);
-            if let Some(dst) = find_mut(streams, "DrillManager/Data") {
-                *dst = out;
-            }
-        }
-    }
-    // 10. Dimensions6: references to objects by record index; one to a removed object becomes a free point
+    drop(moved);
+    // 9. Dimensions6: references to objects by record index; one to a removed object becomes a free point
     if let Some(data) = find(streams, "Dimensions6/Data").cloned() {
         let gone = crate::pcbwrite_dims::Gone {
             numbers: &rm.numbers,

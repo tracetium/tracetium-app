@@ -9,9 +9,10 @@ const HEADER: &str = "CustomReliefs/Header";
 pub(super) fn renumber(
     streams: &mut [(String, Vec<u8>)],
     st: &Structure,
+    known: &crate::pcbwrite_lists::Records,
     stats: &mut PcbWriteStats,
 ) -> crate::Result<()> {
-    if st.del_pads.is_empty() && st.del_vias.is_empty() {
+    if st.del_vias.is_empty() {
         return Ok(());
     }
     let find = |streams: &[(String, Vec<u8>)], key: &str| {
@@ -34,6 +35,8 @@ pub(super) fn renumber(
     if records.last().map_or(0, |r| r.1) != data.len() || !records.iter().all(whole) {
         return Err(unreadable());
     }
+    // the pads that go left the file before (`pcbwrite_remove`)
+    let no_pads = std::collections::BTreeSet::new();
     let mut out = Vec::with_capacity(data.len());
     let mut count = 0u32;
     for (s, e) in records {
@@ -44,7 +47,7 @@ pub(super) fn renumber(
             pairs.find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
         };
         let deleted = match value("OBJECTID") {
-            Some("Pad") => &st.del_pads,
+            Some("Pad") => &no_pads,
             Some("Via") => &st.del_vias,
             _ => return Err(unreadable()),
         };
@@ -54,7 +57,12 @@ pub(super) fn renumber(
         if deleted.contains(&index) {
             continue;
         }
-        let before = deleted.range(..index).count();
+        let past = value("OBJECTID").is_some_and(|k| known.past(k.as_bytes(), index));
+        let before = if past {
+            0
+        } else {
+            deleted.range(..index).count()
+        };
         if before > 0 {
             set_key(&mut body, "PRIMITIVEINDEX", |_| {
                 (index - before).to_string()

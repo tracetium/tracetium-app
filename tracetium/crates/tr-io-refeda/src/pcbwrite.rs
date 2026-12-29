@@ -658,22 +658,21 @@ fn new_pad_record(
     recs: &[&[u8]],
     orig: &Board,
     map: &crate::pcbdoc::SourceMap,
+    before: Option<&Before>,
 ) -> crate::Result<Vec<u8>> {
-    let (tpl_ix, patch_head) = match masks::pad_source(p, recs, orig, map)? {
-        Some((ix, patch_head)) => (Some(ix), patch_head),
-        None => (None, true),
-    };
     let fresh;
-    let tpl: &[u8] = match tpl_ix {
-        Some(ix) => recs
-            .get(ix)
-            .copied()
-            .ok_or_else(|| err("pad template record missing"))?,
-        None => {
-            fresh = fresh_pad_record(p, map)?;
-            &fresh
-        }
+    let (tpl, patch_head) = match masks::pad_source(p, recs, orig, map) {
+        Ok(Some((ix, patch_head))) => (recs.get(ix).copied(), patch_head),
+        none => match before.map(|b| b.pad(p)) {
+            Some(Ok(Some(r))) => (Some(r), true),
+            _ => {
+                none?;
+                fresh = fresh_pad_record(p, map)?;
+                (Some(&fresh[..]), false)
+            }
+        },
     };
+    let tpl = tpl.ok_or_else(|| err("pad template record missing"))?;
     // blocks: type u8, then 6 × (u32 len | block)
     let mut blocks: Vec<Vec<u8>> = Vec::with_capacity(6);
     let mut i = 1usize;
@@ -703,7 +702,7 @@ fn new_pad_record(
     let mut b0 = vec![name.len() as u8];
     b0.extend(name);
     blocks[0] = b0;
-    if patch_head && tpl_ix.is_some() {
+    if patch_head {
         let g = &mut blocks[4];
         if g.len() < 14 {
             return Err(err("pad template geometry too short"));
@@ -1246,6 +1245,7 @@ fn drop_polygons(
 fn renumber_side_streams(
     streams: &mut [(String, Vec<u8>)],
     st: &Structure,
+    records: &crate::pcbwrite_lists::Records,
     stats: &mut PcbWriteStats,
 ) -> crate::Result<()> {
     let count = |streams: &[(String, Vec<u8>)], key: &str, f: Framing| -> Option<u32> {
@@ -1354,7 +1354,9 @@ fn renumber_side_streams(
                             continue;
                         }
                     };
-                    let nix = if matches!(k, GUID_KIND_REGION | GUID_KIND_SB_REGION) {
+                    let nix = if records.past_guid(k, ix as usize) {
+                        Some(ix as usize)
+                    } else if matches!(k, GUID_KIND_REGION | GUID_KIND_SB_REGION) {
                         region_ix(ix as usize)
                     } else {
                         shift(set, ix as usize)
@@ -1448,6 +1450,7 @@ fn renumber_side_streams(
                 let fr = frames(data, Framing::Text);
                 let mut out = Vec::with_capacity(data.len());
                 let mut changed = false;
+                let mut unread = Vec::new();
                 for (s, e) in fr {
                     let rec = &data[s..e];
                     let text = String::from_utf8_lossy(&rec[4..]).to_string();
@@ -1470,16 +1473,26 @@ fn renumber_side_streams(
                         out.extend_from_slice(rec);
                         continue;
                     };
-                    let ix: usize = text
+                    let index = text
                         .split('|')
                         .find_map(|kv| kv.strip_prefix("PRIMITIVEINDEX="))
-                        .and_then(|v| v.trim_end_matches('\0').parse().ok())
-                        .unwrap_or(usize::MAX);
+                        .unwrap_or("");
+                    let Ok(ix) = index.trim_end_matches('\0').trim().parse::<usize>() else {
+                        out.extend_from_slice(rec);
+                        unread.push(crate::pcbwrite_remove::unreadable(
+                            "PRIMITIVEINDEX",
+                            index.as_bytes(),
+                            kind.as_bytes(),
+                        ));
+                        continue;
+                    };
                     changed = true;
-                    let nix = if kind == "Region" {
-                        (ix != usize::MAX).then(|| region_ix(ix)).flatten()
+                    let nix = if records.past(kind.as_bytes(), ix) {
+                        Some(ix)
+                    } else if kind == "Region" {
+                        region_ix(ix)
                     } else {
-                        (ix != usize::MAX).then(|| shift(set, ix)).flatten()
+                        shift(set, ix)
                     };
                     if let Some(nix) = nix {
                         let mut r = rec.to_vec();
@@ -1490,6 +1503,11 @@ fn renumber_side_streams(
                         refresh_len(&mut r, Framing::Text);
                         out.extend_from_slice(&r);
                     }
+                }
+                if st.moves_records() {
+                    let list = "UniqueIDPrimitiveInformation";
+                    let note = crate::pcbwrite_remove::unread_note(list, &unread);
+                    stats.notes.extend(note);
                 }
                 if changed {
                     *data = out;
@@ -2055,10 +2073,8 @@ pub(crate) struct Structure {
     /// polygon's fill records where the old ones were; fill records appended at the end of the stream are dropped
     /// by RefEDA on load – oracle R20261102T1725).
     region_ins: std::collections::BTreeMap<usize, usize>,
-    /// Added free pads (a copy of a pad record of the same file with the same pad definition) and dropped free pads
-    /// (writer v2 – only in files whose PrimitiveGuids / UniqueID streams hold no pad entries: library footprints).
+    /// Added free pads (a copy of a pad record of the same file with the same pad definition; writer v2).
     add_pads: Vec<tr_model::PadId>,
-    del_pads: std::collections::BTreeSet<usize>,
     /// Pads6 record → new designator of a free pad (name block replaced; writer v2).
     pad_names: HashMap<usize, String>,
     /// Property edits of free tracks / arcs and vias (PCB Properties panel, writer v3): (stream, record) → patch.
@@ -2105,6 +2121,44 @@ struct PropPatch {
 }
 
 impl Structure {
+    /// The new number of a record of the file, by the kind name the lists of the file use; `None` = it was deleted.
+    fn moved(&self, kind: &[u8], ix: usize) -> crate::Result<Option<usize>> {
+        let gone = match kind {
+            b"Track" => &self.del_tracks,
+            b"Via" => &self.del_vias,
+            b"Arc" => &self.del_arcs,
+            b"Fill" => &self.del_fills,
+            b"Text" => &self.del_texts,
+            b"Region" => &self.del_regions,
+            b"Dimension" => &self.del_dims,
+            b"Polygon" => &self.del_polys,
+            // deleted pads left the file before (`pcbwrite_remove`), added ones are at the end; no other kind goes
+            _ => return Ok(Some(ix)),
+        };
+        let new = crate::pcbwrite_remove::shift(gone, ix);
+        // fill records of a pour are inserted before the record they replace
+        let added = match kind {
+            b"Region" => self.region_ins.range(..=ix).map(|(_, n)| n).sum(),
+            _ => 0,
+        };
+        Ok(new.map(|n| n + added))
+    }
+
+    /// A record of the file gets another number, or goes.
+    fn moves_records(&self) -> bool {
+        let gone = [
+            &self.del_tracks,
+            &self.del_vias,
+            &self.del_arcs,
+            &self.del_fills,
+            &self.del_texts,
+            &self.del_regions,
+            &self.del_dims,
+            &self.del_polys,
+        ];
+        gone.iter().any(|set| !set.is_empty()) || !self.region_ins.is_empty()
+    }
+
     /// No record is added or dropped (flag patches do not count).
     fn is_empty(&self) -> bool {
         self.add_tracks.is_empty()
@@ -2127,7 +2181,6 @@ impl Structure {
             && self.edit_dims.is_empty()
             && self.del_regions.is_empty()
             && self.add_pads.is_empty()
-            && self.del_pads.is_empty()
             && self.add_comps.is_empty()
             && self.mod_polys.is_empty()
     }
@@ -2985,17 +3038,6 @@ fn plan(
                 return Err(err("an added pad may not belong to a component"));
             }
             st.add_pads.push(p.id);
-        }
-    }
-    for p in orig.pads().iter() {
-        if e.pads().get(p.id).is_none() {
-            if p.component.is_some() {
-                return Err(err("deleting a component's pad is not supported"));
-            }
-            let Some(&(_, ix)) = map.recs.get(&tr_model::ObjectId::from(p.id).0) else {
-                return Err(err("deleted pad has no source record"));
-            };
-            st.del_pads.insert(ix);
         }
     }
     let mut expect_del: Vec<tr_model::ObjectId> = Vec::new();
@@ -4129,7 +4171,7 @@ fn num_of(s: &str) -> f64 {
     s.trim().parse().unwrap_or(0.0)
 }
 
-fn frames(data: &[u8], kind: Framing) -> Vec<(usize, usize)> {
+pub(crate) fn frames(data: &[u8], kind: Framing) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut i = 0usize;
     let len = |i: usize| -> Option<usize> {
@@ -4141,17 +4183,17 @@ fn frames(data: &[u8], kind: Framing) -> Vec<(usize, usize)> {
         match kind {
             Framing::Text => {
                 let Some(n) = len(i) else { break };
-                i = (i + 4 + n).min(data.len());
+                i = (i + 4).saturating_add(n).min(data.len());
             }
             Framing::Bin => {
                 let Some(n) = len(i + 1) else { break };
-                i = (i + 5 + n).min(data.len());
+                i = (i + 5).saturating_add(n).min(data.len());
             }
             Framing::Blocks(k) => {
                 i += 1;
                 for _ in 0..k {
                     let Some(n) = len(i) else { break };
-                    i = (i + 4 + n).min(data.len());
+                    i = (i + 4).saturating_add(n).min(data.len());
                 }
             }
         }
@@ -4161,7 +4203,7 @@ fn frames(data: &[u8], kind: Framing) -> Vec<(usize, usize)> {
 }
 
 #[derive(Clone, Copy)]
-enum Framing {
+pub(crate) enum Framing {
     Text,
     Bin,
     Blocks(usize),
@@ -4596,6 +4638,10 @@ use text_flags::TextFlags;
 mod added_texts;
 #[path = "pcbwrite_angles.rs"]
 mod angles;
+#[path = "pcbwrite_before.rs"]
+mod before;
+use before::Before;
+
 #[path = "pcbwrite_bodies.rs"]
 mod bodies;
 #[path = "pcbwrite_flips.rs"]
@@ -4630,6 +4676,7 @@ pub fn write_pcbdoc(
         return write_pcbdoc_on(edited, template, path, orig, map, None, 0);
     }
     let mut streams = crate::pcbwrite_remove::read_streams(template)?;
+    let pads = before::pad_records(&streams);
     let dropped = crate::pcbwrite_remove::remove_from_streams(&mut streams, &removal)?;
     crate::pcbwrite_templates::check_links(&streams, template)?;
     let (reduced, reduced_map) = removal.reduce(&orig, &map, &dropped);
@@ -4665,7 +4712,11 @@ pub fn write_pcbdoc(
         path,
         reduced,
         reduced_map,
-        Some(&orig),
+        Some(Before {
+            board: &orig,
+            map: &map,
+            pads,
+        }),
         removal.count() + dropped.count(),
     )
 }
@@ -4676,20 +4727,20 @@ pub fn removal_refusal(template: &[u8]) -> Option<String> {
     crate::pcbwrite_remove::removal_refusal(template)
 }
 
-/// The writer proper. `orig` / `map` = the board and the source map of `template`; `named` = the board whose
-/// classes and differential pairs the template's `Classes6` / `DifferentialPairs6` records spell (the file before a
-/// removal pass – those streams name nets and components by NAME and are not touched by the pass); `removed` = records
-/// the removal pass dropped.
+/// The writer proper. `orig` / `map` = the board and the source map of `template`; `before` = the file before the
+/// removal pass: its board has the classes and differential pairs that the template's `Classes6` /
+/// `DifferentialPairs6` records spell (those streams name nets and components by NAME and are not touched by the
+/// pass); `removed` = records the removal pass dropped.
 fn write_pcbdoc_on(
     edited: &Board,
     template: &[u8],
     path: &std::path::Path,
     orig: Board,
     mut map: crate::pcbdoc::SourceMap,
-    named: Option<&Board>,
+    before: Option<Before>,
     removed: usize,
 ) -> crate::Result<PcbWriteStats> {
-    let named: &Board = named.unwrap_or(&orig);
+    let named: &Board = before.as_ref().map_or(&orig, |b| b.board);
     // nets added in the editor (Paste Special › Keep net name, Q-059): appended to `Nets6`, so the file's own net
     // indices stay and new primitives can name the new ones
     let new_nets: Vec<crate::pcbwrite_nets::NewNet> = edited
@@ -4743,6 +4794,7 @@ fn write_pcbdoc_on(
         comp.open_stream(&n)?.read_to_end(&mut data)?;
         streams.push((n, data));
     }
+    let records = crate::pcbwrite_lists::Records::of(&streams);
     let mut kept_dims = crate::pcbwrite_dims::KeptRecords::new();
     // QUEUE Q-548: the count of Unicode texts as the file holds it, before this save touches the table
     let wide_wrong = wide::wrong_count(&streams);
@@ -5221,8 +5273,7 @@ fn write_pcbdoc_on(
         let kept = streams
             .iter()
             .find(|(n, _)| n.trim_start_matches('/') == "Pads6/Data")
-            .map_or(0, |(_, d)| frames(d, Framing::Blocks(6)).len())
-            .saturating_sub(structure.del_pads.len());
+            .map_or(0, |(_, d)| frames(d, Framing::Blocks(6)).len());
         let mut tail: Vec<u64> = structure
             .add_pads
             .iter()
@@ -5279,7 +5330,6 @@ fn write_pcbdoc_on(
             Rec::Fills => Some(&structure.del_fills),
             Rec::Texts => Some(&structure.del_texts),
             Rec::Regions => Some(&structure.del_regions),
-            Rec::Pads => Some(&structure.del_pads),
             _ => None,
         };
         let adds = match rec {
@@ -5481,7 +5531,10 @@ fn write_pcbdoc_on(
                 Rec::Pads => {
                     for id in &structure.add_pads {
                         let pd = edited.pads().get(*id).expect("added pad");
-                        tail.push((pd.id.0, new_pad_record(pd, &recs, &orig, &map)?));
+                        tail.push((
+                            pd.id.0,
+                            new_pad_record(pd, &recs, &orig, &map, before.as_ref())?,
+                        ));
                     }
                 }
                 // pour fill records are written in place (above); added free regions go at the end
@@ -5657,25 +5710,7 @@ fn write_pcbdoc_on(
             + structure.del_fills.len()
             + structure.del_texts.len()
             + structure.del_regions.len()
-            + structure.del_pads.len()
             + structure.del_dims.len();
-        if !structure.del_pads.is_empty() {
-            // pads carry PrimitiveGuids / UniqueID entries on boards – not renumbered for deletes yet
-            let pad_entries = streams.iter().any(|(n, d)| {
-                (n.ends_with("PrimitiveGuids/Data")
-                    && d.as_chunks::<24>()
-                        .0
-                        .iter()
-                        .any(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 0x0E02))
-                    || (n.ends_with("UniqueIDPrimitiveInformation/Data")
-                        && String::from_utf8_lossy(d).contains("PRIMITIVEOBJECTID=Pad"))
-            });
-            if pad_entries {
-                return Err(err(
-                    "deleting pads on a board with pad GUID / unique-id entries is not supported yet (library footprints only)",
-                ));
-            }
-        }
         // a file without any arc (no Arcs6 storage, e.g. the synthetic sample): create it for the new arcs
         if !structure.add_arcs.is_empty()
             && !streams
@@ -5772,10 +5807,12 @@ fn write_pcbdoc_on(
         // deleted file dimensions: their records dropped; a kept record's VINDEXFORSAVE that held its old index
         // follows the new one (UX baseline gap 8e)
         let numbers = crate::pcbwrite_dims::numbers(&orig, &map.recs);
+        let no_pads = std::collections::BTreeSet::new();
         let gone = Gone {
             numbers: &numbers,
             arcs: &structure.del_arcs,
-            pads: &structure.del_pads,
+            // deleted pads went in the removal pass
+            pads: &no_pads,
             tracks: &structure.del_tracks,
             vias: &structure.del_vias,
         };
@@ -5839,6 +5876,9 @@ fn write_pcbdoc_on(
             drop_polygons(&mut streams, &structure.del_polys, &mut stats);
             stats.deleted += structure.del_polys.len();
         }
+        let left_out =
+            crate::pcbwrite_lists::leave_out_taken(&mut streams, &records, &mut stats.notes);
+        stats.streams.extend(left_out);
         if !structure.add_pads.is_empty() {
             added_pad_side_records(&mut streams, &structure.add_pads, edited)?;
         }
@@ -5876,8 +5916,14 @@ fn write_pcbdoc_on(
                 .map(|c| 1 + c.parts.len() + c.own_texts.len())
                 .sum::<usize>();
         }
-        renumber_side_streams(&mut streams, &structure, &mut stats)?;
-        reliefs::renumber(&mut streams, &structure, &mut stats)?;
+        renumber_side_streams(&mut streams, &structure, &records, &mut stats)?;
+        reliefs::renumber(&mut streams, &structure, &records, &mut stats)?;
+        let moved = |_: &str, kind: &[u8], ix: usize| structure.moved(kind, ix);
+        if structure.moves_records() {
+            let moved = records.within(&moved);
+            let lists = crate::pcbwrite_lists::renumber_all(&mut streams, &moved, &mut stats.notes);
+            stats.streams.extend(lists);
+        }
     }
     // SmartUnions (type 9 parametric rectangles): RefEDA rebuilds the members from the union on load, so an edited member
     // must either move the union (pure translation of all members) or leave it (docs/smartunion.md)
