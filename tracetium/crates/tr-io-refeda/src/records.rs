@@ -381,15 +381,28 @@ mod tests {
             b"\xc3\xa9",
             b"\xff",
         ];
+        let next = |s: u32| s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let mut seed = 0x2545_f491_u32;
+        let mut bodies = std::collections::HashSet::new();
+        let mut with_props = 0usize;
         for _ in 0..5_000 {
+            seed = next(seed);
             let mut body = Vec::new();
-            for _ in 0..(seed % 24) {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            for _ in 0..((seed >> 16) % 24) {
+                seed = next(seed);
                 body.extend_from_slice(pieces[(seed >> 16) as usize % pieces.len()]);
             }
-            assert_eq!(parse_props(&body), parse_props_before(&body), "{body:?}");
+            let props = parse_props(&body);
+            assert_eq!(props, parse_props_before(&body), "{body:?}");
+            if !props.0.is_empty() {
+                with_props += 1;
+            }
+            if !body.is_empty() {
+                bodies.insert(body);
+            }
         }
+        assert!(bodies.len() >= 4_000, "{} distinct bodies", bodies.len());
+        assert!(with_props >= 1_000, "{with_props} bodies with properties");
     }
 
     #[test]
