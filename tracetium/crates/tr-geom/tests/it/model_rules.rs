@@ -940,3 +940,134 @@ fn the_closed_gap_of_a_square_pad_has_square_corners() {
     assert!(!inside(&fill, corner(990 * UM)));
     assert!(inside(&fill, corner(1010 * UM)));
 }
+
+/// Two 0603-like parts on one pour; a connect rule for `InComponent('J2')` has priority over the general relief.
+fn component_rule_board() -> (BoardBuilder, PolygonId, RuleId) {
+    let mut b = Board::builder(2, MM * 16 / 10);
+    b.outline_rect(Rect::new(Point::new(0, 0), Point::new(30 * MM, 20 * MM)));
+    let gnd = b.net("GND");
+    for (name, x) in [("J2", 8), ("R1", 20)] {
+        let c = b.add_component(name, "X", Point::new(x * MM, 10 * MM), 0.0, Side::Top);
+        b.add_smd_pad(
+            Some(c),
+            "1",
+            Point::new(x * MM, 6 * MM),
+            Layer::Copper(0),
+            PadShape::rect(MM, MM),
+            Some(gnd),
+        );
+        b.add_th_pad(
+            Some(c),
+            "2",
+            Point::new(x * MM, 14 * MM),
+            PadShape::round(1600 * UM),
+            Hole::round(800 * UM, true),
+            Some(gnd),
+        );
+    }
+    b.add_via(Point::new(14 * MM, 10 * MM), 600 * UM, 300 * UM, Some(gnd));
+    let relief = |conductor_width, air_gap| ConnectStyle::Relief {
+        conductor_width,
+        entries: 4,
+        air_gap,
+    };
+    let of_j2 = b.add_rule(
+        "J2",
+        1,
+        Scope::Query("InComponent('J2')".into()),
+        Scope::All,
+        RuleKind::PolygonConnect {
+            style: ConnectStyle::Direct,
+        },
+    );
+    b.add_rule(
+        "all",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::PolygonConnect {
+            style: relief(200 * UM, 400 * UM),
+        },
+    );
+    let poly = b.add_polygon(
+        "GND",
+        Layer::Copper(0),
+        Contour::rect(Rect::new(Point::new(0, 0), Point::new(30 * MM, 20 * MM))),
+        Some(gnd),
+        PourSettings::default(),
+    );
+    (b, poly, of_j2)
+}
+
+/// Is the relief ring of the pads at `x` filled? Beside the SMD pad and beside the through-hole pad, 0.2 mm out, away
+/// from the spokes. The points follow from the drawing, not from the pour.
+fn ring_filled(fill: &[tr_model::Shape], x: i64) -> [bool; 2] {
+    [
+        Point::new(x * MM + 700 * UM, 6 * MM + 250 * UM),
+        Point::new(x * MM + 920 * UM, 14 * MM + 380 * UM),
+    ]
+    .map(|p| inside(fill, p))
+}
+
+/// The reported case: Polygon Connect Style for `InComponent('J2')` changed nothing in the poured copper.
+#[test]
+fn a_connect_rule_for_one_component_reaches_its_pads_only() {
+    let (mut b, poly, of_j2) = component_rule_board();
+    let pour = |b: &Board| {
+        let g = from_model(b);
+        pour_polygon(&g, b, poly, &ModelClearance::new(b)).unwrap()
+    };
+    let fill = pour(b.board());
+    assert_eq!(ring_filled(&fill, 8), [true; 2], "J2 connects directly");
+    assert_eq!(ring_filled(&fill, 20), [false; 2], "R1 keeps the relief");
+    assert!(
+        !inside(&fill, Point::new(14 * MM + 480 * UM, 10 * MM + 200 * UM)),
+        "the via too"
+    );
+    // each kind of pad of the component has its own style, and a component scope written second is the same rule
+    let r = b.rule_mut(of_j2).unwrap();
+    (r.scope1, r.scope2) = (Scope::All, Scope::Component("J2".into()));
+    r.kind = RuleKind::PolygonConnectFull {
+        th_pad: ConnectStyle::NoConnect,
+        smd_pad: ConnectStyle::Direct,
+        via: ConnectStyle::Direct,
+        th_pad_angle: 90.0,
+        smd_pad_angle: 90.0,
+        via_angle: 90.0,
+        th_pad_auto: None,
+        smd_pad_auto: None,
+        via_auto: None,
+    };
+    let fill = pour(b.board());
+    assert_eq!(ring_filled(&fill, 8), [true, false]);
+    assert_eq!(ring_filled(&fill, 20), [false; 2]);
+    // the polygon's own style stands above every rule
+    b.polygon_mut(poly).unwrap().settings.connect = Some(ConnectStyle::Direct);
+    assert_eq!(ring_filled(&pour(b.board()), 8), [true; 2]);
+}
+
+/// The kept pours of the editor follow: a renamed part gets the rule, or loses it, without pouring everything anew.
+#[test]
+fn a_renamed_component_changes_its_connection_in_the_kept_pour() {
+    let (mut b, poly, _) = component_rule_board();
+    let _ = b.take_changes();
+    let rule = ModelClearance::new(b.board());
+    let mut g = from_model(b.board());
+    let mut cache = tr_geom::model::PourCache::new(5 * MM);
+    cache.pour_all(&mut g, &mut b, &rule);
+    let _ = b.take_changes();
+    let id = |b: &BoardBuilder, name: &str| {
+        let all = b.board().components();
+        all.iter().find(|c| c.designator == name).unwrap().id
+    };
+    let (j2, r1) = (id(&b, "J2"), id(&b, "R1"));
+    // a move of the part alone pours nothing again
+    b.component_mut(j2).unwrap().position = Point::new(8 * MM, 11 * MM);
+    assert!(cache.apply(&mut g, &mut b, &rule).repoured.is_empty());
+    b.component_mut(j2).unwrap().designator = "J9".into();
+    b.component_mut(r1).unwrap().designator = "J2".into();
+    assert_eq!(cache.apply(&mut g, &mut b, &rule).repoured, [poly]);
+    let fill = b.board().polygon(poly).unwrap().fill.clone().unwrap();
+    assert_eq!(ring_filled(&fill, 8), [false; 2]);
+    assert_eq!(ring_filled(&fill, 20), [true; 2]);
+}

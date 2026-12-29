@@ -63,6 +63,9 @@ pub(crate) fn land_spokes(
     let (own, detail) = o.connect_on(layer);
     let auto = match o.kind {
         _ if own.is_some() => detail.auto,
+        Kind::Pad if opts.component_style(o).is_some() => {
+            opts.component_style(o).and_then(|s| s.auto)
+        }
         Kind::Via => opts.auto_spokes.via,
         Kind::Pad if o.smd => opts.auto_spokes.smd,
         Kind::Pad => opts.auto_spokes.pad,
