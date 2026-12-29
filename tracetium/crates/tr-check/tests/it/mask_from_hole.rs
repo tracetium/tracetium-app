@@ -8,8 +8,8 @@ use tr_check::{run_batch, BatchOptions, ViolationKind};
 use tr_geom::dist::{core_of, CoreKind};
 use tr_model::shape::{ArcEdge, Vertex};
 use tr_model::{
-    Board, Contour, Expansion, Hole, HoleKind, Layer, Pad, PadShape, PadShapeKind, Point, RuleKind,
-    RuleType, Scope, Shape, Side,
+    Board, BoardBuilder, Contour, Expansion, Hole, HoleKind, Layer, Pad, PadShape, PadShapeKind,
+    Point, RuleKind, RuleType, Scope, Shape, Side,
 };
 
 /// A 2 mm square pad with a 1 mm hole at (10, 10) mm and a 0.1 mm silk line `y` µm above its middle.
@@ -33,18 +33,34 @@ fn board(kind: HoleKind, value: i64, y: i64, exposed: bool) -> Board {
     b.build()
 }
 
-/// Distance of the silk line in µm.
-fn silk(value: i64, y: i64, exposed: bool) -> i64 {
+/// Distance of the silk line in µm; `None` = nothing to measure to.
+fn silk_of(b: &Board) -> Option<i64> {
     let o = BatchOptions {
         types: [RuleType::SilkToSolderMaskClearance].into(),
         polygon_necks: false,
         ..BatchOptions::default()
     };
-    let b = board(HoleKind::Round, value, y, exposed);
-    let r = run_batch(&b, &o, &AtomicBool::new(false), &mut |_| {});
-    assert_eq!(r.violations.len(), 1);
-    assert_eq!(r.violations[0].detail, ViolationKind::SilkToMask);
-    (r.violations[0].actual.unwrap() + UM / 2) / UM
+    let r = run_batch(b, &o, &AtomicBool::new(false), &mut |_| {});
+    let v = r.violations.first()?;
+    assert_eq!(
+        (r.violations.len(), v.detail),
+        (1, ViolationKind::SilkToMask)
+    );
+    Some((v.actual.unwrap() + UM / 2) / UM)
+}
+
+fn silk(value: i64, y: i64, exposed: bool) -> i64 {
+    silk_of(&board(HoleKind::Round, value, y, exposed)).unwrap()
+}
+
+/// [`board`] with a 2 mm via with a 1 mm hole in place of the pad.
+fn via_board(value: i64, y: i64, exposed: bool) -> Board {
+    let mut b = BoardBuilder::from_board(board(HoleKind::Round, 0, y, exposed));
+    let pad = b.board().pads().iter().next().unwrap().id;
+    b.remove(pad);
+    let id = b.add_via(p(10_000, 10_000), 2 * MM, MM, None);
+    b.via_mut(id).unwrap().solder_mask = Expansion::FromHole(value * UM);
+    b.build()
 }
 
 #[test]
@@ -56,6 +72,41 @@ fn silk_is_measured_to_the_opening_around_the_hole() {
     // radius 1.5 mm: the opening is larger than the pad, all of its copper is exposed
     assert_eq!(silk(1_000, 1_800, false), 250);
     assert_eq!(silk(1_000, 1_800, true), 750);
+}
+
+#[test]
+fn a_via_opens_around_its_hole() {
+    let silk = |value, y, exposed| silk_of(&via_board(value, y, exposed));
+    assert_eq!(silk(100, 800, false), Some(150));
+    assert_eq!(silk(100, 800, true), Some(150));
+    // as wide as the via and wider: all of its copper is exposed
+    assert_eq!(silk(500, 1_800, true), Some(750));
+    assert_eq!(silk(1_000, 1_800, false), Some(250));
+    assert_eq!(silk(1_000, 1_800, true), Some(750));
+}
+
+/// A value that takes away the whole hole leaves no opening, so nothing to measure to.
+#[test]
+fn a_closed_opening_is_none() {
+    for value in [-500, -600] {
+        for kind in [HoleKind::Round, HoleKind::Square] {
+            assert_eq!(silk_of(&board(kind, value, 800, false)), None, "{kind:?}");
+        }
+        assert_eq!(silk_of(&via_board(value, 800, false)), None);
+    }
+    assert_eq!(silk(-490, 800, false), 740);
+}
+
+#[test]
+fn a_negative_value_makes_a_square_opening_smaller() {
+    // half of 1 mm less 0.2 mm; the silk edge is 0.75 mm from the middle
+    let b = board(HoleKind::Square, -200, 800, false);
+    assert_eq!(silk_of(&b), Some(450));
+    // the same from the edge of the square pad of 2 mm: 1 mm less 0.2 mm, the silk edge at 1.25 mm
+    let mut b = BoardBuilder::from_board(board(HoleKind::Round, 0, 1_300, false));
+    let pad = b.board().pads().iter().next().unwrap().id;
+    b.pad_mut(pad).unwrap().solder_mask = Expansion::Manual(-200 * UM);
+    assert_eq!(silk_of(&b.build()), Some(450));
 }
 
 #[test]
@@ -117,7 +168,7 @@ fn the_opening_is_compared_with_the_pad() {
 /// Silk over a corner that the mask covers is measured to the opening, not to the copper under it.
 #[test]
 fn silk_over_a_covered_corner_is_not_on_exposed_copper() {
-    let mut b = tr_model::BoardBuilder::from_board(board(HoleKind::Round, 500, 5_000, true));
+    let mut b = BoardBuilder::from_board(board(HoleKind::Round, 500, 5_000, true));
     let old = b.board().tracks().iter().next().unwrap().id;
     b.remove(old);
     let (l, r) = (p(10_900, 10_900), p(10_950, 10_900));
@@ -216,7 +267,7 @@ fn the_farthest_copper_decides_for_every_shape() {
     for shape in &shapes {
         for kind in kinds {
             for offset in [Point::ORIGIN, p(200, 100)] {
-                let mut b = tr_model::BoardBuilder::from_board(board(kind, 400, 5_000, false));
+                let mut b = BoardBuilder::from_board(board(kind, 400, 5_000, false));
                 let id = b.board().pads().iter().next().unwrap().id;
                 let hole = Hole {
                     kind,
