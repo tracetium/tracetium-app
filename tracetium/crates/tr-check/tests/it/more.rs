@@ -265,6 +265,54 @@ fn a_via_inside_a_pad_of_its_net_is_connected() {
     assert!(antennae(&b.build()).is_empty());
 }
 
+/// Review 302 r1-1: a free end within the tolerance does not hold the via also when it leaves the via on the layer of
+/// the track that ends there, or when two of them leave it.
+#[test]
+fn short_stubs_on_a_lone_via_leave_the_via_a_row() {
+    let via_rows = |stubs: &[(Layer, tr_model::Point)]| {
+        let mut b = stub_board(MM, true);
+        let a = b.net("A");
+        b.add_via(p(10_000, 8_000), 600 * UM, 300 * UM, Some(a));
+        for (layer, end) in stubs {
+            b.add_track(*layer, p(10_000, 8_000), *end, 200 * UM, Some(a));
+        }
+        let v = antennae(&b.build());
+        assert!(v
+            .iter()
+            .all(|v| v.message.contains("connects nothing else")));
+        v.len()
+    };
+    let bottom = Layer::Copper(1);
+    assert_eq!(via_rows(&[]), 1);
+    assert_eq!(via_rows(&[(TOP, p(10_500, 8_000))]), 1);
+    assert_eq!(via_rows(&[(bottom, p(10_500, 8_000))]), 1);
+    assert_eq!(
+        via_rows(&[(bottom, p(10_500, 8_000)), (bottom, p(9_500, 8_000))]),
+        1
+    );
+}
+
+/// Review 302 r1-2: a track across a corner of a wide pad leaves it twice; neither its start nor the point nearest the
+/// pad's centre lies in the copper.
+#[test]
+fn a_track_across_a_pad_corner_has_two_stubs() {
+    let mut b = empty_board();
+    rule(&mut b, RuleKind::NetAntennae { tolerance: 0 });
+    let a = b.net("A");
+    let shape = PadShape::rect(100 * MIL, 20 * MIL);
+    b.add_smd_pad(None, "P", m(200, 200), TOP, shape, Some(a));
+    b.add_track(TOP, m(140, 195), m(160, 220), 10 * MIL, Some(a));
+    let mut lengths: Vec<i64> = antennae(&b.build())
+        .iter()
+        .filter_map(|v| v.actual)
+        .collect();
+    lengths.sort();
+    assert_eq!(lengths.len(), 2, "{lengths:?}");
+    // centre line (140, 195)..(160, 220) mil enters the pad at x = 150 (t 0.5) and leaves it at y = 210 (t 0.6);
+    // the width touches it a little longer, half a width less at the end
+    assert!(lengths.iter().all(|l| *l < 13 * MIL), "{lengths:?}");
+}
+
 #[test]
 fn a_loop_is_no_antenna_and_a_floating_track_is_listed_once() {
     let mut b = empty_board();
@@ -376,8 +424,8 @@ fn smd_to_corner_measures_from_the_pad_edge_to_the_first_bend() {
     assert!(c(&corner_board(0, true)).is_empty());
 }
 
-/// Measured in RefEDA: the end of the first track counts whatever is there, and a pad with a hole is checked like an SMD
-/// pad.
+/// Measured in RefEDA: the end of the first track counts whatever is there, and a pad with a hole is checked like an
+/// SMD pad.
 #[test]
 fn smd_to_corner_ends_at_every_joint_and_checks_pads_with_a_hole() {
     let c = |b: BoardBuilder| {
@@ -667,7 +715,8 @@ fn smd_to_plane_sums_whole_tracks() {
     assert_eq!(ways(&[0], &[[0, 0, 150, 0]], (80, 0)), [Some(80)]);
 }
 
-/// Measured in RefEDA: the way counts from the end of the track in the pad, not from the pad's centre; another SMD pad, an arc and a fill on the way end the search.
+/// Measured in RefEDA: the way counts from the end of the track in the pad, not from the pad's centre; another SMD pad,
+/// an arc and a fill on the way end the search.
 #[test]
 fn smd_to_plane_counts_from_the_end_of_the_track_along_tracks_only() {
     let c = |b: BoardBuilder| check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);

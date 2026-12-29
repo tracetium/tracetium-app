@@ -94,21 +94,19 @@ impl<'a> Way<'a> {
     }
 
     /// The last point the way shares with a piece of copper, looked for from the points `seeds`: `gap` = the distance
-    /// of a point to the copper (0 inside). `None` = the copper does not touch it.
+    /// of a point to the copper (0 inside). `None` = the copper does not touch it. Where only its width touches the
+    /// copper, nowhere the centre line, the last point within the width counts.
     fn leaves(&self, seeds: &[f64], gap: impl Fn(Pt) -> f64) -> Option<f64> {
         let reach = (self.prim.hw + TOL) as f64;
         let last = |limit: f64| {
             let on = seeds.iter().copied().filter(|t| gap(self.at(*t)) <= limit);
-            on.max_by(f64::total_cmp)
+            on.max_by(f64::total_cmp).map(|t| (t, limit))
         };
-        // only its width touches the copper, nowhere the centre line
-        let Some(mut inside) = last(0.0) else {
-            return last(reach);
-        };
+        let (mut inside, limit) = last(0.0).or_else(|| last(reach))?;
         let mut outside = 1.0;
         for _ in 0..40 {
             let mid = (inside + outside) / 2.0;
-            if gap(self.at(mid)) > 0.0 {
+            if gap(self.at(mid)) > limit {
                 outside = mid;
             } else {
                 inside = mid;
@@ -140,7 +138,7 @@ struct Stub {
     end: Pt,
     /// The length that counts.
     len: f64,
-    /// The only copper the primitive touches is this via.
+    /// The primitive touches this via and no other copper away from it.
     on_via: Option<u64>,
 }
 
@@ -167,7 +165,11 @@ impl Routed<'_> {
         let along = |n: usize| (0..=n).map(move |k| k as f64 / n as f64);
         // where the way leaves each piece of copper it touches
         let mut leaves: Vec<f64> = Vec::new();
-        let mut vias: Vec<u64> = Vec::new();
+        // the tracks and arcs it touches, the vias it touches (id, position, land) and whether a pad or area
+        // copper does
+        let mut prims: Vec<&Prim> = Vec::new();
+        let mut vias: Vec<(u64, Pt, f64)> = Vec::new();
+        let mut held = false;
         for j in self.near(q.net, q.layer, bb) {
             let o = &self.prims[j as usize];
             if j as usize == i {
@@ -179,7 +181,10 @@ impl Routed<'_> {
             } else if let Some(t) = crossing(way.from, way.to, o.a, o.b) {
                 seeds.push(t);
             }
-            leaves.extend(way.leaves(&seeds, |p| (o.d(p) - o.hw as f64).max(0.0)));
+            if let Some(t) = way.leaves(&seeds, |p| (o.d(p) - o.hw as f64).max(0.0)) {
+                leaves.push(t);
+                prims.push(o);
+            }
         }
         let nets_pads = self.pads.get(&q.net).into_iter().flatten();
         for pad in nets_pads.filter_map(|id| self.board.pad(*id)) {
@@ -197,7 +202,33 @@ impl Routed<'_> {
                     _ => f64::INFINITY,
                 }
             };
-            leaves.extend(way.leaves(&[0.0, way.closest(pad.position)], gap));
+            // the pad's centre, its corners, where the line crosses its box and samples: a way across a corner of a
+            // pad has neither its start nor the point nearest the centre in the copper
+            let pb = pad.bbox();
+            let corners = [
+                pb.min,
+                Pt::new(pb.max.x, pb.min.y),
+                pb.max,
+                Pt::new(pb.min.x, pb.max.y),
+            ];
+            let mut seeds = vec![0.0, way.closest(pad.position)];
+            seeds.extend(corners.iter().map(|k| way.closest(*k)));
+            if q.arc.is_none() {
+                let cuts: Vec<f64> = (0..4)
+                    .filter_map(|k| crossing(way.from, way.to, corners[k], corners[(k + 1) % 4]))
+                    .collect();
+                if let (Some(lo), Some(hi)) = (
+                    cuts.iter().copied().min_by(f64::total_cmp),
+                    cuts.iter().copied().max_by(f64::total_cmp),
+                ) {
+                    seeds.extend([lo, (lo + hi) / 2.0, hi]);
+                }
+            }
+            seeds.extend(along(STEPS));
+            if let Some(t) = way.leaves(&seeds, gap) {
+                leaves.push(t);
+                held = true;
+            }
         }
         for v in self.vias.get(&q.net).into_iter().flatten() {
             let Some(v) = self.board.via(*v) else {
@@ -210,7 +241,7 @@ impl Routed<'_> {
             let gap = |p: Pt| (dist(p, v.position) - land).max(0.0);
             if let Some(t) = way.leaves(&[way.closest(v.position)], gap) {
                 leaves.push(t);
-                vias.push(v.id.0);
+                vias.push((v.id.0, v.position, land));
             }
         }
         if self.areas.contains_key(&(q.net, q.layer)) {
@@ -219,19 +250,32 @@ impl Routed<'_> {
                 false => f64::INFINITY,
             };
             let seeds: Vec<f64> = along(STEPS).collect();
-            leaves.extend(way.leaves(&seeds, gap));
+            if let Some(t) = way.leaves(&seeds, gap) {
+                leaves.push(t);
+                held = true;
+            }
         }
         let last = leaves.iter().copied().max_by(f64::total_cmp);
+        // one via and no pad or area copper; other tracks count only when they too meet at that via (another free
+        // end there, or the track that ends on it)
+        let on_via = match (vias.as_slice(), held) {
+            ([(id, at, land)], false) => prims
+                .iter()
+                .all(|o| o.d(*at) - o.hw as f64 <= *land)
+                .then_some(*id),
+            _ => None,
+        };
         Stub {
             prim: i,
             end: way.to,
             // copper that touches nothing at all: its whole centre line (not measured)
             len: last.map_or(q.len, |t| way.free_from(t)),
-            on_via: vias.first().copied().filter(|_| leaves.len() == 1),
+            on_via,
         }
     }
 
-    /// A via with a pad, area copper (also one that only reaches its edge with spokes) or a plane of its net on any layer it spans.
+    /// A via with a pad, area copper (also one that only reaches its edge with spokes) or a plane of its net on any layer
+    /// it spans.
     fn via_is_held(&self, v: &Via, net: NetId) -> bool {
         let (lo, hi) = (v.from.min(v.to), v.from.max(v.to));
         (lo..=hi).any(|l| {
