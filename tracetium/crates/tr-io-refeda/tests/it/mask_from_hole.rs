@@ -190,3 +190,23 @@ fn a_copied_pad_keeps_the_switch_and_its_sides() {
         );
     }
 }
+
+/// A copy of such a pad with a hole of another size has no equal pad in the file: it is written from the record of the
+/// old one with the size replaced, not as a new record that knows no opening from the hole edge.
+#[test]
+fn a_copied_pad_with_another_hole_keeps_the_switch() {
+    let t = Tmp::new("hole_copy_size");
+    let file = with_pad(&t.sample(), HOLE_PAD, (50_000, 2, 1));
+    let board = read(&file);
+    let mut pad = board.pad(pad_id(&board, HOLE_PAD)).unwrap().clone();
+    assert_eq!(pad.solder_mask, FROM_HOLE);
+    let hole = pad.hole.as_mut().unwrap();
+    hole.diameter -= mil(4.0);
+    let want = hole.diameter;
+    let mut b = tr_model::BoardBuilder::from_board(board);
+    b.add_pad_like(&pad, pad.position + tr_model::Point::mil(300.0, 0.0), "9");
+    let out = read(&t.save(&b.build(), &file).unwrap());
+    let copy = out.pads().iter().last().unwrap();
+    assert_eq!(copy.solder_mask, FROM_HOLE);
+    assert_eq!(copy.hole.as_ref().unwrap().diameter, want);
+}

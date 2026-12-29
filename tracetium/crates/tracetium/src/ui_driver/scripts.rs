@@ -43,8 +43,8 @@ mod stitching_scripts;
 mod symbol_drawing_scripts;
 mod symbol_wizard_scripts;
 mod system_text_scripts;
-mod wire_scripts;
 mod tool_window_scripts;
+mod wire_scripts;
 
 type Lookup = fn(&str, &str) -> Option<Vec<(String, Step)>>;
 

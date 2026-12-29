@@ -836,7 +836,10 @@ pub(crate) fn fresh_pad_record_on(
         || p.connect.is_some()
         || p.connect_detail != tr_model::ConnectDetail::default()
         || p.layer_connects != tr_model::LayerConnects::default()
-        || matches!(p.solder_mask, tr_model::Expansion::Manual(_))
+        || matches!(
+            p.solder_mask,
+            tr_model::Expansion::Manual(_) | tr_model::Expansion::FromHole(_)
+        )
     {
         return Err(err(
             "a new pad with overrides needs a pad of the same kind in the file",

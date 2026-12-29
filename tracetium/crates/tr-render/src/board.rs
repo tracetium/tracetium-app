@@ -74,8 +74,8 @@ pub fn dead_without_net(p: &tr_model::Polygon) -> bool {
 }
 
 /// The visible stand-in of a board object the 2D view has no look for (QUEUE Q-227, D-112: never dropped silently,
-/// never an invented shape): a small square on the object's anchor and a text beside it ([`BoardPlaceholder::label`]), in
-/// the ink of the sheet placeholder ([`crate::sheet::UNSUPPORTED_INK`]). It follows the visibility of `layer`.
+/// never an invented shape): a small square on the object's anchor and a text beside it ([`BoardPlaceholder::label`]),
+/// in the ink of the sheet placeholder ([`crate::sheet::UNSUPPORTED_INK`]). It follows the visibility of `layer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardPlaceholder {
     /// Raw id of the object it stands for.

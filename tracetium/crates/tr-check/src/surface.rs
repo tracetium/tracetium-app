@@ -323,8 +323,8 @@ fn opening(id: u64, open: Core, copper: Core, covers: bool) -> Item {
     it
 }
 
-/// `land` of `pad` grown by `grow`; `None` = a negative value closes the opening. Straight edges move in as far as round
-/// ones, except on lands with corners cut or shapes of their own, which keep their size.
+/// `land` of `pad` grown by `grow`; `None` = a negative value closes the opening. Straight edges move in as far as
+/// round ones, except on lands with corners cut or shapes of their own, which keep their size.
 fn grown_land(pad: &tr_model::Pad, land: &PadShape, grow: Coord) -> Option<Core> {
     let core = |s: &PadShape| {
         let s = tr_geom::model::pad_shape(s, pad.position, pad.rotation);

@@ -5914,7 +5914,8 @@ impl TracetiumApp {
                                     }
                                 }
                             }
-                            // brand slice 4 (BRAND.md §6): mode hint left, Grid / Snap / Units / Zoom right (monospace values)
+                            // brand slice 4 (BRAND.md §6): mode hint left, Grid / Snap / Units / Zoom right (monospace
+                            // values)
                             ui.separator();
                             // Q-128: the snap guide under the pointer
                             if board {
