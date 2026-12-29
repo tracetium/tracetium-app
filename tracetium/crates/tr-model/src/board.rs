@@ -1650,6 +1650,7 @@ impl BoardBuilder {
         p.component = None;
         p.position = position;
         p.name = name.into();
+        p.conductor_points.clear();
         self.b.pads.insert(p);
         id
     }
@@ -1678,6 +1679,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             connect_detail: ConnectDetail::default(),
+            conductor_points: Vec::new(),
             layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
             read_sides: Default::default(),
@@ -1715,6 +1717,7 @@ impl BoardBuilder {
             clearance: None,
             connect: None,
             connect_detail: ConnectDetail::default(),
+            conductor_points: Vec::new(),
             layer_connects: LayerConnects::default(),
             flags: PrimFlags::default(),
             read_sides: Default::default(),
@@ -1824,6 +1827,7 @@ impl BoardBuilder {
             component: None,
             connect: None,
             connect_detail: ConnectDetail::default(),
+            conductor_points: Vec::new(),
         });
         // a new via follows the board's SolderMaskExpansion rule tenting (RefEDA; since 0.17.0)
         let t = self.b.vias.get(id).map(|v| self.b.via_tenting_by_rule(v));
@@ -2381,6 +2385,7 @@ impl BoardBuilder {
             let mut x = p.clone();
             x.id = n;
             x.component = Some(id);
+            x.conductor_points.clear();
             self.b.pads.insert(x);
         }
         macro_rules! copy {
@@ -2423,6 +2428,7 @@ impl BoardBuilder {
             let mut x = o.clone();
             x.id = vid;
             x.component = Some(id);
+            x.conductor_points.clear();
             if parts.copper != 0 {
                 x.refit(parts.copper, n);
             }

@@ -12,6 +12,7 @@ mod dimension_words;
 mod edge_notes;
 pub mod library_name;
 mod model_checksum;
+mod moved_conductors;
 pub mod outjob;
 mod own_connect;
 pub mod pcbdoc;

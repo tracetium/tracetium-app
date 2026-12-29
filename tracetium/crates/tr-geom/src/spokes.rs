@@ -14,6 +14,7 @@
 
 use crate::board::{Kind, Obj};
 use crate::index::LayerId;
+use crate::moved_spokes::moved_spokes;
 use crate::pour::{anchor_of, PadConnect, PourOpts, ReliefShape, SpokeOrigin};
 use crate::shape::*;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, SQRT_2};
@@ -60,6 +61,13 @@ pub(crate) fn land_spokes(
     else {
         return Vec::new();
     };
+    // a region that takes the pad's role has no points: they belong to the pad's own outline
+    if o.connect.is_some() && !o.conductor_points.is_empty() {
+        let moved = moved_spokes(shape, o.rot_deg, &o.conductor_points, spoke_hw);
+        if let Some(lines) = moved {
+            return lines;
+        }
+    }
     let (own, detail) = o.connect_on(layer);
     let auto = match o.kind {
         _ if own.is_some() => detail.auto,

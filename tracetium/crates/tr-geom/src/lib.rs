@@ -23,6 +23,7 @@ pub mod holes;
 pub mod index;
 mod land_connect;
 pub mod model;
+mod moved_spokes;
 pub mod neck;
 mod neck_tip;
 mod other_objects;

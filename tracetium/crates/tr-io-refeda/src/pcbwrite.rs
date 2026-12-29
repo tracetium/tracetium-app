@@ -2107,22 +2107,6 @@ struct AddComp {
     own_texts: Option<Vec<tr_model::TextId>>,
 }
 
-/// New field values of one binary record: i32 values at body offsets (RefEDA units), optional layer byte and net index.
-#[derive(Debug, Clone, Default)]
-struct PropPatch {
-    i32s: Vec<(usize, i64)>,
-    /// f64 fields (body offset, value) – fill rotation (UX baseline gap 8b).
-    f64s: Vec<(usize, f64)>,
-    /// byte fields (body offset, value) – string mirror (UX baseline gap 8c).
-    u8s: Vec<(usize, u8)>,
-    layer: Option<u8>,
-    net: Option<u16>,
-    /// Locked / unlocked (Properties › Locked, R3): the head flag bit [`crate::pcbdoc::PRIM_UNLOCKED`].
-    locked: Option<bool>,
-    /// Changed solder / paste mask of a pad or via (Q-284).
-    masks: Option<masks::MaskPatch>,
-}
-
 impl Structure {
     /// No record is added or dropped (flag patches do not count).
     fn is_empty(&self) -> bool {
@@ -3863,6 +3847,7 @@ fn plan(
         expect.refresh_rule_tenting();
     }
     masks::plan_masks(&mut expect, e, map, &mut st.props)?;
+    reliefs::plan_forgotten(&mut expect, e, map, &mut st.props)?;
     let (expect, e_old) = (expect.build(), e_old.build());
     let expect = angles::like(&expect, &e_old).unwrap_or(expect);
     if let Some(diff) = board_difference(&expect, &e_old) {
@@ -4583,6 +4568,7 @@ fn patch_record(
                 let (a, b) = (lf(r[5 + 29])?, lf(r[5 + 30])?);
                 (r[5 + 29], r[5 + 30]) = (b, a);
                 masks::flip_tenting(rec, r)?;
+                crate::own_connect::forget_moved_on_via(&mut r[5..]);
             }
         }
         Rec::Regions | Rec::Bodies => {
@@ -4613,6 +4599,8 @@ mod flips;
 mod keepout;
 #[path = "pcbwrite_masks.rs"]
 pub(crate) mod masks;
+#[path = "pcbwrite_props.rs"]
+mod props;
 #[path = "pcbwrite_string_moves.rs"]
 mod string_moves;
 #[path = "pcbwrite_text_place.rs"]
@@ -4622,6 +4610,7 @@ mod turned_pads;
 #[path = "pcbwrite_wide.rs"]
 pub(crate) mod wide;
 use bodies::{finish_extruded_body, old_form_to_board};
+use props::PropPatch;
 use text_place::blank_text_record;
 
 /// Write `edited` (read from `template` and then moved / rotated) to `path`.
@@ -5427,27 +5416,7 @@ fn write_pcbdoc_on(
                     }
                     r[o..o + 2].copy_from_slice(&n.to_le_bytes());
                 }
-                if let Some(l) = pp.locked {
-                    // head flags: body offset 1 – for a pad the body is its geometry block (after the 4 string blocks)
-                    let fo = if rec == Rec::Pads {
-                        pad_geometry_offset(&r)? + 1
-                    } else {
-                        6
-                    };
-                    if r.len() < fo + 2 {
-                        return Err(err("record too short for the lock flag"));
-                    }
-                    let mut f = u16::from_le_bytes([r[fo], r[fo + 1]]);
-                    if l {
-                        f &= !crate::pcbdoc::PRIM_UNLOCKED;
-                    } else {
-                        f |= crate::pcbdoc::PRIM_UNLOCKED;
-                    }
-                    r[fo..fo + 2].copy_from_slice(&f.to_le_bytes());
-                }
-                if let Some(m) = &pp.masks {
-                    masks::patch_masks(rec, ix, &mut r, m)?;
-                }
+                pp.patch_settings(rec, ix, &mut r)?;
                 stats.patched += 1;
             }
             if rec == Rec::Texts {
@@ -5865,8 +5834,9 @@ fn write_pcbdoc_on(
                 .sum::<usize>();
         }
         renumber_side_streams(&mut streams, &structure, &mut stats)?;
-        reliefs::renumber(&mut streams, &structure, &mut stats)?;
     }
+    let flipped = reliefs::forgotten(&orig, edited, &map);
+    reliefs::renumber(&mut streams, &structure, &flipped, &mut stats)?;
     // SmartUnions (type 9 parametric rectangles): RefEDA rebuilds the members from the union on load, so an edited member
     // must either move the union (pure translation of all members) or leave it (docs/smartunion.md)
     let fixes = crate::smartunion::plan_union_fixes(&orig, edited);

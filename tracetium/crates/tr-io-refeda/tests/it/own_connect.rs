@@ -10,18 +10,18 @@ const VIAS: &str = "/Vias6/Data";
 
 /// The 30 bytes of a setting: style, gap and width (1/10000 mil), 90° or 45°, conductors, Auto, Min Distance.
 #[derive(Clone, Copy)]
-struct Setting {
-    style: u8,
-    gap: i32,
-    width: i32,
-    right_angle: bool,
-    conductors: u8,
-    auto: bool,
-    min_distance: Option<i32>,
-    moved: bool,
+pub(crate) struct Setting {
+    pub(crate) style: u8,
+    pub(crate) gap: i32,
+    pub(crate) width: i32,
+    pub(crate) right_angle: bool,
+    pub(crate) conductors: u8,
+    pub(crate) auto: bool,
+    pub(crate) min_distance: Option<i32>,
+    pub(crate) moved: bool,
 }
 
-const RELIEF: Setting = Setting {
+pub(crate) const RELIEF: Setting = Setting {
     style: 0,
     gap: 120_000,
     width: 80_000,
@@ -47,7 +47,7 @@ impl Setting {
 }
 
 /// The sample with the setting on pad `k`, its geometry block made as long as the reference tool's (236 bytes).
-fn on_pad(file: &[u8], k: usize, s: Setting) -> Vec<u8> {
+pub(crate) fn on_pad(file: &[u8], k: usize, s: Setting) -> Vec<u8> {
     with_stream(file, PADS, |d| {
         let g = pad_at(d, k);
         d.splice(g + 103..g + 103, [0; 236 - 103]);
@@ -59,7 +59,7 @@ fn on_pad(file: &[u8], k: usize, s: Setting) -> Vec<u8> {
 }
 
 /// The sample with the setting on its via (351-byte record).
-fn on_via(file: &[u8], s: Setting) -> Vec<u8> {
+pub(crate) fn on_via(file: &[u8], s: Setting) -> Vec<u8> {
     with_stream(file, VIAS, |d| {
         assert_eq!(d.len(), 5 + 321, "one via in the sample");
         d.truncate(5 + 308);
@@ -85,7 +85,7 @@ fn of_via(file: &[u8]) -> Own {
     (v.connect, v.connect_detail)
 }
 
-fn reports(file: &[u8]) -> Vec<String> {
+pub(crate) fn reports(file: &[u8]) -> Vec<String> {
     let skipped = read_pcbdoc_bytes("t", file).unwrap().1.skipped;
     let own = |s: &String| s.contains("polygon connection") || s.contains("conductors");
     skipped.into_iter().filter(own).collect()
@@ -178,7 +178,7 @@ fn the_number_of_items_switches_the_setting() {
 }
 
 /// The sample with items for single layers on pad `k` and its stack mode set.
-fn per_layer(file: &[u8], k: usize, mode: u8, items: &[(u32, Setting)]) -> Vec<u8> {
+pub(crate) fn per_layer(file: &[u8], k: usize, mode: u8, items: &[(u32, Setting)]) -> Vec<u8> {
     with_stream(file, PADS, |d| {
         let g = pad_at(d, k);
         let mut tail = vec![0; 202 - 103];
