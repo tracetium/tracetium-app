@@ -659,8 +659,9 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    in 1 and 2 only a record whose masks have the same sides ([`tr_model::Pad::mask_sides`], Q-284); a pad whose
 ///    sides differ is refused without one;
 ///    both also for a pad that was turned or flipped on the way ([`turned_pads::source`]);
-/// 3. a fresh record for a pad with a simple Round / Rect / Octagon / rounded rectangle shape and a round hole (or an
-///    SMD pad) in the layout of a new pad the reference tool saved (6 blocks, 202-byte geometry, no per-layer block).
+/// 3. a fresh record for a pad with a simple Round / Rect / Octagon / rounded rectangle shape and a round hole or a
+///    slot in its middle (or an SMD pad) in the layout of a new pad the reference tool saved (6 blocks, 202-byte
+///    geometry, a per-layer block only for rounded corners and a slot).
 ///    The 103-byte geometry older versions wrote opens in the reference tool, but KiCad refuses the whole board;
 /// 4. what the fresh form cannot hold (a turned pad, one with overrides): a copy of a pad record that differs in size,
 ///    shape, hole or layer only, with these replaced – a pad edited in Properties and then copied.
@@ -781,7 +782,7 @@ pub(crate) fn fresh_pad_record_on(
                     PadShapeKind::Round => 1,
                     PadShapeKind::Rect => 2,
                     PadShapeKind::Octagon => 3,
-                    // written as a round pad first, `pads::rounded` adds the corners
+                    // written as a round pad first, `pads::finish_fresh` adds the corners
                     PadShapeKind::RoundedRect { .. } => 1,
                     _ => {
                         return Err(err(
@@ -808,7 +809,7 @@ pub(crate) fn fresh_pad_record_on(
             },
             Some(h),
         ) if per_layer.is_empty()
-            && h.kind == tr_model::HoleKind::Round
+            && h.kind != tr_model::HoleKind::Square
             && h.offset == Point::ORIGIN =>
         {
             (
@@ -897,24 +898,7 @@ pub(crate) fn fresh_pad_record_on(
         out.extend((blk.len() as u32).to_le_bytes());
         out.extend(blk);
     }
-    let has_corners = |s: &PadShape| {
-        matches!(
-            s,
-            PadShape::Simple {
-                kind: PadShapeKind::RoundedRect { .. },
-                ..
-            }
-        )
-    };
-    let corners = match &p.stack {
-        PadStack::Smd { shape, .. } => has_corners(shape),
-        PadStack::Through {
-            top, mid, bottom, ..
-        } => [top, mid, bottom].into_iter().any(has_corners),
-    };
-    if corners {
-        pads::rounded(&mut out, p)?;
-    }
+    pads::finish_fresh(&mut out, p)?;
     Ok(out)
 }
 

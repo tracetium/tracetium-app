@@ -1188,10 +1188,11 @@ fn wizard_form_pad(p: &tr_model::Pad) -> bool {
     )
 }
 
-/// Q-301: a new library pad the wizard form does not cover – a through-hole pad with a round hole, a bottom-side SMD
-/// pad, an octagonal SMD pad – as the PcbDoc writer's fresh `Pads6` record (`pcbwrite::fresh_pad_record_on`; same
-/// record type and reader in a PcbLib footprint), no net; file copper ids 1 = top, 32 = bottom of the library stack.
-/// Anything that form cannot hold (slot / square hole, hole offset, per-layer stack, rotation, paste / clearance
+/// Q-301: a new library pad the wizard form does not cover – a through-hole pad with a round hole or a slot, a
+/// bottom-side SMD pad, an octagonal SMD pad – as the PcbDoc writer's fresh `Pads6` record
+/// (`pcbwrite::fresh_pad_record_on`; same record type and reader in a PcbLib footprint), no net; file copper ids
+/// 1 = top, 32 = bottom of the library stack.
+/// Anything that form cannot hold (square hole, hole offset, per-layer stack, rotation, paste / clearance
 /// overrides, custom shapes) is [`crate::Error::NotWritable`]. RefEDA-opens UNVERIFIED (no oracle lane), as for the
 /// fresh PcbDoc pad.
 fn new_free_other_pad(p: &tr_model::Pad, copper_count: u8) -> crate::Result<Vec<u8>> {
@@ -1264,6 +1265,27 @@ fn close_shape(a: &tr_model::pcb::PadShape, b: &tr_model::pcb::PadShape) -> bool
     }
 }
 
+/// The same kind of hole; a slot with its length within one file unit and along the same line (a half turn is the same).
+fn close_hole_kind(a: tr_model::HoleKind, b: tr_model::HoleKind) -> bool {
+    use tr_model::HoleKind::Slot;
+    match (a, b) {
+        (
+            Slot {
+                length: la,
+                rotation: ra,
+            },
+            Slot {
+                length: lb,
+                rotation: rb,
+            },
+        ) => {
+            let turn = (ra - rb).rem_euclid(180.0);
+            (la - lb).abs() <= 254 && turn.min(180.0 - turn) <= 0.001
+        }
+        _ => a == b,
+    }
+}
+
 /// Read-back check of a new library pad: same side / layer, shapes (kind, sizes within one file unit) and hole.
 fn same_pad_stack(a: &tr_model::Pad, b: &tr_model::Pad) -> bool {
     use tr_model::pcb::PadStack;
@@ -1297,7 +1319,7 @@ fn same_pad_stack(a: &tr_model::Pad, b: &tr_model::Pad) -> bool {
                 && close_shape(ba, bb)
                 && match (&a.hole, &b.hole) {
                     (Some(h), Some(g)) => {
-                        h.kind == g.kind
+                        close_hole_kind(h.kind, g.kind)
                             && h.plated == g.plated
                             && (h.diameter - g.diameter).abs() <= 254
                     }

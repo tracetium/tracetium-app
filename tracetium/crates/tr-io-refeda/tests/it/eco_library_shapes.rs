@@ -543,3 +543,82 @@ fn a_placed_track_or_arc_is_no_member_of_a_union_of_the_library_file() {
     eco(&path, &d, &lib);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The four shield pads of a USB-C receptacle: a slot made in the footprint editor, saved in the library, placed by
+/// the change order, turned and flipped. Every slot stays along its pad.
+#[test]
+fn a_part_with_slots_made_here_is_placed_turned_and_flipped() {
+    let dir = workdir("own_slot");
+    let path = dir.join(LIB);
+    tr_io_refeda::sample::write_sample_pcblib(&path).unwrap();
+    let mut b = BoardBuilder::new(2, 0);
+    smd(&mut b, "1", 0.0);
+    for (k, (x, y)) in [
+        (-170.0, 0.0),
+        (170.0, 0.0),
+        (-170.0, -165.0),
+        (170.0, -165.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let shape = PadShape::Simple {
+            kind: PadShapeKind::Round,
+            size_x: mil(40.0),
+            size_y: mil(80.0),
+            offset: Point::ORIGIN,
+        };
+        let hole = tr_model::Hole {
+            kind: HoleKind::Slot {
+                length: mil(60.0),
+                rotation: 90.0,
+            },
+            ..tr_model::Hole::round(mil(24.0), true)
+        };
+        let at = Point::new(mil(x), mil(y));
+        b.add_th_pad(None, &format!("S{k}"), at, shape, hole, None);
+    }
+    let t = std::fs::read(&path).unwrap();
+    tr_io_refeda::pcblib::add_pcblib_footprint_from(&t, "USBC", "", 0, &b.build(), &path).unwrap();
+    let lib = tr_io_refeda::pcblib::read_pcblib(&path).unwrap();
+    let board = board_file(&dir, false);
+    let d = design(false, vec![part("J1", "USBC", &["1", "S0"])]);
+    let (_, back) = eco(&board, &d, &lib);
+    let slots = |b: &Board, along: f64| {
+        let j = b.component_by_designator("J1").unwrap();
+        let pads: Vec<_> = b.pads_of(j.id).filter(|p| p.name != "1").collect();
+        assert_eq!(pads.len(), 4);
+        for p in pads {
+            let h = p.hole.unwrap();
+            let HoleKind::Slot { length, rotation } = h.kind else {
+                panic!("{:?}", h.kind)
+            };
+            assert_eq!((h.diameter, length, h.plated), (mil(24.0), mil(60.0), true));
+            assert_eq!(
+                (p.rotation + rotation).rem_euclid(180.0),
+                along,
+                "{}",
+                p.name
+            );
+        }
+    };
+    slots(&back, 90.0);
+    let change = |b: &Board, f: &dyn Fn(&mut BoardBuilder, &tr_model::Component)| {
+        let j = b.component_by_designator("J1").unwrap().clone();
+        let mut e = BoardBuilder::from_board(b.clone());
+        f(&mut e, &j);
+        let e = e.build();
+        let template = std::fs::read(&board).unwrap();
+        tr_io_refeda::pcbwrite::write_pcbdoc(&e, &template, &board).unwrap();
+        tr_io_refeda::pcbdoc::read_pcbdoc(&board).unwrap().0
+    };
+    let turned = change(&back, &|b, j| {
+        b.rotate_component(j.id, j.position, 30.0);
+    });
+    slots(&turned, 120.0);
+    let flipped = change(&turned, &|b, j| {
+        b.flip_component(j.id, j.position.x);
+    });
+    slots(&flipped, 60.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

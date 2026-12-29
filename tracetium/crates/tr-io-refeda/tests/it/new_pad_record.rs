@@ -4,7 +4,9 @@ use crate::pad_via_mask_records::{pad_at, read, streams, Tmp, HOLE_PAD, PADS, SM
 use tr_io_refeda::blank::blank_pcbdoc_bytes;
 use tr_io_refeda::pcblib::{new_pcblib_bytes, read_pcblib_bytes, write_pcblib_footprint};
 use tr_model::units::{mil, Point};
-use tr_model::{Board, BoardBuilder, Expansion, Hole, Layer, Pad, PadShape, PadShapeKind};
+use tr_model::{
+    Board, BoardBuilder, Expansion, Hole, HoleKind, Layer, Pad, PadShape, PadShapeKind,
+};
 
 /// Geometry block of a new free pad 120 x 80 mil with a plated hole of 30 mil, as the reference tool saved it; its
 /// two ids are empty here.
@@ -165,6 +167,48 @@ fn a_copy_of_a_short_record_is_written_whole() {
     }
 }
 
+/// The per-layer block of a new pad with a slot of 30 x 60 mil at 90 degrees, as the reference tool saved it.
+#[test]
+fn a_new_pad_with_a_slot_has_the_record_of_the_reference_tool() {
+    let t = Tmp::new("new_pad_slot");
+    let blank = blank_pcbdoc_bytes().unwrap();
+    let mut b = BoardBuilder::from_board(read(&blank));
+    let hole = Hole {
+        kind: HoleKind::Slot {
+            length: mil(60.0),
+            rotation: 90.0,
+        },
+        ..Hole::round(mil(30.0), true)
+    };
+    let at = Point::mil(1500.0, 1700.0);
+    let id = b.add_th_pad(None, "H5", at, oval(PadShapeKind::Round), hole, None);
+    b.pad_mut(id).unwrap().paste_mask = Expansion::FromRules;
+    let out = t.save(&b.build(), &blank).unwrap();
+    let d = &streams(&out)[PADS];
+    let g = pad_at(d, 0);
+    let mut want = tool();
+    want[17..21].copy_from_slice(&17_000_000i32.to_le_bytes());
+    want[13..17].copy_from_slice(&15_000_000i32.to_le_bytes());
+    let mut got = geometry(d, 0);
+    got[IDS].fill(0);
+    want[IDS].fill(0);
+    assert_eq!(got, want);
+
+    let (x, y) = ([0x80, 0x4f, 0x12, 0], [0, 0x35, 0x0c, 0]);
+    let mut per = [x.repeat(29), y.repeat(29), vec![1; 29], vec![0]].concat();
+    per.extend([2, 0xc0, 0x27, 0x09, 0, 0, 0, 0, 0, 0, 0x80, 0x56, 0x40]);
+    per.extend([0; 532 - 275]);
+    per.extend([1; 32]);
+    per.extend([0; 64]);
+    per.extend([1, 0, 0, 0, 15, 0, 0, 0, 4, 0, 0x80, 1, 1]);
+    per.extend([x, y].concat());
+    per.extend([0x32, 0]);
+    assert_eq!(per.len(), 651);
+    let end = g + got.len();
+    assert_eq!(d[end..end + 4], 651u32.to_le_bytes());
+    assert_eq!(d[end + 4..end + 4 + 651], per);
+}
+
 /// A surface pad without paste: set by hand, as the tool stores it, not left to the paste rule.
 #[test]
 fn a_new_surface_pad_without_paste_keeps_its_stencil_closed() {
@@ -225,7 +269,7 @@ readers = filter(None, map(p.IO_MGR.PluginFind, range(20)))
 b = next(r for r in readers if r.GetFileExtension() == 'PcbDoc').Load(sys.argv[1], None)
 for q in sorted(b.GetPads(), key=lambda q: q.GetNumber()):
     s, d = q.GetSize(), q.GetDrillSize()
-    print(q.GetNumber(), s.x, s.y, d.x, int(q.IsOnLayer(p.F_Cu)), int(q.IsOnLayer(p.B_Cu)))
+    print(q.GetNumber(), s.x, s.y, d.x, d.y, int(q.IsOnLayer(p.F_Cu)), int(q.IsOnLayer(p.B_Cu)))
 ";
     if let Err(why) = ready(READY) {
         let need = std::env::var("TR_IO_REQUIRE_PCBNEW").is_ok();
@@ -238,6 +282,19 @@ for q in sorted(b.GetPads(), key=lambda q: q.GetNumber()):
     let blank = blank_pcbdoc_bytes().unwrap();
     let mut b = BoardBuilder::from_board(read(&blank));
     add_pads(&mut b);
+    // two slots, 30 mil wide and 60 mil long, along the pad and across it
+    for (name, rotation) in [("T1", 0.0), ("T2", 90.0)] {
+        let hole = Hole {
+            kind: HoleKind::Slot {
+                length: mil(60.0),
+                rotation,
+            },
+            ..Hole::round(mil(30.0), true)
+        };
+        let at = Point::mil(1500.0, if name == "T1" { 1500.0 } else { 1200.0 });
+        let id = b.add_th_pad(None, name, at, oval(PadShapeKind::Rect), hole, None);
+        b.pad_mut(id).unwrap().paste_mask = Expansion::FromRules;
+    }
     let file = dir.join("new.PcbDoc");
     std::fs::write(&file, &blank).unwrap();
     tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &blank, &file).unwrap();
@@ -246,8 +303,10 @@ for q in sorted(b.GetPads(), key=lambda q: q.GetNumber()):
     let out = run.unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "KiCad refused the board: {err}");
-    let hole = "3048000 2032000 762000 1 1";
-    let (top, bottom) = ("3048000 2032000 0 1 0", "3048000 2032000 0 0 1");
-    let want = format!("H1 {hole}\nH2 {hole}\nH3 {hole}\nS1 {top}\nS2 {bottom}\nS3 {bottom}\n");
+    let hole = "3048000 2032000 762000 762000 1 1";
+    let (top, bottom) = ("3048000 2032000 0 0 1 0", "3048000 2032000 0 0 0 1");
+    let slots = "T1 3048000 2032000 1524000 762000 1 1\nT2 3048000 2032000 762000 1524000 1 1\n";
+    let want =
+        format!("H1 {hole}\nH2 {hole}\nH3 {hole}\nS1 {top}\nS2 {bottom}\nS3 {bottom}\n{slots}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), want);
 }

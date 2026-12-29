@@ -1199,13 +1199,15 @@ sheets_ok = sheets_ok and fpupdate_ok
 note_sheets("install_test.sh fpupdate_ok")
 print("fpupdate", fpupdate_saved, ufpu.get("steps_done"), "/", ufpu.get("steps_total"), file=sys.stderr)
 # padprops – Properties of a pad: the saved Sample.PcbLib has the rectangular surface pad 0.6 x 1.2 mm without a hole and
-# the through-hole pad 1.6 x 1.2 mm with a hole of 0.7 mm (sizes of the three layers, hole, shapes in the pad record)
+# the through-hole pad 1.6 x 1.2 mm with a slot of 0.7 x 1.1 mm at 90 degrees (sizes of the three layers, hole, shapes in the pad
+# record; kind, length and angle of the slot)
 upad = json.load(open(os.path.join(sys.argv[6], "ui_script_padprops.json")))
 _pad_lib = open(os.path.join(sys.argv[6], "sample_padprops", "Sample.PcbLib"), "rb").read()
 def _pad_bytes(x, y, hole, shape):
     return b"".join(v.to_bytes(4, "little") for v in (x, y, x, y, x, y, hole)) + bytes([shape] * 3)
-padprops_saved = [_pad_bytes(236220, 472441, 0, 2) in _pad_lib, _pad_bytes(629921, 472441, 275591, 1) in _pad_lib]
-padprops_ok = padprops_saved == [True] * 2 and upad.get("ok") is True and upad.get("steps_done") == upad.get("steps_total")
+_pad_slot = bytes([2]) + (433071).to_bytes(4, "little") + bytes([0, 0, 0, 0, 0, 0x80, 0x56, 0x40])
+padprops_saved = [_pad_bytes(236220, 472441, 0, 2) in _pad_lib, _pad_bytes(629921, 472441, 275591, 1) in _pad_lib, _pad_slot in _pad_lib]
+padprops_ok = padprops_saved == [True] * 3 and upad.get("ok") is True and upad.get("steps_done") == upad.get("steps_total")
 sheets_ok = sheets_ok and padprops_ok
 note_sheets("install_test.sh padprops_ok")
 print("padprops", padprops_saved, upad.get("steps_done"), "/", upad.get("steps_total"), file=sys.stderr)

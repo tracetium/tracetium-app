@@ -788,7 +788,7 @@ pub fn placement_pad_ui(
                     edit.apply(&mut pad);
                     d.pad_next = Some((doc.to_string(), pad.clone()));
                 } else {
-                    pad_edit::keep_default(d, edit);
+                    pad_edit::keep_default(d, &pad, edit);
                 }
             }
         });
