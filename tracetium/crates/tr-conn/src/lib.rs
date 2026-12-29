@@ -812,7 +812,10 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
     }
     let mut inst_ports: Vec<HashMap<String, Vec<usize>>> = vec![HashMap::new(); insts.len()];
     let mut entry_links: Vec<(usize, String, usize)> = Vec::new(); // (child instance, entry name, node)
-                                                                   // bus sheet entries: (parent instance, child instance, entry name) – their elements join same-named net labels
+                                                                   // Q-418: (entry node, channel nodes, `Sheet entry … on …`) of the `Repeat(port)` entries, checked for pins on
+                                                                   // the completed nets
+    let mut repeat_pins: Vec<(usize, Vec<usize>, String)> = Vec::new();
+    // bus sheet entries: (parent instance, child instance, entry name) – their elements join same-named net labels
     let mut bus_links: Vec<(usize, usize, String)> = Vec::new();
     // flat scope: the sheets with a port of a bus name
     let mut flat_buses: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
@@ -1231,6 +1234,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                 .collect();
             let members = cross::entry_members(sh, |p| on_wire.iter().any(|w| on_line(w, p)));
             let mut elements: Vec<String> = Vec::new();
+            let mut channel_nodes: Vec<usize> = Vec::new();
             for &ci in placements {
                 let number = insts[ci].repeat_number.unwrap_or_default();
                 for label in &labels {
@@ -1243,6 +1247,7 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                         .or_default()
                         .push(node);
                     entry_links.push((ci, port.clone(), node));
+                    channel_nodes.push(node);
                     elements.push(element);
                 }
             }
@@ -1293,21 +1298,17 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
                     format!(": the bus on its wire does not have the nets {nets}"),
                 );
             }
-            // the wire stands for these nets like a bus, not for a net of its label
-            let mut on_entry: Vec<String> = pins[pins_from..]
+            // the wire stands for these nets like a bus, not for a net of its label; which of its pins no channel
+            // holds is decided once names and sheet entries have joined everything (below)
+            let carries_pins = pins[pins_from..]
                 .iter()
-                .filter(|(p, _)| d.find(*p) == entry_root)
-                .map(|(_, p)| format!("{}-{}", p.designator, p.pin))
-                .collect();
-            let carries_pins = !on_entry.is_empty();
-            if !elements.is_empty() && carries_pins {
-                on_entry.sort();
-                on_entry.dedup();
-                let pins = on_entry.join(", ");
-                say(
-                    1,
-                    format!(": its wire has the pins {pins}, which are connected to no channel"),
-                );
+                .any(|(p, _)| d.find(*p) == entry_root);
+            if !elements.is_empty() {
+                repeat_pins.push((
+                    n,
+                    channel_nodes,
+                    format!("Sheet entry {drawn} on {}", s.doc),
+                ));
             }
             for note in notes {
                 if !placing_notes.contains(&note) {
@@ -1561,6 +1562,32 @@ fn compile_unmasked(sheets: &[SheetIn<'_>], opts: &Options) -> Netlist {
             for &p in ports {
                 d.union(n, p);
             }
+        }
+    }
+    // Q-418: the pins on the completed net of a `Repeat(port)` entry's wire, unless that net is a channel's
+    for (entry, channels, prefix) in repeat_pins {
+        let root = d.find(entry);
+        if channels.iter().any(|c| d.find(*c) == root) {
+            continue;
+        }
+        let mut on: Vec<String> = Vec::new();
+        for (n, p) in &pins {
+            if d.find(*n) == root {
+                on.push(format!("{}-{}", p.designator, p.pin));
+            }
+        }
+        if on.is_empty() {
+            continue;
+        }
+        on.sort();
+        on.dedup();
+        let on = on.join(", ");
+        let note = (
+            1,
+            format!("{prefix}: the net of its wire has the pins {on}, which are connected to no channel"),
+        );
+        if !placing_notes.contains(&note) {
+            placing_notes.push(note);
         }
     }
     // 0 for every node without the option

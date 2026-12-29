@@ -609,7 +609,78 @@ fn an_entry_that_leaves_something_unconnected_says_so() {
     let (said, net) = run("Repeat(SIG)", true);
     assert_eq!(
         said,
-        warning("Repeat(SIG) on Top.SchDoc: its wire has the pins P80-1, which are connected to no channel")
+        warning(
+            "Repeat(SIG) on Top.SchDoc: the net of its wire has the pins P80-1, which are connected to no channel"
+        )
     );
     assert_eq!(net, connected, "the channels are connected all the same");
+}
+
+/// The `Sheet symbols` results of Validate, which are the placing notes.
+fn said(nl: &Netlist, sheets: &[(&str, &Sheet)]) -> Vec<String> {
+    let found = erc::check_project(nl, sheets, "");
+    let found: Vec<_> = found
+        .into_iter()
+        .filter(|v| v.kind == "Sheet symbols")
+        .collect();
+    let notes: Vec<String> = nl.placing_notes.iter().map(|(_, n)| n.clone()).collect();
+    let texts: Vec<String> = found.into_iter().map(|v| v.text).collect();
+    assert_eq!(texts, notes);
+    texts
+}
+
+/// A pin on the wire of a `Repeat(port)` entry that a port or a net label of a channel's net joins to that channel is
+/// connected, and nothing says otherwise (review tracetium-app#163 r1-1).
+#[test]
+fn a_pin_that_a_name_joins_to_a_channel_is_not_called_unconnected() {
+    for (symbol, kind, name, channel_part, own_part) in [
+        ("Repeat(CH,1,1)", SchKind::Port, "STK1", "R1", "P1"),
+        ("Repeat(CH,1,3)", SchKind::Port, "STK2", "R1_CH2", "P2"),
+        ("Repeat(CH,1,1)", SchKind::NetLabel, "STK1", "R1", "P1"),
+    ] {
+        let t = top(symbol, "STK[1..3]", 3);
+        let mut d = Draw(t.objects);
+        d.part("P80", 4100.0, 6900.0);
+        d.text(kind, 4300.0, 6900.0, name);
+        let t = d.sheet("Top.SchDoc");
+        let c = channel();
+        let sheets = [("Top.SchDoc", &t), ("CH.SchDoc", &c)];
+        let nl = built(&sheets, Scope::Automatic);
+        let net = net_with(&nl, "P80");
+        assert!(
+            net.contains(&channel_part.to_string()),
+            "{symbol} {name}: {net:?}"
+        );
+        assert!(
+            net.contains(&own_part.to_string()),
+            "{symbol} {name}: {net:?}"
+        );
+        let said = said(&nl, &sheets);
+        let pins: Vec<_> = said.iter().filter(|n| n.contains("pins")).collect();
+        assert!(
+            pins.is_empty(),
+            "{symbol} {name}: P80 is on {net:?}, but: {pins:?}"
+        );
+    }
+}
+
+/// A pin elsewhere that the label of a `Repeat(port)` entry's wire joins to that wire is on no channel, like a pin
+/// drawn on the wire, and is said the same way (review tracetium-app#163 r1-1).
+#[test]
+fn a_pin_that_the_entry_label_joins_from_elsewhere_is_said() {
+    let t = top("Repeat(CH,1,3)", "STK[1..3]", 3);
+    let mut d = Draw(t.objects);
+    d.part("P80", 1000.0, 6000.0);
+    d.line(SchKind::Wire, (1000.0, 6000.0), (2000.0, 6000.0));
+    d.text(SchKind::NetLabel, 1500.0, 6000.0, "STK");
+    let t = d.sheet("Top.SchDoc");
+    let c = channel();
+    let sheets = [("Top.SchDoc", &t), ("CH.SchDoc", &c)];
+    let nl = built(&sheets, Scope::Automatic);
+    assert_eq!(net_with(&nl, "P80"), ["P80"]);
+    assert_eq!(net_with(&nl, "R1_CH2"), ["P2", "R1_CH2"]);
+    assert_eq!(
+        said(&nl, &sheets),
+        ["Sheet entry Repeat(SIG) on Top.SchDoc: the net of its wire has the pins P80-1, which are connected to no channel"]
+    );
 }
