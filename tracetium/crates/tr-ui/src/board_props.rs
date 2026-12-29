@@ -817,6 +817,17 @@ pub(crate) fn board_properties(
                                 ));
                                 ui.end_row();
                             }
+                            if p.component.is_none() {
+                                let pid = p.id;
+                                if let Some(edit) = pad_edit::rows(ui, board, id.0, &[p]) {
+                                    let f = move |b: &mut tr_model::BoardBuilder| {
+                                        pad_edit::edit_pads(b, &[pid], edit)
+                                    };
+                                    change = Some(BoardPropChange::edit(edit.label(), f));
+                                }
+                            } else {
+                                pad_edit::read_only_rows(ui, board, p);
+                            }
                             // a free pad takes its net here (Q-099: the GND pad of a pour); a component's pad
                             // gets its net from the schematic (Design › Update PCB Document)
                             if p.component.is_none() {
@@ -1547,6 +1558,13 @@ pub(crate) fn board_properties(
                 .filter_map(|i| board.regions().get(tr_model::RegionId(i.0)))
                 .filter(|r| r.component.is_none() && r.pad.is_none())
                 .collect();
+            // several free pads share Layer / Shape / X Size / Y Size / Corner Radius / Hole Size / Plated
+            let pads: Vec<&tr_model::Pad> = many
+                .iter()
+                .filter(|i| board.kind_of(**i) == Some(tr_model::ObjKind::Pad))
+                .filter_map(|i| board.pad(tr_model::PadId(i.0)))
+                .filter(|p| p.component.is_none())
+                .collect();
             let rids: Vec<tr_model::RegionId> = regions.iter().map(|r| r.id).collect();
             let same = |v: Vec<String>| -> Option<String> {
                 v.first().cloned().filter(|x| v.iter().all(|y| y == x))
@@ -1657,6 +1675,14 @@ pub(crate) fn board_properties(
                                     }
                                 }
                             }));
+                        }
+                    } else if !pads.is_empty() && pads.len() == many.len() {
+                        if let Some(edit) = pad_edit::rows(ui, board, key, &pads) {
+                            let ids: Vec<tr_model::PadId> = pads.iter().map(|p| p.id).collect();
+                            let f = move |b: &mut tr_model::BoardBuilder| {
+                                pad_edit::edit_pads(b, &ids, edit)
+                            };
+                            change = Some(BoardPropChange::edit(edit.label(), f));
                         }
                     } else if !fills.is_empty() && fills.len() == many.len() {
                         let rot: Vec<f64> = fills.iter().map(|f| f.rotation).collect();

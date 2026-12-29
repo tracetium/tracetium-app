@@ -79,30 +79,11 @@ impl Setting {
     }
 }
 
-/// A pad's own solder-mask setting: an opening closed by the rule is still "from the rules".
-fn own_solder(b: &Board, p: &tr_model::Pad) -> Expansion {
-    if p.solder_mask == Expansion::None && b.rule_tented_pads().contains(&p.id) {
-        Expansion::FromRules
-    } else {
-        p.solder_mask
-    }
-}
-
-/// `p` with its own solder-mask setting ([`own_solder`]): what a new pad's record must say (review PR 189 r1-2: a
-/// pasted pad closed by the rule of its new side is still "from the rules").
+/// `p` with its own solder-mask setting ([`Board::own_solder_mask`]): what a new pad's record must say (review PR 189
+/// r1-2: a pasted pad closed by the rule of its new side is still "from the rules").
 pub(super) fn own_pad(b: &Board, p: &tr_model::Pad) -> tr_model::Pad {
     let mut p = p.clone();
-    p.solder_mask = own_solder(b, &p);
-    p
-}
-
-/// `p` with the own solder-mask setting of every pad ([`own_solder`]): a component and its copy are alike when their
-/// pads differ only in which side's tenting rule closes them (review PR 189 r2-1: a copy flipped with L).
-pub(super) fn own_parts(b: &Board, p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
-    let mut p = p.clone();
-    for x in &mut p.pads {
-        x.solder_mask = own_solder(b, x);
-    }
+    p.solder_mask = b.own_solder_mask(&p);
     p
 }
 
@@ -124,7 +105,7 @@ pub(super) fn plan_masks(
         let Some(o) = expect.board().pad(x.id) else {
             continue; // an added pad
         };
-        let (old, new) = (own_solder(expect.board(), o), own_solder(edited, x));
+        let (old, new) = (expect.board().own_solder_mask(o), edited.own_solder_mask(x));
         let (solder, paste) = (old != new, o.paste_mask != x.paste_mask);
         if !solder && !paste {
             continue;
@@ -331,12 +312,21 @@ fn put_paste_switch(g: &mut [u8], p: &Setting, was_manual: bool) {
 /// Give a through-hole pad whose geometry block ends before the paste switch the rest of the block. Its GUID comes
 /// from the record and its index, so that the same edit of the same file always gives the same bytes.
 fn lengthen(r: &mut Vec<u8>, ix: usize) -> crate::Result<()> {
+    if pad_geometry(r)?.first() != Some(&THROUGH_HOLE) {
+        return Ok(());
+    }
+    grow(r, ix)
+}
+
+/// [`lengthen`] for a pad of any layer: the rest of a surface pad's block differs in its layer code and paste switch.
+pub(super) fn grow(r: &mut Vec<u8>, ix: usize) -> crate::Result<()> {
     let at = pad_geometry_offset(r)?;
     let g = pad_geometry(r)?;
     let n = g.len();
-    if g.first() != Some(&THROUGH_HOLE) || !(PAD_MASK_END..=PAD_PASTE_SWITCH).contains(&n) {
+    if !(PAD_MASK_END..=PAD_PASTE_SWITCH).contains(&n) {
         return Ok(());
     }
+    let layer = g[0];
     let mut guid = [0u8; 16];
     for (half, seed) in guid.chunks_mut(8).zip([1, 2]) {
         let h = crate::pcblib::fnv64(&(ix as u64).to_le_bytes(), seed);
@@ -351,11 +341,69 @@ fn lengthen(r: &mut Vec<u8>, ix: usize) -> crate::Result<()> {
     };
     put(PAD_BOTTOM + 1, &solder);
     put(126, &guid);
+    if layer != THROUGH_HOLE {
+        if let Some(code) = v7_code(layer) {
+            put(114, &code.to_le_bytes());
+        }
+        put(PAD_PASTE_SWITCH, &[PASTE_VALUE]);
+    }
     let tail = &tail[n - PAD_MASK_END..];
     let len = u32::try_from(n + tail.len()).map_err(|_| err("pad geometry too long"))?;
     r.splice(at + n..at + n, tail.iter().copied());
     r[at - 4..at].copy_from_slice(&len.to_le_bytes());
     Ok(())
+}
+
+/// The value the paste rules give the pad `p` of the board `b`, as the file stores it.
+pub(super) fn paste_by_rule(b: &Board, p: &tr_model::Pad) -> crate::Result<i32> {
+    let side = match p.stack {
+        tr_model::PadStack::Smd { layer, .. } if layer != tr_model::Layer::Copper(0) => {
+            Side::Bottom
+        }
+        _ => Side::Top,
+    };
+    let ruled = tr_model::Pad {
+        paste_mask: Expansion::FromRules,
+        ..p.clone()
+    };
+    rule_value(b.paste_expansion_on(&ruled, side))
+}
+
+/// A pad goes to the layer `to`: a manual solder mask that is closed by the tenting bits stays closed there. Bits
+/// without a manual mode have no meaning and stay.
+pub(super) fn tenting_on_layer(g: &mut [u8], to: u8) {
+    if g.get(PAD_SOLDER.1) != Some(&MODE_MANUAL) {
+        return;
+    }
+    let (top, bottom) = tenting(g);
+    let closed = match g[0] {
+        THROUGH_HOLE => top && bottom,
+        32 => bottom,
+        _ => top,
+    };
+    set_tenting(
+        g,
+        closed && to != 32,
+        closed && matches!(to, 32 | THROUGH_HOLE),
+    );
+}
+
+/// A surface pad became a through-hole pad or the other way round, `g` with its new layer: the paste follows the rules
+/// (`rule` = their value) with the switch the tool writes for that kind of pad, the solder mask has one value.
+pub(super) fn crossed(g: &mut [u8], rule: i32) -> crate::Result<()> {
+    if g.len() < PAD_MASK_END {
+        return Err(err(
+            "the record of this pad is too short for a change of its layer",
+        ));
+    }
+    set_i32(g, PAD_PASTE.0, rule.into())?;
+    g[PAD_PASTE.1] = MODE_FROM_RULES;
+    let hole = g[0] == THROUGH_HOLE;
+    if let Some(b) = g.get_mut(PAD_PASTE_SWITCH) {
+        *b = if hole { PASTE_NO_VALUE } else { PASTE_VALUE };
+    }
+    let solder = i32::from_le_bytes([g[90], g[91], g[92], g[93]]);
+    put_bottom(g, PAD_BOTTOM, solder)
 }
 
 /// One value for both sides: the flag of a separate bottom value off, and the value there as the tool writes it.
@@ -448,7 +496,8 @@ pub(super) fn added_sides_difference(a: &Board, b: &Board, orig: &Board) -> Opti
 
 /// The `Pads6` record a new pad is copied from, whether its head must be patched (sources 1 and 2 of
 /// [`new_pad_record`]) and the move that makes it the new pad; `None` = the file has no such pad. `p` holds its own
-/// solder-mask setting ([`own_pad`]); the pads of `orig` are compared by theirs.
+/// solder-mask setting ([`own_pad`]); the pads of `orig` are compared by theirs: closed by hand and closed by the rule
+/// is not the same.
 pub(super) fn pad_source(
     p: &tr_model::Pad,
     recs: &[&[u8]],

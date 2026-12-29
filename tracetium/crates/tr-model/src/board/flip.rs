@@ -38,6 +38,27 @@ impl Mirror {
     }
 }
 
+impl Board {
+    /// The solder mask set for a pad of this board: an opening the mask rule closes is "from the rules".
+    pub fn own_solder_mask(&self, p: &Pad) -> Expansion {
+        if p.solder_mask == Expansion::None && self.rule_tented_pads.contains(&p.id) {
+            Expansion::FromRules
+        } else {
+            p.solder_mask
+        }
+    }
+
+    /// [`Board::component_parts`] to be copied or compared: each pad with [`Board::own_solder_mask`], since a copy does
+    /// not know what closed the opening. [`BoardBuilder::retent_component_by_rule`] asks the rule again.
+    pub fn own_component_parts(&self, c: ComponentId) -> ComponentParts {
+        let mut parts = self.component_parts(c);
+        for p in &mut parts.pads {
+            p.solder_mask = self.own_solder_mask(p);
+        }
+        parts
+    }
+}
+
 impl BoardBuilder {
     /// Flip a component to the other board side (RefEDA `L`): everything it owns is mirrored in X about the vertical
     /// line through `axis_x` and moved to the opposite layer (copper top ↔ bottom, overlay / paste / mask sides,
@@ -182,9 +203,10 @@ impl BoardBuilder {
         self.retent_by_rule(i);
     }
 
-    /// A "from rule" pad that went to the other side takes the tenting the rule gives that side (what a file reader
-    /// gives the pad when the saved file is read again): one pad of [`Self::refresh_rule_tenting`].
-    fn retent_by_rule(&mut self, i: PadId) {
+    /// A "from rule" pad that went to another layer takes the tenting the rule gives it there (what a file reader
+    /// gives the pad when the saved file is read again): one pad of [`Self::refresh_rule_tenting`]. A pad with a mask
+    /// of its own keeps it.
+    pub fn retent_by_rule(&mut self, i: PadId) {
         let Some(p) = self.b.pads.get(i) else {
             return;
         };
@@ -206,6 +228,14 @@ impl BoardBuilder {
             self.b.rule_tented_pads.insert(i);
         } else {
             self.b.rule_tented_pads.remove(&i);
+        }
+    }
+
+    /// [`Self::retent_by_rule`] for every pad of a component that was added or copied.
+    pub fn retent_component_by_rule(&mut self, c: ComponentId) {
+        let pads: Vec<PadId> = self.b.pads_of(c).map(|p| p.id).collect();
+        for p in pads {
+            self.retent_by_rule(p);
         }
     }
 

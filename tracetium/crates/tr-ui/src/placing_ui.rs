@@ -750,18 +750,26 @@ pub fn placement_shape_ui(
     }
 }
 
-/// Properties of the footprint pad being placed while Place › Pad is paused by Tab (Q-010): Designator – `next` (the
-/// next free number) until a value is typed; a typed value ending in a number counts up after each pad.
+/// Properties of the pad being placed while Place › Pad is paused by Tab (Q-010): Designator – `next` (the next free
+/// number) until a value is typed; a typed value ending in a number counts up after each pad – and its layer, shape,
+/// size and hole. On a board and in an empty footprint these are kept as defaults; a footprint that has pads places one
+/// like its last, changed here for the next pad (the ones after it are like that one again).
 pub fn placement_pad_ui(
     ui: &mut egui::Ui,
     d: &mut BoardPlaceDefaults,
     next: u32,
     paused: &mut bool,
-    sized: bool,
+    (doc, board): (&str, &tr_model::Board),
 ) {
     ui.strong("Pad");
     inspector_section(ui, "PLACEMENT · PAUSED (Tab resumes)");
     let cur = d.pad_designator.clone().unwrap_or_else(|| next.to_string());
+    let footprint = project::footprint_key(doc).is_some();
+    let mut pad = if footprint {
+        pad_edit::next_footprint_pad(d, doc, board)
+    } else {
+        pad_edit::default_pad(d, board.copper_count())
+    };
     egui::Grid::new("place_pad_props")
         .num_columns(2)
         .show(ui, |ui| {
@@ -772,30 +780,13 @@ pub fn placement_pad_ui(
                 d.pad_designator = Some(t);
             }
             ui.end_row();
-            if sized {
-                // board pads (Q-071) and the first pad of an empty footprint: round through-hole, size and hole in any unit (mm default)
-                let mm_t = |c: tr_model::Coord| {
-                    let s = format!("{:.4}", tr_model::units::to_mm(c));
-                    format!("{}mm", s.trim_end_matches('0').trim_end_matches('.'))
-                };
-                let size = d.pad_size.unwrap_or(tr_model::units::mil(60.0));
-                let hole = d.pad_hole.unwrap_or(tr_model::units::mil(30.0));
-                ui.label("Size");
-                if let Some(v) = prop_value(ui, "pl_pad_size", &mm_t(size), "Size", |t| {
-                    propfield::length_reason(t, tr_model::units::UNITS_PER_MM)
-                        .and_then(propfield::above_zero)
-                }) {
-                    d.pad_size = Some(crate::route::file_len(v));
+            if let Some(edit) = pad_edit::rows(ui, board, 0, &[&pad]) {
+                if footprint && pad_edit::last_free_pad(board).is_some() {
+                    edit.apply(&mut pad);
+                    d.pad_next = Some((doc.to_string(), pad.clone()));
+                } else {
+                    pad_edit::keep_default(d, edit);
                 }
-                ui.end_row();
-                ui.label("Hole Size");
-                if let Some(v) = prop_value(ui, "pl_pad_hole", &mm_t(hole), "Hole Size", |t| {
-                    propfield::length_reason(t, tr_model::units::UNITS_PER_MM)
-                        .and_then(propfield::above_zero)
-                }) {
-                    d.pad_hole = Some(crate::route::file_len(v));
-                }
-                ui.end_row();
             }
         });
     ui.add_space(4.0);

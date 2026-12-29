@@ -135,16 +135,6 @@ impl Default for PasteOptions {
     }
 }
 
-/// `p` as the clipboard holds it: a pad closed by the SolderMaskExpansion rule keeps "from rule", so a paste
-/// re-derives its opening at the new place instead of keeping a closed mask as its own setting.
-fn own_mask(b: &Board, p: &tr_model::Pad) -> tr_model::Pad {
-    let mut p = p.clone();
-    if p.solder_mask == tr_model::Expansion::None && b.rule_tented_pads().contains(&p.id) {
-        p.solder_mask = tr_model::Expansion::FromRules;
-    }
-    p
-}
-
 /// Board clipboard ([`BoardEditor::copy`] / [`BoardEditor::paste`]): free primitives with their nets by name.
 #[derive(Debug, Clone, Default)]
 pub struct BoardClip {
@@ -1476,7 +1466,11 @@ impl BoardEditor {
                 Some(ObjKind::Pad) => {
                     if let Some(p) = b.pad(tr_model::PadId(id.0)) {
                         c.anchor.get_or_insert(p.position);
-                        c.pads.push((own_mask(b, p), name(p.net)));
+                        // an opening the mask rule closes is no setting of the pad: the copy asks the rule again
+                        let mut p = p.clone();
+                        p.solder_mask = b.own_solder_mask(&p);
+                        let net = name(p.net);
+                        c.pads.push((p, net));
                     }
                 }
                 Some(ObjKind::Fill) => {
@@ -1522,10 +1516,7 @@ impl BoardEditor {
             let Some(comp) = b.component(cid) else {
                 continue;
             };
-            let mut parts = b.component_parts(cid);
-            for p in parts.pads.iter_mut() {
-                *p = own_mask(b, p);
-            }
+            let parts = b.own_component_parts(cid);
             c.anchor.get_or_insert(comp.position);
             c.components.push(ClipComponent {
                 comp: comp.clone(),

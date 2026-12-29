@@ -26,6 +26,7 @@ mod make_pcblib_scripts;
 mod manage_variant_scripts;
 mod net_colour_scripts;
 mod net_highlight_scripts;
+mod pad_edit_scripts;
 mod pad_scripts;
 mod paste_array_scripts;
 mod pdn_scripts;
@@ -68,6 +69,7 @@ pub(super) const MODULES: &[Lookup] = &[
     paste_array_scripts::script,
     make_pcblib_scripts::script,
     kicad3d_scripts::script,
+    pad_edit_scripts::script,
     pdn_scripts::script,
     net_colour_scripts::script,
     lib_update_scripts::script,

@@ -107,6 +107,7 @@ pub mod order;
 pub mod outline_edit;
 mod output_origin;
 pub mod overlay;
+pub mod pad_edit;
 pub mod palette;
 pub mod param_manager;
 mod params_grid;
@@ -918,9 +919,22 @@ pub struct BoardPlaceDefaults {
     /// Footprint editor Place › Pad (Q-010): designator of the next pad; `None` = the next free number, a typed value
     /// ending in a number counts up after each pad.
     pub pad_designator: Option<String>,
-    /// Board Place › Pad (Q-071): round through-hole pad size / hole of the next pad; `None` = 60 / 30 mil (our
+    /// Place › Pad on a board and as the first pad of an empty footprint (Q-071): X size; `None` = 60 mil (our
     /// default – the reference tool's default pad primitive is UNVERIFIED).
     pub pad_size: Option<tr_model::Coord>,
+    /// Its Y size; `None` = the X size.
+    pub pad_size_y: Option<tr_model::Coord>,
+    /// Its shape; `None` = round.
+    pub pad_shape: Option<tr_model::PadShapeKind>,
+    /// The side of a surface pad; `None` = a through-hole pad.
+    pub pad_side: Option<tr_model::Side>,
+    /// Its hole is not plated.
+    pub pad_unplated: bool,
+    /// The next pad of a footprint that has pads, once Properties changed it while the placement was paused: the
+    /// document and the pad. Without it the next pad is like the last one.
+    #[serde(skip)]
+    pub pad_next: Option<(String, tr_model::Pad)>,
+    /// The hole of the next pad; `None` = 30 mil.
     pub pad_hole: Option<tr_model::Coord>,
     /// Tools › PCB Preferences › Online DRC (Q-041 phase 7, spec §4.3): the design rules ticked Online are checked
     /// after every committed board edit. Off unless the user switches it on (D-049, N-047).
@@ -14325,16 +14339,14 @@ impl Viewer<'_> {
                         Err(_) => None,
                     })
                     .unwrap_or(1);
-                // size and hole apply to a board pad and to the first pad of an empty footprint; a later pad of a
-                // footprint copies the last one
-                let sized = self.active_doc.as_deref().is_some_and(|d| {
-                    project::footprint_key(d).is_none()
-                        || self.project.as_deref().is_some_and(|p| {
-                            matches!(p.boards.get(d), Some(Ok(lb)) if lb.board().pads().is_empty())
-                        })
-                });
                 propfield::begin(ui.ctx(), &scope_doc, tool_name, 0);
-                placement_pad_ui(ui, self.board_defaults, next, self.placement_paused, sized);
+                let d = self.active_doc.as_deref();
+                let boards = self.project.as_deref().map(|p| &p.boards);
+                if let Some((d, Ok(lb))) = d.and_then(|d| Some((d, boards?.get(d)?))) {
+                    let (defaults, paused) =
+                        (&mut *self.board_defaults, &mut *self.placement_paused);
+                    placement_pad_ui(ui, defaults, next, paused, (d, lb.board()));
+                }
                 return;
             }
             // Place › Work Guides (Q-110): kind, colour and Enabled of the next guides
@@ -16507,15 +16519,13 @@ impl Viewer<'_> {
                                     }
                                     None => place::next_free_pad_name(lb.board()),
                                 };
-                                let net = net_at(lb.board(), c, None);
-                                place::free_pad(
-                                    &mut lb.ed,
-                                    c,
-                                    &name,
-                                    bdef.pad_size,
-                                    bdef.pad_hole,
-                                    net,
-                                );
+                                let pad = pad_edit::default_pad(&bdef, lb.board().copper_count());
+                                let layer = match pad.stack {
+                                    tr_model::PadStack::Smd { layer, .. } => Some(layer),
+                                    tr_model::PadStack::Through { .. } => None,
+                                };
+                                let net = net_at(lb.board(), c, layer);
+                                place::pad_like(&mut lb.ed, &pad, c, &name, net);
                                 let net_txt = lb
                                     .board()
                                     .net_name(net)
@@ -16532,13 +16542,8 @@ impl Viewer<'_> {
                         // paused by Tab (Q-010): Properties edits the designator, clicks place nothing
                         if click && !paused {
                             if let Some(c) = cursor {
-                                let tpl = lb
-                                    .board()
-                                    .pads()
-                                    .iter()
-                                    .filter(|p| p.component.is_none())
-                                    .max_by_key(|p| tr_model::ObjectId::from(p.id).0)
-                                    .cloned();
+                                let pad = pad_edit::next_footprint_pad(&bdef, doc, lb.board());
+                                self.board_defaults.pad_next = None;
                                 let next = lb
                                     .board()
                                     .pads()
@@ -16555,26 +16560,13 @@ impl Viewer<'_> {
                                     }
                                     None => next.to_string(),
                                 };
-                                match tpl {
-                                    Some(t) => lb.ed.edit_with("Place Pad", |b| {
-                                        b.add_pad_like(&t, c, &name);
-                                    }),
-                                    // the first pad of an empty footprint: a through-hole pad from the
-                                    // placement defaults, as on a board
-                                    None => {
-                                        place::free_pad(
-                                            &mut lb.ed,
-                                            c,
-                                            &name,
-                                            bdef.pad_size,
-                                            bdef.pad_hole,
-                                            None,
-                                        );
-                                    }
-                                }
+                                place::pad_like(&mut lb.ed, &pad, c, &name, None);
                             }
                         }
                         exit = esc;
+                        if esc {
+                            self.board_defaults.pad_next = None;
+                        }
                     }
                     Some(Tool::BoardArc(center, rad)) => {
                         // paused by Tab (gap 17 slice 5): Properties edits layer / width, clicks place nothing
@@ -21989,6 +21981,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         Tool::BoardTrack(..) => {
             "Track · click adds a corner · right-click ends · Tab properties · Esc finish".into()
         }
+        Tool::BoardPad => "Pad · click places · Tab layer, shape, size and hole · Esc finish".into(),
         Tool::BoardVia => "Via · click places · Tab properties · Esc finish".into(),
         Tool::WorkGuide(k) => format!(
             "Work Guide ({}) · click places a snap guide · Space turns 90° · X / Y mirror · G grid menu · Esc finish",

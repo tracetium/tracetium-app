@@ -1198,6 +1198,17 @@ fpupdate_ok = fpupdate_saved and ufpu.get("ok") is True and ufpu.get("steps_done
 sheets_ok = sheets_ok and fpupdate_ok
 note_sheets("install_test.sh fpupdate_ok")
 print("fpupdate", fpupdate_saved, ufpu.get("steps_done"), "/", ufpu.get("steps_total"), file=sys.stderr)
+# padprops – Properties of a pad: the saved Sample.PcbLib has the rectangular surface pad 0.6 x 1.2 mm without a hole and
+# the through-hole pad 1.6 x 1.2 mm with a hole of 0.7 mm (sizes of the three layers, hole, shapes in the pad record)
+upad = json.load(open(os.path.join(sys.argv[6], "ui_script_padprops.json")))
+_pad_lib = open(os.path.join(sys.argv[6], "sample_padprops", "Sample.PcbLib"), "rb").read()
+def _pad_bytes(x, y, hole, shape):
+    return b"".join(v.to_bytes(4, "little") for v in (x, y, x, y, x, y, hole)) + bytes([shape] * 3)
+padprops_saved = [_pad_bytes(236220, 472441, 0, 2) in _pad_lib, _pad_bytes(629921, 472441, 275591, 1) in _pad_lib]
+padprops_ok = padprops_saved == [True] * 2 and upad.get("ok") is True and upad.get("steps_done") == upad.get("steps_total")
+sheets_ok = sheets_ok and padprops_ok
+note_sheets("install_test.sh padprops_ok")
+print("padprops", padprops_saved, upad.get("steps_done"), "/", upad.get("steps_total"), file=sys.stderr)
 # QUEUE Q-456: pouredge – the GND pour dragged over the right board edge (40 mm): its copper beyond 40.5 mm is in the
 # Gerber file of the bottom layer, and the script has seen the warning at the output and in Order PCB
 uo456 = json.load(open(os.path.join(sys.argv[6], "ui_script_pouredge.json")))
