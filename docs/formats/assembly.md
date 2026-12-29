@@ -253,12 +253,18 @@ refuses a file that holds it. The STEP file is only read, its lengths are taken 
   - `designator`: unique in the part, new ones get `J1`, `J2`, … `pins`: no pin twice, in pin order; a new one has `1` and `2`.
   - `at`: where the cable ends, X / Y / Z in the coordinates of the STEP file; `out`: the direction in which the cable
     leaves, a vector of length 1, entries ×1e9, in the same coordinates. Both move and turn with the part.
+  - `places`: optional, written only when there is one; a program older than this key refuses the file. Rows
+    `[pin, [X, Y, Z]]` in pin order: where the wire of that pin ends, in the coordinates of the STEP file, e.g. on its
+    own tag of a motor. At most one row for a pin of `pins`. The cable still ends at `at`; from there the wire goes to
+    its place, also in the lengths taken from 3D. The other wires end side by side at `at`. What lies between `at` and
+    a place is not looked at in the search for collisions.
   - A connector of a part has no nets and takes no direct connection. Check Assembly reports a wire that names a pin it
     does not have; a wire that ends at it joins no net there.
   - In the application (`tr-ui::assembly_part_connectors`): Properties of the part › Add Connector, then a click on the
     part in the 3D view. The cable ends at the clicked place and leaves at right angles to the surface. A click beside
     the part is refused, Escape stops. Name, pins, place and direction can be typed, Place in 3D View takes another
-    click, Remove pulls a cable out. The Connectors table lists it below those of the boards; Connect with Harness and
+    click, Remove pulls a cable out. Wire places lists the pins: Place Wire takes a click on the part, then X, Y and Z
+    can be typed, Clear lets the wire end at the connector again. The Connectors table lists it below those of the boards; Connect with Harness and
     the column Plugged into take it. Each change is one undo step.
 
 ## Block view (view-only data)

@@ -5,8 +5,8 @@
 //!   through the points of its stored route.
 //! * A cable leaves its connector at the top, or at a side when there is no room above. The place is taken from the
 //!   drawn connector; without a 3D model the height in the board file counts.
-//! * At its ends every wire comes out over its own pin and joins the others. What is beside a wide connector there is
-//!   not looked at.
+//! * At its ends every wire comes out over its own pin, or at the place its pin has on a mechanical part, and joins the
+//!   others. What is beside a wide connector or between such places is not looked at.
 //! * A colour the file names in words the program does not know is drawn grey.
 
 use std::collections::BTreeMap;
@@ -17,7 +17,7 @@ use tr_3d::collide::Placed as Solid;
 use tr_3d::geom::{any_perp, v3, Transform as Place, V3};
 use tr_3d::route::{lay, Cable, End};
 use tr_model::assembly::Assembly;
-use tr_model::assembly_tubes::{Run, RunId};
+use tr_model::assembly_tubes::{Run, RunId, Strand};
 use tr_model::our_id::OurId;
 
 use crate::assembly_3d::COLLIDES;
@@ -315,7 +315,7 @@ impl Cables {
         for (tube, run) in self.tubes.iter().zip(&of.runs) {
             let line: Vec<V3> = tube.points.iter().map(|p| v3(p[0], p[1], p[2])).collect();
             for s in &run.strands {
-                let wire = strand(&line, s.offset, s.pins.map(|p| v3(p[0], p[1], p[2])));
+                let wire = strand(&line, s);
                 let long: f64 = wire.windows(2).map(|w| (w[1] - w[0]).len()).sum();
                 ways.insert((run.id.harness, s.wire), tube.free.then_some(long));
             }
@@ -348,7 +348,7 @@ impl Cables {
             let hits = |t: &Thing| matches!(t, Thing::Cable(id, _) if *id == tube.id);
             let red = self.found.iter().any(|c| hits(&c.a) || hits(&c.b));
             for s in &run.strands {
-                let wire = strand(&line, s.offset, s.pins.map(|p| v3(p[0], p[1], p[2])));
+                let wire = strand(&line, s);
                 let colour = if red { COLLIDES } else { colour(&s.colour) };
                 sweep(&wire, s.radius, colour, &mut scene.tris);
             }
@@ -469,9 +469,10 @@ fn frames(line: &[V3]) -> Vec<[V3; 3]> {
         .collect()
 }
 
-/// The middle line of a wire that lies `offset` beside the middle of its cable `line` and starts and ends over
-/// `pins`.
-fn strand(line: &[V3], offset: [f64; 2], pins: [V3; 2]) -> Vec<V3> {
+/// The middle line of the wire `s` beside the middle of its cable `line`; it starts and ends over or at
+/// its pins.
+fn strand(line: &[V3], s: &Strand) -> Vec<V3> {
+    let (offset, pins) = (s.offset, s.pins.map(|p| v3(p[0], p[1], p[2])));
     let line = plain(line);
     if line.len() < 3 {
         return line;
@@ -482,14 +483,17 @@ fn strand(line: &[V3], offset: [f64; 2], pins: [V3; 2]) -> Vec<V3> {
         .map(|(p, [_, side, up])| *p + side * offset[0] + up * offset[1])
         .collect();
     let n = line.len();
-    // over the pin, level with the end of the cable, and a little way straight out
-    let over = |end: V3, next: V3, pin: V3| {
+    // at the pin, or over it and level with the end of the cable, and a little way straight out
+    let over = |end: V3, next: V3, pin: V3, to_pin: bool| {
         let out = (next - end).norm();
-        let at = pin + out * (end - pin).dot(out);
-        [at, at + out * ((next - end).len() * 0.4)]
+        let level = pin + out * (end - pin).dot(out);
+        [
+            if to_pin { pin } else { level },
+            level + out * ((next - end).len() * 0.4),
+        ]
     };
-    let first = over(line[0], line[1], pins[0]);
-    let last = over(line[n - 1], line[n - 2], pins[1]);
+    let first = over(line[0], line[1], pins[0], s.to_pin[0]);
+    let last = over(line[n - 1], line[n - 2], pins[1], s.to_pin[1]);
     wire.splice(n - 1..n, [last[1], last[0]]);
     wire.splice(0..1, first);
     wire
@@ -571,7 +575,18 @@ mod tests {
             v3(20.0, 0.0, 10.0),
             v3(20.0, 0.0, 5.0),
         ];
-        let wire = strand(&line, [0.0; 2], [v3(3.0, 1.0, 0.0), v3(18.0, 0.0, 0.0)]);
+        let mut s = Strand {
+            wire: tr_model::our_id::mint(
+                tr_model::our_id::IdKind::Connector,
+                &mut tr_model::our_id::SeededIds::new(1),
+            ),
+            colour: String::new(),
+            offset: [0.0; 2],
+            radius: 0.5,
+            pins: [[3.0, 1.0, 0.0], [18.0, 0.0, 0.0]],
+            to_pin: [false; 2],
+        };
+        let wire = strand(&line, &s);
         assert_eq!(
             wire[0],
             v3(3.0, 1.0, 5.0),
@@ -581,6 +596,11 @@ mod tests {
         assert_eq!(wire[2], line[1]);
         assert_eq!(*wire.last().unwrap(), v3(18.0, 0.0, 5.0));
         assert_eq!(wire.len(), 6);
+        // a pin with a place of its own: all the way there
+        s.to_pin = [true, false];
+        let to_pin = strand(&line, &s);
+        assert_eq!(to_pin[0], v3(3.0, 1.0, 0.0));
+        assert_eq!(to_pin[1..], wire[1..]);
     }
 
     #[test]
@@ -606,6 +626,7 @@ mod tests {
                 offset: [0.0; 2],
                 radius: 0.5,
                 pins: [[x, 0.0, 0.0], [x + 40.0, 0.0, 0.0]],
+                to_pin: [false; 2],
             }],
             radius: 0.5,
             via: Vec::new(),
