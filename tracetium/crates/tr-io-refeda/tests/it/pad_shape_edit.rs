@@ -234,6 +234,9 @@ fn a_pad_goes_to_another_layer_with_its_codes() {
             let g = blocks(&out, k).0;
             assert_eq!(g.len(), blocks(file, k).0.len());
             assert_eq!((g[0], i32_at(&g, 45) > 0), (byte, byte == 74));
+            if k == HOLE_PAD || byte == 74 {
+                assert_eq!(g[60], 1, "plated, as every surface pad the tool saved");
+            }
             if g.len() == FULL {
                 assert_eq!((&g[114..118], g[185]), (&want[..], switch));
             }

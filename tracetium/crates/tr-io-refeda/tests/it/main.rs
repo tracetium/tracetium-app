@@ -45,6 +45,7 @@ mod nets_classes_write;
 mod new_dimension;
 mod new_library_bytes;
 mod new_object_defaults;
+mod new_pad_record;
 mod outjob;
 mod own_connect;
 mod pad_copper_shift;

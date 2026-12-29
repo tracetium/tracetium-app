@@ -660,9 +660,8 @@ fn with_pad_name(r: &[u8], name: &str) -> crate::Result<Vec<u8>> {
 ///    sides differ is refused without one;
 ///    both also for a pad that was turned or flipped on the way ([`turned_pads::source`]);
 /// 3. a fresh record for a pad with a simple Round / Rect / Octagon / rounded rectangle shape and a round hole (or an
-///    SMD pad) in the layout this crate's synthetic sample board uses (6 blocks, 103-byte geometry, no per-layer
-///    block). Self-consistent with the reader; that the reference tool opens it is UNVERIFIED (no oracle lane – same
-///    status as the fresh track record of an empty board);
+///    SMD pad) in the layout of a new pad the reference tool saved (6 blocks, 202-byte geometry, no per-layer block).
+///    The 103-byte geometry older versions wrote opens in the reference tool, but KiCad refuses the whole board;
 /// 4. what the fresh form cannot hold (a turned pad, one with overrides): a copy of a pad record that differs in size,
 ///    shape, hole or layer only, with these replaced – a pad edited in Properties and then copied.
 fn new_pad_record(
@@ -743,6 +742,8 @@ fn new_pad_record(
         head_into(&mut tmp, layer, net_index(p.net, map)?);
         g[..14].copy_from_slice(&tmp[5..]);
     }
+    // a pad an older version of this program wrote is no pattern for the length of the block
+    pads::whole_geometry(&mut blocks[4], recs.len())?;
     crate::own_connect::forget_moved_on_pad(&mut blocks[4]);
     set_i32(&mut blocks[4], 13, to_refeda(p.position.x))?;
     set_i32(&mut blocks[4], 17, to_refeda(p.position.y))?;
@@ -871,18 +872,27 @@ pub(crate) fn fresh_pad_record_on(
     }
     g.extend([top.0, mid.0, bot.0]);
     g.extend(p.rotation.to_le_bytes());
-    g.extend([u8::from(plated), 0, 0]); // plated, ?, simple stack
-    g.extend([0u8; 40]);
+    // the tool writes a surface pad as plated: it is what the pad gets back with a hole
+    g.push(u8::from(plated || layer != 74));
+    pads::finish_new_geometry(&mut g, layer, p);
     // geometry @86 = paste-mask expansion (no opening for a through-hole pad), @90 = solder-mask expansion
     if paste_none {
         g[86..90].copy_from_slice(&(crate::pcbdoc::PAD_NO_OPENING).to_le_bytes());
+        g[101] = 2; // set by hand (measured): by the rules a surface pad would get its paste back
     }
     if p.solder_mask == tr_model::Expansion::None {
         g[90..94].copy_from_slice(&(crate::pcbdoc::PAD_NO_OPENING).to_le_bytes());
         g[102] = 2; // set by hand
     }
     let mut out = vec![2u8];
-    for blk in [vec![0u8], vec![0], b"|&|0".to_vec(), vec![0], g, Vec::new()] {
+    for blk in [
+        vec![0u8],
+        vec![0],
+        b"\x04|&|0".to_vec(),
+        vec![0],
+        g,
+        Vec::new(),
+    ] {
         out.extend((blk.len() as u32).to_le_bytes());
         out.extend(blk);
     }
