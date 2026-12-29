@@ -150,6 +150,21 @@ impl ReliefAngles {
     }
 }
 
+/// How one kind of land connects to a pour: mode, spoke angle for a land with a relief of its own, Conductors Auto.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LandStyle {
+    pub connect: PadConnect,
+    pub angle: f64,
+    pub auto: Option<Coord>,
+}
+
+/// [`LandStyle`] of the pads of one component (vias belong to none).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ComponentLands {
+    pub pad: LandStyle,
+    pub smd: LandStyle,
+}
+
 #[derive(Clone, Debug)]
 pub struct PourOpts {
     /// Through-hole pad connection.
@@ -162,6 +177,8 @@ pub struct PourOpts {
     pub relief_angles: ReliefAngles,
     /// Land kinds whose rule places the spokes by the land's edges.
     pub auto_spokes: AutoSpokes,
+    /// Components (raw id) whose pads follow another rule than the four fields above say.
+    pub by_component: std::collections::BTreeMap<u64, ComponentLands>,
     /// Whether spoke angles are board-absolute or turn with the pad.
     pub spoke_frame: SpokeFrame,
     /// Spoke origin of custom pad shapes (bbox centre or the pad anchor).
@@ -215,6 +232,7 @@ impl Default for PourOpts {
             via_connect: PadConnect::Direct,
             relief_angles: ReliefAngles::all(45.0),
             auto_spokes: AutoSpokes::default(),
+            by_component: Default::default(),
             spoke_frame: SpokeFrame::Board,
             spoke_origin: SpokeOrigin::ShapeCentre,
             zero_width: ZeroWidthRelief::Isolated,
@@ -231,6 +249,22 @@ impl Default for PourOpts {
             min_island_area: 0.0,
             skip: Vec::new(),
         }
+    }
+}
+
+impl PourOpts {
+    /// The style of pad `o` when a rule names its component.
+    pub(crate) fn component_style(&self, o: &Obj) -> Option<&LandStyle> {
+        let lands = self.by_component.get(&o.comp?)?;
+        (o.kind == Kind::Pad).then_some(if o.smd { &lands.smd } else { &lands.pad })
+    }
+
+    /// Every connection mode this pour can use.
+    fn modes(&self) -> impl Iterator<Item = PadConnect> + '_ {
+        let of_components = self.by_component.values();
+        [self.connect, self.smd_connect, self.via_connect]
+            .into_iter()
+            .chain(of_components.flat_map(|c| [c.pad.connect, c.smd.connect]))
     }
 }
 
@@ -311,6 +345,7 @@ pub(crate) fn connect_mode(o: &Obj, layer: LayerId, opts: &PourOpts) -> PadConne
 /// [`connect_mode`] with the angle as the rule / override states it.
 fn connect_mode_raw(o: &Obj, layer: LayerId, opts: &PourOpts) -> PadConnect {
     let (own, detail) = o.connect_on(layer);
+    let of_component = opts.component_style(o);
     match own {
         Some(PadConnect::Thermal {
             gap,
@@ -325,6 +360,9 @@ fn connect_mode_raw(o: &Obj, layer: LayerId, opts: &PourOpts) -> PadConnect {
                 spokes,
                 match (detail.angle, o.kind) {
                     (Some(own), _) if own.is_finite() => own,
+                    (_, Kind::Pad) if of_component.is_some() => {
+                        of_component.map_or(opts.relief_angles.pad, |s| s.angle)
+                    }
                     (_, Kind::Via) => opts.relief_angles.via,
                     (_, Kind::Pad) if o.smd => opts.relief_angles.smd,
                     _ => opts.relief_angles.pad,
@@ -333,6 +371,7 @@ fn connect_mode_raw(o: &Obj, layer: LayerId, opts: &PourOpts) -> PadConnect {
         },
         Some(c) => c,
         None => match o.kind {
+            Kind::Pad if of_component.is_some() => of_component.map_or(opts.connect, |s| s.connect),
             Kind::Pad if o.smd => opts.smd_connect,
             Kind::Pad => opts.connect,
             Kind::Via => opts.via_connect,
@@ -685,13 +724,8 @@ pub fn pour_reach(rule: &dyn ClearanceRule, opts: &PourOpts) -> Coord {
     };
     rule.max_rule()
         .max(opts.clearance.unwrap_or(0))
-        .max(gap(opts.connect))
-        .max(gap(opts.smd_connect))
-        .max(gap(opts.via_connect))
-        + [opts.connect, opts.smd_connect, opts.via_connect]
-            .map(spoke_reach_of)
-            .into_iter()
-            .fold(0, Coord::max)
+        .max(opts.modes().map(gap).fold(0, Coord::max))
+        + opts.modes().map(spoke_reach_of).fold(0, Coord::max)
         + neck_reach(opts.min_width)
         + 2 * opts.tol
         + 2 * GRID

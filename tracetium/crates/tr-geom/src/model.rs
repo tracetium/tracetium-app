@@ -15,7 +15,7 @@ pub use crate::contours::{poly_of, ring_of};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
 pub use crate::land_connect::connect_of;
-use crate::land_connect::layer_connects;
+use crate::land_connect::{component_lands, land_styles, lands_of_component, layer_connects};
 use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
 use crate::range::{bounded_gap, edge_distance};
 use crate::shape::*;
@@ -1691,7 +1691,7 @@ impl ClearanceRule for ModelClearance {
 /// Pour options from a polygon's settings and the board's rules.
 ///
 /// Connection styles: the polygon's own `connect` (all pads and vias), else
-/// the first matching `PolygonConnectFull` rule (separate through-hole pad /
+/// the first `PolygonConnectFull` rule that matches the land, its component included (separate through-hole pad /
 /// SMD pad / via styles and spoke angles, tr-model 0.4), else the plain
 /// `PolygonConnect { style }` rule for pads and vias alike, else
 /// [`DEFAULT_RELIEF`]. Chord tolerance: `arc_tolerance` (clamped to
@@ -1699,77 +1699,8 @@ impl ClearanceRule for ModelClearance {
 /// fills and regions clear like other nets (pads / vias still connect).
 pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
     let s = &p.settings;
-    let name = b.net_name(p.net);
-    let classes: Vec<&str> = p
-        .net
-        .map(|x| b.classes_of(x).map(|c| c.name.as_str()).collect())
-        .unwrap_or_default();
-    let ctx = ObjCtx {
-        net: name,
-        classes: &classes,
-        layer: Some(p.layer),
-        component: None,
-        diff_pair: None,
-    };
-    // Connect rules are binary (object, polygon): each land kind is resolved
-    // as the pair (pour-net land of that kind, the polygon), so scopes such as
-    // `IsVia` / `IsPoly` evaluate (run 15). A `PolygonConnectFull` rule wins
-    // over a plain `PolygonConnect` (tr-io-refeda emits both for one rule).
-    let poly_ctx = ctx;
-    let style_for = |land: &str| -> (PadConnect, f64, Option<Coord>) {
-        let full = resolve_pair(
-            b,
-            |k| matches!(k, RuleKind::PolygonConnectFull { .. }),
-            (&poly_ctx, Some(land)),
-            (&poly_ctx, Some("Polygon")),
-        );
-        if let Some(tr_model::Rule {
-            kind:
-                RuleKind::PolygonConnectFull {
-                    th_pad,
-                    smd_pad,
-                    via,
-                    th_pad_angle,
-                    smd_pad_angle,
-                    via_angle,
-                    th_pad_auto,
-                    smd_pad_auto,
-                    via_auto,
-                },
-            ..
-        }) = full
-        {
-            let (st, a, auto) = match land {
-                "SMDPad" => (*smd_pad, *smd_pad_angle, *smd_pad_auto),
-                "Via" => (*via, *via_angle, *via_auto),
-                _ => (*th_pad, *th_pad_angle, *th_pad_auto),
-            };
-            let a = if a.is_finite() { a } else { DEFAULT_ANGLE };
-            return (connect_of(st, a), a, auto);
-        }
-        match resolve_pair(
-            b,
-            |k| matches!(k, RuleKind::PolygonConnect { .. }),
-            (&poly_ctx, Some(land)),
-            (&poly_ctx, Some("Polygon")),
-        ) {
-            Some(tr_model::Rule {
-                kind: RuleKind::PolygonConnect { style },
-                ..
-            }) => (connect_of(*style, DEFAULT_ANGLE), DEFAULT_ANGLE, None),
-            _ => (DEFAULT_RELIEF, DEFAULT_ANGLE, None),
-        }
-    };
-    let ((th, a_th, auto_th), (smd, a_smd, auto_smd), (via, a_via, auto_via)) =
-        (style_for("Pad"), style_for("SMDPad"), style_for("Via"));
-    let (th, smd, via) = match s.connect {
-        Some(c) => (
-            connect_of(c, a_th),
-            connect_of(c, a_smd),
-            connect_of(c, a_via),
-        ),
-        None => (th, smd, via),
-    };
+    let general = land_styles(b, p, None);
+    let [th, smd, via] = general;
     let hatch = match s.fill {
         PourFill::Hatched {
             track_width,
@@ -1789,23 +1720,20 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
         _ => None,
     };
     PourOpts {
-        connect: th,
-        smd_connect: smd,
-        via_connect: via,
+        connect: th.connect,
+        smd_connect: smd.connect,
+        via_connect: via.connect,
         relief_angles: ReliefAngles {
-            pad: a_th,
-            smd: a_smd,
-            via: a_via,
+            pad: th.angle,
+            smd: smd.angle,
+            via: via.angle,
         },
-        // the polygon's own connect style names its number of conductors
-        auto_spokes: match s.connect {
-            Some(_) => AutoSpokes::default(),
-            None => AutoSpokes {
-                pad: auto_th,
-                smd: auto_smd,
-                via: auto_via,
-            },
+        auto_spokes: AutoSpokes {
+            pad: th.auto,
+            smd: smd.auto,
+            via: via.auto,
         },
+        by_component: component_lands(b, p, general),
         spoke_frame: SPOKE_FRAME,
         spoke_origin: SPOKE_ORIGIN,
         zero_width: POUR_ZERO_WIDTH_RELIEF,
@@ -3529,8 +3457,18 @@ impl PourCache {
                     });
                     continue;
                 }
-                ObjKind::Net | ObjKind::NetClass | ObjKind::DiffPair | ObjKind::Component => {
+                ObjKind::Net | ObjKind::NetClass | ObjKind::DiffPair => {
                     ctx_changes.push((id, kind))
+                }
+                ObjKind::Component => {
+                    ctx_changes.push((id, kind));
+                    // a new or renamed component: another connect rule may name it now
+                    let stale = |(pid, tp): (&u64, &crate::tiled::TiledPour)| {
+                        let p = b.board().polygon(PolygonId(*pid))?;
+                        let now = lands_of_component(b.board(), p, id.0);
+                        (now.as_ref() != tp.opts.by_component.get(&id.0)).then_some(*pid)
+                    };
+                    work.full.extend(self.pours.iter().filter_map(stale));
                 }
                 _ => {}
             }
