@@ -78,7 +78,8 @@ impl Records {
     }
 
     /// `moved` for the numbers of records the file had. A number past the last one names nothing in a damaged list: it
-    /// stays, or a new object could get the entry. The numbers new objects have were left out before ([`leave_out_taken`]).
+    /// stays, or a new object could get the entry. Those that new objects have were left out before
+    /// ([`leave_out_taken`]).
     pub fn within<'a>(
         &'a self,
         moved: Moved<'a>,

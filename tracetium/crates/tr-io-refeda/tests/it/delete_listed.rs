@@ -469,9 +469,8 @@ fn new_vias_do_not_inherit_the_entries_of_numbers_past_the_end() {
         assert!((0..e.vias().len()).all(|ix| of_via(ix) <= 1), "two GUIDs");
         assert!(!all.iter().any(|g| g[..] == guid(n)));
         assert!(all.iter().any(|g| g[..] == guid(n + 7)));
-        for (stream, header) in [(ids, "/UniqueIDPrimitiveInformation/Header")] {
-            assert_eq!(word(&saved[header], 0), texts(&saved[stream]).len());
-        }
+        let header = &saved["/UniqueIDPrimitiveInformation/Header"];
+        assert_eq!(word(header, 0), texts(&saved[ids]).len());
         assert_eq!(word(&saved["/PrimitiveGuids/Header"], 0), all.len());
     }
     // a sound file: nothing to say
