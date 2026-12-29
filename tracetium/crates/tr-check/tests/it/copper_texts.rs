@@ -215,3 +215,43 @@ fn a_text_does_not_join_the_pieces_of_a_net() {
         [shorts.as_slice(), &[ViolationKind::UnroutedNet]].concat()
     );
 }
+
+/// A rule for the copper of one part also holds for the text of that part (review 295 r1-1).
+#[test]
+fn a_rule_for_a_part_holds_for_its_text() {
+    let mut b = empty();
+    for (scope, gap, priority, id) in [
+        ("InComponent('R1')", "20mil", "1", "AAAAAAAA"),
+        ("All", "10mil", "2", "BBBBBBBB"),
+    ] {
+        let raw = [
+            ("RULEKIND", "Clearance"),
+            ("SCOPE1EXPRESSION", scope),
+            ("SCOPE2EXPRESSION", "All"),
+            ("NAME", id),
+            ("ENABLED", "TRUE"),
+            ("PRIORITY", priority),
+            ("UNIQUEID", id),
+            ("GAP", gap),
+        ];
+        b.add_rule_record(
+            None,
+            raw.map(|(k, v)| (k.to_string(), v.to_string())).to_vec(),
+        );
+    }
+    track(&mut b, 500.0);
+    let part = b.add_component("R1", "0603", at(800.0, 1000.0), 0.0, tr_model::Side::Top);
+    let t = text(&mut b, TOP, "I", 500.0 + 15.0 + LINE);
+    let mut online = OnlineState::new(b.board(), &types());
+    assert_eq!(batch(b.board(), types()), []);
+    b.text_mut(t).unwrap().component = Some(part);
+    let changes = b.take_changes();
+    online.update(b.board(), Some(&changes), &types());
+    let v = batch(b.board(), types());
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(
+        v[0].0 == ViolationKind::Clearance && (v[0].2.unwrap() - mil(15.0)).abs() < 100,
+        "{v:?}"
+    );
+    assert_eq!(rows(online.violations()), v);
+}

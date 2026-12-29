@@ -10,7 +10,7 @@ use crate::units::Coord;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObjDesc {
     pub net: Option<NetId>,
-    /// `Pad`, `Track`, `Arc`, `Via`, `Fill`, `Region`, `Polygon` (anything else = generic object).
+    /// `Pad`, `Track`, `Arc`, `Via`, `Fill`, `Region`, `Polygon`, `Text` (anything else = generic object).
     pub kind: ObjKind,
     /// For pads: surface-mount (matches `IsSMDPad`).
     pub smd: bool,
@@ -73,6 +73,10 @@ impl ObjDesc {
                 }
             }
             ObjKind::Polygon => d.net = board.polygon(PolygonId(id.0)).and_then(|p| p.net),
+            // A text has no net; its part makes `InComponent(…)` rules apply to its copper.
+            ObjKind::Text => {
+                d.component = board.texts().get(TextId(id.0)).and_then(|t| t.component)
+            }
             _ => {}
         }
         d

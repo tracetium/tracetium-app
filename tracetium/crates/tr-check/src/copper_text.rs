@@ -21,10 +21,12 @@ const K: i64 = tr_model::units::UNITS_PER_NM;
 
 /// The texts of a board as the outputs draw them.
 pub struct BoardTexts {
+    /// How a text on a copper layer takes space: the box around it (boards of RefEDA) or its glyphs.
     pub copper: TextCopper,
 }
 
 impl BoardTexts {
+    /// The texts of `b`: boxes when every stored rule record comes from a file of RefEDA, else glyphs.
     pub fn of(b: &Board) -> BoardTexts {
         // every record of RefEDA carries this key, those made from a KiCad project do not (a rule added to such a
         // board later does)

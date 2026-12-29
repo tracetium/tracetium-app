@@ -4,8 +4,8 @@ use crate::board::GeomBoard;
 use crate::model::{copper_ref, from_model_with_text, is_copper_obj, model_obj};
 use tr_model::{Board, ObjectId};
 
-/// [`from_model_with_text`] of `b`, made from `g` = the same of a board that differs from `b` only in whole copper objects:
-/// it has `gone` more and lacks `new`. No other object may depend on them, as a pad does on the regions of its custom
+/// [`from_model_with_text`] of `b`, made from `g` = the same of a board that differs from `b` only in whole copper
+/// objects: it has `gone` more and lacks `new`. No other object may depend on them, as a pad does on the regions of its custom
 /// shape. Objects, index and the order of every query are those of a geometry built from `b`; the texts of the two
 /// boards are the same.
 ///
