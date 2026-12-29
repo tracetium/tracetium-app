@@ -1294,3 +1294,77 @@ fn pair_tune_shoves_neighbours_past_drills() {
     assert_eq!(commits, cases);
     assert!(shoved >= cases / 2, "{shoved}/{cases} shoved");
 }
+
+/// Rules for one layer, a component class, a differential pair class and one net only: the router takes the gap the
+/// board check takes, with and without a table on the board.
+#[test]
+fn rules_scoped_to_a_layer_or_a_class_give_the_router_their_gap() {
+    for table in [false, true] {
+        let mut b = base_builder();
+        let nets: Vec<_> = (0..4).map(|k| b.net(&format!("N{k}"))).collect();
+        b.add_diff_pair("D", nets[2], nets[3]);
+        b.add_diff_pair_class("Fast", vec!["D".into()], false);
+        let u1 = b.add_component("U1", "QFN", Point::mm(20.0, 15.0), 0.0, tr_model::Side::Top);
+        b.add_component_class("Power", vec!["U1".into()], false);
+        let q = |s: &str| Scope::Query(s.into());
+        let own_net = b.add_rule(
+            "Own net",
+            1,
+            Scope::All,
+            Scope::All,
+            RuleKind::Clearance { gap: mm(0.05) },
+        );
+        b.rule_mut(own_net).unwrap().net_scope = tr_model::NetScope::SameNet;
+        for (k, (scope, gap)) in [
+            (q("InComponentClass('Power')"), 0.6),
+            (Scope::DiffPairClass("Fast".into()), 0.5),
+            (q("IsTrack And OnLayer('Bottom Layer')"), 0.4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let kind = RuleKind::Clearance { gap: mm(gap) };
+            b.add_rule(&format!("R{k}"), k as u32 + 2, scope, Scope::All, kind);
+        }
+        if table {
+            b.add_rule(
+                "Own net",
+                1,
+                Scope::All,
+                Scope::All,
+                RuleKind::ClearanceObjects {
+                    pairs: vec![("Via".into(), "Via".into(), mm(0.7))],
+                },
+            );
+        }
+        b.add_rule(
+            "Rest",
+            9,
+            Scope::All,
+            Scope::All,
+            RuleKind::Clearance { gap: mm(0.2) },
+        );
+        let mut track = |layer: u8, net: usize, y: f64| {
+            let (from, to) = (Point::mm(5.0, y), Point::mm(10.0, y));
+            b.add_track(Layer::Copper(layer), from, to, mm(0.2), Some(nets[net]))
+        };
+        let top = [track(0, 0, 5.0), track(0, 1, 6.0), track(0, 2, 7.0)];
+        let bottom = [track(1, 0, 5.0), track(1, 1, 6.0)];
+        let part = track(0, 3, 8.0);
+        b.track_mut(part).unwrap().component = Some(u1);
+        let board = b.build();
+        let w = import(&board);
+        let cp = BoardRules::with_overrides(&board, &w);
+        assert_eq!(cp.has_kind_tables(), table);
+        let item = |t: tr_model::TrackId| {
+            w.iter()
+                .find(|i| w.origin(i.id).is_some_and(|o| o.0 == t.0))
+                .unwrap()
+        };
+        let gap = |x, y| cp.clearance(item(x), item(y));
+        assert_eq!(gap(top[0], top[1]), mm(0.2), "table {table}");
+        assert_eq!(gap(bottom[0], bottom[1]), mm(0.4), "table {table}");
+        assert_eq!(gap(top[0], top[2]), mm(0.5), "table {table}");
+        assert_eq!(gap(top[0], part), mm(0.6), "table {table}");
+    }
+}

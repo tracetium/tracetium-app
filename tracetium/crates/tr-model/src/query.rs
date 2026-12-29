@@ -488,6 +488,9 @@ pub struct Facts<'a> {
     pub exists_on: Option<&'a [&'a str]>,
     pub footprint: Option<&'a str>,
     pub component_classes: Option<&'a [&'a str]>,
+    /// Component and differential pair classes the board has without a list of members: whether an object is in one
+    /// of them is not known.
+    pub unlisted_classes: &'a [&'a str],
     /// Full pad name `Designator-Pad`.
     pub pad_name: Option<&'a str>,
     pub pad_classes: Option<&'a [&'a str]>,
@@ -755,6 +758,15 @@ fn kind_is(f: &Facts, names: &[&str]) -> Option<Value> {
     Some(Value::Bool(names.iter().any(|n| k.eq_ignore_ascii_case(n))))
 }
 
+/// Is one of the classes `of` the object the class `wanted` (wildcards allowed)?
+fn in_class(wanted: &str, of: &[&str], f: &Facts) -> Option<Value> {
+    if of.iter().any(|c| name_match(wanted, c)) {
+        return Some(Value::Bool(true));
+    }
+    let unlisted = f.unlisted_classes.iter().any(|c| name_match(wanted, c));
+    (!unlisted).then_some(Value::Bool(false))
+}
+
 fn on_layer_name(f: &Facts, wanted: &str) -> Option<bool> {
     let w = layer_key(wanted);
     if let Some(n) = f.layer_name {
@@ -842,7 +854,7 @@ fn call(name: &str, args: &[Expr], f: &Facts) -> Option<Value> {
             if f.component.is_none() {
                 return b(false);
             }
-            b(f.component_classes?.iter().any(|c| name_match(&a[0], c)))
+            in_class(&a[0], f.component_classes?, f)
         }
         ("hasfootprint", 1) => {
             let a = strings(args, f)?;
@@ -875,7 +887,7 @@ fn call(name: &str, args: &[Expr], f: &Facts) -> Option<Value> {
             if f.diff_pair.is_none() {
                 return b(false);
             }
-            b(f.diff_pair_classes?.iter().any(|c| name_match(&a[0], c)))
+            in_class(&a[0], f.diff_pair_classes?, f)
         }
         // layers
         ("onlayer", 1) => {
