@@ -836,10 +836,7 @@ pub(crate) fn fresh_pad_record_on(
         || p.connect.is_some()
         || p.connect_detail != tr_model::ConnectDetail::default()
         || p.layer_connects != tr_model::LayerConnects::default()
-        || matches!(
-            p.solder_mask,
-            tr_model::Expansion::Manual(_) | tr_model::Expansion::FromHole(_)
-        )
+        || p.mask_sides() != tr_model::MaskSides::default()
     {
         return Err(err(
             "a new pad with overrides needs a pad of the same kind in the file",
@@ -887,6 +884,7 @@ pub(crate) fn fresh_pad_record_on(
         g[90..94].copy_from_slice(&(crate::pcbdoc::PAD_NO_OPENING).to_le_bytes());
         g[102] = 2; // set by hand
     }
+    masks::new_pad_solder(&mut g, p.solder_mask)?;
     let mut out = vec![2u8];
     for blk in [
         vec![0u8],

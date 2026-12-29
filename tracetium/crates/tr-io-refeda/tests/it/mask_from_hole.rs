@@ -191,8 +191,7 @@ fn a_copied_pad_keeps_the_switch_and_its_sides() {
     }
 }
 
-/// A copy of such a pad with a hole of another size has no equal pad in the file: it is written from the record of the
-/// old one with the size replaced, not as a new record that knows no opening from the hole edge.
+/// A copy of such a pad with a hole of another size has no equal pad in the file; it still counts from its hole edge.
 #[test]
 fn a_copied_pad_with_another_hole_keeps_the_switch() {
     let t = Tmp::new("hole_copy_size");
@@ -209,4 +208,64 @@ fn a_copied_pad_with_another_hole_keeps_the_switch() {
     let copy = out.pads().iter().last().unwrap();
     assert_eq!(copy.solder_mask, FROM_HOLE);
     assert_eq!(copy.hole.as_ref().unwrap().diameter, want);
+}
+
+/// A pad with a solder mask of its own on a board and in a footprint that have no such pad: the new record holds it. A
+/// surface pad has no hole edge, and a pad whose sides differ needs a record that has them.
+#[test]
+fn a_new_pad_with_a_mask_of_its_own_needs_no_pattern() {
+    let t = Tmp::new("hole_new");
+    let blank = tr_io_refeda::blank::blank_pcbdoc_bytes().unwrap();
+    let lib = tr_io_refeda::pcblib::new_pcblib_bytes("P").unwrap();
+    let source = {
+        let b = read(&with_pad(&t.sample(), HOLE_PAD, (50_000, 2, 1)));
+        b.pad(pad_id(&b, HOLE_PAD)).unwrap().clone()
+    };
+    let smd = {
+        let b = read(&t.sample());
+        b.pad(pad_id(&b, SMD_PAD)).unwrap().clone()
+    };
+    let with = |board: &tr_model::Board, like: &tr_model::Pad, mask| {
+        let mut b = tr_model::BoardBuilder::from_board(board.clone());
+        let pad = tr_model::Pad {
+            solder_mask: mask,
+            net: None,
+            component: None,
+            ..like.clone()
+        };
+        b.add_pad_like(&pad, tr_model::Point::mil(1500.0, 1500.0), "9");
+        b.build()
+    };
+    let other = Expansion::FromHole(mil(-8.0));
+    for (mask, raw) in [
+        (FROM_HOLE, (50_000, 2, 50_000, 1)),
+        (other, (-80_000, 2, -80_000, 1)),
+        (Expansion::Manual(mil(3.0)), (30_000, 2, 30_000, 0)),
+    ] {
+        let out = t.save(&with(&read(&blank), &source, mask), &blank).unwrap();
+        assert_eq!(pad_bytes(&out, 0), raw);
+        assert_eq!(pad_mask(&out, 0), mask);
+
+        let path = std::env::temp_dir().join(format!("tr_hole_new_{}.PcbLib", std::process::id()));
+        let fp = tr_io_refeda::pcblib::read_pcblib_bytes(&lib)
+            .unwrap()
+            .remove(0);
+        let edited = with(&fp.board, &source, mask);
+        tr_io_refeda::pcblib::write_pcblib_footprint(&lib, &fp, &edited, &path).unwrap();
+        let back = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let back = tr_io_refeda::pcblib::read_pcblib_bytes(&back).unwrap();
+        let pad = back[0].board.pads().iter().next().unwrap();
+        assert_eq!((pad.solder_mask, &pad.stack), (mask, &source.stack));
+    }
+    let manual = Expansion::Manual(mil(3.0));
+    let out = t.save(&with(&read(&blank), &smd, manual), &blank).unwrap();
+    assert_eq!(pad_mask(&out, 0), manual);
+    let no_edge = t.save(&with(&read(&blank), &smd, FROM_HOLE), &blank);
+    assert!(no_edge.is_err());
+    let mut sided = source.clone();
+    sided.read_sides.tented = Some(Side::Top);
+    assert!(t
+        .save(&with(&read(&blank), &sided, FROM_HOLE), &blank)
+        .is_err());
 }

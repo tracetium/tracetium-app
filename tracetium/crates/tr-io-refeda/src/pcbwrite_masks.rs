@@ -199,6 +199,19 @@ pub(super) fn new_via_masks(r: &mut [u8], v: &tr_model::Via, b: &Board) -> crate
     patch_via(g, &mask)
 }
 
+/// The solder-mask value of its own in the geometry block of a new pad, for both sides; a value the file cannot hold
+/// and one from the hole edge of a pad without a hole are refused.
+pub(super) fn new_pad_solder(g: &mut [u8], own: Expansion) -> crate::Result<()> {
+    if !matches!(own, Expansion::Manual(_) | Expansion::FromHole(_)) {
+        return Ok(());
+    }
+    let mask = MaskPatch {
+        solder: Some(Setting::new(own, (None, None))?),
+        ..MaskPatch::default()
+    };
+    patch_pad(g, &mask)
+}
+
 /// Write the changed masks into a framed `Pads6` / `Vias6` record. The record keeps its length – one too short to hold
 /// the settings is refused – unless a through-hole pad gets a manual paste (see [`lengthen`]).
 /// `ix` = index of the record in its stream.
