@@ -10,7 +10,7 @@
 //!   stored number this version does not know is named as such and stays in the file until a scope is chosen. Allow
 //!   Ports / Sheet Entries to Name Nets (`AllowPortNetNames`, `AllowSheetEntryNetNames`), Power Port Names Take Priority
 //!   (`PowerPortNamesTakePriority`), Higher Level Names Take Priority (`NameNetsHierarchically`), Append Sheet Numbers
-//!   to Local Nets (`AppendSheetNumberToLocalNets`).
+//!   to Local Nets (`AppendSheetNumberToLocalNets`), Allow Single Pin Nets (`NetlistSinglePinNets`).
 //! * **Connection Matrix** (QUEUE Q-171, P-schematic-0339) – the `[ERC Connection Matrix]` report level of every pair
 //!   of pin / port / sheet entry types that Compile uses for "Nets with possible connection problems"; a click
 //!   cycles No Report → Warning → Error → Fatal Error, the mirrored cell changes with it (the stored matrices are
@@ -81,7 +81,7 @@ pub struct Settings {
     pub net_bus: bool,
     /// `NetClassAutoCompEnabled` (QUEUE Q-117).
     pub net_component: bool,
-    /// `NetClassSeparateForBusSections`, `NetClassAutoNamedHarnessEnabled` – kept only.
+    /// `NetClassSeparateForBusSections`, `NetClassAutoNamedHarnessEnabled`.
     pub net_bus_sections: bool,
     pub net_harness: bool,
     /// `CompClassManualEnabled`.
@@ -120,6 +120,8 @@ pub struct Settings {
     pub higher_level_first: bool,
     /// `AppendSheetNumberToLocalNets`.
     pub sheet_numbers: bool,
+    /// `NetlistSinglePinNets`: a pin alone on a net without a name has a net on the board, too.
+    pub single_pin_nets: bool,
 }
 
 /// The boxes of the Options tab below the scope.
@@ -128,6 +130,7 @@ pub const ENTRY_NAMES: &str = "Allow Sheet Entries to Name Nets";
 pub const POWER_FIRST: &str = "Power Port Names Take Priority";
 pub const HIGHER_FIRST: &str = "Higher Level Names Take Priority";
 pub const SHEET_NUMBERS: &str = "Append Sheet Numbers to Local Nets";
+pub const SINGLE_PIN: &str = "Allow Single Pin Nets";
 
 /// Name and description of a net identifier scope in the Options tab (QUEUE Q-390).
 pub fn net_scope_text(s: tr_conn::Scope) -> (&'static str, &'static str) {
@@ -420,6 +423,7 @@ impl Settings {
             power_names_first: tr_conn::power_ports_first(text),
             higher_level_first: tr_conn::higher_level_first(text),
             sheet_numbers: tr_conn::sheet_numbers(text),
+            single_pin_nets: tr_conn::single_pin_nets_allowed(text),
         }
     }
 
@@ -569,6 +573,16 @@ impl Settings {
                 "NetClassAutoCompEnabled",
                 self.net_component,
                 original.net_component,
+            ),
+            (
+                "NetClassSeparateForBusSections",
+                self.net_bus_sections,
+                original.net_bus_sections,
+            ),
+            (
+                "NetClassAutoNamedHarnessEnabled",
+                self.net_harness,
+                original.net_harness,
             ),
             (
                 "NetClassManualEnabled",
@@ -753,6 +767,11 @@ impl Settings {
                 original.sheet_numbers,
                 "AppendSheetNumberToLocalNets",
             ),
+            (
+                self.single_pin_nets,
+                original.single_pin_nets,
+                "NetlistSinglePinNets",
+            ),
         ] {
             if now != was {
                 design.push((key.to_string(), u8::from(now).to_string()));
@@ -797,6 +816,8 @@ impl Settings {
             Tab::ClassGeneration => {
                 self.net_bus = d.net_bus;
                 self.net_component = d.net_component;
+                self.net_bus_sections = d.net_bus_sections;
+                self.net_harness = d.net_harness;
                 self.comp_manual = d.comp_manual;
                 self.net_manual = d.net_manual;
                 for (r, def) in self.sheets.iter_mut().zip(&d.sheets) {
@@ -832,6 +853,7 @@ impl Settings {
                 self.power_names_first = d.power_names_first;
                 self.higher_level_first = d.higher_level_first;
                 self.sheet_numbers = d.sheet_numbers;
+                self.single_pin_nets = d.single_pin_nets;
             }
             // the reference's installation matrix is not documented: the button is off on this tab
             Tab::ConnectionMatrix => {}
@@ -860,6 +882,16 @@ impl Settings {
                 "Generate Net Classes for Components",
                 self.net_component,
                 original.net_component,
+            ),
+            (
+                "Generate Separate Net Classes for Bus Sections",
+                self.net_bus_sections,
+                original.net_bus_sections,
+            ),
+            (
+                "Generate Net Classes for Named Signal Harnesses",
+                self.net_harness,
+                original.net_harness,
             ),
             (
                 "Generate Component Classes",
@@ -979,6 +1011,7 @@ impl Settings {
                 HIGHER_FIRST,
             ),
             (self.sheet_numbers, original.sheet_numbers, SHEET_NUMBERS),
+            (self.single_pin_nets, original.single_pin_nets, SINGLE_PIN),
         ] {
             if now != was {
                 out.push(format!("{name} {}", if now { "on" } else { "off" }));
@@ -1211,6 +1244,10 @@ impl crate::TracetiumApp {
         };
         match prj::rewrite_project_file(&file, |t| Ok(w.now.write(&w.original, t))) {
             Ok(()) => {
+                if let Some(p) = &mut self.project {
+                    // the options decide which nets are one: what was looked up in the compiled sheets is old
+                    p.loads += 1;
+                }
                 // =Name special strings on the sheets resolve to the new parameter values at once
                 if w.now.parameters != w.original.parameters {
                     tr_render::sheet::set_project_parameters(w.now.parameters.clone());
@@ -1343,18 +1380,22 @@ fn class_generation_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog) {
         .on_hover_text("One net class per named bus; its members are the nets of the bus");
     ui.checkbox(&mut w.now.net_component, "Generate Net Classes for Components")
         .on_hover_text("One net class per component, named <Designator>_Nets; its members are the nets on its pins");
-    kept(
-        ui,
-        w.now.net_bus_sections,
-        "Generate Separate Net Classes for Bus Sections",
-        WHY_KEPT,
-    );
-    kept(
-        ui,
-        w.now.net_harness,
+    ui.add_enabled(
+        w.now.net_bus,
+        egui::Checkbox::new(
+            &mut w.now.net_bus_sections,
+            "Generate Separate Net Classes for Bus Sections",
+        ),
+    )
+    .on_hover_text(
+        "Also one net class per bus label that names a part of the bus, like A[0..1] of A[0..3]",
+    )
+    .on_disabled_hover_text("Switch on Generate Net Classes for Buses first");
+    ui.checkbox(
+        &mut w.now.net_harness,
         "Generate Net Classes for Named Signal Harnesses",
-        WHY_KEPT,
-    );
+    )
+    .on_hover_text("One net class per signal harness with a net label, named like the label; its members are the nets at the harness entries. Only in a design of one sheet");
     ui.add_space(6.0);
     ui.strong("Schematic Sheets");
     egui::ScrollArea::vertical()
@@ -1618,6 +1659,8 @@ fn options_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog, typing: bool) {
         .on_hover_text("Of several names of one kind the one of the highest sheet names the net. Off: the first in the alphabet, as always in Flat and Global scope");
     ui.checkbox(&mut w.now.sheet_numbers, SHEET_NUMBERS)
         .on_hover_text("A net named by a net label gets the sheet parameter SheetNumber, like LOC_2. Not in channels, not for bus elements, not with a power port or with a port on the same sheet");
+    ui.checkbox(&mut w.now.single_pin_nets, SINGLE_PIN)
+        .on_hover_text("Every pin has a net on the board, also one that is not connected, like NetR1_1. Off: a pin alone on its net has one only with a net label, power port, Off Sheet Connector or a port that no sheet entry joins");
     ui.add_space(6.0);
     ui.strong("Allow Pin-Swapping Using These Methods");
     ui.checkbox(

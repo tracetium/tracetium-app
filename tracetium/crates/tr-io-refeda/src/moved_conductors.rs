@@ -24,7 +24,7 @@ impl Moved {
     /// Records that cannot be read are left out; the pad or via then reports that its conductors are drawn unmoved.
     pub(crate) fn read(data: &[u8]) -> Moved {
         let mut out = Moved::default();
-        for record in crate::pcbdoc::text_records(data) {
+        for record in crate::unicode_keys::text_records(data) {
             let to = match record.get("OBJECTID") {
                 Some("Pad") => &mut out.pads,
                 Some("Via") => &mut out.vias,

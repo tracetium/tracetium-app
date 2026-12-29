@@ -214,12 +214,14 @@ fn probe_p4_flat_region_is_no_pour_obstacle() {
         (flat - bare).abs() < 1e-9,
         "flat region changed the pour: {flat} vs {bare}"
     );
-    // the control's hole ≈ (30 + 2 × 0.25) × (1 + 2 × 0.25) mm (rounded
-    // corners take a little, the circumscribed obstacle slack adds a little;
-    // the hole may be stored as its own ring or keyholed)
+    // the control's hole: 30 × 1 mm grown by the 16-gon around the clearance
+    // of 0.25 mm, a corner of it square to every side (measured, Q-449; the
+    // hole may be stored as its own ring or keyholed)
     let _ = bar_holes;
     let hole = bare - bar;
-    assert!((hole - 30.5 * 1.5).abs() < 0.1, "{hole}");
+    let half = std::f64::consts::PI / 16.0;
+    let grown = 30.0 + 62.0 * 0.25 / half.cos() + 16.0 * 0.25 * 0.25 * half.tan();
+    assert!((hole - grown).abs() < 0.001, "{hole}, {grown}");
     assert!(
         bare_f.is_empty() && flat_f.is_empty() && bar_f.is_empty(),
         "{flat_f:?} {bar_f:?}"

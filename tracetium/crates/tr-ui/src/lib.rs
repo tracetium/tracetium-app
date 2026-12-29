@@ -33,6 +33,7 @@ pub mod assembly_step;
 mod assembly_wire_list;
 pub mod autosave;
 pub mod backannot;
+mod board_clip;
 pub mod board_gpu;
 mod board_inplace;
 pub mod board_models;
@@ -85,12 +86,14 @@ pub mod libclip;
 pub mod libimport;
 pub mod libimport_sym;
 pub mod links;
+pub mod make_schlib;
 pub mod mcp_guide;
 pub mod measure;
 pub mod messages;
 pub mod migrate;
 pub mod moveshape;
 pub mod net_colours;
+pub mod net_highlight;
 pub mod newproject;
 mod newproject_app;
 pub mod newproject_template;
@@ -132,6 +135,7 @@ pub mod release;
 pub mod replace_text;
 pub mod reposition;
 pub mod route;
+pub mod route_cmds;
 pub mod rules_editor;
 pub mod saveas;
 pub mod sch_clip;
@@ -154,6 +158,7 @@ pub mod toast;
 pub mod tour;
 pub mod update_footprints;
 pub mod update_from_libs;
+pub mod variants;
 pub mod via_stitching;
 pub mod view3d;
 pub mod view3d_presets;
@@ -504,6 +509,8 @@ enum Action {
     ConnNets(String, Vec<tr_model::NetId>, bool, bool),
     /// Q-102: right-click › Net Actions › Edit Net… (board, net).
     EditNet(String, tr_model::NetId),
+    /// Q-507: right-click › Un-Route … / Fanout… on the board in front.
+    Route(route_cmds::Pick),
     /// Q-093: a command of the N menu at the pointer (the accelerator typed so far ends).
     ConnCmd(connections::Cmd),
     /// Q-093: the N menu was closed (Esc / a press outside): the accelerator typed so far ends.
@@ -539,6 +546,14 @@ enum Action {
     ShapeFrom3d(String, tr_model::units::Point),
     /// Q-483: a click of View › Set Net Colors on a sheet – the object under it and the colour (`None` = none).
     NetColour(String, Option<tr_model::sch::SchId>, Option<egui::Color32>),
+    /// Q-386: the net of the object under a click is highlighted or selected (true: added to the selection).
+    NetClick(
+        String,
+        Option<tr_model::sch::SchId>,
+        net_highlight::NetClick,
+        bool,
+    ),
+    NetHighlightClear,
     /// Q-233: a click of Cross Probe on an object of this document (true: go to its counterpart).
     CrossProbe(String, cross_probe::Picked, bool),
     /// A grid command over this board (G menu, Ctrl+G, Ctrl+Shift+G – Q-071), with the cursor position.
@@ -956,6 +971,8 @@ pub struct BoardPlaceDefaults {
 pub enum Tool {
     /// Q-483, View › Set Net Colors: every click on a sheet gives the net this colour (`None`: takes it away).
     NetColour(Option<egui::Color32>),
+    /// Q-386: Edit › Highlight Net, Edit › Select › Connection – the next click on a sheet names the net.
+    NetClick(net_highlight::NetClick),
     /// Wire: vertices placed so far (orthogonal: each click adds the corner and the point).
     Wire(Vec<tr_model::units::Point>),
     /// Bus (R2, P, B): like a wire – orthogonal vertices, double-click / right-click ends one bus, Esc leaves.
@@ -1226,6 +1243,7 @@ impl Tool {
             Tool::CrossProbe => cross_probe::NAME,
             Tool::Hierarchy => sheet_hierarchy::NAME,
             Tool::NetColour(_) => net_colours::NAME,
+            Tool::NetClick(what) => what.name(),
         }
     }
     /// The tuning command of a tuning tool.
@@ -1899,6 +1917,9 @@ pub struct TracetiumApp {
     pub param_manager: Option<param_manager::ParamManager>,
     /// The open Update From Libraries window (Q-492).
     pub lib_update: Option<update_from_libs::LibUpdate>,
+    /// Project › Variants › Manage Variants…: the open window and its last applied change (Q-494).
+    pub variants_window: Option<variants::VariantsWindow>,
+    pub variants_undo: Option<variants::Applied>,
     /// D-080 (Q-163): the warning window of a project linked to a Workspace (on open; before the first save).
     pub ws_ask: Option<wslink::WsAsk>,
     /// Q-442: the open project file ends with a sheet – Repair Project File in the Messages panel.
@@ -1911,6 +1932,8 @@ pub struct TracetiumApp {
     pub hierarchy_choice: Option<sheet_hierarchy::Choice>,
     /// Design › Create Sheet Symbol From Sheet: the window that asks for the sheet (Q-382).
     pub sheet_choice: Option<sheet_from::SheetChoice>,
+    /// Q-488: Make Schematic Library, while open.
+    pub make_schlib: Option<make_schlib::MakeSchLib>,
     /// The open Project › Project Options window (QUEUE Q-054 phase 7).
     pub project_options: Option<projopts::ProjectOptionsDialog>,
     /// Accept Changes of the Annotate window: the annotation's Engineering Change Order (Q-073).
@@ -1973,6 +1996,8 @@ pub struct TracetiumApp {
     pub board_info: Option<board_report::ReportWindow>,
     /// Q-503: Reports › Net Lengths….
     pub net_lengths: Option<board_report::ReportWindow>,
+    /// Q-507: the open Route › Fanout window.
+    pub fanout: Option<route_cmds::fanout::Window>,
     /// Q-102: the Edit Net window (right-click › Net Actions › Edit Net…).
     pub edit_net: Option<editnet::EditNet>,
     /// Wall times of the router sessions' preview updates of this run, per session kind (Q-042 spec §7).
@@ -2125,12 +2150,15 @@ impl TracetiumApp {
             annotate_confirm: None,
             param_manager: None,
             lib_update: None,
+            variants_window: None,
+            variants_undo: None,
             ws_ask: None,
             prj_end: None,
             sheet_numbering: None,
             entry_sync: None,
             hierarchy_choice: None,
             sheet_choice: None,
+            make_schlib: None,
             project_options: None,
             annotate_eco: None,
             back_annotate: None,
@@ -2166,6 +2194,7 @@ impl TracetiumApp {
             pour_manager: None,
             board_info: None,
             net_lengths: None,
+            fanout: None,
             edit_net: None,
             preview_times: route::PreviewTimes::default(),
             drc_run: None,
@@ -3696,7 +3725,9 @@ impl TracetiumApp {
             })
         {
             if let Some(d) = self.active_doc.clone() {
-                if self.clear_result_filter(&d) {
+                // Q-386: a net highlight of the sheets ends with it
+                let on_sheet = self.schematic_docs().contains(&d) && self.clear_net_highlight();
+                if self.clear_result_filter(&d) || on_sheet {
                     self.last_shortcut = Some("Shift+C".into());
                 }
             }
@@ -4314,6 +4345,7 @@ impl TracetiumApp {
                 C::ReplaceText => self.replace_text_open(),
                 C::ParameterManager => self.open_param_manager(),
                 C::UpdateFromLibraries => self.open_update_from_libs(),
+                C::ManageVariants => self.open_variants(),
                 C::Align => self.align_palette(sheet_align::Cmd::Window),
                 C::MoveBy => self.align_palette(sheet_align::Cmd::MoveBy),
                 C::AddStitchingVias => self.open_stitching(),
@@ -5722,6 +5754,7 @@ impl TracetiumApp {
                     self.power_status(ui);
                     self.online_status(ui);
                     self.connections_status(ui);
+                    self.net_highlight_status(ui);
                     // a routing command says what it is doing (the text of its heads-up display, Q-042)
                     if let Some(t) = route::hud::published(ui.ctx()) {
                         ui.separator();
@@ -5805,6 +5838,9 @@ impl TracetiumApp {
                     }
                     if let Some(waits) = board_select::status(self.area_mode, self.pick_cmd) {
                         hint = waits;
+                    }
+                    if let Some(t) = self.active_doc.as_ref().filter(|_| board) {
+                        hint = board_clip::status(&ctx, t).unwrap_or(hint);
                     }
                     if matches!(self.tool, Some(Tool::Wire(_)) | Some(Tool::Bus(_))) {
                         // the wire placement mode (Q-017: Shift+Space cycles, Space Start / End)
@@ -6082,6 +6118,7 @@ impl TracetiumApp {
                     self.chord.clear();
                     self.connections_command(cmd);
                 }
+                Action::Route(pick) => self.route_pick(pick),
                 Action::ChordClear => self.chord.clear(),
                 Action::Pour(d, cmd) => self.pour_cmd(&d, cmd),
                 Action::FilterApply => {
@@ -6111,6 +6148,12 @@ impl TracetiumApp {
                 }
                 Action::NetColour(d, at, colour) => {
                     self.set_net_colour(&d, at, colour);
+                }
+                Action::NetClick(d, at, what, add) => {
+                    self.net_click(&d, at, what, add);
+                }
+                Action::NetHighlightClear => {
+                    self.clear_net_highlight();
                 }
                 Action::Grid(d, cmd, at) => self.grid_menu_cmd(&d, cmd, at),
                 Action::GridManager(d, cmd) => self.grid_cmd(&d, cmd),
@@ -6314,6 +6357,7 @@ impl TracetiumApp {
         self.layer_stack_window(ui);
         self.rules_editor_window(ui);
         self.drc_dialog_window(ui);
+        self.fanout_window(ui);
         self.matched_lengths_window(ui);
         self.auto_tune_window(ui);
         self.pour_manager_window(ui);
@@ -6325,6 +6369,7 @@ impl TracetiumApp {
         self.annotate_confirm_window(ui);
         self.param_manager_window(ui);
         self.update_from_libs_window(ui);
+        self.variants_window_ui(ui); // Q-494
         self.ws_window(ui);
         self.convert_window(ui);
         self.prims_window(ui);
@@ -6333,6 +6378,7 @@ impl TracetiumApp {
         self.sheet_numbering_window(ui);
         self.entry_sync_window(ui);
         self.sheet_choice_window(ui);
+        self.make_schlib_window(ui);
         self.project_options_window(ui);
         self.annotate_eco_window(ui);
         self.back_annotate_window(ui);
@@ -6408,6 +6454,7 @@ impl TracetiumApp {
         self.store_view_cfgs();
         self.cross_select_sync(ui.ctx());
         self.net_colours_sync(ui.ctx());
+        self.net_highlight_sync(ui.ctx());
     }
 
     /// The quick guides and the welcome tour, with what their buttons ask for.
@@ -6627,6 +6674,9 @@ impl TracetiumApp {
         let Some(p) = self.project.as_ref() else {
             return Err("No project is open.".into());
         };
+        if let Some(e) = self.unknown_variant() {
+            return Err(e.trim_start_matches("[Error] ").to_string()); // Q-494
+        }
         let prj_name = p
             .file
             .file_stem()
@@ -6804,6 +6854,10 @@ impl TracetiumApp {
         kind: OutputKind,
         reader: CsvReader,
     ) -> Vec<std::path::PathBuf> {
+        if let Some(e) = self.unknown_variant() {
+            self.messages = vec![e]; // Q-494
+            return Vec::new();
+        }
         let Some(p) = self.project.as_mut() else {
             return Vec::new();
         };
@@ -7081,8 +7135,15 @@ impl TracetiumApp {
                 ]
             }
             OutputKind::Step => {
+                // the parts the variant does not fit are left out, as in the 3D view (Q-494)
                 let models =
-                    board_models::BoardModels::of(board, Some(&board_path), kicad_models.as_ref());
+                    board_models::BoardModels::of(board, Some(&board_path), kicad_models.as_ref())
+                        .without(&variant.not_fitted);
+                let mut skipped = Vec::new();
+                if models.bodies_left_out > 0 {
+                    let what = "3D bodies of parts the variant does not fit";
+                    skipped.push((what, models.bodies_left_out));
+                }
                 match models.export(&stem) {
                     Ok((text, notes)) => {
                         self.step_live.new_notes(&board_path, &notes);
@@ -7090,7 +7151,7 @@ impl TracetiumApp {
                         vec![tr_out::OutFile {
                             name: format!("{stem}.step"),
                             bytes: text.into_bytes(),
-                            skipped: Vec::new(),
+                            skipped,
                         }]
                     }
                     Err(e) => {
@@ -7312,6 +7373,7 @@ impl TracetiumApp {
                         } else {
                             None
                         };
+                        notes.extend(self.unknown_variant().map(|e| format!("{e} ({})", o.name)));
                         written.extend(self.generate_outputs(b, k));
                         notes.extend(order::paste_notes_of(&self.messages, &o.name));
                         order::keep_outline_warnings(&mut notes, &self.messages);
@@ -8409,6 +8471,7 @@ impl TracetiumApp {
             }
             self.find_text_menu(ui); // Q-408
             self.replace_text_menu(ui); // Q-409
+            self.net_highlight_menu(ui); // Q-386
             // Edit › Select (owner click-test #4 item 1): the area modes act on the next left-drag on a canvas
             ui.add_enabled_ui(self.project.is_some(), |ui| {
                 ui.menu_button("Select", |ui| {
@@ -8440,6 +8503,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                     self.board_select_menu(ui); // Q-373
+                    self.select_connection_menu(ui); // Q-386
                     // Q-043 spec §5 (KB-0142): what a changed board shape left outside
                     let board = self.active_board.clone();
                     // Q-371 (P-pcb-0003): the copper connected to the clicked copper object, click after click
@@ -8615,6 +8679,7 @@ impl TracetiumApp {
                         dims: bdims.clone(),
                         referencing: referencing.clone(),
                         cut,
+                        anchor: None,
                     };
                     // Q-136: with only snap guides selected Cut / Copy / Duplicate take the guides
                     let n_guides = {
@@ -8659,7 +8724,10 @@ impl TracetiumApp {
                         ui.memory_mut(|m| {
                             m.data.insert_temp(
                                 egui::Id::new(("bref_pick", d.as_str())),
-                                BoardRefPick { cut: true },
+                                BoardRefPick {
+                                    cut: true,
+                                    with_ref: false,
+                                },
                             )
                         });
                         self.messages
@@ -8685,12 +8753,24 @@ impl TracetiumApp {
                             ui.memory_mut(|m| {
                                 m.data.insert_temp(
                                     egui::Id::new(("bref_pick", d.as_str())),
-                                    BoardRefPick { cut: false },
+                                    BoardRefPick {
+                                        cut: false,
+                                        with_ref: false,
+                                    },
                                 )
                             });
                             self.messages
                                 .push("Copy: click the reference point – Esc cancels".into());
                         }
+                        ui.close();
+                    }
+                    // Q-479: Cut / Copy With Reference
+                    let ok = board_clip::Can {
+                        copy: n_copy + n_dim_copy + n_comp > 0,
+                        cut: n_copy + n_dim_copy > 0,
+                    };
+                    if let Some(cut) = board_clip::menu_items(ui, ok) {
+                        self.messages.push(board_clip::start(ui.ctx(), &d, cut));
                         ui.close();
                     }
                     // Q-144 (P-pcb-0512): Edit › Copy As Text – one plain-text line per selected object (type,
@@ -8726,13 +8806,17 @@ impl TracetiumApp {
                         )
                         .clicked()
                     {
-                        if let Some(pk) = ref_pick_take(ui.ctx(), &d) {
+                        let pk = ref_pick_take(ui.ctx(), &d);
+                        let asks = pk.is_some_and(|pk| pk.cut) && !referencing.is_empty();
+                        if asks {
+                            self.dim_delete_ask = Some(ask(true));
+                        } else if let Some(pk) = pk {
                             let mut s2 = bsel.clone();
                             if board_copy_cut(
                                 ed,
                                 &mut s2,
                                 &bdims,
-                                pk.cut,
+                                pk,
                                 None,
                                 &mut self.board_clipboard,
                                 &mut self.guide_clipboard,
@@ -8745,7 +8829,9 @@ impl TracetiumApp {
                         // QUEUE Q-022: the copy floats on the cursor (from the menu it starts 1 mm right / 1 mm down
                         // of the copied objects) until a click places it – the board canvas takes the request
                         let id = egui::Id::new(("bpaste_req", d.as_str()));
-                        ui.memory_mut(|m| m.data.insert_temp(id, BoardPasteReq::default()));
+                        if !asks {
+                            ui.memory_mut(|m| m.data.insert_temp(id, BoardPasteReq::default()));
+                        }
                         ui.close();
                     }
                     if ui
@@ -8755,13 +8841,17 @@ impl TracetiumApp {
                         )
                         .clicked()
                     {
-                        if let Some(pk) = ref_pick_take(ui.ctx(), &d) {
+                        let pk = ref_pick_take(ui.ctx(), &d);
+                        let asks = pk.is_some_and(|pk| pk.cut) && !referencing.is_empty();
+                        if asks {
+                            self.dim_delete_ask = Some(ask(true));
+                        } else if let Some(pk) = pk {
                             let mut s2 = bsel.clone();
                             if board_copy_cut(
                                 ed,
                                 &mut s2,
                                 &bdims,
-                                pk.cut,
+                                pk,
                                 None,
                                 &mut self.board_clipboard,
                                 &mut self.guide_clipboard,
@@ -8771,7 +8861,7 @@ impl TracetiumApp {
                                 new_sel = Some(s2);
                             }
                         }
-                        self.paste_special = Some(d.to_string());
+                        self.paste_special = (!asks).then(|| d.to_string());
                         ui.close();
                     }
                     // gap 15: Edit › Duplicate (RefEDA rubber stamp) – the board canvas takes the request
@@ -8791,6 +8881,7 @@ impl TracetiumApp {
                             n_del > 0 || !bdims.is_empty() || only_guides,
                             egui::Button::new("Delete  Del"),
                         )
+                        .on_disabled_hover_text(ed.pads_kept(&bsel).unwrap_or_default())
                         .clicked();
                     if del_clicked && only_guides {
                         // R-Q-136: only snap guides selected – as Delete on the canvas (asks like the Guide Manager)
@@ -9180,6 +9271,7 @@ impl TracetiumApp {
                         ui.close();
                     }
                 }
+                self.variants_menu(ui); // Q-494
             });
             ui.separator();
             if ui
@@ -10172,6 +10264,7 @@ impl TracetiumApp {
             ui.separator();
             self.sheet_from_menu_items(ui); // Q-382
             self.entry_sync_menu_item(ui); // Q-399
+            self.make_schlib_menu_item(ui); // Q-488
             let has_project = self.project.is_some();
             ui.menu_button("Netlist For Project", |ui| {
                 if ui
@@ -10183,6 +10276,7 @@ impl TracetiumApp {
                 }
             });
         });
+        self.route_menu(ui);
         ui.menu_button("Reports", |ui| {
             let board = self.active_board.clone();
             // Q-145 (P-pcb-0435): point-to-point measurement on the board in front
@@ -11526,7 +11620,7 @@ impl Viewer<'_> {
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
         painter.rect_filled(rect, 0.0, tr_render::palette::PCB_BG);
-        let bb = fp.board.bbox();
+        let bb = tr_render::board_pick::drawn_box(&fp.board);
         let key = format!("{doc}#{}", fp.name);
         let view = p.views.entry(key).or_insert_with(|| {
             let mut v = tr_render::View::new(rect);
@@ -12136,6 +12230,13 @@ impl Viewer<'_> {
             let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
             let on = (doc, &ed.sheet);
             if net_colours::tool_frame(ui, &resp, on, view, c, self.actions, &allow) {
+                *self.tool = None;
+            }
+        } else if let Some(Tool::NetClick(what)) = *self.tool {
+            tool_active = true;
+            let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
+            let on = (doc, &ed.sheet);
+            if net_highlight::frame(ui, &resp, on, view, Some(what), self.actions, &allow) {
                 *self.tool = None;
             }
         } else if probing {
@@ -12880,6 +12981,18 @@ impl Viewer<'_> {
                     }
                 }
             }
+        } else if resp.clicked() && mods.alt && !(mods.ctrl || mods.command) {
+            // Q-386: Alt + click highlights the net; the selection stays
+            let allow = |o: &tr_model::sch::SchObject| rf_allows_sheet(&ed.sheet, o);
+            net_highlight::frame(
+                ui,
+                &resp,
+                (doc, &ed.sheet),
+                view,
+                None,
+                self.actions,
+                &allow,
+            );
         } else if resp.clicked() && !sch_clip::swallow(ui, doc) {
             // click: select the object under the cursor (Shift adds / removes), empty space clears
             if let Some(pos) = resp.interact_pointer_pos() {
@@ -12916,7 +13029,10 @@ impl Viewer<'_> {
                         }
                     }
                     (Some(id), false) => *sel = vec![id],
-                    (None, false) => sel.clear(),
+                    (None, false) => {
+                        sel.clear();
+                        self.actions.push(Action::NetHighlightClear);
+                    }
                     (None, true) => {}
                 }
             }
@@ -13385,6 +13501,8 @@ impl Viewer<'_> {
                 }
                 self.actions
                     .extend(sheet_hierarchy::menu_entry(ui, doc, &ed.sheet, sel)); // Q-481
+                let on = !p.net_highlight.nets().is_empty();
+                net_highlight::context_menu(ui, (doc, &ed.sheet), view, on, self.actions);
                 if cross_probe::menu_entry(ui, probe_refused, sel.len()) {
                     self.actions.push(Action::CrossProbe(
                         doc.to_string(),
@@ -13528,6 +13646,18 @@ impl Viewer<'_> {
             tr_render::sheet::paper_colour(&ed.sheet),
             || tr_render::paint_sheet(&painter, view, &ed.sheet),
         );
+        // Q-386: the highlighted net over the dimmed sheet, in the colours the sheet has
+        if let Some(only) = p.net_highlight.picture(doc, ed) {
+            let paper = tr_render::sheet::paper_colour(&ed.sheet);
+            tr_render::net_colours::with_sheet(p.net_colours.sheet(doc), paper, || {
+                net_highlight::paint(
+                    &painter,
+                    view,
+                    (&ed.sheet, &only),
+                    self.filter_panel.mask_level,
+                );
+            });
+        }
         // Q-097: a masked / dimmed result – a veil over the sheet, the matched objects again on top of it
         if let Some(r) = rf
             .as_ref()
@@ -14708,6 +14838,8 @@ impl Viewer<'_> {
                 if !objs.is_empty() && objs.iter().all(|o| is_line_kind(o.kind)) {
                     line_properties(ui, ed, &objs);
                 }
+                // the parts of a frame selection share their Footprint, whatever else the frame took
+                part_properties::many_parts(ui, ed, &objs);
                 if !objs.is_empty() && objs.iter().all(|o| o.kind == SchKindAlias::TextFrame) {
                     text_frame_properties(ui, ed, &objs);
                 }
@@ -14815,6 +14947,8 @@ impl Default for BoardPasteReq {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BoardRefPick {
     pub cut: bool,
+    /// Asked for by name (Copy / Cut With Reference, Q-479): the paste puts the point exactly on the cursor.
+    pub with_ref: bool,
 }
 
 /// The board Cut / Copy itself (gap 7 / 8e / Q-144): the selection `sel` with the free dimensions `csel` into the
@@ -14826,13 +14960,14 @@ fn board_copy_cut(
     ed: &mut tr_edit::BoardEditor,
     sel: &mut Vec<tr_model::ObjectId>,
     csel: &[usize],
-    cut: bool,
+    pk: BoardRefPick,
     anchor: Option<tr_model::Point>,
     board_clipboard: &mut tr_edit::BoardClip,
     guide_clipboard: &mut Vec<tr_model::SnapGuide>,
     msgs: &mut Vec<String>,
 ) -> bool {
     let (mut clip, dims_left) = ed.copy_with_dimensions(sel, csel);
+    let cut = pk.cut;
     let what = if cut { "Cut" } else { "Copy" };
     if clip.is_empty() {
         msgs.push(format!(
@@ -14842,6 +14977,7 @@ fn board_copy_cut(
     }
     if anchor.is_some() {
         clip.anchor = anchor;
+        clip.picked = pk.with_ref;
     }
     let kept = sel.len().saturating_sub(clip.len());
     let n_comps = clip.components.len();
@@ -14870,6 +15006,9 @@ fn board_copy_cut(
         msgs.push(format!(
             "Cut: {n_comps} component(s) copied but left on the board – removing components is not saved yet (use Copy, then delete later)"
         ));
+    }
+    if let Some(why) = ed.pads_kept(sel).filter(|_| cut) {
+        msgs.push(format!("Cut: pads copied but left on the board – {why}"));
     }
     if dims_left > 0 {
         msgs.push(format!(
@@ -15624,7 +15763,9 @@ impl Viewer<'_> {
             scene.mask,
             scene.bottom_bodies
         );
+        let label = v3.with_variant(label);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &label));
+        v3.paint_left_out(&painter, rect, ui.visuals().warn_fg_color);
         painter.text(
             rect.left_bottom() + egui::vec2(8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
@@ -15800,13 +15941,18 @@ impl Viewer<'_> {
                 let file = p.kicad.as_ref()?.boards.get(doc)?;
                 Some(board_models::KicadModels::of(file, &p.dir))
             };
+            v3.left_out = p.left_out.parts.clone(); // Q-494
             Self::board_3d(ui, v3, lb.board(), path, kicad, rev, doc);
             return;
         }
         let size = ui.available_size();
         let (resp, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = resp.rect;
-        let bb = lb.board().bbox();
+        // a footprint of a library (`<library>|<footprint>`) has no outline: its silkscreen and bodies count too
+        let bb = match doc.contains('|') {
+            true => tr_render::board_pick::drawn_box(lb.board()),
+            false => lb.board().bbox(),
+        };
         let view = p.views.entry(doc.to_string()).or_insert_with(|| {
             let mut v = tr_render::View::new(rect);
             v.fit(bb, 0.03);
@@ -17248,8 +17394,8 @@ impl Viewer<'_> {
             // Q-097: right-click › Clear Filter while a Find Similar / Filter result is masked or dimmed (with pours,
             // nets or parts selected the entry heads the menu below)
             let power_menu = pdn::app::copper_selected(lb.board(), &sel_ids);
-            let selection_menu = !sel.is_empty()
-                || !project::dims_valid(dims_map, doc, lb.board().dimensions().len()).is_empty();
+            let sel_dims = project::dims_valid(dims_map, doc, lb.board().dimensions().len());
+            let selection_menu = !sel.is_empty() || !sel_dims.is_empty();
             // a right-click that ends a waiting command opens no menu
             let waits = self.area_mode.is_some() || self.pick_cmd.is_some();
             if rf.is_some() && !selection_menu && !board_tool && !stamp_on && !waits {
@@ -17283,10 +17429,18 @@ impl Viewer<'_> {
                 let mut edit_net: Option<tr_model::NetId> = None;
                 let filtered = rf.is_some();
                 let mut sel_conn: Option<PickCmd> = None;
+                let mut route: Option<route_cmds::Pick> = None;
+                let route_entries = route_cmds::context_entries;
                 let probe_refused = cross_probe::refusal(&p.project, Some(doc));
                 resp.context_menu(|ui| {
                     if filtered && ui.button("Clear Filter  Shift+C").clicked() {
                         self.actions.push(Action::ClearFilter(doc.to_string()));
+                        ui.close();
+                    }
+                    let ok = board_clip::Can::of(&lb.ed, &sel_ids, &sel_dims);
+                    if let Some(cut) = board_clip::menu_items(ui, ok) {
+                        let said = board_clip::start(ui.ctx(), doc, cut);
+                        self.actions.push(Action::Message(said));
                         ui.close();
                     }
                     if cross_probe::menu_entry(ui, probe_refused, sel_ids.len()) {
@@ -17302,6 +17456,9 @@ impl Viewer<'_> {
                         if sel_conn.is_some() {
                             ui.close();
                         }
+                        // Q-507 (D5): the Route menu's command for the selected tracks, arcs and vias
+                        let cmds = [route_cmds::UnRoute::Connection];
+                        route = route.or(route_entries(ui, doc, board, &sel_ids, &cmds, false));
                     }
                     if !sel_nets.is_empty() {
                         ui.menu_button("Net Actions", |ui| {
@@ -17328,6 +17485,9 @@ impl Viewer<'_> {
                                 edit_net = sel_nets.iter().next().copied();
                                 ui.close();
                             }
+                            ui.separator();
+                            let cmds = [route_cmds::UnRoute::Net];
+                            route = route.or(route_entries(ui, doc, board, &sel_ids, &cmds, false));
                         });
                     }
                     if power_menu {
@@ -17375,6 +17535,9 @@ impl Viewer<'_> {
                                 }
                                 ui.close();
                             }
+                            ui.separator();
+                            let cmds = [route_cmds::UnRoute::Component];
+                            route = route.or(route_entries(ui, doc, board, &sel_ids, &cmds, true));
                         });
                     }
                     let cmd = board_select::context_menu(ui, st.current); // Q-385
@@ -17429,6 +17592,10 @@ impl Viewer<'_> {
                 }
                 if let Some(n) = edit_net {
                     self.actions.push(Action::EditNet(doc.to_string(), n));
+                }
+                if let Some(pick) = route {
+                    *self.active_doc = Some(doc.to_string());
+                    self.actions.push(Action::Route(pick));
                 }
                 if let Some((comp, show)) = conn_cmd {
                     let nets = if comp { &comp_nets } else { &sel_nets };
@@ -17963,12 +18130,13 @@ impl Viewer<'_> {
                         // while Selection Filter "Other" allows guides
                         begin_guide_drag(ui, doc, lb.board(), gi, start, sel);
                         dims_map.remove(doc);
-                    } else if let Some(id) = tr_render::board_pick::pick_board_where(
+                    } else if let Some(id) = tr_render::board_pick::grab_board_where(
                         lb.board(),
                         start,
                         tol,
                         &vis,
                         &|id| sf.allows_board(lb.board(), id) && rf_allows_board(lb.board(), id),
+                        sel,
                     ) {
                         // Q-042 spec §3: a press-drag on FREE routed copper (track segment, track corner, via) slides
                         // it through the router; Ctrl, the "Move" preference and a drag of a multi-object selection
@@ -18591,10 +18759,14 @@ impl Viewer<'_> {
             // QUEUE Q-144 (P-pcb-0512): a board Cut / Copy waiting for its reference point – a click on the board copies
             // with the snapped point as the paste reference (the release does not select); Esc / right-click cancels;
             // a paste while waiting copies with the default reference first, so the paste below takes the selection
+            let mut cut_asks = false; // Q-479: the Cut waits for the dimension question, so does the paste
             {
                 let pick_id = egui::Id::new(("bref_pick", doc));
                 if let Some(pk) = ui.memory(|m| m.data.get_temp::<BoardRefPick>(pick_id)) {
-                    let what = if pk.cut { "Cut" } else { "Copy" };
+                    let what = pk.name();
+                    if pk.with_ref && resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                    }
                     let (esc, press, paste_key) = ui.input(|i| {
                         let c = i.modifiers.ctrl || i.modifiers.command;
                         (
@@ -18640,19 +18812,23 @@ impl Viewer<'_> {
                         let csel =
                             project::dims_valid(dims_map, doc, lb.ed.board.dimensions().len());
                         let mut msgs = Vec::new();
-                        let cleared = board_copy_cut(
-                            &mut lb.ed,
-                            sel,
-                            &csel,
-                            pk.cut,
-                            anchor,
-                            &mut *self.board_clipboard,
-                            &mut *self.guide_clipboard,
-                            &mut msgs,
-                        );
+                        let ask = board_clip::cut_question(&lb.ed, doc, pk, sel, &csel, anchor);
+                        cut_asks = ask.is_some();
+                        let cleared = ask.is_none()
+                            && board_copy_cut(
+                                &mut lb.ed,
+                                sel,
+                                &csel,
+                                pk,
+                                anchor,
+                                &mut *self.board_clipboard,
+                                &mut *self.guide_clipboard,
+                                &mut msgs,
+                            );
                         if cleared {
                             dims_map.remove(doc);
                         }
+                        self.actions.extend(ask.map(Action::DimDeleteAsk));
                         self.actions.extend(msgs.into_iter().map(Action::Message));
                     }
                 }
@@ -18699,7 +18875,8 @@ impl Viewer<'_> {
                         })
                     } else {
                         None
-                    });
+                    })
+                    .filter(|_| !cut_asks);
                 let cur_layer = st.current;
                 let to_opts = |r: BoardPasteReq| tr_edit::PasteOptions {
                     current_layer: if r.on_layer { cur_layer } else { None },
@@ -18717,7 +18894,8 @@ impl Viewer<'_> {
                              label: &str|
                  -> (usize, tr_model::Point, Vec<tr_model::ObjectId>, Vec<usize>) {
                     let a = clip.anchor.unwrap_or(at);
-                    let off = snap_d(at, tr_model::Point::new(at.x - a.x, at.y - a.y));
+                    let off = tr_model::Point::new(at.x - a.x, at.y - a.y);
+                    let off = if clip.picked { off } else { snap_d(at, off) };
                     let depth0 = ed.undo_depth();
                     let (new, dims) = ed.paste_special(
                         clip,
@@ -18740,6 +18918,29 @@ impl Viewer<'_> {
                         m.data.insert_temp(egui::Id::new(("bfollow", doc)), true);
                     });
                 };
+                // Q-479: Space / Shift+Space / L turn the floating copy about its reference point; the clipboard copy
+                // that the click places (and a rubber stamp repeats) is the turned one
+                if let Some(st) = stamp.as_mut().filter(|st| !st.next && lb.ed.dragging()) {
+                    let t = board_clip::turn_key(ui, resp.hovered());
+                    match t.map(|t| board_clip::turned(&st.clip, lb.board(), t)) {
+                        Some(Ok(clip)) => {
+                            lb.ed.rollback_to(st.depth0);
+                            // Paste on current layer: L takes that layer to the other side with the copy (review PR
+                            // 189 r1-1: tracks / texts / fills stayed on the old side while pads and parts flipped)
+                            st.opts.current_layer =
+                                board_clip::turned_layer(st.opts.current_layer, lb.board(), t);
+                            let label = if st.once { "Paste" } else { "Duplicate" };
+                            let (depth0, off0, new, _) =
+                                float(&mut lb.ed, &clip, st.at, st.opts, label);
+                            *sel = new;
+                            follow(ui, st.at, depth0);
+                            (st.depth0, st.off0) = (depth0, off0);
+                            st.clip = std::sync::Arc::new(clip);
+                        }
+                        Some(Err(why)) => self.actions.push(Action::Message(why)),
+                        None => {}
+                    }
+                }
                 let idle = stamp.is_none() && self.tool.is_none() && !lb.ed.dragging();
                 // Q-136: snap guides – Duplicate with only guides selected puts copies 1 mm right / 1 mm down (OUR
                 // offset, the one a menu Paste starts with); Paste of copied guides puts them at the pointer (the
@@ -18818,7 +19019,7 @@ impl Viewer<'_> {
                             at,
                         });
                         self.actions.push(Action::Message(
-                            "Duplicate: click to place a copy, Esc or right-click ends".into(),
+                            "Duplicate: click to place a copy, Space turns it, L flips it to the other side, Esc or right-click ends".into(),
                         ));
                     }
                 } else if let (Some(r), true) = (preq, idle) {
@@ -18880,7 +19081,7 @@ impl Viewer<'_> {
                             at,
                         });
                         self.actions.push(Action::Message(
-                            "Paste: click to place, Esc or right-click cancels".into(),
+                            "Paste: click to place, Space turns, L flips to the other side, Esc or right-click cancels".into(),
                         ));
                     }
                 } else if let Some(st) = stamp.as_mut() {
@@ -18905,7 +19106,9 @@ impl Viewer<'_> {
                                 let w = view.to_world(p);
                                 let d = tr_model::Point::new(w.x - st.at.x, w.y - st.at.y);
                                 let from = lb.ed.drag_state().map(|x| x.1);
-                                pin_place::drag_axis(ui, doc, from, snap_d(w, d))
+                                let d = board_clip::exact_move(st, snap_pt(w))
+                                    .unwrap_or_else(|| snap_d(w, d));
+                                pin_place::drag_axis(ui, doc, from, d)
                             }
                             None => lb.ed.drag_state().map_or(tr_model::Point::ORIGIN, |x| x.1),
                         };
@@ -19094,6 +19297,7 @@ impl Viewer<'_> {
                         tr_model::Point::new(w.x - start.x, w.y - start.y),
                         comp,
                     );
+                    let d = board_clip::floating_move(ui.ctx(), doc, snap_pt(w)).unwrap_or(d);
                     let from = lb.ed.drag_state().map(|x| x.1);
                     lb.ed.drag_to(pin_place::drag_axis(ui, doc, from, d));
                 }
@@ -19397,6 +19601,7 @@ impl Viewer<'_> {
                         dims: csel.clone(),
                         referencing: cut_refs,
                         cut: true,
+                        anchor: None,
                     }));
                 } else if (copy || cut)
                     && sel.is_empty()
@@ -19447,7 +19652,10 @@ impl Viewer<'_> {
                         ui.memory_mut(|m| {
                             m.data.insert_temp(
                                 egui::Id::new(("bref_pick", doc)),
-                                BoardRefPick { cut },
+                                BoardRefPick {
+                                    cut,
+                                    with_ref: false,
+                                },
                             )
                         });
                         self.actions.push(Action::Message(format!(
@@ -19485,17 +19693,22 @@ impl Viewer<'_> {
                         dims: dsel.clone(),
                         referencing,
                         cut: false,
+                        anchor: None,
                     }));
                 } else if ui.input(|i| i.key_pressed(egui::Key::Delete))
                     && !(sel.is_empty() && dsel.is_empty())
                     && !lb.ed.dragging()
                 {
                     // gap 8e: selected dimensions go in the same undo step
+                    let pads = lb.ed.pads_kept(sel).map(str::to_string);
                     let n = lb.ed.delete_with_dimensions(sel, &dsel, "Delete");
                     let left = (sel.len() + dsel.len()).saturating_sub(n);
                     sel.retain(|id| lb.ed.board.kind_of(*id).is_some());
                     dims_map.remove(doc);
-                    if left > 0 {
+                    if let Some(why) = pads {
+                        let line = format!("Delete: pads stay on this board – {why}");
+                        self.actions.push(Action::Message(line));
+                    } else if left > 0 {
                         self.actions.push(Action::Message(format!(
                             "Delete: {left} selected object(s) kept – component primitives and pour fill pieces are not deleted on their own"
                         )));
@@ -19786,6 +19999,7 @@ impl Viewer<'_> {
             };
             ui.memory_mut(|m| m.data.insert_temp(hint_id, hint));
         }
+        route_cmds::fanout::paint(ui, &painter, view, doc);
         // Q-395: the marker of the relative origin
         board_origin::paint(ui, &painter, view, doc, lb.board());
         via_stitching::paint(ui, &painter, view, doc);
@@ -21758,6 +21972,7 @@ pub fn mode_hint(tool: Option<&Tool>, board: bool) -> String {
         Tool::CrossProbe => cross_probe::HINT.into(),
         Tool::Hierarchy => sheet_hierarchy::HINT.into(),
         Tool::NetColour(c) => net_colours::hint(*c),
+        Tool::NetClick(what) => net_highlight::hint(*what),
         Tool::BoardArrange(_) => {
             "Arrange Within Rectangle · click two opposite corners · right-click / Esc back".into()
         }

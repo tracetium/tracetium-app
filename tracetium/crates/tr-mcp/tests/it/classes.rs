@@ -97,7 +97,8 @@ fn classes_and_pairs_are_read_as_the_model_holds_them() {
         let (gnd, p) = (b.net("GND"), b.net("DP_P"));
         b.add_net_class("Power", vec![gnd]);
         b.add_net_class("Mixed", vec![p, gnd]);
-        b.add_net_class("Empty", Vec::new());
+        let bus = b.add_net_class("Empty", Vec::new());
+        b.net_class_mut(bus).unwrap().absent = vec!["D3".into()];
         assert!(b.add_to_diff_pair_class("Fast", "DP"));
     });
     let rev = {
@@ -157,6 +158,9 @@ fn classes_and_pairs_are_read_as_the_model_holds_them() {
         ["DP_P", "GND"]
     );
     assert!(names(&class(&r, "net", "Empty")["members"]).is_empty());
+    let absent = |class_name: &str| class(&r, "net", class_name)["members_without_net"].clone();
+    assert_eq!(absent("Empty"), json!(["D3"]));
+    assert!(absent("Power").is_null());
     assert_eq!(
         names(&class(&r, "component", "Passives")["members"]),
         ["R1"]

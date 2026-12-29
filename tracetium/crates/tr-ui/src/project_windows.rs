@@ -100,6 +100,7 @@ impl TracetiumApp {
             board_info,
             net_lengths,
             stitching,
+            fanout,
             edit_net,
             place_image,
             footprint_model,
@@ -156,8 +157,11 @@ impl TracetiumApp {
             prj_end,
             entry_sync,
             sheet_choice,
+            make_schlib,
             param_manager,
             lib_update,
+            variants_window,
+            variants_undo,
             // what stays: `STAYS` in the test below
             ..
         } = self;
@@ -200,6 +204,7 @@ impl TracetiumApp {
         close_of(pour_manager, gone, |w| &w.doc);
         close_of(board_info, gone, |w| &w.doc);
         close_of(net_lengths, gone, |w| &w.doc);
+        close_of(fanout, gone, |w| &w.doc);
         close_of(edit_net, gone, |w| &w.doc);
         close_of(&mut stitching.window, gone, |w| &w.doc);
         stitching.forget(match gone {
@@ -282,7 +287,10 @@ impl TracetiumApp {
         *prj_end = None;
         *entry_sync = None;
         *sheet_choice = None;
+        *make_schlib = None;
         *param_manager = None;
+        *variants_window = None;
+        *variants_undo = None;
     }
 
     /// Snap guides are selected by document name and row: the next project's board must not inherit the rows.
@@ -366,6 +374,7 @@ impl TracetiumApp {
                 .as_ref()
                 .is_some_and(|w| !w.executed && !w.rows.is_empty());
             let parameters = self.param_manager.as_ref().is_some_and(|w| w.pending());
+            let variants = self.variants_window.as_ref().is_some_and(|w| w.pending());
             let nets = self.net_match.as_ref().is_some_and(|w| !w.pairs.is_empty());
             for (on, title) in [
                 (annotate, "Annotate"),
@@ -374,6 +383,7 @@ impl TracetiumApp {
                 (options, "Project Options"),
                 (nets, "Match Nets"),
                 (parameters, crate::param_manager::LABEL),
+                (variants, crate::variants::TITLE),
             ] {
                 if on {
                     out.push(title.to_string());

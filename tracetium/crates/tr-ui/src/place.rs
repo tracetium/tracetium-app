@@ -896,6 +896,48 @@ pub fn add_footprint(ed: &mut SheetEditor, part: SchId, name: &str) -> bool {
     true
 }
 
+/// What gives `part` the footprint `name`: its current PCB model renamed, else its first PCB model (`next` as for
+/// [`footprint_model`]). (Changed objects, new objects); both empty when the part has this footprint already.
+pub(crate) fn footprint_change(
+    sheet: &tr_model::sch::Sheet,
+    part: SchId,
+    name: &str,
+    next: u32,
+) -> (Option<SchObject>, Vec<SchObject>) {
+    match current_footprint(sheet, part) {
+        Some((_, before)) if before == name => (None, Vec::new()),
+        Some((model, _)) => {
+            let mut m = sheet.get(model).cloned();
+            if let Some(m) = &mut m {
+                m.props.set("ModelName", name.to_string());
+            }
+            (m, Vec::new())
+        }
+        None => (None, footprint_model(sheet, part, name, "", next)),
+    }
+}
+
+/// Accepting Properties › Footprint of several selected parts: every part of `parts` gets the footprint `name`
+/// (trimmed), as ONE undo step "Change Footprint". Returns how many parts changed; 0 also when no file can hold the
+/// name ([`clip_text`]).
+pub fn set_footprints(ed: &mut SheetEditor, parts: &[SchId], name: &str) -> usize {
+    let Some(name) = clip_text(name) else {
+        return 0;
+    };
+    let (mut changed, mut added, mut n) = (Vec::new(), Vec::new(), 0);
+    for part in parts {
+        let next = (ed.sheet.objects.len() + added.len()) as u32;
+        let (model, new) = footprint_change(&ed.sheet, *part, &name, next);
+        n += usize::from(model.is_some() || !new.is_empty());
+        changed.extend(model);
+        added.extend(new);
+    }
+    if n > 0 {
+        ed.change_and_add(changed, added, "Change Footprint");
+    }
+    n
+}
+
 /// Click of Place › Net Label.
 pub fn net_label(ed: &mut SheetEditor, at: Point, name: &str) -> SchId {
     let (o, label) = net_label_object(at, name);

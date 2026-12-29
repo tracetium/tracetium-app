@@ -29,6 +29,13 @@ pub const KEEPOUT_TRACKS: NetId = NetId(u64::MAX - 0x100);
 /// Pseudo net of keep-out walls that restrict vias only: they never interact with tracks.
 pub const KEEPOUT_VIAS: NetId = NetId(u64::MAX - 0x101);
 
+/// Pseudo net of keep-out primitives (tracks, arcs, fills, regions of the board) that forbid tracks but no vias.
+/// Unlike a wall such an object keeps the clearance the rules give a net-less object of its kind, as with [`NO_NET`].
+pub const KEEPOUT_PRIM_TRACKS: NetId = NetId(u64::MAX - 0xFE);
+
+/// Pseudo net of keep-out primitives that forbid vias but no tracks, see [`KEEPOUT_PRIM_TRACKS`].
+pub const KEEPOUT_PRIM_VIAS: NetId = NetId(u64::MAX - 0xFF);
+
 /// A wall net ([`FIXED_NET`], [`KEEPOUT_TRACKS`], [`KEEPOUT_VIAS`]).
 pub fn is_wall_net(n: NetId) -> bool {
     n == FIXED_NET || n == KEEPOUT_TRACKS || n == KEEPOUT_VIAS
@@ -41,7 +48,8 @@ pub fn net_of(n: Option<NetId>) -> NetId {
 
 /// Router net → tr-model `Option<NetId>`.
 pub fn model_net(n: NetId) -> Option<NetId> {
-    (n != NO_NET && !is_wall_net(n)).then_some(n)
+    let keepout = n == KEEPOUT_PRIM_TRACKS || n == KEEPOUT_PRIM_VIAS;
+    (n != NO_NET && !is_wall_net(n) && !keepout).then_some(n)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -138,12 +146,18 @@ impl Item {
         }
     }
 
+    /// A keep-out that forbids vias only: no obstacle for tracks.
+    pub fn ignores_tracks(&self) -> bool {
+        matches!(self.net, KEEPOUT_VIAS | KEEPOUT_PRIM_VIAS)
+    }
+
     pub fn shares_layer(&self, o: &Item) -> bool {
-        // kind-restricted keep-out walls (run 68) ignore the other kind of copper
+        // kind-restricted keep-outs (run 68) ignore the other kind of copper
         if self.net.0 >= KEEPOUT_VIAS.0 || o.net.0 >= KEEPOUT_VIAS.0 {
             let via = |it: &Item| matches!(it.shape, Shape::Via { .. });
             let skip = |w: &Item, x: &Item| {
-                (w.net == KEEPOUT_TRACKS && via(x)) || (w.net == KEEPOUT_VIAS && !via(x))
+                (matches!(w.net, KEEPOUT_TRACKS | KEEPOUT_PRIM_TRACKS) && via(x))
+                    || (w.ignores_tracks() && !via(x))
             };
             if skip(self, o) || skip(o, self) {
                 return false;

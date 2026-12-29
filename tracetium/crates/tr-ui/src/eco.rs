@@ -720,6 +720,10 @@ const COL_ACTION: f32 = 62.0;
 const COL_OBJECT: f32 = 330.0;
 const COL_DOC: f32 = 130.0;
 const COL_MARK: f32 = 46.0;
+/// Room kept for the start of the Message column and the gaps between the columns.
+const MESSAGE_START: f32 = 96.0;
+/// Least height of the notes above the rows (one line and a part of the next: it can be scrolled).
+const MIN_NOTES: f32 = 28.0;
 
 /// A grid cell of a fixed width whose content starts at the left.
 fn cell<R>(ui: &mut egui::Ui, width: f32, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -1872,17 +1876,30 @@ impl crate::TracetiumApp {
                         }
                     });
                 }
-                for n in &w.notes {
-                    ui.label(n);
+                // many warnings of the schematic scroll: the rows and the buttons below them keep their place
+                if !w.notes.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .id_salt("eco_notes")
+                        .max_height((ui.available_height() * 0.25).max(MIN_NOTES))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for n in &w.notes {
+                                ui.label(n);
+                            }
+                        });
                 }
                 let row_h = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+                // in a narrow window the objects give way, so that the message starts inside it and no line is wider
+                // than the window (it would take the Close button at the right end along)
+                let others = COL_ENABLE + 18.0 + COL_ACTION + COL_DOC + 2.0 * COL_MARK + MESSAGE_START;
+                let col_object = (ui.available_width() - others).clamp(80.0, COL_OBJECT);
                 // column titles
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for (wd, t) in [
                         (COL_ENABLE + 18.0, "Enable"),
                         (COL_ACTION, "Action"),
-                        (COL_OBJECT, "Affected Object"),
+                        (col_object, "Affected Object"),
                         (COL_DOC, "Affected Document"),
                         (COL_MARK, "Check"),
                         (COL_MARK, "Done"),
@@ -1914,7 +1931,9 @@ impl crate::TracetiumApp {
                 let avail = ui.available_height() - footer;
                 egui::ScrollArea::vertical()
                     .id_salt("eco_rows")
-                    .max_height(avail.max(120.0))
+                    // (a low window has few rows, never a button row outside of it)
+                    .min_scrolled_height(0.0)
+                    .max_height(avail.max(row_h))
                     .auto_shrink([false, false])
                     .show_rows(ui, row_h, lines.len(), |ui, range| {
                         for line in &lines[range] {
@@ -1983,7 +2002,7 @@ impl crate::TracetiumApp {
                                                     .selectable(false),
                                             )
                                         });
-                                        let obj = cell(ui, COL_OBJECT, row_h, |ui| {
+                                        let obj = cell(ui, col_object, row_h, |ui| {
                                             ui.add(
                                                 egui::Button::selectable(
                                                     selected,

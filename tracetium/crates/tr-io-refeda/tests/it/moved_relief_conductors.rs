@@ -360,6 +360,35 @@ fn a_component_flipped_there_and_back_is_saved_with_unmoved_conductors() {
     assert_eq!(reports(&out), [""; 0]);
 }
 
+/// The deleted pad leaves the file before the records of the flipped component are looked for, so their numbers differ.
+#[test]
+fn a_pad_deleted_in_front_of_a_flipped_component_in_one_save() {
+    let t = Tmp::new("moved_delete_flip");
+    let two = [(1, 0.25), (3, 0.5)];
+    let own = on_pad(&on_pad(&t.sample(), 1, MOVED), SMD_PAD, MOVED);
+    let own = on_via(&own, MOVED);
+    let list = [
+        at("Pad", 1, "TOP", &two),
+        at("Pad", SMD_PAD, "TOP", &two),
+        at("Via", 0, "TOP", &two),
+    ];
+    let file = with_reliefs(&own, 3, &stream_of(&list));
+    let mut b = BoardBuilder::from_board(read(&file));
+    let (first, flipped) = (pad_id(b.board(), 0), pad_id(b.board(), 1));
+    let c = b.board().pad(flipped).unwrap().component.unwrap();
+    let x = b.board().component(c).unwrap().position.x;
+    b.remove(first);
+    b.flip_component(c, x);
+    let out = t.save(b.board(), &file).unwrap();
+    let left = [at("Pad", SMD_PAD - 1, "TOP", &two), list[2].clone()];
+    assert_eq!(streams(&out)[DATA], stream_of(&left));
+    assert_eq!(
+        (of_pad(&out, 0), of_pad(&out, SMD_PAD - 1), of_via(&out)),
+        (vec![], points(&two), points(&two))
+    );
+    assert_eq!(reports(&out), [""; 0]);
+}
+
 /// No command changes the places; were there one, the file would have to follow.
 #[test]
 fn changed_places_are_not_dropped_silently() {

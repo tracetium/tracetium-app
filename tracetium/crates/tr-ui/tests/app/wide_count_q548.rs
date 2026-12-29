@@ -173,6 +173,7 @@ fn the_file_menu_saves_an_opened_board_whose_texts_have_a_zero_place() {
     assert_eq!(good[at..at + 8], [0, 0, 0, 0x80, 0, 0, 0, 0x80]);
     let mut old = good.clone();
     old[at..at + 8].fill(0);
+    old[at + 12..at + 20].fill(0); // the alignment point the same writer left at zero
     let mut c = cfb::open_rw(&pcb).unwrap();
     std::io::Write::write_all(&mut c.create_stream("/Texts6/Data").unwrap(), &old).unwrap();
     c.flush().unwrap();

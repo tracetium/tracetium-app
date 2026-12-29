@@ -1434,64 +1434,6 @@ impl BoardBuilder {
         self.b.rule_tented_pads.insert(id);
         self
     }
-    /// Re-derive what primitives take from the SolderMaskExpansion rules after the rules changed (since 0.25.0):
-    /// the tenting of every via whose mask follows the rules ([`Board::via_tenting_by_rule`]) and the opening of
-    /// every pad whose mask follows the rules ([`Board::pad_tented_by_rule`]: tented = no opening, else the rule's
-    /// opening again). The file readers bake both into the primitives when a board is read, so an edit of the mask
-    /// rules (value of the tenting keys, scope, priority, enabled, a new or removed rule) must be followed by this
-    /// call – a saved file re-reads exactly as the board then is. Returns how many primitives changed.
-    pub fn refresh_rule_tenting(&mut self) -> usize {
-        let mut changed = 0;
-        let vias: Vec<(ViaId, (bool, bool))> = self
-            .b
-            .vias
-            .iter()
-            .filter(|v| v.solder_mask == Expansion::FromRules)
-            .map(|v| (v.id, self.b.via_tenting_by_rule(v)))
-            .filter(|(id, t)| {
-                self.b
-                    .via(*id)
-                    .is_some_and(|v| (v.tented_top, v.tented_bottom) != *t)
-            })
-            .collect();
-        for (id, (top, bottom)) in vias {
-            if let Some(v) = self.via_mut(id) {
-                v.tented_top = top;
-                v.tented_bottom = bottom;
-                changed += 1;
-            }
-        }
-        let pads: Vec<(PadId, bool)> = self
-            .b
-            .pads
-            .iter()
-            .filter(|p| {
-                p.solder_mask == Expansion::FromRules
-                    || p.solder_mask == Expansion::None && self.b.rule_tented_pads.contains(&p.id)
-            })
-            .map(|p| (p.id, self.b.pad_tented_by_rule(p)))
-            .collect();
-        for (id, tented) in pads {
-            let was = self.b.rule_tented_pads.contains(&id);
-            if tented == was {
-                continue;
-            }
-            if let Some(p) = self.pad_mut(id) {
-                p.solder_mask = if tented {
-                    Expansion::None
-                } else {
-                    Expansion::FromRules
-                };
-                changed += 1;
-            }
-            if tented {
-                self.b.rule_tented_pads.insert(id);
-            } else {
-                self.b.rule_tented_pads.remove(&id);
-            }
-        }
-        changed
-    }
     /// Add a dimension object (read-only graphics).
     pub fn push_dimension(&mut self, d: Dimension) -> &mut Self {
         self.b.dimensions.push(d);
@@ -1649,6 +1591,7 @@ impl BoardBuilder {
             hide_connections: false,
             keep_loops: false,
         });
+        self.join_absent_class_members(id);
         id
     }
     pub fn add_net_class(&mut self, name: &str, nets: Vec<NetId>) -> NetClassId {
@@ -1657,6 +1600,7 @@ impl BoardBuilder {
             id,
             name: name.into(),
             nets,
+            absent: Vec::new(),
         });
         id
     }
@@ -2837,7 +2781,16 @@ impl BoardBuilder {
                     self.remove(ObjectId(o));
                 }
             }
-            ObjKind::Pad => drop(b.pads.remove(PadId(raw))),
+            ObjKind::Pad => {
+                let p = PadId(raw);
+                b.pads.remove(p);
+                // the regions of its custom shape go with it (Q-518)
+                let shape = b.regions.iter().filter(|r| r.pad == Some(p));
+                let shape: Vec<RegionId> = shape.map(|r| r.id).collect();
+                for r in shape {
+                    self.remove(r);
+                }
+            }
             ObjKind::Track => drop(b.tracks.remove(TrackId(raw))),
             ObjKind::Arc => drop(b.arcs.remove(ArcId(raw))),
             ObjKind::Via => drop(b.vias.remove(ViaId(raw))),
@@ -2884,6 +2837,8 @@ mod hand_placed;
 #[cfg(test)]
 #[path = "board_plane_tests.rs"]
 mod plane_connection_tests;
+#[path = "board_tenting.rs"]
+mod tenting;
 
 /// Description of a copper object for rule resolution without an object id (since 0.6.0, LRT request 15) – e.g. a
 /// track the router is drawing. `ObjDesc::of(board, id)` describes an existing object exactly as

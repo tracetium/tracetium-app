@@ -412,6 +412,8 @@ fn a_kicad_project_gets_values_edited_but_no_columns() {
     let prj = d.join("demo.kicad_pro");
     std::fs::write(&prj, "{\n  \"meta\": {\n    \"version\": 1\n  }\n}\n").unwrap();
     let mut h = harness(&prj);
+    // the footprint is one of the fields here: one column, no second one for PCB models
+    assert_eq!(h.query_all_by_label("Column Footprint").count(), 1);
     assert!(!enabled(&h, "Add Column…"));
     click(&mut h, "Column menu Datasheet");
     assert!(!enabled(&h, "Rename Column…") && !enabled(&h, "Remove Column"));
@@ -425,6 +427,185 @@ fn a_kicad_project_gets_values_edited_but_no_columns() {
     let mut p = tr_ui::project::OpenProject::open(&prj).unwrap();
     let s = p.load("load.kicad_sch").unwrap();
     assert!(params(s, "R4").contains(&"Comment=5k6".to_string()));
+}
+
+/// Records of a sheet with four parts: U1 with a current and another PCB model, U2 with one, U3 with an empty list of
+/// models and U4 with none. U4 has a parameter named Footprint.
+const FOOTPRINT_RECORDS: [&str; 15] = [
+    "|RECORD=1|Location.X=300|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=A|UniqueID=FOOTPR01",
+    "|RECORD=34|OwnerIndex=1|Location.X=320|Location.Y=305|Text=U1|Name=Designator|Color=8388608",
+    "|RECORD=44|OwnerIndex=1",
+    "|RECORD=45|OwnerIndex=3|ModelName=OTHER|ModelType=PCBLIB|UniqueID=MODELS01",
+    "|RECORD=45|OwnerIndex=3|ModelName=R0603|ModelType=PCBLIB|IsCurrent=T|UniqueID=MODELS02",
+    "|RECORD=1|Location.X=500|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=B|UniqueID=FOOTPR02",
+    "|RECORD=34|OwnerIndex=6|Location.X=520|Location.Y=305|Text=U2|Name=Designator|Color=8388608",
+    "|RECORD=44|OwnerIndex=6",
+    "|RECORD=45|OwnerIndex=8|ModelName=R0805|ModelType=PCBLIB|IsCurrent=T|UniqueID=MODELS03",
+    "|RECORD=1|Location.X=700|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=C|UniqueID=FOOTPR03",
+    "|RECORD=34|OwnerIndex=10|Location.X=720|Location.Y=305|Text=U3|Name=Designator|Color=8388608",
+    "|RECORD=44|OwnerIndex=10",
+    "|RECORD=1|Location.X=900|Location.Y=300|CurrentPartId=1|PartCount=2|LibReference=D|UniqueID=FOOTPR04",
+    "|RECORD=34|OwnerIndex=13|Location.X=920|Location.Y=305|Text=U4|Name=Designator|Color=8388608",
+    "|RECORD=41|OwnerIndex=13|Location.X=920|Location.Y=280|Text=SOT23|Name=Footprint|Color=8388608",
+];
+
+/// Designator → (current footprint, number of PCB models) of every part.
+fn footprints(s: &Sheet) -> Vec<(String, Option<String>, usize)> {
+    s.of_kind(SchKind::Component)
+        .map(|c| {
+            let des = s.children(c.id).find(|o| o.kind == SchKind::Designator);
+            let lists = s
+                .children(c.id)
+                .filter(|o| o.kind == SchKind::ImplementationList);
+            let models = lists.flat_map(|l| s.children(l.id)).count();
+            let fp = tr_ui::place::current_footprint(s, c.id).map(|f| f.1);
+            (des.unwrap().text.clone(), fp, models)
+        })
+        .collect()
+}
+
+fn list(v: &[(&str, &str, usize)]) -> Vec<(String, Option<String>, usize)> {
+    v.iter()
+        .map(|(d, f, n)| {
+            let f = (!f.is_empty()).then(|| f.to_string());
+            (d.to_string(), f, *n)
+        })
+        .collect()
+}
+
+/// The Footprint column: the current PCB model of each part, a new one for a part without, one undo step per sheet,
+/// saved and read back. The other model and a parameter of the same name stay as they are.
+#[test]
+fn the_footprint_column_edits_the_pcb_models() {
+    let prj = project("footprint");
+    let d = prj.parent().unwrap();
+    tr_io_refeda::sample::write_schdoc_records(&d.join(CHILD), &FOOTPRINT_RECORDS).unwrap();
+    let before = list(&[
+        ("U1", "R0603", 2),
+        ("U2", "R0805", 1),
+        ("U3", "", 0),
+        ("U4", "", 0),
+    ]);
+    assert_eq!(footprints(&read(&prj, CHILD)), before);
+    let mut h = harness(&prj);
+    for cell in [
+        "U1 Footprint: R0603",
+        "U2 Footprint: R0805",
+        "U3 Footprint: (none)",
+        "U4 Footprint: (none)",
+        "U4 Footprint (parameter): SOT23",
+        "C1 Footprint: (none)",
+    ] {
+        assert_eq!(h.query_all_by_label(cell).count(), 1, "{cell}");
+    }
+    // the column is neither renamed nor removed, and no parameter takes its name
+    assert!(!has(&h, "Column menu Footprint"));
+    let m = h.state_mut().param_manager.as_mut().unwrap();
+    assert!(m.add_column("footprint", "").is_err());
+    // an empty name is refused, spaces around a name are not kept
+    click(&mut h, "U1 Footprint: R0603");
+    typed(&mut h, " ");
+    enter(&mut h);
+    key(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(has(&h, "U1 Footprint: R0603"));
+    for (cell, name) in [
+        ("U1 Footprint: R0603", " LED "),
+        ("U2 Footprint: R0805", "LED"),
+        ("U3 Footprint: (none)", "LED"),
+        ("U4 Footprint: (none)", "LED"),
+        ("C1 Footprint: (none)", "C0603"),
+    ] {
+        click(&mut h, cell);
+        typed(&mut h, name); // the next click takes it over
+    }
+    click(&mut h, "OK");
+    let line = "Parameter Manager: 5 footprints changed on 2 sheets";
+    assert!(
+        h.state().messages.iter().any(|m| m.starts_with(line)),
+        "{:?}",
+        h.state().messages
+    );
+    let after = list(&[
+        ("U1", "LED", 2),
+        ("U2", "LED", 1),
+        ("U3", "LED", 1),
+        ("U4", "LED", 1),
+    ]);
+    assert_eq!(footprints(sheet(&h, CHILD)), after);
+    assert_eq!((depth(&h, TOP), depth(&h, CHILD)), (1, 1));
+    undo(&mut h, CHILD);
+    assert_eq!(footprints(sheet(&h, CHILD)), before);
+    let p = h.state_mut().project.as_mut().unwrap();
+    assert!(p.editor(CHILD).unwrap().redo());
+    h.state_mut().save_all();
+    let saved = read(&prj, CHILD);
+    assert_eq!(footprints(&saved), after);
+    assert_eq!(params(&saved, "U4"), ["Footprint=SOT23"]);
+    assert_eq!(footprints(&read(&prj, TOP)), list(&[("C1", "C0603", 1)]));
+}
+
+/// Several selected parts share the field Footprint in Properties: "*" while it differs, one undo step for all,
+/// also with a wire in the selection; a part without a PCB model gets one.
+#[test]
+fn several_selected_parts_get_one_footprint_in_properties() {
+    let prj = project("many");
+    let d = prj.parent().unwrap();
+    let mut records = FOOTPRINT_RECORDS.to_vec();
+    records.push("|RECORD=27|LocationCount=2|X1=300|Y1=450|X2=500|Y2=450|Color=8388608");
+    tr_io_refeda::sample::write_schdoc_records(&d.join(CHILD), &records).unwrap();
+    let mut h = harness(&prj);
+    click(&mut h, "Cancel");
+    h.state_mut().open_document(CHILD);
+    h.run();
+    let s = sheet(&h, CHILD);
+    let ids = |k| s.of_kind(k).map(|o| o.id).collect::<Vec<_>>();
+    let (parts, wires) = (ids(SchKind::Component), ids(SchKind::Wire));
+    let select = |h: &mut H, ids: &[tr_model::sch::SchId]| {
+        let p = h.state_mut().project.as_mut().unwrap();
+        p.selection.insert(CHILD.into(), ids.to_vec());
+        h.run_steps(4);
+    };
+    select(&mut h, &wires);
+    assert!(!has(&h, "Footprint"), "no part is selected");
+    select(&mut h, &parts);
+    assert!(has(&h, "4 objects selected") && has(&h, "Footprint"));
+    let field = |h: &mut H, value: &str, text: &str| {
+        let f = h
+            .get_all_by_role(egui::accesskit::Role::TextInput)
+            .find(|n| n.value().as_deref() == Some(value))
+            .unwrap_or_else(|| panic!("no field {value:?}"));
+        f.click();
+        h.run_steps(4);
+        key(h, egui::Modifiers::COMMAND, egui::Key::A);
+        typed(h, text);
+        enter(h);
+    };
+    field(&mut h, "*", "LED");
+    let all = list(&[
+        ("U1", "LED", 2),
+        ("U2", "LED", 1),
+        ("U3", "LED", 1),
+        ("U4", "LED", 1),
+    ]);
+    assert_eq!(footprints(sheet(&h, CHILD)), all);
+    assert_eq!(depth(&h, CHILD), 1);
+    // a name the file cannot hold changes nothing
+    field(&mut h, "LED", "a|b");
+    assert_eq!(footprints(sheet(&h, CHILD)), all);
+    assert_eq!(depth(&h, CHILD), 1);
+    // two parts and a wire: the third and the fourth part keep theirs
+    select(&mut h, &[parts[0], parts[1], wires[0]]);
+    assert!(has(&h, "Footprint of 2 parts"));
+    field(&mut h, "LED", "R1206");
+    let two = list(&[
+        ("U1", "R1206", 2),
+        ("U2", "R1206", 1),
+        ("U3", "LED", 1),
+        ("U4", "LED", 1),
+    ]);
+    assert_eq!(footprints(sheet(&h, CHILD)), two);
+    h.state_mut().save_all();
+    assert_eq!(footprints(&read(&prj, CHILD)), two);
 }
 
 /// A "|" would end the value in the file: the cell keeps its value, the window says why and stays open.

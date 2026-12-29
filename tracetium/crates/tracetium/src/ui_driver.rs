@@ -11,6 +11,8 @@ use egui::accesskit::{Node, NodeId, Role, Toggled};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// For so many frames a text field has to stay where it is before a pointer click goes to it.
+const STILL_FRAMES: u32 = 3;
 /// Minimum time between two scripted pointer clicks, longer than egui's double-click window (0.3 s).
 const CLICK_GAP: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -33,9 +35,8 @@ const M1_ROW_X: [f64; 20] = [
 ];
 const M1_ROW_Y: f64 = 75.438;
 /// M1 scenario step 10: what the save of PCB1 reports as added – 20 components with 2 pads, a silk line, a
-/// designator and a comment string each (120 records) and the two free pads (the 18 net records are not part of
-/// this count).
-const M1_SAVED: &str = "122 added, 0 deleted";
+/// designator and a comment string each (120 records), the two free pads and the 18 nets.
+const M1_SAVED: &str = "140 added, 0 deleted";
 
 /// The part of a canvas rect a scripted pointer may use: the canvas minus the Active Bar band at its top
 /// (tr_ui::activebar::BAR_BAND, full width – the bar is centred and its width depends on the editor).
@@ -444,6 +445,8 @@ pub struct DriverState {
     pub selected: HashMap<String, usize>,
     /// Current layer per board document (`Debug` form of the layer), set by the host after every frame.
     pub current_layer: HashMap<String, String>,
+    /// Where the target of this step was and for how many frames since (see `stands_still`).
+    still: Option<(egui::Pos2, u32)>,
     /// When the last pointer press was delivered (see [`CLICK_GAP`]).
     last_press: Option<std::time::Instant>,
     /// What the last frame painted per document, set by the host after every frame.
@@ -503,6 +506,7 @@ impl DriverState {
         DriverState {
             steps,
             timeout_frames: 600,
+            still: None,
             ..Default::default()
         }
     }
@@ -634,7 +638,18 @@ impl DriverState {
         ]
     }
 
+    /// The target of this step was at `at` in the last [`STILL_FRAMES`] frames too. A list scrolls to its target over
+    /// up to 0.3 s: on a machine with fast frames a pointer click after a few of them hits what passes by.
+    fn stands_still(&mut self, at: egui::Pos2) -> bool {
+        match &mut self.still {
+            Some((pos, frames)) if *pos == at => *frames += 1,
+            other => *other = Some((at, 0)),
+        }
+        self.still.is_some_and(|(_, frames)| frames >= STILL_FRAMES)
+    }
+
     fn finish_step(&mut self, ok: bool, detail: String) {
+        self.still = None;
         let (path, step) = self.steps[self.next].clone();
         self.log.push(StepLog {
             path,
@@ -1063,13 +1078,16 @@ impl DriverState {
                     .collect();
                 v.sort_by_key(|n| n.order);
                 match v.first().map(|n| n.rect.center()) {
-                    Some(c) => {
+                    Some(c) if self.stands_still(c) => {
                         self.queue
                             .extend(Self::click_events(c, egui::Modifiers::NONE, false));
                         self.finish_step(true, format!("at [{:.1} {:.1}]", c.x, c.y));
                     }
+                    Some(_) if timeout => {
+                        self.finish_step(false, format!("text field {t:?} never stands still"))
+                    }
                     None if timeout => self.finish_step(false, format!("no text field {t:?}")),
-                    None => {}
+                    _ => {}
                 }
             }
             s @ (Step::ScrollToField(_) | Step::ScrollTo(_)) => {
@@ -4663,6 +4681,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // QUEUE Q-325 (Q-308 step 4): ui_driver/draft_scripts.rs (G23)
         "refusedvalue" => draft_scripts::refused_value(arg),
         "schclip" => clip_scripts::sch_clip(arg),
+        "copyref" => clip_scripts::board_reference(arg), // Q-479 (G23)
         "pinplace" => lib_scripts::pin_place(arg), // Q-342 step 2 (G23)
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
         "fabview" => fab_scripts::fab_view(arg), // Q-357
@@ -4679,7 +4698,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         "xwindows" => cross_scripts::cross_windows(arg),
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
-        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
+        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "makeschlib" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
         "picklist" => sheet_grid_scripts::by_name(name, arg), // Q-397 (G23)
         "docoptions" => doc_option_scripts::doc_options(arg), // Q-347
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
@@ -6090,22 +6109,22 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 "3D view drawn on the GPU (vertex buffers + depth buffer, gpu3d)",
                 Step::WaitContains(c("0 bodies · GPU")),
             ),
-            // QUEUE Q-226 (owner report 18e, striped cylinders): the 442 triangles of the sample board's round drill
+            // QUEUE Q-226 (owner report 18e, striped cylinders): the 458 triangles of the sample board's round drill
             // walls and of the arc walls of its copper / mask sheets carry vertex normals and are shaded smoothly (the
             // flat faces stay flat)
             k(
-                "3D view: curved surfaces smooth-shaded (442 of 1444 triangles, vertex normals)",
-                Step::WaitContains(c("1444 triangles · 0 bodies · GPU")),
+                "3D view: curved surfaces smooth-shaded (458 of 1436 triangles, vertex normals)",
+                Step::WaitContains(c("1436 triangles · 0 bodies · GPU")),
             ),
             k(
-                "3D view: 442 smooth-shaded triangles",
-                Step::WaitContains(c("° · 442 smooth-shaded")),
+                "3D view: 458 smooth-shaded triangles",
+                Step::WaitContains(c("° · 458 smooth-shaded")),
             ),
             // QUEUE Q-226 (owner report 18d, copper drawn bare): both sides' copper lies under the solder-mask sheet
             // (628 triangles: dark green on laminate, lighter over copper), copper shows only at the mask openings
             k(
                 "3D view: copper under solder mask (628 solder-mask triangles)",
-                Step::WaitContains(c("442 smooth-shaded · 628 solder-mask")),
+                Step::WaitContains(c("458 smooth-shaded · 628 solder-mask")),
             ),
             k(
                 "no Active Bar in 3D",
@@ -19605,8 +19624,9 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 key("close the menu (Escape)", egui::Key::Escape),
                 k(
-                    "click a free spot inside the first pour (600,650) mil",
-                    Step::ClickWorld(pcb.clone(), 600.0, 650.0),
+                    // not on the designator of R1 at (600,640) mil: a click there selects the designator
+                    "click a free spot inside the first pour (300,650) mil",
+                    Step::ClickWorld(pcb.clone(), 300.0, 650.0),
                 ),
                 k(
                     "Properties shows the polygon pour",
@@ -21970,8 +21990,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             let pcb = c("Demo.PcbDoc");
             let gpu = || {
                 k(
-                    "3D view on the GPU: 1444 triangles, 0 bodies",
-                    Step::WaitContains(c("1444 triangles · 0 bodies · GPU")),
+                    "3D view on the GPU: 1436 triangles, 0 bodies",
+                    Step::WaitContains(c("1436 triangles · 0 bodies · GPU")),
                 )
             };
             v.extend([
