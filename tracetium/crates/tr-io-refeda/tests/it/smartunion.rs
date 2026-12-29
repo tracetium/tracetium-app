@@ -5,7 +5,7 @@ use tr_io_refeda::pcbdoc::read_pcbdoc_bytes;
 use tr_io_refeda::pcbwrite::write_pcbdoc;
 use tr_model::{mil, Board, BoardBuilder, SmartUnion};
 
-fn streams(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn streams(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut c = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
     let names: Vec<String> = c
         .walk()
@@ -22,7 +22,7 @@ fn streams(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-fn stream<'a>(s: &'a [(String, Vec<u8>)], key: &str) -> &'a [u8] {
+pub(crate) fn stream<'a>(s: &'a [(String, Vec<u8>)], key: &str) -> &'a [u8] {
     &s.iter()
         .find(|(n, _)| n.trim_start_matches('/') == key)
         .unwrap()
@@ -42,6 +42,11 @@ const UNION: &str = "|SELECTION=FALSE|LAYER=TOP|LOCKED=FALSE|UNIONINDEX=5|X1=100
 /// Synthetic file: one free union (index 1, type 2) and the rectangle union 5 whose 4 member tracks (width 10 mil,
 /// corners 100,100 – 900,700 mil inset by half the width) replace the sample's tracks.
 fn union_file() -> Vec<u8> {
+    file_with(UNION)
+}
+
+/// The same file with another record for union 5.
+pub(crate) fn file_with(record: &str) -> Vec<u8> {
     let dir = tmpdir("in");
     let p = dir.join("su.PcbDoc");
     tr_io_refeda::sample::write_sample_pcbdoc(&p).unwrap();
@@ -76,7 +81,7 @@ fn union_file() -> Vec<u8> {
     names.extend((w.len() as u32).to_le_bytes());
     names.extend(w);
     let mut unions = text_rec("|UNIONINDEX=1|UNIONTYPE=2");
-    unions.extend(text_rec(UNION));
+    unions.extend(text_rec(record));
     for (n, d) in s.iter_mut() {
         match n.trim_start_matches('/') {
             "Tracks6/Data" => *d = data.clone(),
@@ -126,7 +131,7 @@ fn reader_lists_unions_and_member_indices() {
     assert!(b.tracks().iter().all(|t| t.union_index == 5));
 }
 
-fn save(edited: &Board, file: &[u8]) -> (Board, Vec<u8>) {
+pub(crate) fn save(edited: &Board, file: &[u8]) -> (Board, Vec<u8>) {
     let dir = tmpdir("out");
     let out = dir.join("out.PcbDoc");
     write_pcbdoc(edited, file, &out).unwrap();

@@ -63,6 +63,7 @@ pub mod sch;
 pub mod shape;
 pub mod simple_scope;
 pub mod store;
+pub mod tuning;
 pub mod units;
 
 pub use board::{
