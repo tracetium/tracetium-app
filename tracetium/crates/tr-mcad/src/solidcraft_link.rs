@@ -446,6 +446,8 @@ pub struct Outline {
     pub new: Result<Contour, String>,
     /// The design has more holes in the board than the file; they are not taken over.
     pub holes: bool,
+    /// The outline in the saved file.
+    pub saved: Contour,
 }
 
 /// The outline of a board file.
@@ -862,6 +864,7 @@ impl LiveLink {
             Err(why) => Some(Outline {
                 new: Err(why),
                 holes: false,
+                saved: old.outline,
             }),
             Ok(new) => {
                 let holes = new.holes > old.holes;
@@ -872,6 +875,7 @@ impl LiveLink {
                         false => Ok(outline::like(&new.outline, &old.outline)),
                     },
                     holes,
+                    saved: old.outline.clone(),
                 })
             }
         })

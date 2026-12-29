@@ -42,6 +42,7 @@ pub mod project;
 pub mod range;
 pub mod rules;
 pub mod rules_write;
+mod sch_fields;
 pub mod sch_place;
 pub mod sch_read;
 pub mod sch_write;

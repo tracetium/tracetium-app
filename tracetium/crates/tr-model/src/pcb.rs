@@ -21,6 +21,39 @@ pub struct PrimFlags {
     /// track carrying a polygon index – border 0x000E, hatch 0x000C; N-051, measured). Since Q-121; old JSON: false.
     #[serde(default)]
     pub pour_outline: bool,
+    /// Kinds of objects a keep-out lets through ([`PrimFlags::KEEPOUT_VIA`] …; 0 = it forbids everything, as in old
+    /// JSON). The file stores the opposite, the forbidden kinds: [`PrimFlags::keepout_restrictions`].
+    #[serde(default, skip_serializing_if = "forbids_all")]
+    pub keepout_allows: u8,
+}
+
+fn forbids_all(allows: &u8) -> bool {
+    *allows == 0
+}
+
+/// The boxes "Keepout Restrictions" of the reference tool with the bits of its files (measured).
+impl PrimFlags {
+    /// Vias.
+    pub const KEEPOUT_VIA: u8 = 1;
+    /// Tracks and arcs.
+    pub const KEEPOUT_TRACK: u8 = 2;
+    /// Fills, regions, texts and poured polygons.
+    pub const KEEPOUT_COPPER: u8 = 4;
+    /// Surface-mount pads.
+    pub const KEEPOUT_SMD_PAD: u8 = 8;
+    /// Through-hole pads.
+    pub const KEEPOUT_TH_PAD: u8 = 16;
+    /// Every kind (all five boxes); the highest mask a file holds.
+    pub const KEEPOUT_ALL: u8 = 31;
+
+    /// The forbidden kinds as the file stores them.
+    pub fn keepout_restrictions(&self) -> u8 {
+        Self::KEEPOUT_ALL & !self.keepout_allows
+    }
+    /// Sets the forbidden kinds from the mask a file stores; bits above [`Self::KEEPOUT_ALL`] are dropped.
+    pub fn set_keepout_restrictions(&mut self, mask: u8) {
+        self.keepout_allows = Self::KEEPOUT_ALL & !mask;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +81,10 @@ pub struct NetClass {
     pub id: NetClassId,
     pub name: String,
     pub nets: Vec<NetId>,
+    /// Members the board has no net for, by name (QUEUE Q-487): the class of a bus `D[0..3]` lists D3 although nothing
+    /// is connected to it. They stay in the file; a net that gets such a name is a member at once.
+    #[serde(default)]
+    pub absent: Vec<String>,
 }
 
 /// Component class (RefEDA `Classes6` record with `KIND=1`, since 0.26.0): a name and the designators of its members

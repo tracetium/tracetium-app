@@ -158,3 +158,55 @@ fn a_wire_across_the_whole_coordinate_range_and_a_huge_bus_range_do_not_overflow
     let range = format!("D[{}..{}]", i64::MIN, i64::MAX);
     assert_eq!(tr_conn::bus_elements(&range), None);
 }
+
+/// PR 200 r1-3: a named harness (no directive) whose first entry is damaged gives its class of the other entry and says
+/// what was left out.
+#[test]
+fn a_damaged_entry_of_a_named_harness_is_said() {
+    let mut sh = harness_sheet(1);
+    for o in &mut sh.objects {
+        if matches!(o.kind, SchKind::ParameterSet | SchKind::Parameter) {
+            o.deleted = true;
+        }
+    }
+    let mut label = B::obj(SchKind::NetLabel, 1200.0, 300.0);
+    label.id = SchId(sh.objects.len() as u32);
+    label.text = "HNAME".into();
+    sh.objects.push(label);
+    sh.additional[1]
+        .props
+        .set("DistanceFromTop", (-HUGE).to_string());
+    let project = format!("{PRJ}[PrjClassGen]\r\nNetClassAutoNamedHarnessEnabled=1\r\n");
+    let nl = run(&[("Main.SchDoc", &sh)], &project);
+    let class = nl.classes.net_classes.iter().find(|c| c.name == "HNAME");
+    assert_eq!(
+        class.map(|c| c.members.clone()),
+        Some(vec!["E1".to_string()])
+    );
+    assert_said(&nl, "1 harness connector(s) or entries");
+}
+
+/// PR 200 r1-3: a directive with only a ClassName on such a harness says the damaged entry too.
+#[test]
+fn a_damaged_entry_under_a_class_name_directive_is_said() {
+    let mut sh = harness_sheet(1);
+    for o in &mut sh.objects {
+        if o.kind == SchKind::Parameter && o.name.trim().eq_ignore_ascii_case("Rule") {
+            o.deleted = true;
+        }
+    }
+    let set = sh.objects.iter().find(|o| o.kind == SchKind::ParameterSet);
+    let owner = set.expect("the harness has a directive").id;
+    let mut p = B::obj(SchKind::Parameter, 0.0, 0.0);
+    p.id = SchId(sh.objects.len() as u32);
+    p.owner = Some(owner);
+    p.name = "ClassName".into();
+    p.text = "HC".into();
+    sh.objects.push(p);
+    sh.additional[1]
+        .props
+        .set("DistanceFromTop", (-HUGE).to_string());
+    let nl = compiled(&sh);
+    assert!(nl.rules.is_empty());
+    assert_said(&nl, "1 harness connector(s) or entries");
+}

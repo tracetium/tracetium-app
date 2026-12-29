@@ -1,5 +1,7 @@
 //! Properties of a placed part, the rows that need more than a field: the annotation locks of the designator and of
 //! the sub-part, and the choice of the part a multi-part symbol shows. A module of its own (G22).
+use crate::propfield::{self, prop_value};
+use crate::{place, TextLimits};
 use std::collections::BTreeSet;
 use tr_edit::annotate::PartLock;
 use tr_model::sch::{SchKind, SchObject};
@@ -119,6 +121,50 @@ pub(crate) fn part_row(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, c: &Sch
         ed.modify(c.id, "Change Part", |x| x.current_part = pick);
     }
     ui.end_row();
+}
+
+/// Properties of several selected objects `objs` with parts among them: the Footprint of the parts ("*" while it
+/// differs, empty while none has one). A name
+/// typed here goes to all of them as one undo step. The footprint of a `.kicad_sch` part is one of its fields, not a
+/// model, and is edited in Tools › Parameter Manager.
+pub(crate) fn many_parts(ui: &mut egui::Ui, ed: &mut tr_edit::SheetEditor, objs: &[SchObject]) {
+    let parts: Vec<_> = objs
+        .iter()
+        .filter(|o| o.kind == SchKind::Component)
+        .collect();
+    let Some(first) = parts.first() else {
+        return;
+    };
+    let ids: Vec<_> = parts.iter().map(|o| o.id).collect();
+    let salt = (first.id.0, ids.len());
+    egui::Grid::new(("sch_parts", salt))
+        .num_columns(2)
+        .show(ui, |ui| {
+            if parts.len() == objs.len() {
+                ui.label("Footprint");
+            } else {
+                let s = if parts.len() == 1 { "" } else { "s" };
+                ui.label(format!("Footprint of {} part{s}", parts.len()));
+            }
+            if crate::kicad::is_kicad_document(&ed.sheet.file_name) {
+                ui.label("–").on_hover_text(
+                    "A field of each part here – Tools › Parameter Manager… lists it for all parts",
+                );
+                ui.end_row();
+                return;
+            }
+            let has = |id| place::current_footprint(&ed.sheet, id).map_or(String::new(), |f| f.1);
+            let name = has(ids[0]);
+            let same = ids[1..].iter().all(|id| has(*id) == name);
+            let shown = if same { name.as_str() } else { "*" };
+            let typed = prop_value(ui, ("pfoots", salt), shown, "Footprint", |t| {
+                propfield::text_of_many(t.trim(), true, TextLimits::NAME)
+            });
+            if let Some(Some(t)) = typed {
+                place::set_footprints(ed, &ids, &t);
+            }
+            ui.end_row();
+        });
 }
 
 /// The text of a locked field, read-only.

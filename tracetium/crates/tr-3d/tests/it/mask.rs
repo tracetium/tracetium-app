@@ -349,3 +349,137 @@ fn via_openings_follow_side_rules() {
     assert!(open("Top Solder", 0.34) && !open("Top Solder", 0.36));
     assert!(open("Bottom Solder", 0.39) && !open("Bottom Solder", 0.41));
 }
+
+/// Area (mm²) of the merged regions of a layer.
+fn region_area(l: &LayerShapes) -> f64 {
+    use tr_3d::brep::signed_area;
+    l.items
+        .iter()
+        .map(|(p, _)| {
+            signed_area(&p[0]).abs() - p[1..].iter().map(|h| signed_area(h).abs()).sum::<f64>()
+        })
+        .sum()
+}
+
+/// A drill goes through all copper of the layer, not only through its own land: a track that ends in a via or a pad
+/// and copper poured over them used to close the hole. The expected area is counted by hand.
+#[test]
+fn drills_go_through_tracks_and_poured_copper() {
+    use std::f64::consts::PI;
+    use tr_model::{mm, Contour, Hole, PadShape, Point, PourSettings, Rect, Shape};
+    let p = Point::mm;
+    let mut bb = tr_model::Board::builder(2, mm(1.6));
+    bb.outline(synth::rounded_contour(40.0, 20.0, 1.0));
+    let (top, bot) = (Layer::Copper(0), Layer::Copper(1));
+    let area = Contour::rect(Rect::new(p(2.0, 2.0), p(30.0, 18.0)));
+    for l in [top, bot] {
+        let g = bb.add_polygon("GND", l, area.clone(), None, PourSettings::default());
+        bb.polygon_mut(g).unwrap().fill = Some(vec![Shape::new(area.clone())]);
+    }
+    // in the poured copper: a via, a pad turned by 30° with a slot, a pad as large as its drill
+    bb.add_via(p(6.0, 10.0), mm(0.6), mm(0.3), None);
+    let mut slot = Hole::round(mm(0.8), true);
+    slot.kind = tr_model::HoleKind::Slot {
+        length: mm(2.0),
+        rotation: 0.0,
+    };
+    let s = bb.add_th_pad(
+        None,
+        "S",
+        p(12.0, 10.0),
+        PadShape::round(mm(3.0)),
+        slot,
+        None,
+    );
+    bb.pad_mut(s).unwrap().rotation = 30.0;
+    let mount = |bb: &mut tr_model::BoardBuilder, x: f64| {
+        let hole = Hole::round(mm(3.2), false);
+        bb.add_th_pad(None, "M", p(x, 10.0), PadShape::round(mm(3.2)), hole, None);
+    };
+    mount(&mut bb, 20.0);
+    // beside it: the same mounting hole alone and a via with a track through it
+    mount(&mut bb, 34.0);
+    bb.add_via(p(34.0, 5.0), mm(0.6), mm(0.3), None);
+    bb.add_track(top, p(33.0, 5.0), p(35.0, 5.0), mm(0.4), None);
+    // a cut-out of the board in the poured copper
+    bb.add_cutout(Contour::rect(Rect::new(p(24.0, 4.0), p(26.0, 5.0))));
+    let b = bb.build();
+    let loops = board_spec(&b, &ModelExportOptions::default()).0.loops();
+    let (ls, rep) = layer_shapes_on(&b, &loops, 1.6, &opts());
+    assert_eq!((rep.pad_no_land, rep.pad_hole_outside), (4, 0));
+    let hole = |d: f64| PI * d * d / 4.0;
+    let slot = 1.2 * 0.8 + hole(0.8);
+    let poured = 28.0 * 16.0 - hole(0.3) - slot - hole(3.2) - 2.0;
+    // ring and track: disc 0.6 ∪ stadium 0.4 wide, minus the drill
+    let (r, h) = (0.3f64, 0.2f64);
+    let common = 2.0 * (h * (r * r - h * h).sqrt() + r * r * (h / r).asin());
+    let ring = hole(0.6) - hole(0.3);
+    let track = 2.0 * 0.4 + hole(0.4) - common;
+    for (name, want) in [
+        ("Top Layer", poured + ring + track),
+        ("Bottom Layer", poured + ring),
+    ] {
+        let cu = by_name(&ls, name);
+        for q in [
+            [6.0, 10.0],
+            [12.0, 10.0],
+            [12.0 + 0.8 * 0.75f64.sqrt(), 10.4],
+            [20.0, 10.0],
+            [21.55, 10.0],
+            [34.0, 10.0],
+            [34.0, 5.0],
+            [25.0, 4.5],
+        ] {
+            for l in ls.iter().filter(|l| (l.z0 < 0.8) == (cu.z0 < 0.8)) {
+                assert!(!covers(l, q), "{} closes the hole at {q:?}", l.name);
+            }
+        }
+        assert!(covers(cu, [6.2, 10.0]) && covers(cu, [21.7, 10.0]));
+        let got = region_area(cu);
+        assert!((got - want).abs() < 2e-3, "{name}: {got} mm², want {want}");
+    }
+    // the walls stay round: the drill is an arc, not a chain of chords
+    let arcs = |l: &LayerShapes| {
+        l.items
+            .iter()
+            .flat_map(|(p, _)| &p[1..])
+            .filter(|h| h.iter().any(|s| matches!(s, tr_3d::brep::Seg::Arc { .. })))
+            .count()
+    };
+    assert_eq!(arcs(by_name(&ls, "Bottom Layer")), 4);
+    let (meshes, _) = layer_art_on(&b, &loops, 1.6, &opts());
+    for l in &meshes {
+        assert_eq!(l.mesh.open_edges(), 0, "{} not closed", l.name);
+    }
+}
+
+/// Drills the board itself does not have: a blind via opens the copper of the layer it starts on and leaves the other
+/// side alone, and a drill left out of the board because it crosses another one still goes through the copper.
+#[test]
+fn drills_missing_in_the_board_still_open_the_copper() {
+    use tr_model::{mm, Contour, Hole, PadShape, Point, Rect};
+    let p = Point::mm;
+    let mut bb = tr_model::Board::builder(4, mm(1.6));
+    bb.outline(synth::rounded_contour(20.0, 10.0, 1.0));
+    for l in [Layer::Copper(0), Layer::Copper(3)] {
+        bb.add_fill(l, p(1.0, 1.0), p(19.0, 9.0), 0.0, None);
+    }
+    bb.add_via_span(p(4.0, 5.0), mm(0.6), mm(0.3), 0, 1, None);
+    for x in [10.0, 10.8] {
+        let hole = Hole::round(mm(1.0), true);
+        bb.add_th_pad(None, "1", p(x, 5.0), PadShape::round(mm(1.6)), hole, None);
+    }
+    bb.add_cutout(Contour::rect(Rect::new(p(14.0, 4.0), p(15.0, 5.0))));
+    let b = bb.build();
+    let loops = board_spec(&b, &ModelExportOptions::default()).0.loops();
+    assert_eq!(loops.len(), 3, "outline, cut-out and one drill");
+    let (ls, _) = layer_shapes_on(&b, &loops, 1.6, &opts());
+    let (top, bottom) = (&ls[0], &ls[1]);
+    assert!(!covers(top, [4.0, 5.0]) && covers(bottom, [4.0, 5.0]));
+    for l in [top, bottom] {
+        for x in [9.6, 10.4, 11.2, 14.5] {
+            assert!(!covers(l, [x, 4.99]), "{} at {x}", l.name);
+        }
+        assert!(covers(l, [9.4, 5.0]) && covers(l, [11.4, 5.0]));
+    }
+}

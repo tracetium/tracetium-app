@@ -117,12 +117,14 @@ pub(super) fn manual_strings(orig: &Board, e: &Board, a: &AddComp) -> Vec<&'stat
 }
 
 /// The record `r` of a copied text `id`, moved with its component already, gets the place it has when it was placed by
-/// hand. Everything else of the record stays, the font too.
-pub(super) fn place_copied(r: &mut [u8], e: &Board, id: tr_model::TextId) -> crate::Result<()> {
+/// hand. Everything else of the record stays, the font too. True when it is aligned anew
+/// ([`text_place::alignment_follows`]).
+pub(super) fn place_copied(r: &mut [u8], e: &Board, id: tr_model::TextId) -> crate::Result<bool> {
     let text = e.texts().get(id);
     let Some(x) = text.filter(|_| e.hand_placed_strings().contains(&id)) else {
-        return Ok(());
+        return Ok(false);
     };
+    let before = r.to_vec();
     let g = text_place::geometry(r)?;
     let mut put = |at: usize, bytes: &[u8]| {
         let field = g.get_mut(at..at + bytes.len());
@@ -132,8 +134,8 @@ pub(super) fn place_copied(r: &mut [u8], e: &Board, id: tr_model::TextId) -> cra
         .and(put(17, &unit(x.position.y)?))
         .and(put(27, &x.rotation.to_le_bytes()));
     written.ok_or_else(|| err("text record too short"))?;
-    text_place::stands_at_position(g);
-    Ok(())
+    text_place::moved_alone(g);
+    text_place::alignment_follows(&before, r, false)
 }
 
 /// A coordinate as the record holds it.

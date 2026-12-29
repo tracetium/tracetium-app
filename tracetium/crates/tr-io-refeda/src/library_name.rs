@@ -15,7 +15,7 @@ pub(crate) fn is_taken(streams: &[(String, Vec<u8>)], name: &str) -> bool {
 }
 
 /// Names of the compound file itself, and those the library keeps for other storages and streams.
-const KEPT: [&str; 7] = [
+pub(crate) const KEPT: [&str; 7] = [
     ".",
     "..",
     "FileHeader",

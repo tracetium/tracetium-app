@@ -1213,3 +1213,31 @@ fn an_elliptical_arc_ends_in_the_direction_of_its_angle() {
         assert_eq!(top > 248.0, over_the_top, "{from} {to}: {top}");
     }
 }
+
+/// A line of a symbol that slopes down came out as the other diagonal once its part was turned or mirrored, its ends were
+/// sorted like the corners of a rectangle (Q-488). Expected: the line goes from its first to its second end, whichever
+/// way it slopes.
+#[test]
+fn a_slanted_line_goes_between_its_own_two_ends() {
+    for (from, to) in [
+        ((1000.0, 1000.0), (1200.0, 1100.0)),
+        ((1000.0, 1100.0), (1200.0, 1000.0)),
+        ((1200.0, 1000.0), (1000.0, 1100.0)),
+    ] {
+        let mut o = at(1, SchKind::Line, from.0, from.1);
+        o.corner = Some(Point::new(mil(to.0), mil(to.1)));
+        let scene = painted(&sheet(vec![o]));
+        let near =
+            |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).abs() < 1.0 && (p.1 - q.1).abs() < 1.0;
+        let ends = scene
+            .paths
+            .iter()
+            .filter_map(|p| Some((*p.points.first()?, *p.points.last()?)));
+        let mut drawn = scene.pieces.iter().copied().chain(ends);
+        assert!(
+            drawn.any(|(a, b)| near(a, from) && near(b, to)),
+            "{from:?} {to:?}: {:?}",
+            scene.pieces
+        );
+    }
+}

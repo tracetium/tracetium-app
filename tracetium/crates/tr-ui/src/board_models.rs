@@ -101,6 +101,10 @@ pub struct BoardModels {
     pub board: Board,
     sources: BTreeMap<String, Source>,
     pub missing: Vec<Missing>,
+    /// The parts taken out by [`BoardModels::without`]: no message says that they have no model.
+    left_out: BTreeSet<String>,
+    /// How many bodies went with them.
+    pub bodies_left_out: usize,
 }
 
 impl BoardModels {
@@ -136,6 +140,8 @@ impl BoardModels {
                 board: b.board,
                 sources,
                 missing,
+                left_out: BTreeSet::new(),
+                bodies_left_out: 0,
             };
         }
         if let Some(path) = path {
@@ -161,7 +167,27 @@ impl BoardModels {
             board: board.clone(),
             sources,
             missing: Vec::new(),
+            left_out: BTreeSet::new(),
+            bodies_left_out: 0,
         }
+    }
+
+    /// The same without the parts `left_out` (designators) that a variant does not fit – Q-494.
+    pub fn without(mut self, left_out: &BTreeSet<String>) -> BoardModels {
+        if let Some(b) = crate::variants::board_without_bodies(&self.board, left_out) {
+            let ids = |b: &Board| -> BTreeSet<String> {
+                let all = b.bodies().iter();
+                all.filter_map(|b| step_model(b).map(String::from))
+                    .collect()
+            };
+            let (before, now) = (ids(&self.board), ids(&b));
+            self.sources
+                .retain(|id, _| now.contains(id) || !before.contains(id));
+            self.bodies_left_out = self.board.bodies().len() - b.bodies().len();
+            self.board = b;
+        }
+        self.left_out = left_out.clone();
+        self
     }
 
     /// Reads the board document `board` of the project `project_file` from the disk.
@@ -330,7 +356,7 @@ impl BoardModels {
             .board
             .components()
             .iter()
-            .filter(|c| !shown.contains(&c.id))
+            .filter(|c| !shown.contains(&c.id) && !self.left_out.contains(&c.designator))
             .map(|c| c.designator.clone())
             .collect();
         v.sort_by(|a, b| natural_cmp(a, b));

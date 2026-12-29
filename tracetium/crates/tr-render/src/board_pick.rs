@@ -101,7 +101,7 @@ pub fn object_box(board: &Board, id: ObjectId) -> Rect {
         Some(ObjKind::Text) => board
             .texts()
             .get(tr_model::TextId(id.0))
-            .map(text_box)
+            .map(|t| string_box(t, &crate::board::shown_text(board, t)))
             .unwrap_or(Rect::EMPTY),
         Some(ObjKind::Region) => board
             .regions()
@@ -178,7 +178,17 @@ pub fn fill_box(f: &tr_model::Fill) -> Rect {
 /// Bounding box of a free text: the box [`pick_board`] picks (anchor bottom-left, to the left when mirrored, about
 /// 0.75 × height per character) turned by the rotation about the anchor.
 pub fn text_box(t: &tr_model::Text) -> Rect {
-    let w = (t.text.chars().count().max(1) as f64 * t.height as f64 * 0.75) as i64;
+    string_box(t, &t.text)
+}
+
+/// Width of the string `shown` at the height of `t`: about 0.75 × height per character.
+fn string_width(t: &tr_model::Text, shown: &str) -> i64 {
+    (shown.chars().count().max(1) as f64 * t.height as f64 * 0.75) as i64
+}
+
+/// [`text_box`] of the string the board shows for `t` (".Designator" of a component shows its designator).
+fn string_box(t: &tr_model::Text, shown: &str) -> Rect {
+    let w = string_width(t, shown);
     let w = if t.mirrored { -w } else { w };
     let (s, co) = t.rotation.to_radians().sin_cos();
     let at = |x: i64, y: i64| {
@@ -232,9 +242,9 @@ fn in_ring(p: Point, ring: &[Point]) -> bool {
     inside
 }
 
-/// Is `p` on the box of the string `t` ([`text_box`] before it is turned)?
-fn text_hit(t: &tr_model::Text, p: Point, tol: Coord) -> bool {
-    let w = (t.text.chars().count().max(1) as f64 * t.height as f64 * 0.75) as i64;
+/// Is `p` on the box of the string `t` shows ([`string_box`] before it is turned)?
+fn text_hit(board: &Board, t: &tr_model::Text, p: Point, tol: Coord) -> bool {
+    let w = string_width(t, &crate::board::shown_text(board, t));
     let (s, co) = (-t.rotation).to_radians().sin_cos();
     let (dx, dy) = ((p.x - t.position.x) as f64, (p.y - t.position.y) as f64);
     let (lx, ly) = ((dx * co - dy * s) as i64, (dx * s + dy * co) as i64);
@@ -242,9 +252,125 @@ fn text_hit(t: &tr_model::Text, p: Point, tol: Coord) -> bool {
     lx >= -tol && lx <= w + tol && ly >= -tol && ly <= t.height + tol
 }
 
-/// The object under `p` (free via > free track / arc > free pad > free text > free fill > component > edge of a free 3D
-/// body > free region, smallest component first, a component above
-/// its own designator / comment string) on visible layers.
+/// The designator or comment string of a component, as the board shows it.
+fn own_string(t: &tr_model::Text) -> bool {
+    t.component.is_some() && t.role != tr_model::TextRole::Free && !t.hidden
+}
+
+/// Free copper at `p` that `allow` accepts is drawn over a string on `layer`: over one on the bottom overlay, under one
+/// on the top overlay. (The active layer, which the view draws last, is not known here.)
+fn under_copper(
+    board: &Board,
+    p: Point,
+    layer: Layer,
+    visible: &dyn Fn(Layer) -> bool,
+    allow: &dyn Fn(ObjectId) -> bool,
+) -> bool {
+    let order = crate::board::draw_order(board);
+    let rank = |l: Layer| order.iter().position(|x| *x == l);
+    let over = |l: Layer| rank(l) > rank(layer);
+    let shown = crate::viewcfg::shown;
+    let n = board.copper_count();
+    let via = |v: &tr_model::Via| {
+        let r = i128::from(v.diameter / 2);
+        (0..n).any(|i| v.spans(i) && visible(Layer::Copper(i))) && dist2(p, v.position) <= r * r
+    };
+    let track = |t: &tr_model::Track| {
+        let r = (t.width / 2) as f64;
+        visible(t.layer) && over(t.layer) && seg_dist2(p, t.start, t.end) <= r * r
+    };
+    let arc = |a: &tr_model::Arc| {
+        let off = (dist2(p, a.center) as f64).sqrt() - a.radius as f64;
+        let on = off.abs() <= (a.width / 2) as f64 && a.bbox().contains(p);
+        visible(a.layer) && over(a.layer) && on
+    };
+    let pad = |x: &tr_model::Pad| {
+        let l = match x.stack {
+            tr_model::PadStack::Smd { layer, .. } => layer,
+            _ => Layer::MultiLayer,
+        };
+        over(l) && x.bbox().contains(p)
+    };
+    let vias = || {
+        let mut free = board.vias().iter().filter(|v| v.component.is_none());
+        over(Layer::MultiLayer) && free.any(|v| via(v) && allow(v.id.into()))
+    };
+    let tracks = || {
+        let free = |t: &&tr_model::Track| t.component.is_none() && t.pour.is_none();
+        let mut free = board.tracks().iter().filter(free);
+        free.any(|t| track(t) && allow(t.id.into()))
+    };
+    let arcs = || {
+        let mut free = board.arcs().iter().filter(|a| a.component.is_none());
+        free.any(|a| arc(a) && allow(a.id.into()))
+    };
+    let pads = || {
+        let mut free = board.pads().iter().filter(|x| x.component.is_none());
+        free.any(|x| pad(x) && allow(x.id.into()))
+    };
+    (shown(ObjClass::Vias) && vias())
+        || (shown(ObjClass::Tracks) && tracks())
+        || (shown(ObjClass::Arcs) && arcs())
+        || (shown(ObjClass::Pads) && pads())
+}
+
+/// The string `p` lies on, for a pick before the copper: a string drawn over the copper it crosses is what the pointer
+/// is on; one below it ([`under_copper`]) waits for its turn. Only the string itself, without the pick tolerance:
+/// beside it the copper is taken. The strings of a component stay behind a component they lie on.
+fn string_on_top(
+    board: &Board,
+    p: Point,
+    tol: Coord,
+    visible: &dyn Fn(Layer) -> bool,
+    allow: &dyn Fn(ObjectId) -> bool,
+) -> Option<ObjectId> {
+    if !crate::viewcfg::shown(ObjClass::Texts) {
+        return None;
+    }
+    let mut on_component = None;
+    let mut behind = || {
+        *on_component.get_or_insert_with(|| {
+            component_boxes(board)
+                .into_iter()
+                .any(|(c, r)| r.inflate(tol).contains(p) && allow(c.into()))
+        })
+    };
+    board
+        .texts()
+        .iter()
+        .filter(|t| (t.component.is_none() && !t.hidden) || own_string(t))
+        .filter(|t| visible(t.layer) && text_hit(board, t, p, 0) && allow(t.id.into()))
+        // a component without a comment has an empty string: there is nothing to see over the copper
+        .filter(|t| !crate::board::shown_text(board, t).trim().is_empty())
+        .filter(|t| !under_copper(board, p, t.layer, visible, allow))
+        .find(|t| t.component.is_none() || !behind())
+        .map(|t| t.id.into())
+}
+
+/// What a press at `p` takes hold of: a selected string, track, arc, via or pad under the pointer, whatever lies over
+/// it, else what a click takes ([`pick_board_where`]). So the object chosen from the list of overlapping objects is the
+/// one that is dragged. A selected part or area does not count: what lies on it can still be dragged on its own.
+pub fn grab_board_where(
+    board: &Board,
+    p: Point,
+    tol: Coord,
+    visible: &dyn Fn(Layer) -> bool,
+    allow: &dyn Fn(ObjectId) -> bool,
+    selected: &[ObjectId],
+) -> Option<ObjectId> {
+    let held = |id: ObjectId| {
+        use ObjKind::{Arc, Pad, Text, Track, Via};
+        selected.contains(&id)
+            && matches!(board.kind_of(id), Some(Text | Track | Arc | Via | Pad))
+            && allow(id)
+    };
+    pick_board_where(board, p, 0, visible, &held)
+        .or_else(|| pick_board_where(board, p, tol, visible, allow))
+}
+
+/// The object under `p` (a string `p` lies on > free via > free track / arc > free pad > free text near `p` > free
+/// fill > component > edge of a free 3D body > free region, smallest component first, a component above its own
+/// designator / comment string) on visible layers.
 pub fn pick_board(
     board: &Board,
     p: Point,
@@ -267,6 +393,9 @@ pub fn pick_board_where(
     // Q-146: an object kind View Configuration hides (or makes fully transparent) cannot be picked
     let style = crate::viewcfg::current();
     let on = |k: ObjClass| style.shown(k);
+    if let Some(id) = string_on_top(board, p, tol, visible, allow) {
+        return Some(id);
+    }
     // a via of a footprint is picked as its component (below), like the component's pads
     for v in board
         .vias()
@@ -330,7 +459,7 @@ pub fn pick_board_where(
         .iter()
         .filter(|t| t.component.is_none() && !t.hidden && visible(t.layer) && on(ObjClass::Texts))
     {
-        if text_hit(t, p, tol) && allow(t.id.into()) {
+        if text_hit(board, t, p, tol) && allow(t.id.into()) {
             return Some(t.id.into());
         }
     }
@@ -360,11 +489,8 @@ pub fn pick_board_where(
     }
     // the designator / comment string of a component beside its body: picked on its own, so it can be moved. Over a
     // component the component is taken; the list of overlapping objects and the Selection Filter still reach the string
-    let own = |t: &&tr_model::Text| {
-        t.component.is_some() && t.role != tr_model::TextRole::Free && !t.hidden
-    };
-    for t in (board.texts().iter().filter(own))
-        .filter(|t| visible(t.layer) && on(ObjClass::Texts) && text_hit(t, p, tol))
+    for t in (board.texts().iter().filter(|t| own_string(t)))
+        .filter(|t| visible(t.layer) && on(ObjClass::Texts) && text_hit(board, t, p, tol))
     {
         if allow(t.id.into()) {
             return Some(t.id.into());

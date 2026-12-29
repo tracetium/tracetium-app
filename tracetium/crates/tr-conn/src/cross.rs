@@ -24,6 +24,13 @@ pub struct SheetLink {
     /// Name of its net – none for an object that connects nothing. A bus line or bus entry: the nets of the members
     /// that have a net label on its sheet (in a KiCad project of all members), in the order of the bus name.
     pub nets: Vec<String>,
+    /// The nets of `nets` in the same order as numbers of this compilation: two objects are on one net exactly when
+    /// they share a number. Names do not tell that, separate nets can have one name ([`crate::nets_of_one_name`]).
+    pub net_ids: Vec<usize>,
+    /// The piece of connected wiring the object is part of, as a number of this compilation of the same kind as
+    /// `net_ids` – also when that wiring has no net name (wires that reach no pin and carry no identifier). None for a
+    /// pin that touches nothing and for a bus.
+    pub island: Option<usize>,
     /// A pin: its component, as an index in [`Netlist::components`]. Not the designator: two components can get the
     /// same one from the board-level designators.
     pub component: Option<usize>,
