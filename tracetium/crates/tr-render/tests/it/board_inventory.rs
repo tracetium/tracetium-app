@@ -287,7 +287,7 @@ fn objects_without_a_shape_are_counted_silent() {
 /// object and for a pour without copper, and the inventory says `placeholder`.
 #[test]
 fn objects_without_a_look_are_shown_as_placeholders() {
-    use tr_render::board::{PLACEHOLDER_KEEPOUT, PLACEHOLDER_POUR};
+    use tr_render::board::{PLACEHOLDER_KEEPOUT, PLACEHOLDER_NO_NET};
     let z = zoo();
     let inv = inventory(&z.board);
     let v = |id| inv.verdict(BoardItem::Object(id));
@@ -306,7 +306,7 @@ fn objects_without_a_look_are_shown_as_placeholders() {
     assert_eq!(inv.placeholders(), 2);
     assert_eq!(
         inv.placeholder_kinds(),
-        vec![(PLACEHOLDER_POUR, 1), (PLACEHOLDER_KEEPOUT, 1)]
+        vec![(PLACEHOLDER_NO_NET, 1), (PLACEHOLDER_KEEPOUT, 1)]
     );
     assert_eq!(inv.first_placeholder(), Some(BoardItem::Object(z.unpoured)));
     // the scene the canvas paints holds exactly these two, each on its object's layer and first vertex
@@ -324,7 +324,7 @@ fn objects_without_a_look_are_shown_as_placeholders() {
                 z.unpoured,
                 top,
                 square(35.0, 20.0, 10.0).flatten(mm(0.005))[0],
-                "unsupported: polygon pour without copper".to_string()
+                "polygon pour without net and copper".to_string()
             ),
             (
                 z.keepout,

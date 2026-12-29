@@ -809,7 +809,8 @@ pub fn fill_area_mm2(p: &tr_model::Polygon) -> f64 {
         .map(|s| {
             s.outer.signed_area().abs() - s.holes.iter().map(|h| h.signed_area().abs()).sum::<f64>()
         })
-        .sum::<f64>()
+        // (the sum of nothing is -0.0)
+        .fold(0.0, |all: f64, one| all + one)
         / (u * u)
 }
 
@@ -1373,10 +1374,13 @@ pub(crate) fn properties(
             ui.label("Area");
             ui.label(format!(
                 "{:.3} mm²",
-                polys.iter().map(|p| fill_area_mm2(p)).sum::<f64>()
+                polys.iter().fold(0.0, |all, p| all + fill_area_mm2(p))
             ));
             ui.end_row();
         });
+    if polys.iter().any(|p| tr_render::board::dead_without_net(p)) {
+        ui.label("A pour without a net has no copper while Remove Dead Copper is on. Choose a net or switch it off.");
+    }
     crate::inspector_section(ui, "FILL");
     // Fill Mode: Solid / Hatched (90° or 45° lattice of tracks) / None (the band along the outline only)
     let mode = common(polys.iter().map(|p| FillKind::of(&p.settings.fill)));

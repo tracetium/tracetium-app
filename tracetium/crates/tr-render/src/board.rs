@@ -64,9 +64,17 @@ pub const CUTOUT_LINE: Coord = 5_080_000; // 2 mil
 pub const PLACEHOLDER_KEEPOUT: &str = "keepout";
 /// A polygon pour that carries no copper: never poured, its fill taken away by an edit, or poured to nothing.
 pub const PLACEHOLDER_POUR: &str = "polygon pour without copper";
+/// A polygon pour that has no copper because it has no net ([`dead_without_net`]).
+pub const PLACEHOLDER_NO_NET: &str = "polygon pour without net and copper";
+
+/// This pour has no copper as it is set up: without a net all its copper is dead copper, which it removes.
+pub fn dead_without_net(p: &tr_model::Polygon) -> bool {
+    let empty = p.fill.as_ref().is_none_or(|f| f.is_empty());
+    p.net.is_none() && p.settings.remove_dead_copper && empty && !p.shelved
+}
 
 /// The visible stand-in of a board object the 2D view has no look for (QUEUE Q-227, D-112: never dropped silently,
-/// never an invented shape): a small square on the object's anchor and the text `unsupported: <what>` beside it, in
+/// never an invented shape): a small square on the object's anchor and a text beside it ([`BoardPlaceholder::label`]), in
 /// the ink of the sheet placeholder ([`crate::sheet::UNSUPPORTED_INK`]). It follows the visibility of `layer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardPlaceholder {
@@ -75,14 +83,17 @@ pub struct BoardPlaceholder {
     pub layer: Layer,
     /// The anchor: the first vertex of the object's outline (a keepout track: its start, a keepout arc: its centre).
     pub at: Point,
-    /// [`PLACEHOLDER_KEEPOUT`] / [`PLACEHOLDER_POUR`].
+    /// [`PLACEHOLDER_KEEPOUT`] / [`PLACEHOLDER_POUR`] / [`PLACEHOLDER_NO_NET`].
     pub what: &'static str,
 }
 
 impl BoardPlaceholder {
-    /// The text drawn beside the square.
+    /// The text drawn beside the square. A pour without copper is a state of the board, not something unsupported.
     pub fn label(&self) -> String {
-        format!("unsupported: {}", self.what)
+        match self.what {
+            PLACEHOLDER_POUR | PLACEHOLDER_NO_NET => self.what.to_string(),
+            what => format!("unsupported: {what}"),
+        }
     }
 }
 
@@ -791,7 +802,11 @@ pub(crate) fn scene_of(
                         id: p.id.0,
                         layer: l,
                         at: *at,
-                        what: PLACEHOLDER_POUR,
+                        what: if dead_without_net(p) {
+                            PLACEHOLDER_NO_NET
+                        } else {
+                            PLACEHOLDER_POUR
+                        },
                     });
                 }
             }
