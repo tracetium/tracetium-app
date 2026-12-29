@@ -36,6 +36,7 @@ mod keepout_restrictions;
 mod library_item_names;
 mod make_pcblib;
 mod make_pcblib_damaged;
+mod mask_from_hole;
 mod mm_round_trip;
 mod moved_relief_conductors;
 mod negative_edge_distance;

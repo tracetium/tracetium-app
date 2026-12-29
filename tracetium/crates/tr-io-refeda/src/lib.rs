@@ -10,6 +10,7 @@
 pub mod blank;
 mod dimension_words;
 mod edge_notes;
+mod hole_masks;
 pub mod library_name;
 mod model_checksum;
 pub mod outjob;

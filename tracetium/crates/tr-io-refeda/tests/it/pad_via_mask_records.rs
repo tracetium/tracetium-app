@@ -80,7 +80,7 @@ pub(crate) fn with_stream(file: &[u8], name: &str, f: impl FnOnce(&mut Vec<u8>))
 }
 
 pub(crate) const PADS: &str = "/Pads6/Data";
-const VIAS: &str = "/Vias6/Data";
+pub(crate) const VIAS: &str = "/Vias6/Data";
 
 /// Start of the geometry block of pad record `k`.
 pub(crate) fn pad_at(d: &[u8], k: usize) -> usize {
@@ -148,7 +148,7 @@ fn with_via_fields(file: &[u8], (tent, mode, value): (u8, u8, i32)) -> Vec<u8> {
 pub(crate) fn pad_id(b: &Board, k: usize) -> PadId {
     b.pads().iter().nth(k).unwrap().id
 }
-fn via_id(b: &Board) -> ViaId {
+pub(crate) fn via_id(b: &Board) -> ViaId {
     b.vias().iter().next().unwrap().id
 }
 
@@ -163,7 +163,7 @@ pub(crate) fn edit_pad(file: &[u8], k: usize, f: impl FnOnce(&mut tr_model::Pad)
         f(b.pad_mut(id).unwrap());
     })
 }
-fn edit_via(file: &[u8], f: impl FnOnce(&mut tr_model::Via)) -> Board {
+pub(crate) fn edit_via(file: &[u8], f: impl FnOnce(&mut tr_model::Via)) -> Board {
     edit(file, |b| {
         let id = via_id(b.board());
         f(b.via_mut(id).unwrap());

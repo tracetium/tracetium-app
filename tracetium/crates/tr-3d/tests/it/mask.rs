@@ -483,3 +483,27 @@ fn drills_missing_in_the_board_still_open_the_copper() {
         assert!(covers(l, [9.4, 5.0]) && covers(l, [11.4, 5.0]));
     }
 }
+
+/// Q-284: an opening "From Hole Edge" is as wide as the hole and the value, not as the pad or via.
+#[test]
+fn openings_from_the_hole_edge_leave_the_copper_covered() {
+    use tr_model::{mm, Expansion, Hole, PadShape, Point};
+    let mut bb = tr_model::Board::builder(2, mm(1.6));
+    bb.outline(synth::rounded_contour(20.0, 10.0, 1.0));
+    let land = PadShape::rect(mm(3.0), mm(3.0));
+    let hole = Hole::round(mm(1.0), true);
+    let pad = bb.add_th_pad(None, "1", Point::mm(5.0, 5.0), land, hole, None);
+    bb.pad_mut(pad).unwrap().solder_mask = Expansion::FromHole(mm(0.2));
+    let via = bb.add_via(Point::mm(15.0, 5.0), mm(2.0), mm(0.6), None);
+    bb.via_mut(via).unwrap().solder_mask = Expansion::FromHole(mm(0.1));
+    let b = bb.build();
+    let loops = board_spec(&b, &ModelExportOptions::default()).0.loops();
+    let (ls, rep) = layer_shapes_on(&b, &loops, 1.6, &opts());
+    assert_eq!(rep.mask_openings, 4);
+    // the mask on the copper is a layer of its own
+    for name in ["Top Solder (over copper)", "Bottom Solder (over copper)"] {
+        let open = |x: f64| !covers(by_name(&ls, name), [x, 5.0]);
+        assert!(open(5.0 + 0.69) && !open(5.0 + 0.71), "{name}: pad");
+        assert!(open(15.0 + 0.39) && !open(15.0 + 0.41), "{name}: via");
+    }
+}

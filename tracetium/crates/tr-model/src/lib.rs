@@ -46,6 +46,8 @@ pub mod harness_lookup;
 pub mod ids;
 pub mod layer;
 pub mod line_dots;
+mod mask_opening;
+mod mask_reach;
 pub mod our_id;
 pub mod our_json;
 pub mod outline;
