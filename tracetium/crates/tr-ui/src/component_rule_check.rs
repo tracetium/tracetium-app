@@ -13,6 +13,7 @@ use tr_model::{Board, Rect};
 use crate::messages::Target;
 use crate::project::OpenProject;
 
+/// The entry of the Reports menu.
 pub const MENU: &str = "Component Rule Check…";
 const TITLE: &str = "Component Rule Check";
 
@@ -22,6 +23,9 @@ pub struct Row {
     pub component: String,
     /// The component is a symbol, not a footprint.
     pub symbol: bool,
+    /// For a symbol compared with its footprint: (library document, name) of that footprint. A finding placed in a
+    /// footprint is shown there.
+    pub footprint: Option<(String, String)>,
     pub finding: LibFinding,
 }
 
@@ -102,7 +106,7 @@ impl OpenProject {
                     continue;
                 };
                 let found = library::check_footprint(board, limits);
-                out.add(&name, false, found);
+                out.add(&name, false, None, found);
             }
         }
         Ok(out)
@@ -136,16 +140,25 @@ impl OpenProject {
             let description = component.props.get("ComponentDescription").unwrap_or("");
             let (footprint, from) = tr_conn::protel::footprint_model(sheet, component);
             let found = library::check_symbol(sheet, description, &footprint, limits);
-            out.add(name, true, found);
+            out.add(name, true, None, found);
             if footprint.trim().is_empty() {
                 continue;
             }
-            let map: BTreeMap<_, _> = tr_conn::protel::pin_map(sheet, component);
+            let (map, miscounted): (BTreeMap<_, _>, _) =
+                tr_conn::protel::pin_map_checked(sheet, component);
+            if !miscounted.is_empty() {
+                out.notes.push(format!(
+                    "{name}: the pin map of pin {} does not hold as many pads as it counts",
+                    library::short_list(&miscounted)
+                ));
+            }
             match self.find_footprint(library, &footprint, &from, &mut out.notes) {
                 Some((doc, i)) => {
+                    let lib = self.load_fplib(&doc).as_ref().ok();
+                    let stored = lib.and_then(|l| Some(l.get(i)?.name.clone()));
                     if let Some(board) = self.library_footprint(&doc, i) {
                         let found = library::check_pair(sheet, &map, &footprint, board);
-                        out.add(name, true, found);
+                        out.add(name, true, stored.map(|n| (doc, n)), found);
                     }
                 }
                 None => {
@@ -214,10 +227,17 @@ impl OpenProject {
 }
 
 impl Outcome {
-    fn add(&mut self, component: &str, symbol: bool, found: Vec<LibFinding>) {
+    fn add(
+        &mut self,
+        component: &str,
+        symbol: bool,
+        footprint: Option<(String, String)>,
+        found: Vec<LibFinding>,
+    ) {
         self.rows.extend(found.into_iter().map(|finding| Row {
             component: component.to_string(),
             symbol,
+            footprint: footprint.clone(),
             finding,
         }));
     }
@@ -404,24 +424,30 @@ impl crate::TracetiumApp {
             return;
         };
         w.selected = Some(i);
+        // a pad that has no pin is in the footprint the symbol names, not in the symbol
+        let in_footprint = matches!(row.finding.place, Place::Footprint { .. });
+        let (library, component, symbol) = match row.footprint.filter(|_| in_footprint) {
+            Some((doc, name)) => (doc, name, false),
+            None => (library, row.component, row.symbol),
+        };
         // the parts of an integrated library have no editor: the library shows the component
         if has_extension(&library, &["IntLib"]) {
             if let Some(p) = self.project.as_mut() {
-                let at = if row.symbol {
+                let at = if symbol {
                     let lib = p.load_lib(&library).as_ref().ok();
-                    lib.and_then(|l| l.iter().position(|c| c.name == row.component))
+                    lib.and_then(|l| l.iter().position(|c| c.name == component))
                 } else {
                     let lib = p.load_fplib(&library).as_ref().ok();
-                    lib.and_then(|l| l.iter().position(|f| f.name == row.component))
+                    lib.and_then(|l| l.iter().position(|f| f.name == component))
                 };
-                p.intlib_symbols.insert(library.clone(), row.symbol);
+                p.intlib_symbols.insert(library.clone(), symbol);
                 p.lib_filter.remove(&library);
                 p.lib_pick.insert(library.clone(), at.unwrap_or(0));
             }
             self.open_document(&library);
             return;
         }
-        let doc = format!("{library}|{}", row.component);
+        let doc = format!("{library}|{component}");
         let shown = match row.finding.place {
             Place::Component => {
                 self.open_document(&doc);
@@ -448,7 +474,9 @@ impl crate::TracetiumApp {
     }
 
     /// Writes the findings of the checks that are on into
-    /// `<project folder>/Project Outputs for <project>/Component Rule Check - <library>.csv`.
+    /// `<project folder>/Project Outputs for <project>/Component Rule Check - <library>.csv`; a library in a folder
+    /// of the project gets its file in the same folder there (see [`csv_place`]), so that two libraries of one file
+    /// name keep a report each. Should two libraries of the project still lead to one file, nothing is written.
     pub fn component_rule_check_csv(&self) -> Result<PathBuf, String> {
         let p = self.project.as_ref().ok_or("no project is open")?;
         let w = &self.component_rule_check;
@@ -458,12 +486,44 @@ impl crate::TracetiumApp {
             .collect();
         let project = p.file.file_stem().unwrap_or_default().to_string_lossy();
         let dir = p.dir.join(format!("Project Outputs for {project}"));
-        let path = dir.join(format!("{TITLE} - {}.csv", crate::tab_name(library)));
-        std::fs::create_dir_all(&dir)
+        let path = dir.join(csv_place(library));
+        let same = |d: &str| {
+            d.replace('\\', "/")
+                .eq_ignore_ascii_case(&library.replace('\\', "/"))
+        };
+        let libraries = p.project.documents.iter();
+        let mut others = libraries.filter(|d| d.kind == DocKind::Library && !same(&d.path));
+        let lower = |p: PathBuf| p.to_string_lossy().to_lowercase();
+        if let Some(other) = others.find(|d| lower(csv_place(&d.path)) == lower(csv_place(library)))
+        {
+            return Err(format!(
+                "Not written – the report of {} has the same file, {}",
+                other.path,
+                path.display()
+            ));
+        }
+        let dir = path.parent().unwrap_or(&dir);
+        std::fs::create_dir_all(dir)
             .and_then(|_| std::fs::write(&path, library::csv(&rows)))
             .map_err(|e| format!("Not written – {}: {e}", path.display()))?;
         Ok(path)
     }
+}
+
+/// Where the CSV file of a library document goes in the output folder: the folders of the document as they are in
+/// the project, then the file name. `..` becomes `up` and a drive letter loses its colon, to stay inside.
+fn csv_place(library: &str) -> PathBuf {
+    let mut parts: Vec<&str> = library.split(['\\', '/']).collect();
+    let file = parts.pop().unwrap_or_default();
+    let mut place = PathBuf::new();
+    for part in parts.into_iter().filter(|p| !p.is_empty() && *p != ".") {
+        place.push(if part == ".." {
+            "up".to_string()
+        } else {
+            part.replace(':', "")
+        });
+    }
+    place.join(format!("{TITLE} - {file}.csv"))
 }
 
 /// The switches of the checks this library has, in columns, and the two limits beside their checks.
@@ -585,6 +645,16 @@ fn table(ui: &mut egui::Ui, shown: &[(usize, &Row)], selected: Option<usize>) ->
                     if r.clicked() {
                         clicked = Some(*i);
                     }
+                    r.context_menu(|ui| {
+                        if ui.button("Show in the Library").clicked() {
+                            clicked = Some(*i);
+                            ui.close();
+                        }
+                        if ui.button("Copy Finding").clicked() {
+                            ui.ctx().copy_text(format!("{}: {text}", row.component));
+                            ui.close();
+                        }
+                    });
                 });
             }
         });

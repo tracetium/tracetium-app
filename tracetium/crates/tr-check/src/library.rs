@@ -9,8 +9,8 @@ use tr_geom::dist::{core_dist, core_of, core_witness, Core};
 use tr_model::sch::{SchId, SchKind, SchObject, Sheet};
 use tr_model::units::{mil, mm, to_mil, to_mm, UNITS_PER_UM};
 use tr_model::{
-    Board, BoardBuilder, Coord, Layer, ObjectId, PadStack, Point, Rect, RuleKind, RuleType, Scope,
-    Side,
+    Board, BoardBuilder, Coord, Layer, ObjectId, PadShape, PadStack, Point, Rect, RuleKind,
+    RuleType, Scope, Side,
 };
 
 /// The checks in report order.
@@ -20,9 +20,11 @@ pub enum LibCheck {
     MissingPins,
     PinOffGrid,
     NoDesignator,
+    NoPinName,
     NoDescription,
     NoFootprint,
     DuplicatePads,
+    NoPadName,
     SilkOverPad,
     OriginOutside,
     NoOutline,
@@ -33,22 +35,27 @@ pub enum LibCheck {
 }
 
 impl LibCheck {
-    pub const SYMBOL: [LibCheck; 6] = [
+    /// The checks of a symbol, as the window lists them.
+    pub const SYMBOL: [LibCheck; 7] = [
         LibCheck::DuplicatePins,
         LibCheck::MissingPins,
         LibCheck::PinOffGrid,
         LibCheck::NoDesignator,
+        LibCheck::NoPinName,
         LibCheck::NoDescription,
         LibCheck::NoFootprint,
     ];
-    pub const FOOTPRINT: [LibCheck; 6] = [
+    /// The checks of a footprint.
+    pub const FOOTPRINT: [LibCheck; 7] = [
         LibCheck::DuplicatePads,
+        LibCheck::NoPadName,
         LibCheck::SilkOverPad,
         LibCheck::OriginOutside,
         LibCheck::NoOutline,
         LibCheck::NoBody,
         LibCheck::AnnularRing,
     ];
+    /// The checks of a symbol against its footprint.
     pub const PAIR: [LibCheck; 2] = [LibCheck::PinWithoutPad, LibCheck::PadWithoutPin];
 
     /// Name in the window and in the CSV file.
@@ -58,9 +65,11 @@ impl LibCheck {
             LibCheck::MissingPins => "Missing pins",
             LibCheck::PinOffGrid => "Pin off grid",
             LibCheck::NoDesignator => "Empty designator",
+            LibCheck::NoPinName => "Empty pin name",
             LibCheck::NoDescription => "Empty description",
             LibCheck::NoFootprint => "No footprint",
             LibCheck::DuplicatePads => "Duplicate pads",
+            LibCheck::NoPadName => "Pad without a name",
             LibCheck::SilkOverPad => "Silkscreen over pad",
             LibCheck::OriginOutside => "Origin outside the component",
             LibCheck::NoOutline => "No silkscreen outline",
@@ -80,9 +89,13 @@ impl LibCheck {
             }
             LibCheck::PinOffGrid => "a pin whose connection end is not on the pin grid",
             LibCheck::NoDesignator => "a component without a designator, or a pin without a number",
+            LibCheck::NoPinName => "a pin with a number and no name",
             LibCheck::NoDescription => "a component without a description",
             LibCheck::NoFootprint => "a component without a footprint model",
             LibCheck::DuplicatePads => "two pads of a footprint with the same name",
+            LibCheck::NoPadName => {
+                "a pad with copper and no name (a hole without plating is a mounting hole, not counted)"
+            }
             LibCheck::SilkOverPad => "silkscreen lines and texts on the copper of a pad",
             LibCheck::OriginOutside => {
                 "an origin that is not within the box around pads, silkscreen and 3D bodies"
@@ -123,12 +136,14 @@ pub enum Place {
     /// The component as a whole.
     Component,
     Symbol(Vec<SchId>),
+    /// Of a pad that has no pin too: the footprint is then the one the symbol names, not the checked component.
     Footprint {
         objects: Vec<ObjectId>,
         at: Point,
     },
 }
 
+/// One thing a check found: which check, the sentence for the user, and where to look.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibFinding {
     pub check: LibCheck,
@@ -158,13 +173,7 @@ fn number(p: &SchObject) -> &str {
 pub fn check_symbol(s: &Sheet, description: &str, footprint: &str, l: &Limits) -> Vec<LibFinding> {
     let mut out = Vec::new();
     duplicate_pins(s, &mut out);
-    if let Some(gaps) = missing_numbers(&pins(s).map(number).collect::<Vec<_>>()) {
-        out.push(finding(
-            LibCheck::MissingPins,
-            format!("no pin {gaps}"),
-            Place::Component,
-        ));
-    }
+    missing_pins(s, &mut out);
     pins_off_grid(s, l.pin_grid, &mut out);
     let is_designator = |o: &&SchObject| !o.deleted && o.kind == SchKind::Designator;
     let designator = s.objects.iter().find(is_designator);
@@ -180,6 +189,14 @@ pub fn check_symbol(s: &Sheet, description: &str, footprint: &str, l: &Limits) -
         out.push(finding(
             LibCheck::NoDesignator,
             format!("pin \"{}\" has no number", p.name),
+            Place::Symbol(vec![p.id]),
+        ));
+    }
+    let unnamed = |p: &&SchObject| !number(p).is_empty() && p.name.trim().is_empty();
+    for p in pins(s).filter(unnamed) {
+        out.push(finding(
+            LibCheck::NoPinName,
+            format!("pin {} has no name", number(p)),
             Place::Symbol(vec![p.id]),
         ));
     }
@@ -214,6 +231,26 @@ fn duplicate_pins(s: &Sheet, out: &mut Vec<LibFinding>) {
             format!("{} pins have the number {n}", ids.len()),
             Place::Symbol(ids),
         ));
+    }
+}
+
+/// Gaps in the pin numbers, each drawing (display mode) alone as in [`duplicate_pins`]: the pins of one drawing
+/// neither fill the gap of another nor, with names that are no numbers, switch its check off.
+fn missing_pins(s: &Sheet, out: &mut Vec<LibFinding>) {
+    let mut drawings: BTreeMap<i32, Vec<&str>> = BTreeMap::new();
+    for p in pins(s) {
+        let of = drawings.entry(p.owner_display_mode).or_default();
+        of.push(number(p));
+    }
+    for (mode, numbers) in drawings {
+        let Some(gaps) = missing_numbers(&numbers) else {
+            continue;
+        };
+        let text = match mode {
+            0 => format!("no pin {gaps}"),
+            _ => format!("no pin {gaps} in the alternate drawing {mode}"),
+        };
+        out.push(finding(LibCheck::MissingPins, text, Place::Component));
     }
 }
 
@@ -282,6 +319,7 @@ fn short(v: f64) -> String {
 pub fn check_footprint(b: &Board, l: &Limits) -> Vec<LibFinding> {
     let mut out = Vec::new();
     duplicate_pads(b, &mut out);
+    unnamed_pads(b, &mut out);
     for side in [Side::Top, Side::Bottom] {
         silk_over_pads(b, side, &mut out);
     }
@@ -336,6 +374,28 @@ fn duplicate_pads(b: &Board, out: &mut Vec<LibFinding>) {
             Place::Footprint {
                 objects: pads.iter().map(|p| p.id.into()).collect(),
                 at: pads[0].position,
+            },
+        ));
+    }
+}
+
+/// Pads with copper and no name. OUR definition, UNVERIFIED: a pad whose hole is not plated is a mounting hole and
+/// needs no name; any other pad without one (thermal copper too) is listed, and the check can be switched off.
+fn unnamed_pads(b: &Board, out: &mut Vec<LibFinding>) {
+    let mounting = |p: &tr_model::Pad| p.hole.as_ref().is_some_and(|h| !h.plated);
+    let unnamed = b.pads().iter().filter(|p| p.name.trim().is_empty());
+    for p in unnamed.filter(|p| !mounting(p)) {
+        let mm = |v| short(to_mm(v));
+        out.push(finding(
+            LibCheck::NoPadName,
+            format!(
+                "the pad at {}, {} mm has no name",
+                mm(p.position.x),
+                mm(p.position.y)
+            ),
+            Place::Footprint {
+                objects: vec![p.id.into()],
+                at: p.position,
             },
         ));
     }
@@ -433,7 +493,8 @@ fn extent(b: &Board) -> Option<Rect> {
     (!bb.is_empty()).then_some(bb)
 }
 
-/// The copper around plated holes, measured by the annular ring check of the boards.
+/// The copper around plated holes, measured by the annular ring check of the boards. That check skips a layer where
+/// the pad has no copper; a plated hole with copper on no layer at all is listed here, whatever the limit.
 fn thin_rings(b: &Board, ring: Coord, out: &mut Vec<LibFinding>) {
     let mut with_rule = BoardBuilder::from_board(b.clone());
     let own = b.rules().iter();
@@ -469,10 +530,31 @@ fn thin_rings(b: &Board, ring: Coord, out: &mut Vec<LibFinding>) {
             },
         ));
     }
+    let n = b.copper_count().max(1);
+    let empty = |s: &PadShape| matches!(s, PadShape::Simple { size_x, size_y, .. } if *size_x <= 0 || *size_y <= 0);
+    for p in b.pads().iter() {
+        let plated = p.hole.as_ref().is_some_and(|h| h.plated);
+        let land = (0..n).filter_map(|l| p.shape_on(l, n)).any(|s| !empty(s));
+        if !plated || land || b.regions().iter().any(|r| r.pad == Some(p.id)) {
+            continue;
+        }
+        let what = match p.name.trim() {
+            "" => "a pad without a name".to_string(),
+            name => format!("pad {name}"),
+        };
+        out.push(finding(
+            LibCheck::AnnularRing,
+            format!("{what} has a plated hole and no copper around it"),
+            Place::Footprint {
+                objects: vec![p.id.into()],
+                at: p.position,
+            },
+        ));
+    }
 }
 
 /// Compares the pin numbers of a symbol with the pad names of its footprint. `map` = the pads of the pins that the
-/// model sends to pads of another name.
+/// model sends to pads of another name. A pad without a pin is a place in the footprint `b`, its pads the objects.
 pub fn check_pair(
     s: &Sheet,
     map: &BTreeMap<String, Vec<String>>,
@@ -509,10 +591,16 @@ pub fn check_pair(
         }
     }
     for pad in pads.iter().filter(|p| !p.is_empty() && !used.contains(*p)) {
+        let same: Vec<&tr_model::Pad> = (b.pads().iter())
+            .filter(|p| p.name.trim() == *pad)
+            .collect();
         out.push(finding(
             LibCheck::PadWithoutPin,
             format!("pad {pad} of {footprint} has no pin"),
-            Place::Component,
+            Place::Footprint {
+                objects: same.iter().map(|p| p.id.into()).collect(),
+                at: same.first().map_or(Point::ORIGIN, |p| p.position),
+            },
         ));
     }
     out

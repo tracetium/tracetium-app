@@ -43,6 +43,7 @@ fn symbol() -> Sheet {
     s.objects.push(object(2, SchKind::Designator, "R?"));
     for (id, number, x, turn) in [(3, "1", -100.0, 2), (4, "2", 100.0, 0)] {
         let mut p = object(id, SchKind::Pin, number);
+        p.name = number.into();
         p.location = Point::new(mil(x), 0);
         p.pin_length = mil(200.0);
         p.orientation = turn;
@@ -55,6 +56,7 @@ fn add_pin(s: &mut Sheet, number: &str, y: f64) -> SchId {
     let id = SchId(s.objects.len() as u32);
     let mut p = SchObject::new(id, SchKind::Pin);
     p.text = number.into();
+    p.name = number.into();
     p.location = Point::new(mil(100.0), mil(y));
     p.pin_length = mil(200.0);
     s.objects.push(p);
@@ -81,7 +83,10 @@ fn duplicate_pins_of_all_parts_but_not_of_another_drawing() {
     assert_eq!(f[0].place, Place::Symbol(vec![SchId(4), id]));
 
     s.objects[id.0 as usize].owner_display_mode = 1;
-    assert_eq!(check(&s), []);
+    // no duplicate there; that drawing now has pin 2 alone, which is its own finding
+    let f = check(&s);
+    assert_eq!(checks(&f), [LibCheck::MissingPins]);
+    assert_eq!(f[0].text, "no pin 1 in the alternate drawing 1");
     s.objects[id.0 as usize].owner_display_mode = 0;
     s.objects[id.0 as usize].deleted = true;
     assert_eq!(check(&s), []);
@@ -202,7 +207,9 @@ fn duplicate_pads_but_not_pads_without_a_name() {
     add("", 3.0);
     let id = add("2", 4.0);
     let f = found(b.build());
-    assert_eq!(checks(&f), [LibCheck::DuplicatePads]);
+    // the two pads without a name are listed as that, never as duplicates of each other
+    let no_name = LibCheck::NoPadName;
+    assert_eq!(checks(&f), [LibCheck::DuplicatePads, no_name, no_name]);
     assert_eq!(f[0].text, "2 pads have the name 2");
     let Place::Footprint { objects, .. } = &f[0].place else {
         panic!()
@@ -344,6 +351,11 @@ fn pins_against_pads() {
     assert_eq!(f[0].text, "pin K has no pad in R0603");
     assert_eq!(f[0].place, Place::Symbol(vec![SchId(4)]));
     assert_eq!(f[1].text, "pad 2 of R0603 has no pin");
+    // the pad itself is the place: the second pad of the footprint, at x = 1 mm
+    let second = b.pads().iter().nth(1).unwrap().id;
+    let at = Point::new(mm(1.0), 0);
+    let objects = vec![ObjectId::from(second)];
+    assert_eq!(f[1].place, Place::Footprint { objects, at });
     // the pin map of the model joins them
     let map = |to: &[&str]| {
         let to = to.iter().map(|t| t.to_string()).collect::<Vec<_>>();
@@ -381,4 +393,108 @@ fn sample_footprints_report_nothing() {
         assert_eq!(found(f.board.clone()), [], "{}", f.name);
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_gap_in_an_alternate_drawing_is_not_filled_by_the_normal_one() {
+    // the normal drawing has 1 and 2, the alternate one 1 and 3: only the alternate one misses pin 2
+    let mut s = symbol();
+    for number in ["1", "3"] {
+        let id = add_pin(&mut s, number, 100.0);
+        s.objects[id.0 as usize].owner_display_mode = 1;
+    }
+    let f = check(&s);
+    assert_eq!(checks(&f), [LibCheck::MissingPins]);
+    assert_eq!(f[0].text, "no pin 2 in the alternate drawing 1");
+    // names that are no numbers in the alternate drawing leave the gap of the normal one in the list
+    let mut s = symbol();
+    add_pin(&mut s, "4", 100.0);
+    let id = add_pin(&mut s, "A1", 200.0);
+    s.objects[id.0 as usize].owner_display_mode = 1;
+    let f = check(&s);
+    assert_eq!(checks(&f), [LibCheck::MissingPins]);
+    assert_eq!(f[0].text, "no pin 3");
+    // complete drawings, each alone: nothing
+    let mut s = symbol();
+    for number in ["1", "2"] {
+        let id = add_pin(&mut s, number, 100.0);
+        s.objects[id.0 as usize].owner_display_mode = 1;
+    }
+    assert_eq!(check(&s), []);
+}
+
+#[test]
+fn a_pin_with_a_number_and_no_name_is_listed() {
+    let mut s = symbol();
+    s.objects[3].name = " ".into();
+    let f = check(&s);
+    assert_eq!(checks(&f), [LibCheck::NoPinName]);
+    assert_eq!(f[0].text, "pin 1 has no name");
+    assert_eq!(f[0].place, Place::Symbol(vec![SchId(3)]));
+    // without a number it is the pin without a number, once
+    s.objects[3].text.clear();
+    let f = check(&s);
+    assert!(!checks(&f).contains(&LibCheck::NoPinName), "{f:?}");
+    assert!(checks(&f).contains(&LibCheck::NoDesignator), "{f:?}");
+}
+
+#[test]
+fn a_pad_with_copper_and_no_name_is_listed_but_not_a_mounting_hole() {
+    let mut b = footprint();
+    let shape = PadShape::round(mm(2.0));
+    let smd = b.add_smd_pad(
+        None,
+        "",
+        Point::new(0, mm(3.0)),
+        Layer::Copper(0),
+        shape.clone(),
+        None,
+    );
+    // a hole without plating needs no name; a plated one does
+    let bare = Hole::round(mm(1.0), false);
+    b.add_th_pad(None, "", Point::new(0, mm(6.0)), shape.clone(), bare, None);
+    let plated = Hole::round(mm(1.0), true);
+    let th = b.add_th_pad(None, " ", Point::new(0, mm(-4.5)), shape, plated, None);
+    let f = found(b.build());
+    assert_eq!(checks(&f), [LibCheck::NoPadName, LibCheck::NoPadName]);
+    assert_eq!(f[0].text, "the pad at 0, 3 mm has no name");
+    assert_eq!(f[1].text, "the pad at 0, -4.5 mm has no name");
+    let place = |id: tr_model::PadId, y| Place::Footprint {
+        objects: vec![id.into()],
+        at: Point::new(0, mm(y)),
+    };
+    assert_eq!(f[0].place, place(smd, 3.0));
+    assert_eq!(f[1].place, place(th, -4.5));
+}
+
+#[test]
+fn a_plated_hole_with_copper_on_no_layer_is_listed() {
+    // no copper at all cannot be 0.15 mm of it; with the limit at zero it is still no pad to solder
+    for ring in [mm(0.15), 0] {
+        let mut b = footprint();
+        let hole = Hole::round(mm(1.0), true);
+        let at = Point::new(0, mm(5.0));
+        let id = b.add_th_pad(None, "3", at, PadShape::round(0), hole, None);
+        let limits = Limits {
+            ring,
+            ..Limits::default()
+        };
+        let f = check_footprint(&b.build(), &limits);
+        assert_eq!(checks(&f), [LibCheck::AnnularRing]);
+        assert_eq!(f[0].text, "pad 3 has a plated hole and no copper around it");
+        let objects = vec![id.into()];
+        assert_eq!(f[0].place, Place::Footprint { objects, at });
+    }
+    // the same hole without plating is a mounting hole: nothing (it has a name here)
+    let mut b = footprint();
+    let hole = Hole::round(mm(1.0), false);
+    b.add_th_pad(
+        None,
+        "3",
+        Point::new(0, mm(5.0)),
+        PadShape::round(0),
+        hole,
+        None,
+    );
+    assert_eq!(found(b.build()), []);
 }

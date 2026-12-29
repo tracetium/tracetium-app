@@ -40,7 +40,16 @@ pub(crate) fn comment_of(sh: &Sheet, c: &SchObject) -> String {
 /// `DesIntf` = pin, `DesImpCount` / `DesImp<n>` = pads; a record without `DesIntf` maps nothing – on the corpus every
 /// such record is a lone entry that names no pin of its part).
 pub fn pin_map(sh: &Sheet, c: &SchObject) -> BTreeMap<String, Vec<String>> {
-    let mut first: Option<BTreeMap<String, Vec<String>>> = None;
+    pin_map_checked(sh, c).0
+}
+
+/// Schematic pin designator → pad designators.
+pub type PinMap = BTreeMap<String, Vec<String>>;
+
+/// [`pin_map`], and the pins whose map record counts another number of pads (`DesImpCount`) than it holds. No more
+/// pads are looked for than the record has properties, whatever the count says: a damaged count costs no time.
+pub fn pin_map_checked(sh: &Sheet, c: &SchObject) -> (PinMap, Vec<String>) {
+    let mut first: Option<(PinMap, Vec<String>)> = None;
     for list in sh
         .children(c.id)
         .filter(|o| o.kind == SchKind::ImplementationList)
@@ -49,25 +58,30 @@ pub fn pin_map(sh: &Sheet, c: &SchObject) -> BTreeMap<String, Vec<String>> {
             o.kind == SchKind::Implementation && o.props.get("ModelType") == Some("PCBLIB")
         }) {
             let mut map = BTreeMap::new();
+            let mut miscounted = Vec::new();
             for ml in sh.children(m.id).filter(|o| o.kind == SchKind::ImplMapList) {
                 for e in sh.children(ml.id).filter(|o| o.kind == SchKind::ImplMap) {
                     let Some(pin) = e.props.get("DesIntf") else {
                         continue;
                     };
-                    let n = e.props.get_i64("DesImpCount").unwrap_or(0).max(0) as usize;
-                    let pads: Vec<String> = (0..n)
+                    let n = e.props.get_i64("DesImpCount").unwrap_or(0).max(0);
+                    let held = e.props.0.len();
+                    let pads: Vec<String> = (0..held.min(usize::try_from(n).unwrap_or(held)))
                         .filter_map(|k| e.props.get(&format!("DesImp{k}")))
                         .map(String::from)
                         .collect();
+                    if i64::try_from(pads.len()) != Ok(n) {
+                        miscounted.push(pin.to_string());
+                    }
                     if !pads.is_empty() && pads != [pin.to_string()] {
                         map.insert(pin.to_string(), pads);
                     }
                 }
             }
             if m.props.get("IsCurrent") == Some("T") {
-                return map;
+                return (map, miscounted);
             }
-            first.get_or_insert(map);
+            first.get_or_insert((map, miscounted));
         }
     }
     first.unwrap_or_default()

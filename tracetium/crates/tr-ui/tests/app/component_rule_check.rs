@@ -105,6 +105,15 @@ fn an_unsaved_mistake_in_a_symbol_is_found_and_shown() {
     // nothing is repaired
     assert_eq!(p.sheets[RES].as_ref().unwrap().sheet, before);
     assert_eq!(std::fs::read(&file).unwrap(), on_disk);
+    // the pad that has no pin is shown where it is, in the footprint the symbol names
+    click(&mut h, "pad 2 of R0603 has no pin");
+    let p = h.state().project.as_ref().unwrap();
+    assert_eq!(h.state().active_doc.as_deref(), Some(R0603));
+    let board = &p.boards[R0603].as_ref().unwrap().ed.board;
+    let named_2 = board.pads().iter().filter(|p| p.name == "2");
+    let named_2: Vec<u64> = named_2.map(|p| p.id.0).collect();
+    let selected: Vec<u64> = p.board_selection[R0603].iter().map(|o| o.0).collect();
+    assert_eq!((selected.len(), selected), (1, named_2));
 
     // two checks off: their findings leave the list and the file, and stay off for the next run
     for name in ["Missing pins", "Pin without a pad"] {
@@ -240,4 +249,71 @@ fn escape_closes_the_window_after_a_jump() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(h.state().component_rule_check.result.is_none());
+}
+
+#[test]
+fn libraries_of_one_file_name_keep_a_csv_file_each() {
+    let mut h = window("twocsv", FOOTPRINTS);
+    check(&mut h);
+    let outputs = {
+        let p = h.state().project.as_ref().unwrap();
+        p.resolve(FOOTPRINTS)
+            .with_file_name("Project Outputs for Demo")
+    };
+    // the report of two libraries called Parts.PcbLib, in two folders of the project
+    let export = |h: &mut Harness<'static, TracetiumApp>, library: &str, component: &str| {
+        let w = &mut h.state_mut().component_rule_check;
+        let r = w.result.as_mut().unwrap();
+        r.library = library.into();
+        r.rows[0].component = component.into();
+        h.state().component_rule_check_csv()
+    };
+    let first = export(&mut h, "passives/Parts.PcbLib", "R0603").unwrap();
+    let second = export(&mut h, "connectors\\Parts.PcbLib", "HDR2").unwrap();
+    let name = "Component Rule Check - Parts.PcbLib.csv";
+    assert_eq!(first, outputs.join("passives").join(name));
+    assert_eq!(second, outputs.join("connectors").join(name));
+    let line = |p: &std::path::Path| {
+        std::fs::read_to_string(p)
+            .unwrap()
+            .lines()
+            .nth(1)
+            .map(String::from)
+    };
+    assert_eq!(
+        line(&first).as_deref(),
+        Some("R0603,No 3D body,the footprint has no 3D body")
+    );
+    assert_eq!(
+        line(&second).as_deref(),
+        Some("HDR2,No 3D body,the footprint has no 3D body")
+    );
+    // the same library again: the same file, the same bytes
+    let bytes = std::fs::read(&first).unwrap();
+    assert_eq!(
+        export(&mut h, "passives/Parts.PcbLib", "R0603").unwrap(),
+        first
+    );
+    assert_eq!(std::fs::read(&first).unwrap(), bytes);
+    // a library in the project folder keeps the place it had
+    let root = export(&mut h, FOOTPRINTS, "R0603").unwrap();
+    assert_eq!(
+        root,
+        outputs.join("Component Rule Check - Sample.PcbLib.csv")
+    );
+
+    // two libraries of the project that would still share a file: nothing is written over the other's report
+    let kept = export(&mut h, "up/Parts.PcbLib", "R0603").unwrap();
+    std::fs::write(&kept, "kept").unwrap();
+    let p = h.state_mut().project.as_mut().unwrap();
+    let is_library = |d: &&tr_model::sch::ProjectDoc| d.path == FOOTPRINTS;
+    let mut other = p.project.documents.iter().find(is_library).unwrap().clone();
+    other.path = "..\\Parts.PcbLib".into();
+    p.project.documents.push(other);
+    let refused = export(&mut h, "up/Parts.PcbLib", "R0603").unwrap_err();
+    assert!(
+        refused.starts_with("Not written – the report of ..\\Parts.PcbLib has the same file"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "kept");
 }

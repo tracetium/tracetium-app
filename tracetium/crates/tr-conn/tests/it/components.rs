@@ -700,3 +700,55 @@ fn q133_only_collapsed_t_disables_a_mask() {
     m.props.set("Collapsed", "T");
     assert!(!tr_conn::mask::is_active(&m));
 }
+
+/// A part with one pin-map record of its footprint model: pin `1`, the count as written, the pads it holds.
+fn pin_map_record(count: &str, pads: &[&str]) -> (Sheet, SchId) {
+    let mut b = B::default();
+    let c = b.part("R1", "AAAAAAAA", "RES", 1, ["1", "2"], (0.0, 0.0));
+    let of_part = |o: &&SchObject| {
+        o.kind == SchKind::Implementation
+            && o.owner
+                .is_some_and(|l| b.objs[l.0 as usize].owner == Some(c))
+    };
+    let model = b.objs.iter().find(of_part).unwrap().id;
+    let mut list = B::obj(SchKind::ImplMapList, 0.0, 0.0);
+    list.owner = Some(model);
+    let list = b.add(list);
+    let mut e = B::obj(SchKind::ImplMap, 0.0, 0.0);
+    e.owner = Some(list);
+    e.props.set("DesIntf", "1");
+    e.props.set("DesImpCount", count);
+    for (k, p) in pads.iter().enumerate() {
+        e.props.set(&format!("DesImp{k}"), *p);
+    }
+    b.add(e);
+    (b.sheet("Main.SchDoc"), c)
+}
+
+#[test]
+fn a_pin_map_count_beyond_its_pads_costs_no_time_and_is_named() {
+    use tr_conn::protel::{pin_map, pin_map_checked};
+    let pads = |p: &[&str]| p.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+    // the count as it should be: pads 7 and 8, nothing to say
+    let (sh, c) = pin_map_record("2", &["7", "8"]);
+    let (map, miscounted) = pin_map_checked(&sh, &sh.objects[c.0 as usize]);
+    assert_eq!(map.get("1"), Some(&pads(&["7", "8"])));
+    assert_eq!(miscounted, Vec::<String>::new());
+    // the largest count a file can hold, with two pads and with none: the pads that are there, at once
+    let started = std::time::Instant::now();
+    for held in [&["7", "8"][..], &[]] {
+        let (sh, c) = pin_map_record("9223372036854775807", held);
+        let part = &sh.objects[c.0 as usize];
+        let (map, miscounted) = pin_map_checked(&sh, part);
+        assert_eq!(map.get("1").cloned().unwrap_or_default(), pads(held));
+        assert_eq!(miscounted, ["1"]);
+        assert_eq!(pin_map(&sh, part), map);
+    }
+    // 9e18 lookups would not end; a second is far more than the few a record of four properties needs
+    assert!(started.elapsed().as_secs() < 1, "{:?}", started.elapsed());
+    // a count below the pads held: only the counted ones, and it is named too
+    let (sh, c) = pin_map_record("1", &["7", "8"]);
+    let (map, miscounted) = pin_map_checked(&sh, &sh.objects[c.0 as usize]);
+    assert_eq!(map.get("1"), Some(&pads(&["7"])));
+    assert_eq!(miscounted, Vec::<String>::new());
+}
