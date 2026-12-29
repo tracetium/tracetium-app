@@ -389,6 +389,75 @@ fn pads_without_a_part_are_drawn_and_vias_are_not() {
 }
 
 #[test]
+fn damaged_pad_rotation_and_hole_size_are_reported_not_drawn() {
+    let mut b = BoardBuilder::new(2, mm(1.6));
+    let ok = b.add_smd_pad(
+        None,
+        "1",
+        Point::mm(5.0, 5.0),
+        Layer::Copper(0),
+        PadShape::round(mm(1.0)),
+        None,
+    );
+    let turned = b.add_smd_pad(
+        None,
+        "2",
+        Point::mm(10.0, 5.0),
+        Layer::Copper(0),
+        PadShape::rect(mm(2.0), mm(1.0)),
+        None,
+    );
+    let ring = PadShape::round(mm(2.0));
+    let hole = |d: f64| tr_model::Hole::round(mm(d), true);
+    let good_th = b.add_th_pad(
+        None,
+        "3",
+        Point::mm(20.0, 5.0),
+        ring.clone(),
+        hole(1.0),
+        None,
+    );
+    let bad_th = b.add_th_pad(
+        None,
+        "4",
+        Point::mm(30.0, 5.0),
+        ring.clone(),
+        hole(-1.0),
+        None,
+    );
+    let inf_th = b.add_th_pad(None, "5", Point::mm(40.0, 5.0), ring, hole(1.0), None);
+    b.pad_mut(turned).unwrap().rotation = f64::NAN;
+    b.pad_mut(inf_th).unwrap().rotation = f64::INFINITY;
+    let _ = (ok, good_th, bad_th);
+    let board = b.build();
+    let f = interactive_bom(&board, &[], 0, &INFO, "x.html".into());
+    assert_eq!(
+        f.skipped,
+        [
+            ("pad hole with a zero or negative diameter", 1),
+            ("pad with a rotation that is not a finite number", 2),
+        ]
+    );
+    let d = data(&String::from_utf8(f.bytes).unwrap());
+    // the two damaged-rotation pads are missing from the copper, the hole of -1 mm is missing from the holes
+    let top = outline_points(d["free"][0].as_str().unwrap());
+    let xs: Vec<f64> = top
+        .iter()
+        .map(|f| extent(std::slice::from_ref(f))[0])
+        .collect();
+    assert_eq!(top.len(), 3, "{xs:?}");
+    assert!(
+        xs.iter().all(|x| *x < 35.0 && !(9.0..11.5).contains(x)),
+        "{xs:?}"
+    );
+    let holes = d["holes"].as_str().unwrap();
+    assert!(!holes.contains("NaN") && !holes.contains("inf"), "{holes}");
+    let drawn = outline_points(holes);
+    assert_eq!(drawn.len(), 1, "{holes}");
+    assert_eq!(extent(&drawn), [19.5, 4.5, 20.5, 5.5]);
+}
+
+#[test]
 fn a_parameter_says_which_part_has_which_value() {
     let mut b = BoardBuilder::new(2, mm(1.6));
     for (name, maker) in [("R1", "A"), ("R2", "B"), ("R3", "A")] {

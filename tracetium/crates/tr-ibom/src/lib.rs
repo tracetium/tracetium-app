@@ -24,16 +24,20 @@ const STYLE: &str = include_str!("page.css");
 
 /// One variant of the project as the ordinary bill of materials gets it.
 pub struct BomVariant<'a> {
+    /// Variant name shown in the page's variant list.
     pub name: &'a str,
     /// The board with the variant's parameter values. The first components are those of the drawn board in the same
     /// order; parts that exist only in the schematic follow them.
     pub board: &'a Board,
+    /// The designators this variant does not fit; the page counts and lists only the fitted parts.
     pub fitted: Variant,
 }
 
 /// What the page says about itself.
 pub struct PageInfo<'a> {
+    /// Project name shown in the page title and header.
     pub project: &'a str,
+    /// Board document name shown next to the project name.
     pub board: &'a str,
     /// Program name and version.
     pub program: &'a str,
@@ -75,7 +79,7 @@ pub fn interactive_bom(
         "outline": outline,
         "extent": extent,
         "free": &pads.free,
-        "holes": holes(board),
+        "holes": holes(board, &mut skipped),
         "silk": silk.each_ref().map(silk_runs),
         "parts": parts(board, pads.of_parts),
         "variants": variants.iter().map(|v| variant(v, board.components().len())).collect::<Vec<_>>(),
@@ -134,6 +138,11 @@ fn pads(board: &Board, skipped: &mut BTreeMap<&'static str, usize>) -> Pads {
     }
     let mut all = Pads::default();
     for p in board.pads().iter() {
+        if !p.rotation.is_finite() {
+            // damaged file data: drawn without its turn the pad would look valid in a wrong place
+            *skipped.entry(BAD_ROTATION).or_default() += 1;
+            continue;
+        }
         for (side, layer) in outer.into_iter().enumerate() {
             let Some(shape) = p.shape_on(layer, n) else {
                 continue;
@@ -170,11 +179,24 @@ fn pads(board: &Board, skipped: &mut BTreeMap<&'static str, usize>) -> Pads {
     all
 }
 
-/// The holes of all pads.
-fn holes(board: &Board) -> String {
+/// Report line of a pad whose rotation is not a finite number; neither its copper nor its hole is drawn.
+const BAD_ROTATION: &str = "pad with a rotation that is not a finite number";
+/// Report line of a hole whose diameter is zero or negative; the hole is not drawn.
+const BAD_HOLE: &str = "pad hole with a zero or negative diameter";
+
+/// The holes of all pads. A pad with a damaged rotation is reported by [`pads`] already and its hole is left out
+/// silently here; a hole without a positive diameter is left out and reported.
+fn holes(board: &Board, skipped: &mut BTreeMap<&'static str, usize>) -> String {
     let mut d = String::new();
     for p in board.pads().iter() {
         let Some(h) = &p.hole else { continue };
+        if !p.rotation.is_finite() {
+            continue;
+        }
+        if h.diameter <= 0 {
+            *skipped.entry(BAD_HOLE).or_default() += 1;
+            continue;
+        }
         let at = |q: tr_out::geom::Pt| (mm(q.x), mm(q.y));
         let (c, ends) = hole_geometry(p, h);
         let (a, b) = ends.unwrap_or((c, c));
