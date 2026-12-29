@@ -190,22 +190,49 @@ fn a_new_surface_pad_without_paste_keeps_its_stencil_closed() {
     assert_eq!(pads(&read(&out))[0].paste_mask, Expansion::None);
 }
 
-/// KiCad 7 opens the board and has the same pads. Skipped when python3 with KiCad's `pcbnew` is missing, unless
-/// TR_IO_REQUIRE_PCBNEW=1.
+fn python(script: &str, args: &[&std::path::Path]) -> std::io::Result<std::process::Output> {
+    std::process::Command::new("python3")
+        .args(["-I", "-c", script])
+        .args(args)
+        .output()
+}
+
+/// Whether `script` ran and said so. A Python that is not installed can still start: on Windows `python3` may be a
+/// stand-in that only names the store and ends with a code of its own.
+fn ready(script: &str) -> Result<(), String> {
+    let out = python(script, &[]).map_err(|e| e.to_string())?;
+    if out.status.success() && String::from_utf8_lossy(&out.stdout).trim_end() == "ready" {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    Err(format!("{}: {}", out.status, err.trim_end()))
+}
+
+/// KiCad 7 opens the board and has the same pads. Skipped when python3 with its `pcbnew` does not work here, unless
+/// TR_IO_REQUIRE_PCBNEW=1; a board it refuses is a failure in any case.
 #[test]
-fn kicad_opens_a_board_with_new_pads() {
+fn an_independent_reader_opens_a_board_with_new_pads_and_reads_the_same_pads() {
+    const READY: &str = "import sys
+sys.path.append('/usr/lib/python3/dist-packages')
+import pcbnew
+pcbnew.IO_MGR.PluginFind
+print('ready')
+";
     const LOAD: &str = "import sys
 sys.path.append('/usr/lib/python3/dist-packages')
-try:
-    import pcbnew as p
-except ImportError:
-    sys.exit(77)
+import pcbnew as p
 readers = filter(None, map(p.IO_MGR.PluginFind, range(20)))
 b = next(r for r in readers if r.GetFileExtension() == 'PcbDoc').Load(sys.argv[1], None)
 for q in sorted(b.GetPads(), key=lambda q: q.GetNumber()):
     s, d = q.GetSize(), q.GetDrillSize()
     print(q.GetNumber(), s.x, s.y, d.x, int(q.IsOnLayer(p.F_Cu)), int(q.IsOnLayer(p.B_Cu)))
 ";
+    if let Err(why) = ready(READY) {
+        let need = std::env::var("TR_IO_REQUIRE_PCBNEW").is_ok();
+        assert!(!need, "python3 with KiCad's pcbnew does not work: {why}");
+        eprintln!("skipped: python3 with KiCad's pcbnew does not work: {why}");
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("tr_new_pad_kicad_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let blank = blank_pcbdoc_bytes().unwrap();
@@ -214,20 +241,9 @@ for q in sorted(b.GetPads(), key=lambda q: q.GetNumber()):
     let file = dir.join("new.PcbDoc");
     std::fs::write(&file, &blank).unwrap();
     tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &blank, &file).unwrap();
-    let run = std::process::Command::new("python3")
-        .args(["-I", "-c", LOAD])
-        .arg(&file)
-        .output();
+    let run = python(LOAD, &[&file]);
     let _ = std::fs::remove_dir_all(&dir);
-    let out = match run {
-        Ok(o) if o.status.code() != Some(77) => o,
-        _ => {
-            let need = std::env::var("TR_IO_REQUIRE_PCBNEW").is_ok();
-            assert!(!need, "python3 with KiCad's pcbnew is missing");
-            eprintln!("skipped: python3 with KiCad's pcbnew is missing");
-            return;
-        }
-    };
+    let out = run.unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "KiCad refused the board: {err}");
     let hole = "3048000 2032000 762000 1 1";
