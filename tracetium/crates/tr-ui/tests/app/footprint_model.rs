@@ -47,9 +47,48 @@ fn the_footprint_has_the_model_where_the_window_put_it() {
     assert!(near(b.min.y, -2.8) && near(b.max.y, -1.2), "{b:?}");
     // 0.45 mm of the box and 0.1 mm below it
     assert!(near(bodies[0].overall, 0.55), "{}", bodies[0].overall);
+    // the sample says 20 mil: a height that is not from a model stays
+    assert!(near(fp.height, 0.508), "{}", fp.height);
     let m = p.set_footprint_model(LIB, "R0603", None).unwrap();
     assert!(m.contains("1 3D body removed (saved)"), "{m}");
     assert!(p.set_footprint_model(LIB, "R0603", None).is_err());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A footprint made in the panel has no height; its model gives it one, and the line for Messages says so.
+#[test]
+fn a_new_footprint_takes_the_height_of_its_model() {
+    let (base, mut app, model) = sample("height");
+    let p = app.project.as_mut().unwrap();
+    p.add_footprint(LIB, "NEW").unwrap();
+    let height = |p: &mut tr_ui::project::OpenProject| {
+        let l = p.load_fplib(LIB).as_ref().unwrap();
+        l.iter().find(|f| f.name == "NEW").unwrap().height
+    };
+    assert_eq!(height(p), 0);
+    let mut put = |z: f64| {
+        let place = ModelPlace {
+            offset: [0, 0, mm(z)],
+            ..Default::default()
+        };
+        let m = p
+            .set_footprint_model(LIB, "NEW", Some((&model, place)))
+            .unwrap();
+        (m, height(p))
+    };
+    let (m, h) = put(0.0);
+    assert!(
+        m.ends_with("attached, height of the footprint 0.450 mm (saved)"),
+        "{m}"
+    );
+    assert!((h - mm(0.45)).abs() <= mm(0.001));
+    // placed anew 1 mm higher: the height follows
+    let (m, h) = put(1.0);
+    assert!(
+        m.contains("1 3D body replaced, height of the footprint 1.450 mm"),
+        "{m}"
+    );
+    assert!((h - mm(1.45)).abs() <= mm(0.001));
     let _ = std::fs::remove_dir_all(&base);
 }
 

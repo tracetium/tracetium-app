@@ -17,14 +17,14 @@ const MARK: &str = "UNICODE";
 const PREFIX: &str = "UNICODE__";
 
 /// The text of a comma list of UTF-16 codes; `None` when it is not one or holds a NUL (which would end the record).
-fn decode(codes: &str) -> Option<String> {
+pub(crate) fn decode(codes: &str) -> Option<String> {
     let units: Vec<u16> = (codes.split(','))
         .map(|n| n.trim().parse::<u16>().ok().filter(|n| *n != 0))
         .collect::<Option<_>>()?;
     String::from_utf16(&units).ok()
 }
 
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     let codes: Vec<String> = text.encode_utf16().map(|u| u.to_string()).collect();
     codes.join(",")
 }
