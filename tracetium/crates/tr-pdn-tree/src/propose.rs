@@ -356,7 +356,12 @@ fn class_reason(net: &str, design: Design<'_>, options: &Options) -> Option<Reas
         .net_classes
         .iter()
         // classes the compiler made from a bus or from a component's pins are nobody's statement about power
-        .filter(|c| !matches!(c.origin, ClassOrigin::Bus | ClassOrigin::ComponentNets))
+        .filter(|c| {
+            !matches!(
+                c.origin,
+                ClassOrigin::Bus | ClassOrigin::Harness | ClassOrigin::ComponentNets
+            )
+        })
         .map(|c| (&c.name, &c.members));
     let given = design.net_classes.iter().map(|(name, nets)| (name, nets));
     let mut found: Vec<(bool, &String)> = drawn

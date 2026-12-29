@@ -268,7 +268,7 @@ impl ParamManager {
         let params = self
             .columns()
             .into_iter()
-            .map(|(i, c)| (SortBy::Param(i), c.name.clone(), c.width));
+            .map(|(i, c)| (SortBy::Param(i), self.title(i), c.width));
         for (by, title, width) in heads.chain(params) {
             v.push(Shown {
                 by,
@@ -419,7 +419,7 @@ impl ParamManager {
             self.field_ui(ui, clip, r, act);
             return;
         }
-        let name = self.columns[col].name.clone();
+        let name = self.title(col);
         let removed = self.columns[col].removed;
         let c = self.cell(row, col);
         let shown = one_line(c.text.unwrap_or_default());
@@ -461,6 +461,9 @@ impl ParamManager {
         let mut hint = match (c.read_only, c.text) {
             (Some(why), _) => why.to_string(),
             (None, Some(_)) => shown.clone(),
+            (None, None) if self.columns[col].footprint => {
+                format!("{des} has no footprint – a name typed here gives it one")
+            }
             (None, None) => format!("{des} has no parameter {name} – a value typed here adds it"),
         };
         if c.count > 1 {

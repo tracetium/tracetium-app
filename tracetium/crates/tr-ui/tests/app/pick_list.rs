@@ -156,7 +156,8 @@ fn five_objects_are_listed_in_the_order_of_a_click_every_time() {
         )
     };
     h.run();
-    let want = [via, top, bottom, text, fill].map(|x| x.0);
+    // the string is drawn over the copper, so it is the first one
+    let want = [text, via, top, bottom, fill].map(|x| x.0);
     for _ in 0..3 {
         click(&mut h, at(0.0, 0.0));
         let r = rows(&h);
@@ -166,7 +167,7 @@ fn five_objects_are_listed_in_the_order_of_a_click_every_time() {
         assert!(rows(&h).is_empty());
     }
     click(&mut h, at(0.0, 0.0));
-    let last = rows(&h)[3].1.clone();
+    let last = rows(&h)[0].1.clone();
     assert_eq!(last, "Text HELLO (Top Overlay)");
     choose(&mut h, &last);
     assert_eq!(sel(&h), [text]);

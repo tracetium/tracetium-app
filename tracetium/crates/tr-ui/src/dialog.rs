@@ -15,6 +15,35 @@ const LAST: &str = "tr_tool_windows_last";
 /// Size of a native tool window whose caller gave none (logical points).
 const DEFAULT_SIZE: egui::Vec2 = egui::vec2(420.0, 320.0);
 
+/// Room left free on the monitor for a taskbar or dock when a tool window is made smaller to fit (logical points).
+const TASKBAR: f32 = 48.0;
+
+/// Least inner size of a native tool window that can be resized (logical points).
+const MIN_SIZE: egui::Vec2 = egui::vec2(160.0, 160.0);
+
+/// Size and place of a new native tool window that wants the inner size `want`: never larger than the monitor (the
+/// buttons at the bottom of a taller window lie off the screen, e.g. at 150 % scaling on a 1366×768 monitor), near
+/// the top left corner of the main window `main` and moved back inside it as far as it fits. `frame` = what the
+/// window manager adds around a window. The place is taken from the main window, not from the monitor, whose origin
+/// is not known here.
+fn fitted(
+    want: egui::Vec2,
+    main: egui::Rect,
+    frame: egui::Vec2,
+    monitor: Option<egui::Vec2>,
+) -> (egui::Vec2, egui::Pos2) {
+    let size = match monitor {
+        Some(m) if m.x > 0.0 && m.y > 0.0 => {
+            let room = m - frame - egui::vec2(0.0, TASKBAR);
+            want.min(room.max(MIN_SIZE))
+        }
+        _ => want,
+    };
+    let last = main.max - size - frame;
+    let at = (main.min + egui::vec2(80.0, 80.0)).min(last);
+    (size, at.max(main.min))
+}
+
 /// A viewport builder hook (the test window's no-focus settings, `TracetiumApp::window_hook`).
 pub type WindowHook = fn(egui::ViewportBuilder) -> egui::ViewportBuilder;
 
@@ -62,6 +91,7 @@ pub struct ToolWindow<'a> {
     key: egui::Id,
     open: Option<&'a mut bool>,
     size: egui::Vec2,
+    min_width: f32,
     resizable: bool,
 }
 
@@ -73,6 +103,7 @@ impl<'a> ToolWindow<'a> {
             title,
             open: None,
             size: egui::Vec2::ZERO,
+            min_width: 0.0,
             resizable: true,
         }
     }
@@ -121,6 +152,7 @@ impl<'a> ToolWindow<'a> {
     }
     pub fn min_width(mut self, w: f32) -> Self {
         self.size.x = self.size.x.max(w);
+        self.min_width = w;
         self.win = self.win.min_width(w);
         self
     }
@@ -143,6 +175,7 @@ impl<'a> ToolWindow<'a> {
             key,
             open,
             size,
+            min_width,
             resizable,
         } = self;
         if !native(ctx) {
@@ -169,10 +202,21 @@ impl<'a> ToolWindow<'a> {
             .with_window_level(egui::WindowLevel::Normal)
             .with_resizable(resizable);
         if shown_before.is_none() {
-            builder = builder.with_inner_size(start);
             // first frame: near the main window's top left corner (the menu path has no pointer position)
-            if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
-                builder = builder.with_position(r.min + egui::vec2(80.0, 80.0));
+            let (outer, inner, monitor) = ctx.input(|i| {
+                let v = i.viewport();
+                (v.outer_rect, v.inner_rect, v.monitor_size)
+            });
+            let main = outer.unwrap_or(egui::Rect::ZERO);
+            let frame = inner.map_or(egui::Vec2::ZERO, |i| main.size() - i.size());
+            let (size, at) = fitted(start, main, frame.max(egui::Vec2::ZERO), monitor);
+            builder = builder.with_inner_size(size);
+            if min_width > 0.0 && resizable {
+                let least = egui::vec2(min_width, MIN_SIZE.y);
+                builder = builder.with_min_inner_size(least.min(size));
+            }
+            if outer.is_some() {
+                builder = builder.with_position(at);
             }
         }
         if let Some(h) = ctx.data(|d| d.get_temp::<WindowHook>(egui::Id::new(HOOK))) {
@@ -237,6 +281,33 @@ mod tests {
     fn frame(ctx: &egui::Context, f: impl FnMut(&mut egui::Ui)) {
         let mut out = ctx.run_ui(egui::RawInput::default(), f);
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_new_window_fits_the_monitor_and_stays_inside_the_main_window() {
+        let main = |x: f32, y: f32, w: f32, h: f32| {
+            egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+        };
+        let (want, frame) = (egui::vec2(900.0, 520.0), egui::vec2(2.0, 24.0));
+        // room for all of it: as asked, near the corner
+        let monitor = Some(egui::vec2(1920.0, 1080.0));
+        let got = fitted(want, main(100.0, 50.0, 1280.0, 800.0), frame, monitor);
+        assert_eq!(got, (want, egui::pos2(180.0, 130.0)));
+        // 1366×768 with the main window maximized above a taskbar of 40 pixels
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let m = egui::vec2(1366.0, 768.0) / scale;
+            let work = main(0.0, 0.0, m.x, m.y - 40.0 / scale);
+            let (size, at) = fitted(want, work, frame, Some(m));
+            assert!(size.x <= want.x && size.y <= want.y);
+            let outer = egui::Rect::from_min_size(at, size + frame);
+            assert!(work.contains_rect(outer), "{scale}: {outer:?} in {work:?}");
+        }
+        // a main window on a second monitor keeps the tool window there
+        let right = main(1920.0, 0.0, 1366.0, 728.0);
+        let (_, at) = fitted(want, right, frame, Some(egui::vec2(1366.0, 768.0)));
+        assert!(right.contains(at));
+        // the size of the monitor is not known
+        assert_eq!(fitted(want, right, frame, None).0, want);
     }
 
     #[test]

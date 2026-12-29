@@ -407,7 +407,8 @@ pub struct Rule {
     pub kind: RuleKind,
     pub comment: String,
     /// SolderMaskExpansion rules only: tenting of vias (and "from rule" pads) on the top / bottom side – RefEDA
-    /// ISTENTINGTOP / ISTENTINGBOTTOM (bottom = top when absent). `None` = not a mask rule or not read (since 0.17.0).
+    /// ISTENTINGTOP / ISTENTINGBOTTOM (bottom = top without USESEPARATEEXPANSIONS). `None` = not a mask rule or not
+    /// read (since 0.17.0).
     #[serde(default)]
     pub tenting: Option<(bool, bool)>,
     /// `UNIQUEID` of the file record (since 0.23.0; empty = not from a file / not assigned yet).

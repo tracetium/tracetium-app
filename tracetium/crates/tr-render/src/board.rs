@@ -113,8 +113,8 @@ pub struct BoardScene {
 impl BoardScene {
     /// The layers of the layer tabs, in RefEDA's layer-tab order: copper top → bottom, overlays, mechanical,
     /// keep-out, multi-layer. Every copper layer of the stack-up is there even while it is empty (QUEUE Q-099: on a
-    /// board made from nothing the Bottom Layer must be reachable to draw on it); the other layers when they carry
-    /// something.
+    /// board made from nothing the Bottom Layer must be reachable to draw on it), and so are the two overlays (the
+    /// outline of a new footprint is drawn there); the other layers when they carry something.
     pub fn present_layers(&self) -> Vec<Layer> {
         // one entry per layer (a layer has one mesh per object kind since Q-146)
         let mut v: Vec<Layer> = Vec::new();
@@ -127,6 +127,11 @@ impl BoardScene {
         for i in 0..self.copper_count {
             if !v.contains(&Layer::Copper(i)) {
                 v.push(Layer::Copper(i));
+            }
+        }
+        for side in [Side::Top, Side::Bottom] {
+            if !v.contains(&Layer::Overlay(side)) {
+                v.push(Layer::Overlay(side));
             }
         }
         for t in &self.texts {
@@ -904,7 +909,7 @@ pub(crate) fn scene_of(
         }
         outline.push(pts);
     }
-    // Q-227 phase 5c: a keepout object has no look in the 2D view (no reader makes one today; its look in the
+    // Q-227 phase 5c: a keepout object has no look in the 2D view (a rule area of a KiCad board; its look in the
     // reference tool is not measured) – the placeholder on its first layer
     for k in board.keepouts().iter() {
         use tr_model::layer::LayerSet;

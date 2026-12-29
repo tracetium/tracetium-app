@@ -29,16 +29,19 @@ impl Sheet {
 
 /// Does `p` lie on the segment, but not at one of its ends?
 pub fn strictly_inside(p: Point, a: Point, b: Point) -> bool {
-    if p == a || p == b {
+    p != a && p != b && on_segment(p, a, b)
+}
+
+/// Does `p` lie on the segment `a`–`b`, its ends included? Right for every point a [`Coord`] holds: a damaged sheet can
+/// have a line longer than the range.
+pub fn on_segment(p: Point, a: Point, b: Point) -> bool {
+    if p.x < a.x.min(b.x) || p.x > a.x.max(b.x) || p.y < a.y.min(b.y) || p.y > a.y.max(b.y) {
         return false;
     }
-    let cross =
-        (b.x - a.x) as i128 * (p.y - a.y) as i128 - (b.y - a.y) as i128 * (p.x - a.x) as i128;
-    cross == 0
-        && p.x >= a.x.min(b.x)
-        && p.x <= a.x.max(b.x)
-        && p.y >= a.y.min(b.y)
-        && p.y <= a.y.max(b.y)
+    // in the box of the segment, `p` lies from `a` the way `b` does, so the lengths alone tell; a product of two
+    // 64-bit lengths fits
+    let product = |m: u64, n: u64| u128::from(m) * u128::from(n);
+    product(b.x.abs_diff(a.x), p.y.abs_diff(a.y)) == product(b.y.abs_diff(a.y), p.x.abs_diff(a.x))
 }
 
 /// The connections at `p`: a segment of `lines` that ends there counts 1, one that passes through counts 2. Also
@@ -168,6 +171,32 @@ mod tests {
         let mut o = SchObject::new(SchId(0), kind);
         o.points = points.iter().map(|&(x, y)| Point::mil(x, y)).collect();
         o
+    }
+
+    /// Against the plain rule on every segment of a small grid.
+    #[test]
+    fn a_point_on_a_segment_and_beside_it() {
+        let grid: Vec<Point> = (0..25).map(|i| Point::new(i % 5 - 2, i / 5 - 2)).collect();
+        for (&a, &b) in grid.iter().flat_map(|a| grid.iter().map(move |b| (a, b))) {
+            for &p in &grid {
+                let (u, v) = ((p.x - a.x, p.y - a.y), (p.x - b.x, p.y - b.y));
+                let on = u.0 * v.1 == u.1 * v.0 && u.0 * v.0 + u.1 * v.1 <= 0;
+                assert_eq!(on_segment(p, a, b), on, "{p:?} {a:?} {b:?}");
+                assert_eq!(strictly_inside(p, a, b), on && p != a && p != b);
+            }
+        }
+    }
+
+    #[test]
+    fn a_segment_over_the_whole_range_is_no_overflow() {
+        let (low, high) = (Coord::MIN, Coord::MAX);
+        let (a, b) = (Point::new(low, low), Point::new(high, high));
+        assert!(on_segment(Point::new(5, 5), a, b));
+        assert!(!on_segment(Point::new(5, 6), a, b));
+        assert!(!on_segment(Point::new(high, low), a, b));
+        let (a, b) = (Point::new(low, 3), Point::new(high, 3));
+        assert!(on_segment(Point::new(7, 3), a, b));
+        assert!(!on_segment(Point::new(7, 4), a, b));
     }
 
     /// The index gives what counting over all lines gives, slanted lines and corners stored twice included.

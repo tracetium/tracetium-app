@@ -39,7 +39,7 @@ pub struct Tile {
 }
 
 fn rect_shapes_rot(r: [Pt; 4]) -> Shapes {
-    vec![vec![r.iter().map(|p| boolean::ip(*p)).collect()]]
+    vec![vec![crate::range::grown_ring(r.to_vec())]]
 }
 
 /// Spokes of one thermal relief: asked for vs actually connected.
@@ -253,7 +253,9 @@ impl TiledPour {
             .iter()
             .map(|sh| BBox::of_points(&sh[0].iter().map(|p| boolean::pt(*p)).collect::<Vec<_>>()))
             .collect();
-        let margin = crate::pour::neck_reach(self.opts.min_width) + 2 * self.opts.tol + 10 * UM;
+        // the zone edges count up to the pour reach (spokes judged from the whole zone) beyond a tile
+        let margin =
+            self.reach + crate::pour::neck_reach(self.opts.min_width) + 2 * self.opts.tol + 10 * UM;
         let (ix0, iy0, nx, ny) = Self::range(zone.bbox, self.tile);
         let old = std::mem::take(&mut self.tiles);
         let old_keep = std::mem::take(&mut self.keep);
@@ -346,6 +348,7 @@ impl TiledPour {
             board,
             self.layer,
             self.net,
+            &self.zone.shapes,
             &subject,
             &hatch,
             qbb,

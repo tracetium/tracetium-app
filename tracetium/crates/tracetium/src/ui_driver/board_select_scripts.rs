@@ -455,7 +455,8 @@ pub(super) fn arrange_within_rectangle(arg: &str) -> Option<Vec<(String, Step)>>
 /// free track – a click opens the pick list with one row each, Esc closes it and nothing is selected; the same click,
 /// row Via: one object selected; a click on the track away from the via selects it without a list; Tools › PCB
 /// Preferences › Pick List For Overlapping Objects off: the click at the via takes one object at once; the preference
-/// goes back on (it is kept with the settings).
+/// goes back on (it is kept with the settings). The string R1 dragged onto the free track is dragged off it again by a
+/// press where both lie, and the track is still there.
 pub(super) fn pick_list(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     let pcb = c("Demo.PcbDoc");
@@ -535,5 +536,25 @@ pub(super) fn pick_list(arg: &str) -> Option<Vec<(String, Step)>> {
         selected(1),
     ]);
     v.extend(preference());
+    // the string R1 across the free track: a press where both lie drags the string, the track stays under the pointer
+    v.extend([
+        k("settle (no double-click)", Step::Frames(40)),
+        k(
+            "board: drag the string R1 onto the free track",
+            Step::DragWorld(pcb.clone(), (620.0, 655.0), (830.0, 600.0)),
+        ),
+        k("settle (no double-click)", Step::Frames(40)),
+        k(
+            "board: drag the string off the track",
+            Step::DragWorld(pcb.clone(), (830.0, 600.0), (830.0, 750.0)),
+        ),
+        k("settle (no double-click)", Step::Frames(40)),
+        k(
+            "board: click the free track where the string was",
+            Step::ClickWorld(pcb.clone(), 830.0, 600.0),
+        ),
+        selected(1),
+        k("Properties shows Track", Step::WaitLabel(c("Track"), 1)),
+    ]);
     Some(v)
 }

@@ -578,8 +578,11 @@ pub(crate) fn frame(
     let raw = f.raw;
     if ts.start.is_none() && click {
         let picked = raw.and_then(|p| {
-            tr_render::board_pick::pick_board(lb.board(), p, tol, &|l| {
-                l == layer || !matches!(l, tr_model::Layer::Copper(_))
+            let board = lb.board();
+            let shown = |l| l == layer || !matches!(l, tr_model::Layer::Copper(_));
+            // a string that crosses the track does not hide it
+            tr_render::board_pick::pick_board_where(board, p, tol, &shown, &|id| {
+                board.kind_of(id) != Some(tr_model::ObjKind::Text)
             })
         });
         let track = picked.and_then(|id| {

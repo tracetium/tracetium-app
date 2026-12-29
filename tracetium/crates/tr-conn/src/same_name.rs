@@ -2,17 +2,23 @@
 //! not connect, local power ports, an Off Sheet Connector beside a net label. MEASURED: the reference tool keeps them
 //! as separate nets of one name and reports each such name.
 
-use crate::{off_sheet, Net};
+use crate::{off_sheet, Net, Netlist};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Nets named in one message; the rest are counted.
 const SHOWN: usize = 6;
 
 /// Every name that several nets have: (name, the nets). A board knows a net by its name only, so there they
-/// would be one: Update PCB puts no pin on such a net ([`crate::sync`]).
-pub fn nets_of_one_name(nets: &[Net]) -> Vec<(&str, Vec<&Net>)> {
+/// would be one: Update PCB puts no pin on such a net ([`crate::sync`]). A net that does not go to the board
+/// ([`Netlist::not_on_board`]) is not counted.
+pub fn nets_of_one_name(nl: &Netlist) -> Vec<(&str, Vec<&Net>)> {
     let mut by_name: BTreeMap<&str, Vec<&Net>> = BTreeMap::new();
-    for n in nets {
+    let left_out = |n: &&Net| {
+        let first = n.pins.first();
+        let first = first.map(|p| (p.designator.clone(), p.pin.clone()));
+        first.is_some_and(|p| nl.not_on_board.contains(&p))
+    };
+    for n in nl.nets.iter().filter(|n| !left_out(n)) {
         by_name.entry(&n.name).or_default().push(n);
     }
     by_name.retain(|_, same| same.len() > 1);
@@ -94,7 +100,11 @@ mod tests {
         let many: Vec<Net> = (1..=8).map(|_| net(&[("R1", "A")])).collect();
         let t = text("X", &many.iter().collect::<Vec<_>>());
         assert!(t.starts_with("X: 8 separate nets") && t.contains("A (R1-1), 2 more; "));
-        assert_eq!(nets_of_one_name(&many).len(), 1);
-        assert!(nets_of_one_name(&many[..1]).is_empty());
+        let design = |nets: &[Net]| Netlist {
+            nets: nets.to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(nets_of_one_name(&design(&many)).len(), 1);
+        assert!(nets_of_one_name(&design(&many[..1])).is_empty());
     }
 }

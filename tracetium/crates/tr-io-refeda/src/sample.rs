@@ -137,6 +137,7 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     write_courtyard_project(dir)?;
     // a fourth one (Q-076): associative dimensions that measure two pads and a track
     write_dimensions_project(dir)?;
+    crate::sample_pads::write_pad_lists_project(dir)?;
     // and one dimension of each other kind that a file holds as a record only (Q-137)
     crate::sample_dims::write_dimension_kinds_project(dir)?;
     // a fifth one (Q-230): a sheet whose harness objects live in the second record list (stream `Additional`)
@@ -150,7 +151,7 @@ pub fn write_sample_project(dir: &Path) -> std::io::Result<PathBuf> {
     let prj = dir.join("Demo.PrjPcb");
     std::fs::write(
         &prj,
-        "[Design]\r\nVersion=1.0\r\nNetlistSinglePinNets=1\r\nAllowPortNetNames=1\r\n[Document1]\r\nDocumentPath=Top.SchDoc\r\n[Document2]\r\nDocumentPath=Child.SchDoc\r\n[Document3]\r\nDocumentPath=Demo.PcbDoc\r\n[Document4]\r\nDocumentPath=Sample.SchLib\r\n[Document5]\r\nDocumentPath=Sample.PcbLib\r\n[Document6]\r\nDocumentPath=Sample.IntLib\r\n[Document7]\r\nDocumentPath=Demo.OutJob\r\n[Parameter1]\r\nName=Revision\r\nValue=B\r\n[ProjectVariant1]\r\nDescription=Without R1\r\nVariationCount=1\r\nVariation1=Designator=R1|UniqueId=\\\\ABCDEFGH|Kind=1|AlternatePart=\r\nParamVariationCount=0\r\n[ProjectVariant2]\r\nDescription=R1 22k\r\nVariationCount=1\r\nVariation1=Designator=R1|UniqueId=\\\\ABCDEFGH|Kind=2|AlternatePart=22k\r\nParamVariation1=ParameterName=Comment|VariantValue=22k\r\nParamDesignator1=R1\r\nParamVariationCount=1\r\n",
+        "[Design]\r\nVersion=1.0\r\nNetlistSinglePinNets=0\r\nAllowPortNetNames=1\r\n[Document1]\r\nDocumentPath=Top.SchDoc\r\n[Document2]\r\nDocumentPath=Child.SchDoc\r\n[Document3]\r\nDocumentPath=Demo.PcbDoc\r\n[Document4]\r\nDocumentPath=Sample.SchLib\r\n[Document5]\r\nDocumentPath=Sample.PcbLib\r\n[Document6]\r\nDocumentPath=Sample.IntLib\r\n[Document7]\r\nDocumentPath=Demo.OutJob\r\n[Parameter1]\r\nName=Revision\r\nValue=B\r\n[ProjectVariant1]\r\nDescription=Without R1\r\nVariationCount=1\r\nVariation1=Designator=R1|UniqueId=\\\\ABCDEFGH|Kind=1|AlternatePart=\r\nParamVariationCount=0\r\n[ProjectVariant2]\r\nDescription=R1 22k\r\nVariationCount=1\r\nVariation1=Designator=R1|UniqueId=\\\\ABCDEFGH|Kind=2|AlternatePart=22k\r\nParamVariation1=ParameterName=Comment|VariantValue=22k\r\nParamDesignator1=R1\r\nParamVariationCount=1\r\n",
     )?;
     Ok(prj)
 }
@@ -1411,8 +1412,12 @@ pub fn write_violations_pcbdoc(path: &Path) -> std::io::Result<()> {
         track(top, 0x000c, net("THIN"), 1100.0, 100.0, 1300.0, 100.0, 4.0),
         // routing layers: the rule allows the top layer only
         track(bottom, 0x000c, net("LOW"), 100.0, 250.0, 400.0, 250.0, 10.0),
-        // keep-out track (keep-out layer + keep-out flag), 2 mil from pad K1
-        track(keepout, 0x020c, NONE, 650.0, 400.0, 650.0, 500.0, 10.0),
+        // keep-out track (keep-out layer + keep-out flag, everything restricted), 2 mil from pad K1
+        {
+            let mut r = track(keepout, 0x020c, NONE, 650.0, 400.0, 650.0, 500.0, 10.0);
+            r[5 + crate::pcbdoc::TRACK_KEEPOUT_MASK] = tr_model::PrimFlags::KEEPOUT_ALL;
+            r
+        },
         // three sides around the thermal pad T1: the pour's clearance to them cuts three of its four spokes
         track(top, 0x000c, net("CUT"), 1100.0, 800.0, 1100.0, 900.0, 10.0),
         track(top, 0x000c, net("CUT"), 1200.0, 800.0, 1200.0, 900.0, 10.0),

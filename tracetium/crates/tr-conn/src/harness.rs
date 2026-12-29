@@ -33,6 +33,11 @@ pub(crate) struct HarnessAt {
     pub out_of_range: usize,
 }
 
+/// What [`HarnessAt::out_of_range`] says of the sheet `doc`.
+pub(crate) fn left_out(doc: &str, n: usize) -> String {
+    format!("{doc}: {n} harness connector(s) or entries")
+}
+
 /// Primary connection point of a connector; `None`: a damaged size or place puts it outside the coordinate range.
 fn primary(c: &SchObject) -> Option<Point> {
     let (w, h) = size(c);
@@ -60,6 +65,17 @@ fn entry(c: &SchObject, e: &SchObject) -> Option<Point> {
         3 => Point::new(x.checked_add(t)?, y),
         _ => Point::new(x, y.checked_sub(t)?),
     })
+}
+
+/// The connection points of the harness entries of `sheet`; an entry with a damaged size or place is left out.
+pub fn harness_entry_points(sheet: &Sheet) -> Vec<Point> {
+    let live = |k: SchKind| {
+        let all = sheet.additional.iter();
+        all.filter(move |o| !o.deleted && o.kind == k)
+    };
+    // `owner` indexes the second list
+    let of = |e: &SchObject| live(CONNECTOR).find(|c| e.owner == Some(c.id));
+    live(ENTRY).filter_map(|e| entry(of(e)?, e)).collect()
 }
 
 /// 0 = bracket left, 1 (default) = right, 2 = top, 3 = bottom; the entries are on the opposite edge.

@@ -297,7 +297,16 @@ fn a_net_without_a_name_is_named_after_the_first_part_and_pin() {
 /// One net over two sheets: `top` on the wire of the entry OUT of the top sheet, `sub` beside the port OUT of the sheet
 /// below; `parts` = the part of the top sheet and the one below.
 fn two_levels(top_names: &[On], sub: &[On], parts: [&str; 2]) -> Project {
-    let mut top = Draw::default().part(parts[0], true, top_names); // its wire ends at (500, 0)
+    let top = Draw::default().part(parts[0], true, top_names); // its wire ends at (500, 0)
+    let names: Vec<On> = sub.iter().copied().chain([Port("OUT")]).collect();
+    Project::of(vec![
+        ("Top.SchDoc", with_entry_out(top)),
+        ("Sub.SchDoc", Draw::default().part(parts[1], true, &names)),
+    ])
+}
+
+/// `top` with the sheet symbol of Sub.SchDoc, whose entry OUT is at (500, 0).
+pub(super) fn with_entry_out(mut top: Draw) -> Draw {
     let mut s = Draw::at(SchKind::SheetSymbol, 500.0, 500.0);
     s.corner = Some(Point::mil(1500.0, -500.0));
     let s = top.add(s);
@@ -310,11 +319,7 @@ fn two_levels(top_names: &[On], sub: &[On], parts: [&str; 2]) -> Project {
     e.name = "OUT".into();
     e.radius = mil(500.0);
     top.add(e);
-    let names: Vec<On> = sub.iter().copied().chain([Port("OUT")]).collect();
-    Project::of(vec![
-        ("Top.SchDoc", top),
-        ("Sub.SchDoc", Draw::default().part(parts[1], true, &names)),
-    ])
+    top
 }
 
 #[test]
@@ -573,4 +578,53 @@ fn which_bus_names_take_the_sheet_number_from_an_element() {
     // in Global scope the label holds on every sheet
     let global = names("D[0..1]", ["D1", "E0"], Scope::Global);
     assert_eq!(global, ["D0: B1", "D1: A1", "E0_20: A2"]);
+}
+
+/// Two objects of the sheets share a number in `net_ids` exactly when they are on one net, whatever its name is. The
+/// expected nets come from the pins alone (`Netlist::nets`), not from the links.
+#[test]
+fn the_objects_of_separate_nets_of_one_name_have_numbers_of_their_own() {
+    let project = Project::of(vec![
+        ("A.SchDoc", Draw::default().part("A1", true, &[Label("X")])),
+        ("B.SchDoc", Draw::default().part("B1", true, &[Label("X")])),
+    ]);
+    for (scope, separate) in [(Scope::Hierarchical, 2), (Scope::Global, 1)] {
+        let nl = project.compile_with(&options(scope, false, false, false));
+        assert_eq!(nl.nets.iter().filter(|n| n.name == "X").count(), separate);
+        let of = |doc: &str| {
+            let mut ids: Vec<usize> = Vec::new();
+            for l in nl.links.iter().filter(|l| l.doc == doc) {
+                assert_eq!(l.nets.len(), l.net_ids.len());
+                ids.extend(&l.net_ids);
+            }
+            assert!(ids.len() >= 3, "pin, wire and label: {ids:?}");
+            ids.dedup();
+            assert_eq!(ids.len(), 1, "one net on {doc}");
+            ids[0]
+        };
+        assert_eq!(of("A.SchDoc") != of("B.SchDoc"), separate == 2, "{scope:?}");
+    }
+}
+
+/// Review tracetium-app#208 r1-3: the wiring an object is part of has a number whether it has a net name or not. The
+/// label X of a part's pin is a net; the pin of the other part touches nothing and is part of no wiring.
+#[test]
+fn every_object_of_a_net_has_the_number_of_its_wiring() {
+    let project = Project::of(vec![
+        ("A.SchDoc", Draw::default().part("A1", true, &[Label("X")])),
+        ("B.SchDoc", Draw::default().part("B1", true, &[Label("X")])),
+    ]);
+    let nl = project.compile_with(&options(Scope::Hierarchical, false, false, false));
+    let mut named = 0;
+    for l in nl.links.iter().filter(|l| !l.bus) {
+        match l.net_ids.first() {
+            Some(id) => {
+                assert_eq!(l.island, Some(*id), "{l:?}");
+                named += 1;
+            }
+            // without a net: only a pin has no wiring at all
+            None => assert!(l.island.is_none() == l.component.is_some(), "{l:?}"),
+        }
+    }
+    assert!(named >= 6, "pin, wire and label on two sheets: {named}");
 }
