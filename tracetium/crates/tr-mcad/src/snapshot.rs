@@ -2,13 +2,13 @@
 //!
 //! Placed parts carry only a lightweight [`McadModelRef`] (`model_id`,
 //! `source_path`, `sha256`, `transform_4x4`, `bbox_mm`) and never inline 3D
-//! solids or triangle meshes (`Q-237-p2-4`, `D-111`). Missing or unresolved
+//! solids or triangle meshes. Missing or unresolved
 //! external 3D models emit a visible placeholder box (`unsupported: 3d-model
-//! <path>`) and an [`McadWarning`] (`D-112`, never silent).
+//! <path>`) and an [`McadWarning`] (never silent).
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tr_3d::assembly::BoardSpec;
 use tr_3d::brep::{Profile, Seg};
@@ -28,7 +28,7 @@ pub const IDENTITY_4X4: Transform4x4 = [
 ];
 
 /// Default local bounding box `[min_x, min_y, min_z, max_x, max_y, max_z]` (mm)
-/// of a visible D-112 placeholder box when a referenced 3D model is missing.
+/// of a visible placeholder box when a referenced 3D model is missing.
 pub const DEFAULT_PLACEHOLDER_BBOX_MM: [f64; 6] = [-0.5, -0.5, 0.0, 0.5, 0.5, 1.0];
 
 /// Convert a [`tr_3d::geom::Transform`] to a row-major 4×4 matrix in mm.
@@ -348,14 +348,14 @@ pub enum McadModelKind {
     ExtrudedBody,
     /// External 3D model file on disk (e.g. KiCad `.step` / `.stp`).
     ExternalStep,
-    /// Visible placeholder box (`D-112`) for an unsupported, missing, or unresolved 3D model.
+    /// Visible placeholder box for an unsupported, missing, or unresolved 3D model.
     Placeholder {
         /// Exact visible placeholder label (`unsupported: 3d-model <path>`).
         label: String,
     },
 }
 
-/// Lightweight 3D model reference on a placed component (`Q-237-p2-4`).
+/// Lightweight 3D model reference on a placed component.
 ///
 /// Carries only metadata (`model_id`, `source_path`, `sha256`, `transform_4x4`,
 /// `bbox_mm`, `kind`) and never inlines STEP text, B-rep entities, or meshes.
@@ -371,7 +371,7 @@ pub struct McadModelRef {
     pub transform_4x4: Transform4x4,
     /// Axis-aligned bounding box `[min_x, min_y, min_z, max_x, max_y, max_z]` in the model's local frame (mm).
     pub bbox_mm: [f64; 6],
-    /// Model kind (embedded STEP, extruded body, external STEP, or visible D-112 placeholder).
+    /// Model kind (embedded STEP, extruded body, external STEP, or visible placeholder).
     pub kind: McadModelKind,
 }
 
@@ -389,17 +389,19 @@ pub struct HarnessSegment3d {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum McadWarningKind {
-    /// Referenced external or embedded 3D model is missing or unreadable (`D-112` placeholder emitted).
+    /// Referenced external or embedded 3D model is missing or unreadable (placeholder emitted).
     Missing3dModel,
-    /// 3D model format is not STEP B-rep (e.g. `.wrl` VRML mesh; `D-112` placeholder emitted).
+    /// 3D model format is not STEP B-rep (e.g. `.wrl` VRML mesh; placeholder emitted).
     Unsupported3dModelFormat,
-    /// Non-unit 3D model scale is not applied to rigid B-rep transforms (`D-112`).
+    /// Non-unit 3D model scale is not applied to rigid B-rep transforms.
     Unsupported3dModelScale,
     /// Extruded body has no valid outline or non-positive height.
     InvalidExtrudedBody,
     /// Drill/cutout geometry note from `tr_3d::from_model::board_spec`.
     BoardGeometry,
-    /// Watcher exhausted all 5 × 50 ms partial-write retries (`Q-237-p2-6`); last good snapshot kept.
+    /// A board of an assembly that cannot be read is not in the snapshot.
+    UnreadableBoard,
+    /// Watcher exhausted all 5 × 50 ms partial-write retries; last good snapshot kept.
     ParseRetryExhausted,
 }
 
@@ -441,31 +443,53 @@ pub fn step_file_bbox_mm(step: &StepFile) -> Option<[f64; 6]> {
     any.then_some([lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]])
 }
 
+/// `<kind>_<id>.step` with the characters every file system takes; two ids that read the same get different names.
+fn step_file_name(kind: &str, id: &str, taken: &mut BTreeSet<String>) -> String {
+    let safe: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut name = format!("{kind}_{safe}.step");
+    let mut n = 1;
+    while !taken.insert(name.to_ascii_lowercase()) {
+        n += 1;
+        name = format!("{kind}_{safe}~{n}.step");
+    }
+    name
+}
+
+/// The STEP files of a snapshot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExportedModels {
+    /// The written files by `board:<board_id>` and `<model_id>`.
+    pub files: BTreeMap<String, PathBuf>,
+    /// Where a STEP file has less than the snapshot: an opening the board solid cannot have, a board without a usable
+    /// outline.
+    pub warnings: Vec<McadWarning>,
+}
+
 /// Export per-board STEP assemblies (and individual part/placeholder STEP files) on demand
-/// into `models_dir` using `tr_3d` (`Q-237-p2-4`). Returns the written file paths keyed by board/model id.
+/// into `models_dir` using `tr_3d`.
 pub fn export_models_dir(
     snapshot: &McadSnapshot,
     step_cache: &BTreeMap<String, StepFile>,
     models_dir: &Path,
-) -> Result<BTreeMap<String, PathBuf>, String> {
+) -> Result<ExportedModels, String> {
     std::fs::create_dir_all(models_dir).map_err(|e| format!("{}: {e}", models_dir.display()))?;
-    let mut out = BTreeMap::new();
+    let mut out = ExportedModels::default();
+    let mut taken = BTreeSet::new();
     for (id, step) in step_cache {
-        let safe: String = id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let file_name = format!("model_{safe}.step");
+        let file_name = step_file_name("model", id, &mut taken);
         let path = models_dir.join(&file_name);
         let text = step.to_step();
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.insert(id.clone(), path);
+        out.files.insert(id.clone(), path);
     }
     for board in &snapshot.boards {
         let spec = board.board_spec.to_board_spec();
@@ -494,29 +518,35 @@ pub fn export_models_dir(
                 });
             }
         }
-        let safe_board: String = board
-            .board_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let file_name = format!("board_{safe_board}.step");
+        let file_name = step_file_name("board", &board.board_id, &mut taken);
         let path = models_dir.join(&file_name);
-        let (step_text, _) = tr_3d::assembly::export_assembly(
+        let mut warn = |message: String| {
+            out.warnings.push(McadWarning {
+                kind: McadWarningKind::BoardGeometry,
+                board_id: Some(board.board_id.clone()),
+                designator: None,
+                path: Some(file_name.clone()),
+                message,
+            })
+        };
+        let step_text = match tr_3d::assembly::export_assembly(
             &spec,
             &local_models,
             &pls,
             &file_name,
             "2026-01-01T00:00:00",
-        )
-        .map_err(|e| format!("export_assembly {}: {e}", board.board_id))?;
+        ) {
+            Ok((text, report)) => {
+                report.warnings.into_iter().for_each(&mut warn);
+                text
+            }
+            Err(e) => {
+                warn(format!("no STEP file of the board: {e}"));
+                continue;
+            }
+        };
         std::fs::write(&path, step_text).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.insert(format!("board:{}", board.board_id), path);
+        out.files.insert(format!("board:{}", board.board_id), path);
     }
     Ok(out)
 }

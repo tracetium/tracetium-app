@@ -326,3 +326,40 @@ fn pins_placed_by_the_tool_on_all_four_sides_are_saved() {
         assert_eq!((p2.changed, p2.added, p2.deleted), (0, 0, 0), "{folder}");
     }
 }
+
+/// A sheet symbol turned or mirrored with its pins and fields is saved: read again, the box, the pins and both fields
+/// are where the editor shows them.
+#[test]
+fn a_turned_symbol_is_saved_with_its_pins_and_fields() {
+    type Do = fn(&mut SheetEditor, SchId, Point);
+    let turns: [Do; 4] = [
+        |e, id, c| e.rotate90(&[id], c, "Rotate"),
+        |e, id, c| e.rotate90_cw(&[id], c, "Rotate"),
+        |e, id, c| e.mirror(&[id], c, true, "Mirror X"),
+        |e, id, c| e.mirror(&[id], c, false, "Mirror Y"),
+    ];
+    for folder in ["demo7", "demo10"] {
+        let d = design(folder);
+        let f = d[0].file.as_ref().unwrap();
+        for (k, turn) in turns.iter().enumerate() {
+            let mut ed = SheetEditor::new(f.sheet.clone());
+            let sym = ed.sheet.of_kind(SchKind::SheetSymbol).next().unwrap();
+            let (id, center) = (sym.id, sym.location + Point::new(4 * GRID, -3 * GRID));
+            turn(&mut ed, id, center);
+            let look = |s: &Sheet| {
+                let sym = s.of_kind(SchKind::SheetSymbol).next().unwrap();
+                let at = |kind| s.of_kind(kind).next().unwrap().location;
+                let pin = s.get(pin(s)).unwrap();
+                (
+                    (sym.location, sym.corner),
+                    (pin.style, tr_edit::sheet_entry_point(s, pin)),
+                    (at(SchKind::SheetName), at(SchKind::SheetFileName)),
+                )
+            };
+            assert_ne!(look(&ed.sheet), look(&f.sheet), "{folder} {k}");
+            let p = patch(f, &ed.sheet).unwrap();
+            let again = read_sch_bytes("demo.kicad_sch", p.text.into_bytes()).unwrap();
+            assert_eq!(look(&again.sheet), look(&ed.sheet), "{folder} {k}");
+        }
+    }
+}

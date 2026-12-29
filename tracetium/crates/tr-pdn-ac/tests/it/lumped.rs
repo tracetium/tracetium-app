@@ -161,3 +161,19 @@ fn bands_above_the_target_are_listed() {
     close(bands[1].0, 15.9e6, 0.15);
     assert_eq!(bands[1].1, 1e8);
 }
+
+#[test]
+fn a_sweep_stops_when_it_is_told_to_and_is_the_plain_one_otherwise() {
+    let caps = [cap("A", 100e-9, 0.01, 1e-9), cap("B", 1e-9, 0.01, 1e-9)];
+    let net = rail(&caps, &[]);
+    let r = range(1e5, 1e9);
+    let plain = net.sweep(r).unwrap();
+    assert_eq!(net.sweep_unless(r, &|| false).unwrap(), Some(plain));
+    let asked = std::cell::Cell::new(0);
+    let stop = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 10
+    };
+    assert_eq!(net.sweep_unless(r, &stop).unwrap(), None);
+    assert_eq!(asked.get(), 11, "nothing is calculated after the stop");
+}

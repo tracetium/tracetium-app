@@ -375,7 +375,7 @@ pub fn rescale_angles(
     let mut next = src.max_id() + 1;
     let mut added: Vec<(u64, Record)> = vec![];
     let mut pcurves = vec![];
-    // in id order (Q-226): the new records get their ids here, and a hash order made them differ run to run
+    // in id order: the new records get their ids here, and a hash order made them differ run to run
     let mut converted: Vec<(u64, f64)> = factor_of.iter().map(|(&id, &(k, _))| (id, k)).collect();
     converted.sort_unstable_by_key(|c| c.0);
     for (id, k) in converted {

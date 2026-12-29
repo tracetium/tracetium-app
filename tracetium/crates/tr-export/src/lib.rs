@@ -246,6 +246,11 @@ pub fn board_dxf(b: &Board) -> (String, DxfStats) {
         for ln in &dm.lines {
             d.polyline(&l, &[ln.start, ln.end], &[], false, to_mm(ln.width));
         }
+        for a in &dm.arcs {
+            let bulge = (a.sweep.to_radians() / 8.0).tan();
+            let points = [a.at(0.0), a.at(a.sweep / 2.0), a.at(a.sweep)];
+            d.polyline(&l, &points, &[bulge; 2], false, to_mm(a.width));
+        }
     }
     for a in b.arcs().iter() {
         let l = layer_name(b, a.layer);

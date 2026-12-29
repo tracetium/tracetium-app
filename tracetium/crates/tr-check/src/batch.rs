@@ -232,6 +232,21 @@ pub fn pour_view(board: &Board) -> Board {
     b.build()
 }
 
+/// One sentence for each pour whose narrow places are not looked for.
+pub(crate) fn too_large_pours(board: &Board) -> Vec<String> {
+    board
+        .polygons()
+        .iter()
+        .filter(|p| p.fill.as_deref().is_some_and(tr_geom::neck::too_large))
+        .map(|p| {
+            format!(
+                "Polygon {}: larger than 2 m – its narrow places are not checked",
+                p.name
+            )
+        })
+        .collect()
+}
+
 /// The starved thermal reliefs of `board` (report option, [`BatchOptions::starved_thermals`]): every polygon is
 /// poured again by tr-geom on a scratch copy – the stored copper of the board says nothing about spokes – and the
 /// reliefs of the fresh pours (and of plane layers) are counted. A relief is listed when it keeps less than
@@ -249,7 +264,7 @@ pub fn starved_thermal_findings(board: &Board, percent: u32, parallel: bool) -> 
     if board.polygons().is_empty() && !planes {
         return Vec::new();
     }
-    let view = pour_view(board);
+    let view = pour_view(&board.within_reach().0);
     let mut g = tr_geom::model::from_model(&view);
     let rule = tr_geom::model::ModelClearance::new(&view);
     let mut scratch = tr_model::BoardBuilder::from_board(view);
@@ -281,6 +296,7 @@ pub fn drc_violations(
     Vec<tr_geom::drc::Violation>,
     Vec<tr_geom::drc::Violation>,
 ) {
+    let board = &*board.bounded().0;
     let (poured, _) = poured_board(board);
     let g = tr_geom::model::from_model(&poured);
     let (v, edge) = clearance_and_edge(board, &poured, &g, true, true, false);
@@ -743,8 +759,46 @@ pub(crate) fn scans(
     out
 }
 
-/// What the copper clearance check leaves out: rules for objects of the same net, `ExistsOnLayer` of vias on a board
-/// with blind ones, and rules beyond the number the geometry takes.
+/// The rules of the ticked checks that are passed over for vias: their scope asks for `ExistsOnLayer` and the board has
+/// blind or buried vias. Only the checks that ask the board for the rule of a via; the others know its layers.
+fn via_scope_warnings(board: &Board, types: &BTreeSet<RuleType>) -> Vec<String> {
+    let has = |t: &RuleType| types.contains(t);
+    let looks_at_vias = |t: RuleType| match t {
+        RuleType::Clearance
+        | RuleType::BoardOutlineClearance
+        | RuleType::HoleToHoleClearance
+        | RuleType::MinimumAnnularRing => has(&t),
+        // the mask opening of a via
+        RuleType::SolderMaskExpansion => {
+            has(&RuleType::MinimumSolderMaskSliver) || has(&RuleType::SilkToSolderMaskClearance)
+        }
+        _ => false,
+    };
+    let mut rules: Vec<_> = board
+        .rules()
+        .iter()
+        .filter(|r| r.enabled && looks_at_vias(r.rule_type()))
+        // named by `clearance_warnings`: not checked at all
+        .filter(|r| {
+            !matches!(r.kind, RuleKind::Clearance { .. })
+                || r.net_scope != tr_model::NetScope::SameNet
+        })
+        .filter(|r| {
+            board.scope_unknown_for_vias(&r.scope1) || board.scope_unknown_for_vias(&r.scope2)
+        })
+        .collect();
+    rules.sort_by_key(|r| (r.rule_type(), r.priority, r.id));
+    let say = |r: &tr_model::Rule| {
+        format!(
+            "Rule \"{}\": ExistsOnLayer is not evaluated for vias, the board has blind or buried ones",
+            r.name
+        )
+    };
+    rules.into_iter().map(say).collect()
+}
+
+/// What the copper clearance check leaves out: rules for objects of the same net and rules beyond the number the
+/// geometry takes.
 fn clearance_warnings(board: &Board) -> Vec<String> {
     use tr_geom::model::MAX_CLEARANCE_RULES;
     let (same, rest): (Vec<_>, Vec<_>) = board
@@ -761,17 +815,6 @@ fn clearance_warnings(board: &Board) -> Vec<String> {
             )
         })
         .collect();
-    // on such a board the look-up does not know which layers a via is on
-    if !board.vias_span_all() {
-        let asks = |s: &tr_model::Scope| matches!(s, tr_model::Scope::Query(q) if q.to_ascii_lowercase().contains("existsonlayer"));
-        let of = rest.iter().filter(|r| asks(&r.scope1) || asks(&r.scope2));
-        out.extend(of.map(|r| {
-            format!(
-                "Rule \"{}\": ExistsOnLayer is not evaluated for vias, the board has blind or buried ones",
-                r.name
-            )
-        }));
-    }
     if rest.len() > MAX_CLEARANCE_RULES {
         out.push(format!(
             "Clearance: {} rules are enabled, only the {MAX_CLEARANCE_RULES} with the highest priority are checked",
@@ -1127,6 +1170,10 @@ pub fn run_batch(
     progress: &mut dyn FnMut(Progress),
 ) -> BatchResult {
     let mut res = BatchResult::default();
+    // what a damaged file put outside the coordinate range is left out and said
+    let (board, damaged) = board.bounded();
+    let board = &*board;
+    res.warnings.extend(damaged);
     let steps = 6;
     let mut step = 0;
     let mut next = |what: &str, progress: &mut dyn FnMut(Progress)| -> bool {
@@ -1184,6 +1231,11 @@ pub fn run_batch(
         )
     }));
 
+    // the board edge check is not ticked: poured copper past the outline is said anyway
+    if !outline {
+        res.warnings.extend(crate::past_outline::warning(board));
+    }
+
     stop_if_cancelled!("Connectivity, holes and widths");
     let geo = CheckOpts {
         keepouts: has(RuleType::Clearance),
@@ -1204,6 +1256,9 @@ pub fn run_batch(
         || geo.widths
         || geo.necks;
     if any_geo {
+        if geo.necks {
+            res.warnings.extend(too_large_pours(board));
+        }
         let g = match geometry {
             Some(g) => {
                 let regions = owner.keys().map(|id| ObjectId(*id));
@@ -1216,12 +1271,19 @@ pub fn run_batch(
         all.extend(found.iter().filter_map(|f| ctx.finding(f)));
     }
     if let Some(percent) = opts.starved_thermals {
+        let said = board.within_reach().1;
+        if !said.is_empty() && !board.polygons().is_empty() {
+            res.warnings.push(
+                "Starved thermals: only copper up to 0.95 m from the origin is checked".into(),
+            );
+        }
         let found = starved_thermal_findings(board, percent, opts.parallel);
         all.extend(found.iter().filter_map(|f| ctx.finding(f)));
     }
 
     stop_if_cancelled!("Object limits");
     all.extend(scans(&ctx, &opts.types, &mut res.warnings));
+    res.warnings.extend(via_scope_warnings(board, &opts.types));
     if has(RuleType::Clearance) {
         res.warnings.extend(clearance_warnings(board));
     }

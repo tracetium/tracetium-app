@@ -95,6 +95,13 @@ impl OnlineBoard {
         self.state.len() - self.ignored
     }
 
+    /// The rows of Messages: the listed violations, what is not checked, and "listed … of …".
+    fn row_count(&self) -> usize {
+        self.listed.len()
+            + self.state.left_out().len()
+            + usize::from(self.count() > self.listed.len())
+    }
+
     fn refresh(&mut self, board: &tr_model::Board) {
         // Q-043 spec §4.1: a pour with "Ignore On-Line DRC Violations" is not reported by the online check
         let all = self.state.violations();
@@ -147,6 +154,12 @@ fn rows(doc: &str, board: &tr_model::Board, ob: &OnlineBoard) -> Vec<Message> {
             )
         })
         .collect();
+    out.extend(
+        ob.state
+            .left_out()
+            .iter()
+            .map(|said| Message::plain(format!("{TAG}{}: {said}", crate::tab_name(doc)))),
+    );
     if ob.count() > ob.listed.len() {
         out.push(Message::plain(format!(
             "{TAG}{}: listed {} of {} violations",
@@ -293,11 +306,7 @@ impl crate::TracetiumApp {
         }
         // Messages: the online rows are the tail of the list; any other command may have rewritten the lines
         let have = self.messages.iter().filter(|m| m.starts_with(TAG)).count();
-        let want: usize = p
-            .online
-            .values()
-            .map(|ob| ob.listed.len() + usize::from(ob.count() > ob.listed.len()))
-            .sum();
+        let want: usize = p.online.values().map(OnlineBoard::row_count).sum();
         if changed || have != want {
             self.online_rows_sync();
         }
