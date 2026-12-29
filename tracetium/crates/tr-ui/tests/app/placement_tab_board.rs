@@ -255,3 +255,35 @@ fn a_designator_typed_while_paused_survives_the_click_on_resume() {
     assert_eq!(b.pads().len(), before + 1);
     assert!(b.pads().iter().any(|p| p.name == "MP7"));
 }
+
+/// The reported case: a via placed into poured copper had no net and stayed isolated. It takes the net of the pour, also
+/// of a pour on the layer that is not current, and a via beside all copper still has none.
+#[test]
+fn a_via_placed_into_poured_copper_takes_its_net() {
+    let mut h = harness();
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let before = board(&h);
+    let pour = before
+        .polygons()
+        .iter()
+        .find(|p| p.fill.as_ref().is_some_and(|f| !f.is_empty()) && p.net.is_some())
+        .expect("a poured polygon with a net on the sample board");
+    let covers = |at: Point| tr_render::board_pick::net_at(&before, at, mil(12.0), None).is_none();
+    let area = pour.outline.bbox();
+    let (w, t) = (area.width() / 20, area.height() / 20);
+    let at = (2..18)
+        .flat_map(|i| (2..18).map(move |k| (i, k)))
+        .map(|(i, k)| Point::new(area.min.x + i * w, area.min.y + k * t))
+        .find(|at| covers(*at) && tr_render::board_pick::via_net(&before, *at, 0, None) == pour.net)
+        .expect("poured copper away from pads and tracks");
+    h.state_mut().tool = Some(Tool::BoardVia);
+    h.run();
+    click(&mut h, view.to_screen(at));
+    let b = board(&h);
+    let new = b
+        .vias()
+        .iter()
+        .find(|v| before.vias().get(v.id).is_none())
+        .expect("a via placed");
+    assert_eq!(new.net, pour.net);
+}
