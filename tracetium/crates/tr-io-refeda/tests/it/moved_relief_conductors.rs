@@ -224,10 +224,36 @@ fn what_cannot_be_read_is_reported_and_drawn_unmoved() {
         assert_eq!(of_pad(&file, SMD_PAD), [], "{r}");
         assert_eq!(reports(&file).len(), 1, "{r}");
     }
-    for r in [good, at("Pad", SMD_PAD, "TOP", &[(1, 0.5); 256])] {
+    for r in [good.clone(), at("Pad", SMD_PAD, "TOP", &[(1, 0.5); 256])] {
         let file = with_reliefs(&pad, 1, &stream_of(std::slice::from_ref(&r)));
         assert_eq!(of_pad(&file, SMD_PAD).len(), r.matches("_PARAM").count());
         assert_eq!(reports(&file), [""; 0]);
+    }
+    let odd = |file: &[u8]| (of_pad(file, SMD_PAD).len(), reports(file).len());
+    // keys count in any case: the first conductor in capitals, the others not
+    let mixed = |r: &str| {
+        let part = |p: &str| match p.contains("CR") && !p.contains("CR0_") {
+            true => p.to_ascii_lowercase(),
+            false => p.into(),
+        };
+        r.split('|').map(part).collect::<Vec<String>>().join("|")
+    };
+    let all = good.replace("LAYERTORELIEF0CR", "layertorelief0cr");
+    for r in [mixed(&good), all] {
+        assert!(r.contains("layertorelief0cr1_"));
+        let file = with_reliefs(&pad, 1, &stream_of(&[r]));
+        assert_eq!(odd(&file), (3, 0));
+    }
+    let bad = [
+        without("CR2_PARAM"),
+        without("CR2_INDEX"),
+        without("CR1_"),
+        at("Pad", SMD_PAD, "TOP", &[(1, 0.5); 257]),
+    ];
+    for r in bad.map(|r| mixed(&r)) {
+        assert!(r.contains("layertorelief0cr"));
+        let file = with_reliefs(&pad, 1, &stream_of(&[r]));
+        assert_eq!(odd(&file), (0, 1));
     }
     // of several, only the point on a side the land does not have is left out
     let r = at("Pad", SMD_PAD, "TOP", &[(4, 0.5), (1, 0.5)]);

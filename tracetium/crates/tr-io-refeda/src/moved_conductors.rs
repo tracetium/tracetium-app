@@ -47,8 +47,9 @@ impl Moved {
     }
 }
 
-/// Whether `key` says where a conductor of the first group is.
+/// Whether `key` says where a conductor of the first group is; in any case, as [`Props::get`] finds it.
 fn is_conductor(key: &str) -> bool {
+    let key = key.to_ascii_uppercase();
     key.strip_prefix("LAYERTORELIEF0CR")
         .is_some_and(|rest| rest.ends_with("_INDEX") || rest.ends_with("_PARAM"))
 }

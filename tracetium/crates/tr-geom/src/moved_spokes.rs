@@ -3,7 +3,8 @@
 //! Measured in RefEDA 26.10.1 on 93 lands, every side of every shape: the order of the sides depends on the shape, and
 //! for ovals and octagons on whether the land is wider than high. A place on a straight side grows with that order,
 //! on a round corner always counter-clockwise. A conductor stands square to its side, on a round corner it points away
-//! from the corner's centre. Exactly on a sharp corner it points between the two sides. All of it turns with the land; a bottom pad is not mirrored.
+//! from the corner's centre. Exactly on a sharp corner it points between the two sides. All of it turns with the land;
+//! a bottom pad is not mirrored.
 use crate::shape::*;
 use crate::spokes::SpokeLine;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
@@ -12,8 +13,9 @@ use tr_model::ConductorPoint;
 /// How far inside the outline a conductor starts: RefEDA's end about 1.5 mil inside.
 const INSIDE: Coord = 25 * UM;
 
-/// A place this near an end of a side (as a part of it) is the corner: measured for 0.00001, while 0.001 is still on the
-/// side. Where between them it changes is not measured. The reference tool writes 0 or 1 when a point snaps to a corner.
+/// A place this near an end of a side (as a part of it) is the corner: measured for 0.00001, while 0.001 is still on
+/// the side. Where between them it changes is not measured. The reference tool writes 0 or 1 when a point snaps to a
+/// corner.
 const AT_CORNER: f64 = 0.0001;
 
 /// Sides and corners counter-clockwise from the lower left corner.
