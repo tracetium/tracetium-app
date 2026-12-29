@@ -5876,6 +5876,9 @@ fn write_pcbdoc_on(
             drop_polygons(&mut streams, &structure.del_polys, &mut stats);
             stats.deleted += structure.del_polys.len();
         }
+        let left_out =
+            crate::pcbwrite_lists::leave_out_taken(&mut streams, &records, &mut stats.notes);
+        stats.streams.extend(left_out);
         if !structure.add_pads.is_empty() {
             added_pad_side_records(&mut streams, &structure.add_pads, edited)?;
         }
@@ -5914,7 +5917,7 @@ fn write_pcbdoc_on(
                 .sum::<usize>();
         }
         renumber_side_streams(&mut streams, &structure, &records, &mut stats)?;
-        reliefs::renumber(&mut streams, &structure, &mut stats)?;
+        reliefs::renumber(&mut streams, &structure, &records, &mut stats)?;
         let moved = |_: &str, kind: &[u8], ix: usize| structure.moved(kind, ix);
         if structure.moves_records() {
             let moved = records.within(&moved);

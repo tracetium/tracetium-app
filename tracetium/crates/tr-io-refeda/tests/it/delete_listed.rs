@@ -405,3 +405,75 @@ fn a_new_via_does_not_get_the_ids_of_a_number_past_the_end() {
         assert!(all.iter().any(|g| g[..] == guid(code, n)), "{kind}");
     }
 }
+
+/// More vias are added than deleted, so a new one gets the number that damaged entries name: they are left out and
+/// the save says so, once for each list. Also when nothing is deleted. An entry farther behind stays.
+#[test]
+fn new_vias_do_not_inherit_the_entries_of_numbers_past_the_end() {
+    let t = Tmp::new("taken_numbers");
+    let file = listed(&t);
+    let b = read(&file);
+    let n = b.vias().len();
+    let (ids, guids) = ("/UniqueIDPrimitiveInformation/Data", "/PrimitiveGuids/Data");
+    let id = |n: usize| format!("|PRIMITIVEINDEX={n}|PRIMITIVEOBJECTID=Via|UNIQUEID=FOREIGN{n}");
+    let guid = |n: usize| {
+        let mut g = [0x0F03u32.to_le_bytes(), (n as u32).to_le_bytes()].concat();
+        g.extend([0xA5; 16]);
+        g
+    };
+    let union = |n: usize| format!("|OBJECTID=Via|PRIMITIVEINDEX={n}|REF0OBJID=Via|REF0INDEX=1");
+    let mut bad = file.clone();
+    for n in [n, n + 7] {
+        bad = with_stream(&bad, UNION, |d| d.extend(text(&union(n))));
+        bad = with_stream(&bad, ids, |d| d.extend(text(&id(n))));
+        bad = with_stream(&bad, guids, |d| d.extend(guid(n)));
+    }
+    let edited = |delete: usize| {
+        let mut e = BoardBuilder::from_board(b.clone());
+        for v in b.vias().iter().take(delete) {
+            e.remove(v.id);
+        }
+        for k in 0..2 {
+            let at = Point::mil(1300.0 + 50.0 * k as f64, 900.0);
+            e.add_via(at, mil(30.0), mil(15.0), None);
+        }
+        e.build()
+    };
+    for delete in [1, 0] {
+        let e = edited(delete);
+        let (saved, notes) = told(&t, &e, &bad);
+        assert_eq!(e.vias().len(), n + 2 - delete);
+        for name in [
+            "SharedUnion",
+            "UniqueIDPrimitiveInformation",
+            "PrimitiveGuids",
+        ] {
+            let said = notes.iter().filter(|s| s.contains(name));
+            assert_eq!(said.count(), 1, "{notes:?}");
+        }
+        assert_eq!(notes.len(), 3, "{notes:?}");
+        // the lists are those of the sound file and the entries far behind
+        let sound = told(&t, &e, &file).0;
+        let far = union(n + 7).replace("REF0INDEX=1", &format!("REF0INDEX={}", 1 - delete));
+        let mut want = texts(&sound[UNION]);
+        want.push(far);
+        assert_eq!(texts(&saved[UNION]), want);
+        let mut want = texts(&sound[ids]);
+        want.push(id(n + 7));
+        assert_eq!(texts(&saved[ids]), want);
+        let (all, _) = saved[guids].as_chunks::<24>();
+        let of_via = |ix: usize| {
+            let head = guid(ix)[..8].to_vec();
+            all.iter().filter(|g| g[..8] == head[..]).count()
+        };
+        assert!((0..e.vias().len()).all(|ix| of_via(ix) <= 1), "two GUIDs");
+        assert!(!all.iter().any(|g| g[..] == guid(n)));
+        assert!(all.iter().any(|g| g[..] == guid(n + 7)));
+        for (stream, header) in [(ids, "/UniqueIDPrimitiveInformation/Header")] {
+            assert_eq!(word(&saved[header], 0), texts(&saved[stream]).len());
+        }
+        assert_eq!(word(&saved["/PrimitiveGuids/Header"], 0), all.len());
+    }
+    // a sound file: nothing to say
+    assert!(told(&t, &edited(1), &file).1.is_empty());
+}

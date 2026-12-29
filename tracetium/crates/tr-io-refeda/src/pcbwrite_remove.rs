@@ -67,7 +67,7 @@ const PLAIN: &[&str] = &[
 ];
 
 /// Thermal relief conductors moved by hand (Q-438), one text record per pad or via.
-const CUSTOM_RELIEFS: &str = "CustomReliefs";
+pub(crate) const CUSTOM_RELIEFS: &str = "CustomReliefs";
 
 /// Streams the pass rewrites.
 const HANDLED: &[&str] = &[

@@ -32,7 +32,7 @@ pub(crate) struct Records(Vec<(&'static [u8], usize)>);
 
 impl Records {
     pub fn of(streams: &Streams) -> Records {
-        let kinds: [(&'static [u8], &str, Framing); 8] = [
+        let kinds: [(&'static [u8], &str, Framing); 11] = [
             (b"Pad", "Pads6/Data", Framing::Blocks(6)),
             (b"Via", "Vias6/Data", Framing::Bin),
             (b"Track", "Tracks6/Data", Framing::Bin),
@@ -41,6 +41,9 @@ impl Records {
             (b"Text", "Texts6/Data", Framing::Blocks(2)),
             (b"Region", "Regions6/Data", Framing::Bin),
             (b"Polygon", "Polygons6/Data", Framing::Text),
+            (b"Component", "Components6/Data", Framing::Text),
+            (b"Net", "Nets6/Data", Framing::Text),
+            (b"Body", "ComponentBodies6/Data", Framing::Bin),
         ];
         let count = |(kind, st, framing)| Some((kind, frames(find(streams, st)?, framing).len()));
         let mut all: Vec<_> = kinds.into_iter().filter_map(count).collect();
@@ -66,13 +69,16 @@ impl Records {
             0x1359 | 0x1459 => b"Region",
             0x040A => b"Polygon",
             0x050B => b"Dimension",
+            0x0309 => b"Component",
+            0x0208 => b"Net",
+            0x155A | 0x165A => b"Body",
             _ => return false,
         };
         self.past(name, ix)
     }
 
     /// `moved` for the numbers of records the file had. A number past the last one names nothing in a damaged list: it
-    /// stays, or a new object could get the entry.
+    /// stays, or a new object could get the entry. The numbers new objects have were left out before ([`leave_out_taken`]).
     pub fn within<'a>(
         &'a self,
         moved: Moved<'a>,
@@ -84,6 +90,100 @@ impl Records {
             moved(st, kind, ix)
         }
     }
+}
+
+/// Leaves out the entries of a damaged file that name a record it does not have but gets in this save: the new object
+/// would get the unique id, GUID, union or violation of something else. Must run after the records of the new objects
+/// were added and before their own entries. `before`: the records of the file. `notes` gets one sentence for each list;
+/// returns the names of the changed streams.
+pub(crate) fn leave_out_taken(
+    streams: &mut Streams,
+    before: &Records,
+    notes: &mut Vec<String>,
+) -> Vec<String> {
+    let after = Records::of(streams);
+    let had = |kind: &[u8]| before.0.iter().find(|(k, _)| *k == kind).map(|(_, n)| *n);
+    let grown = |(k, n): &(&[u8], usize)| *n > had(k).unwrap_or(0);
+    if !after.0.iter().any(grown) {
+        return Vec::new();
+    }
+    let hits = std::cell::Cell::new(0usize);
+    let taken = |was: bool, is: bool| {
+        let taken = was && !is;
+        hits.set(hits.get() + usize::from(taken));
+        taken
+    };
+    let moved = |_: &str, kind: &[u8], ix: usize| {
+        let gone = taken(before.past(kind, ix), after.past(kind, ix));
+        Ok((!gone).then_some(ix))
+    };
+    let mut changed = Vec::new();
+    let others = [
+        "PrimitiveGuids",
+        "UniqueIDPrimitiveInformation",
+        "CustomShapes",
+        "CustomMaskShapes",
+        crate::pcbwrite_remove::CUSTOM_RELIEFS,
+    ];
+    let lists = names(streams);
+    for list in others.into_iter().chain(lists.iter().map(String::as_str)) {
+        hits.set(0);
+        let own = |n: &str| stem(n) == list;
+        let mut work: Vec<_> = streams.iter().filter(|(n, _)| own(n)).cloned().collect();
+        let mut unread = Vec::new();
+        let kind_of = |k: &str, name: &str| (k == "PRIMITIVEINDEX").then(|| name.to_string());
+        let done = match list {
+            "PrimitiveGuids" => {
+                guids_without(&mut work, |k, ix| {
+                    taken(before.past_guid(k, ix), after.past_guid(k, ix))
+                });
+                Ok(())
+            }
+            "CustomShapes" | "CustomMaskShapes" => {
+                let pad = Some(&b"Pad"[..]);
+                text_side_stream(&mut work, list, &moved, &|_| None, pad, Some(&mut unread))
+            }
+            "UniqueIDPrimitiveInformation" => {
+                let kind = |k: &str| kind_of(k, "PRIMITIVEOBJECTID");
+                text_side_stream(&mut work, list, &moved, &kind, None, Some(&mut unread))
+            }
+            crate::pcbwrite_remove::CUSTOM_RELIEFS => {
+                let kind = |k: &str| kind_of(k, "OBJECTID");
+                text_side_stream(&mut work, list, &moved, &kind, None, Some(&mut unread))
+            }
+            _ => renumber(&mut work, list, &moved, Some(&mut unread)),
+        };
+        // what cannot be read is told where the numbers move ([`renumber_all`])
+        if done.is_err() || hits.get() == 0 {
+            continue;
+        }
+        for (name, new) in work {
+            if let Some(old) = find_mut(streams, name.trim_start_matches('/')) {
+                *old = new;
+            }
+        }
+        notes.push(format!(
+            "the board file's stream {list} named {} record(s) the file did not have; these entries were left out, or \
+             the new objects would have got them",
+            hits.get()
+        ));
+        changed.push(format!("{list}/Data"));
+    }
+    changed
+}
+
+/// Drops the entries of `PrimitiveGuids` whose kind and number `gone` names.
+fn guids_without(streams: &mut Streams, gone: impl Fn(u32, usize) -> bool) {
+    let Some(data) = find_mut(streams, "PrimitiveGuids/Data") else {
+        return;
+    };
+    let entry = |c: &[u8]| Some((u32_le(c, 0)? as u32, u32_le(c, 4)?));
+    let kept = data.chunks(24);
+    let kept = kept.filter(|c| c.len() < 24 || !entry(c).is_some_and(|(k, ix)| gone(k, ix)));
+    let kept: Vec<u8> = kept.flatten().copied().collect();
+    let n = kept.len() / 24;
+    *data = kept;
+    set_header(streams, "PrimitiveGuids", n);
 }
 
 /// Gives the entries of one list their new numbers; the ones of records that are gone go. Nothing is changed when the

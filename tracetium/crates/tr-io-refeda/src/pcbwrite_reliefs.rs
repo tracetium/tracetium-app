@@ -9,6 +9,7 @@ const HEADER: &str = "CustomReliefs/Header";
 pub(super) fn renumber(
     streams: &mut [(String, Vec<u8>)],
     st: &Structure,
+    known: &crate::pcbwrite_lists::Records,
     stats: &mut PcbWriteStats,
 ) -> crate::Result<()> {
     if st.del_vias.is_empty() {
@@ -56,7 +57,12 @@ pub(super) fn renumber(
         if deleted.contains(&index) {
             continue;
         }
-        let before = deleted.range(..index).count();
+        let past = value("OBJECTID").is_some_and(|k| known.past(k.as_bytes(), index));
+        let before = if past {
+            0
+        } else {
+            deleted.range(..index).count()
+        };
         if before > 0 {
             set_key(&mut body, "PRIMITIVEINDEX", |_| {
                 (index - before).to_string()
