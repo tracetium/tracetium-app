@@ -38,5 +38,6 @@ mod text_layout;
 mod text_pdf;
 mod text_sharp;
 mod text_zoom;
+mod via_net;
 mod viewcfg;
 mod wire_box;

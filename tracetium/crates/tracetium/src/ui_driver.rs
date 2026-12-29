@@ -19599,7 +19599,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // (245,315) (700,315) (700,700) (245,700) mil – the first one on the top pad P1, so the pour takes its net –
             // Esc closes the outline and pours it, Esc leaves; Edit › Undo Place Polygon Pour offered; P, G, corners
             // (900,400) (1100,400) (1100,600) (900,600), Esc, Esc; a click on a free spot inside the first pour selects
-            // it (Properties › Polygon Pour), Tools › Polygon Pours › Repour Selected, File › Save.
+            // it (Properties › Polygon Pour), Tools › Polygon Pours › Repour Selected, a via in the poured copper takes its net, one in the
+            // second pour has none (P, V), File › Save.
             // Before that, a sheet open in another tab leaves the schematic commands of Place off on the board, and the
             // second pour (no net, so no copper) shows its placeholder and the area 0.000 mm² (install_test checks
             // three Polygons6 records incl. the two new names and their fill records in both region streams)
@@ -19706,6 +19707,36 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k(
                     "Tools › Polygon Pours › Repour Selected",
                     Step::Click(c("Repour Selected")),
+                ),
+                k(
+                    "pointer over the copper of the first pour",
+                    Step::HoverWorld(pcb.clone(), 500.0, 430.0),
+                ),
+                key("P", egui::Key::P),
+                key("V (P, V = Place Via)", egui::Key::V),
+                k(
+                    "click places a via in the copper (500,430) mil",
+                    Step::ClickWorld(pcb.clone(), 500.0, 430.0),
+                ),
+                k(
+                    "click places a via in the pour without copper (1000,500) mil",
+                    Step::ClickWorld(pcb.clone(), 1000.0, 500.0),
+                ),
+                key("Esc leaves the via tool", egui::Key::Escape),
+                k(
+                    "click the second via",
+                    Step::ClickWorld(pcb.clone(), 1000.0, 500.0),
+                ),
+                k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
+                k("no copper there: No Net", Step::WaitLabel(c("No Net"), 1)),
+                k(
+                    "click the first via",
+                    Step::ClickWorld(pcb.clone(), 500.0, 430.0),
+                ),
+                k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
+                k(
+                    "it has the net of the poured copper",
+                    Step::WaitGone(c("No Net")),
                 ),
                 k("File", Step::Click(c("File"))),
                 k("File › Save", Step::Click(c("Save  Ctrl+S"))),

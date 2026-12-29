@@ -3397,7 +3397,10 @@ fn place_via(app: &mut TracetiumApp, args: &Value) -> ToolResult {
         .board_editor(&doc)
         .ok_or_else(|| failed("board not loaded"))?;
     let at = board_point(&args["at"]);
-    let net = board_net(&ed.board, args, at, None)?;
+    let net = match args.get("net") {
+        Some(_) => board_net(&ed.board, args, at, None)?,
+        None => tr_render::board_pick::via_net(&ed.board, at, 0, None),
+    };
     let (d, h) = (length_mm(args, "diameter"), length_mm(args, "hole"));
     if let (Some(d), Some(h)) = (d, h) {
         if h >= d {
