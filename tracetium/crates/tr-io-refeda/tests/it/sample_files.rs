@@ -46,6 +46,8 @@ fn sample_project_writes_exactly_its_documents_and_reads_back() {
         "PowerPlanes",
         // the board of `Power` with its schematic
         "PowerSheets",
+        // subfolder with the seventh project (Q-518): a board that lists its pads by record number
+        "PadLists",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -391,5 +393,18 @@ fn the_board_region_belongs_to_the_layer_stack_of_the_board() {
             "Bottom Paste"
         ]
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The reference tool opens a board empty when a pad or via names a template that the file does not hold; the sample
+/// board with lists holds no templates, so it has no library links either.
+#[test]
+fn the_sample_board_with_lists_names_no_missing_template() {
+    let dir = std::env::temp_dir().join(format!("tr_sample_no_links_{}", std::process::id()));
+    let prj = tr_io_refeda::sample_pads::write_pad_lists_project(&dir).unwrap();
+    let file = cfb::open(prj.with_extension("PcbDoc")).unwrap();
+    assert!(file.exists("/PrimitiveGuids/Data"));
+    assert!(!file.exists("/PadViaCacheLibraryLinksSection"));
+    drop(file);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,6 +1,8 @@
 //! PcbDoc writer v9 (QUEUE Q-096): components and nets REMOVED from a board file (Engineering Change Order rows
 //! Remove Component, Remove Net and the old half of Change Component Footprint).
 //!
+//! Pads deleted one by one, and parts deleted from a component that stays, go the same way (Q-518).
+//!
 //! ONE pass over the raw streams, run before every other part of the writer: the records of the removed components
 //! (the `Components6` record and every primitive that names it) and the removed `Nets6` records are dropped, and
 //! every place of the file that names a record by its INDEX is shifted. The rest of the writer then works on a
@@ -12,6 +14,7 @@
 //!   at 7. A removed net on a record that stays becomes "no net" (0xffff); a via of a removed component goes with
 //!   it like every other primitive (since Q-096 phase 5 – the model knows the owner of a via).
 //! * region properties `PADINDEX=<pad index + 1>` (custom pad shape): the region goes with its pad.
+//! * `Connections6`: net u16 at 3 of a record; see `pcbwrite_connections`.
 //! * `Polygons6` `NET=<net index>` (a pour of a removed net loses the key).
 //! * `PrimitiveGuids`: `u32 kind | u32 index | guid` – one entry per net (0x0208), component (0x0309) and primitive.
 //! * text side streams: `UniqueIDPrimitiveInformation` (`PRIMITIVEOBJECTID` + `PRIMITIVEINDEX`), `CustomShapes` /
@@ -31,6 +34,7 @@
 //! Licence: MIT OR Apache-2.0.
 
 use crate::pcbdoc::{Rec, SourceMap};
+use crate::pcbwrite_connections as connections;
 use std::collections::BTreeSet;
 use tr_model::{Board, BoardBuilder};
 
@@ -91,13 +95,13 @@ const HANDLED: &[&str] = &[
     "CustomShapes",
     "CustomMaskShapes",
     CUSTOM_RELIEFS,
+    connections::STREAM,
     "SharedUnion",
     "LettersGeometry",
 ];
 
 /// Streams whose layout is unknown: fine while they are empty (they are on every corpus board but one).
 const MUST_BE_EMPTY: &[&str] = &[
-    "Connections6",
     "FromTos6",
     "PinPairsSection",
     "ExtendedPrimitiveInformation",
@@ -121,14 +125,17 @@ fn is_violation(stem: &str) -> bool {
     stem.len() > 10 && stem.starts_with('T') && stem.ends_with("Violation")
 }
 
-fn find<'a>(streams: &'a [(String, Vec<u8>)], key: &str) -> Option<&'a Vec<u8>> {
+pub(crate) fn find<'a>(streams: &'a [(String, Vec<u8>)], key: &str) -> Option<&'a Vec<u8>> {
     streams
         .iter()
         .find(|(n, _)| n.trim_start_matches('/') == key)
         .map(|(_, d)| d)
 }
 
-fn find_mut<'a>(streams: &'a mut [(String, Vec<u8>)], key: &str) -> Option<&'a mut Vec<u8>> {
+pub(crate) fn find_mut<'a>(
+    streams: &'a mut [(String, Vec<u8>)],
+    key: &str,
+) -> Option<&'a mut Vec<u8>> {
     streams
         .iter_mut()
         .find(|(n, _)| n.trim_start_matches('/') == key)
@@ -192,6 +199,11 @@ pub fn refusal(streams: &[(String, Vec<u8>)]) -> Option<String> {
             return refuse(CUSTOM_RELIEFS, "cannot be read");
         }
     }
+    if let Some(d) = find(streams, &format!("{}/Data", connections::STREAM)) {
+        if !connections::readable(d) {
+            return refuse(connections::STREAM, "cannot be read");
+        }
+    }
     None
 }
 
@@ -206,12 +218,17 @@ fn names_pads_and_vias(d: &[u8]) -> bool {
     text_frames(d, CUSTOM_RELIEFS).is_ok_and(|f| f.into_iter().all(named))
 }
 
-/// [`refusal`] of a board file's bytes.
+/// Why nothing can be removed from a board file: [`refusal`], or what the pass finds in the lists when it reads all of
+/// them and takes nothing out (Q-518).
 pub fn removal_refusal(template: &[u8]) -> Option<String> {
-    match read_streams(template) {
-        Ok(s) => refusal(&s),
-        Err(e) => Some(e.to_string()),
-    }
+    let mut streams = match read_streams(template) {
+        Ok(s) => s,
+        Err(e) => return Some(e.to_string()),
+    };
+    refusal(&streams).or_else(|| match pass(&mut streams, &Removal::default()) {
+        Err(crate::Error::Format(why)) => Some(why),
+        other => other.err().map(|e| e.to_string()),
+    })
 }
 
 /// Every stream of a compound file, in walk order.
@@ -260,6 +277,8 @@ pub(crate) struct Removal {
     pub comps: BTreeSet<usize>,
     /// `Nets6` record indices.
     pub nets: BTreeSet<usize>,
+    /// Records of single pads, and of parts of a component that stays (Q-518).
+    pub parts: Dropped,
     comp_ids: Vec<tr_model::ComponentId>,
     net_ids: Vec<tr_model::NetId>,
     /// The objects that the dimensions of the file measure.
@@ -290,6 +309,19 @@ impl Dropped {
             + self.bodies.len()
             + self.vias.len()
     }
+    fn of_mut(&mut self, r: Rec) -> Option<&mut BTreeSet<usize>> {
+        Some(match r {
+            Rec::Pads => &mut self.pads,
+            Rec::Tracks => &mut self.tracks,
+            Rec::Arcs => &mut self.arcs,
+            Rec::Fills => &mut self.fills,
+            Rec::Regions => &mut self.regions,
+            Rec::Texts => &mut self.texts,
+            Rec::Bodies => &mut self.bodies,
+            Rec::Vias => &mut self.vias,
+            Rec::Components => return None,
+        })
+    }
     fn of(&self, r: Rec) -> Option<&BTreeSet<usize>> {
         Some(match r {
             Rec::Pads => &self.pads,
@@ -305,7 +337,7 @@ impl Dropped {
     }
 }
 
-fn shift(set: &BTreeSet<usize>, ix: usize) -> Option<usize> {
+pub(crate) fn shift(set: &BTreeSet<usize>, ix: usize) -> Option<usize> {
     if set.contains(&ix) {
         None
     } else {
@@ -343,11 +375,37 @@ impl Removal {
                 r.net_ids.push(*id);
             }
         }
+        r.find_parts(orig, e, map)?;
         Ok(r)
     }
 
+    /// Pads, free ones too, and other parts of components that are gone while their component stays. The designator
+    /// and the comment are left to the writer, which refuses to lose them.
+    fn find_parts(&mut self, orig: &Board, e: &Board, map: &SourceMap) -> crate::Result<()> {
+        let stays = |c: Option<tr_model::ComponentId>| c.is_some_and(|c| e.component(c).is_some());
+        let mut gone: Vec<tr_model::ObjectId> = Vec::new();
+        let pads = orig.pads().iter().filter(|p| e.pad(p.id).is_none());
+        let pads = pads.filter(|p| p.component.is_none() || stays(p.component));
+        gone.extend(pads.map(|p| tr_model::ObjectId::from(p.id)));
+        macro_rules! parts {
+            ($($store:ident),*) => {$(
+                let lost = orig.$store().iter().filter(|x| e.$store().get(x.id).is_none());
+                let lost = lost.filter(|x| stays(x.component));
+                gone.extend(lost.map(|x| tr_model::ObjectId::from(x.id)));
+            )*};
+        }
+        parts!(tracks, arcs, vias, fills, regions, bodies);
+        for id in gone {
+            let record = map.recs.get(&id.0);
+            let set = record.and_then(|(rec, ix)| Some((self.parts.of_mut(*rec)?, *ix)));
+            let (set, ix) = set.ok_or_else(|| err("a deleted object has no source record"))?;
+            set.insert(ix);
+        }
+        Ok(())
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.comps.is_empty() && self.nets.is_empty()
+        self.comps.is_empty() && self.nets.is_empty() && self.parts.count() == 0
     }
 
     /// Records of `Components6` and `Nets6` dropped.
@@ -412,10 +470,10 @@ fn bin_frames(d: &[u8], what: &str) -> crate::Result<Vec<(usize, usize)>> {
     let mut i = 0usize;
     while i < d.len() {
         let n = u32_le(d, i + 1).ok_or_else(|| err(format!("{what}: a record ends early")))?;
-        let e = i + 5 + n;
-        if e > d.len() {
+        let e = (i + 5).checked_add(n).filter(|e| *e <= d.len());
+        let Some(e) = e else {
             return Err(err(format!("{what}: a record ends early")));
-        }
+        };
         out.push((i, e));
         i = e;
     }
@@ -430,25 +488,25 @@ fn block_frames(d: &[u8], blocks: usize, what: &str) -> crate::Result<Vec<(usize
         i += 1;
         for _ in 0..blocks {
             let n = u32_le(d, i).ok_or_else(|| err(format!("{what}: a record ends early")))?;
-            i += 4 + n;
-        }
-        if i > d.len() {
-            return Err(err(format!("{what}: a record ends early")));
+            i = (i + 4)
+                .checked_add(n)
+                .filter(|e| *e <= d.len())
+                .ok_or_else(|| err(format!("{what}: a record ends early")))?;
         }
         out.push((s, i));
     }
     Ok(out)
 }
 
-fn text_frames(d: &[u8], what: &str) -> crate::Result<Vec<(usize, usize)>> {
+pub(crate) fn text_frames(d: &[u8], what: &str) -> crate::Result<Vec<(usize, usize)>> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < d.len() {
         let n = u32_le(d, i).ok_or_else(|| err(format!("{what}: a record ends early")))?;
-        let e = i + 4 + n;
-        if e > d.len() {
+        let e = (i + 4).checked_add(n).filter(|e| *e <= d.len());
+        let Some(e) = e else {
             return Err(err(format!("{what}: a record ends early")));
-        }
+        };
         out.push((i, e));
         i = e;
     }
@@ -538,7 +596,7 @@ fn framed_text(body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn set_header(streams: &mut [(String, Vec<u8>)], stem: &str, n: usize) {
+pub(crate) fn set_header(streams: &mut [(String, Vec<u8>)], stem: &str, n: usize) {
     if let Some(h) = find_mut(streams, &format!("{stem}/Header")) {
         if h.len() >= 4 {
             h[0..4].copy_from_slice(&(n as u32).to_le_bytes());
@@ -575,6 +633,15 @@ fn text_side_stream(
             };
             let Some(name) = name else { continue };
             let Some(ix) = index_of(&body[*vs..*ve]) else {
+                // an index of a kind the pass renumbers must be a number, or the entry would outlive its object
+                if matches!(set_by_name(&name, d, rm, st), Ok(Some(_))) {
+                    return Err(err(format!(
+                        "the board file's stream {st} has an entry whose {k} is not a record number ({k}={}, {}) \
+                         – nothing can be removed from this file yet",
+                        String::from_utf8_lossy(&body[*vs..*ve]),
+                        String::from_utf8_lossy(&name)
+                    )));
+                }
                 continue;
             };
             let Some(set) = set_by_name(&name, d, rm, st)? else {
@@ -631,6 +698,20 @@ const PRIMS: &[(&str, Option<usize>)] = &[
     ("Texts6", Some(2)),
 ];
 
+/// The kind of the records of a primitive stream; the twin streams share it.
+fn stream_kind(st: &str) -> Rec {
+    match st {
+        "Pads6" => Rec::Pads,
+        "Tracks6" => Rec::Tracks,
+        "Arcs6" => Rec::Arcs,
+        "Vias6" => Rec::Vias,
+        "Fills6" => Rec::Fills,
+        "Regions6" | "ShapeBasedRegions6" => Rec::Regions,
+        "Texts6" => Rec::Texts,
+        _ => Rec::Bodies,
+    }
+}
+
 fn prim_frames(st: &str, blocks: Option<usize>, d: &[u8]) -> crate::Result<Vec<(usize, usize)>> {
     match blocks {
         Some(k) => block_frames(d, k, st),
@@ -650,13 +731,13 @@ fn region_pad(rec: &[u8]) -> Option<(usize, usize, usize)> {
 
 fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Dropped> {
     let mut d = Dropped::default();
-    // 1. which primitive records go: the ones that name a removed component, and the custom shape regions of the
-    //    pads that go
+    // 1. which primitive records go: the parts deleted one by one, the ones that name a removed component, and the
+    //    custom shape regions of the pads that go
     for (st, blocks) in PRIMS {
         let Some(data) = find(streams, &format!("{st}/Data")) else {
             continue;
         };
-        let mut set = BTreeSet::new();
+        let mut set = rm.parts.of(stream_kind(st)).cloned().unwrap_or_default();
         for (ix, (s, e)) in prim_frames(st, *blocks, data)?.into_iter().enumerate() {
             let rec = &data[s..e];
             let h = head_at(rec, *st == "Pads6")?;
@@ -791,6 +872,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
         }
         set_header(streams, st, fr.len() - set.len());
     }
+    connections::remove(streams, rm)?;
     // 4. Polygons6: NET = net index
     if let Some(data) = find(streams, "Polygons6/Data").cloned() {
         let mut out = Vec::with_capacity(data.len());
@@ -1018,7 +1100,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
                 out.extend_from_slice(data.get(o..name_end).ok_or_else(bad)?);
                 o = name_end;
                 let np = u32_le(&data, o).ok_or_else(bad)?;
-                let mut pads = Vec::with_capacity(np);
+                let mut pads = Vec::new();
                 for k in 0..np {
                     let p = u32_le(&data, o + 4 + 4 * k).ok_or_else(bad)?;
                     if let Some(x) = shift(&d.pads, p) {
@@ -1031,7 +1113,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
                     out.extend_from_slice(&p.to_le_bytes());
                 }
                 let nv = u32_le(&data, o).ok_or_else(bad)?;
-                let mut vias = Vec::with_capacity(nv);
+                let mut vias = Vec::new();
                 for k in 0..nv {
                     let v = u32_le(&data, o + 4 + 4 * k).ok_or_else(bad)?;
                     if let Some(x) = shift(&d.vias, v) {

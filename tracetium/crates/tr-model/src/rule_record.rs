@@ -154,8 +154,9 @@ pub struct RuleView {
     pub unique_id: String,
     pub net_scope: NetScope,
     pub kind: RuleKind,
-    /// SolderMaskExpansion only: tenting (top, bottom) – ISTENTINGTOP; ISTENTINGBOTTOM when present, else the top
-    /// value (a rule with only ISTENTINGTOP=TRUE tents both sides, =FALSE neither – reference observation).
+    /// SolderMaskExpansion only: tenting (top, bottom) – ISTENTINGTOP; the bottom has a value of its own,
+    /// ISTENTINGBOTTOM, only with USESEPARATEEXPANSIONS=TRUE, else that of the top: measured in the reference tool
+    /// 26.10.1, which drops an ISTENTINGBOTTOM without it when it saves.
     pub tenting: Option<(bool, bool)>,
     /// Extra view kinds generated next to `kind` (see [`crate::Rule::derived_from`]).
     pub extras: Vec<RuleKind>,
@@ -564,10 +565,12 @@ pub fn view(raw: &[(String, String)], stack: &Stackup, layer_keys: &[(String, u8
     let kind = kind_of(raw, layer_keys);
     let tenting = matches!(kind, RuleKind::SolderMaskExpansion { .. }).then(|| {
         let top = p.flag("ISTENTINGTOP");
+        // the bottom follows the top until the rule has separate sides
+        let own = p.flag("USESEPARATEEXPANSIONS");
+        let bottom = p.get("ISTENTINGBOTTOM").filter(|_| own);
         (
             top,
-            p.get("ISTENTINGBOTTOM")
-                .map_or(top, |v| v.trim().eq_ignore_ascii_case("TRUE")),
+            bottom.map_or(top, |v| v.trim().eq_ignore_ascii_case("TRUE")),
         )
     });
     RuleView {

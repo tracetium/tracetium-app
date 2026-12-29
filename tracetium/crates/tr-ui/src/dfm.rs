@@ -94,6 +94,8 @@ pub struct DfmRun {
     board: Option<Arc<tr_model::Board>>,
     /// The fabrication tab whose files are checked (its key).
     view: Option<String>,
+    /// Set when the board was read again while the check ran.
+    pub(crate) moved: Vec<Arc<crate::new_ids::NewIds>>,
 }
 
 impl DfmRun {
@@ -434,6 +436,7 @@ impl TracetiumApp {
         profile_id: &str,
         source: Source,
     ) -> Result<(), String> {
+        self.follow_moved_ids();
         self.dfm_cancel();
         let (profiles, problems) = self.dfm_profiles();
         let Some(profile) = profiles.into_iter().find(|p| p.id == profile_id) else {
@@ -525,6 +528,7 @@ impl TracetiumApp {
             profile,
             board,
             view: view_key,
+            moved: Vec::new(),
         });
         Ok(())
     }
@@ -583,6 +587,7 @@ impl TracetiumApp {
     }
 
     fn dfm_take(&mut self, block: bool) {
+        self.follow_moved_ids();
         let Some(run) = self.dfm_run.as_ref() else {
             return;
         };
@@ -604,6 +609,7 @@ impl TracetiumApp {
                     }
                     (None, Some(board)) => {
                         self.dfm_finish(&run.doc, board, run.profile, res, ms);
+                        self.finished_follows(crate::new_ids::Finished::Dfm, &run.doc, &run.moved);
                     }
                     (None, None) => {}
                 }

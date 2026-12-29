@@ -243,3 +243,17 @@ fn mirror_x_and_y_flip_children_and_undo() {
     assert!(comp.mirrored && comp.orientation == 2, "Y = X + 180°");
     assert_eq!(comp.location, Point::mil(100.0, -100.0));
 }
+
+/// A line is drawn from its first to its second end: turned and mirrored it keeps its slant (Q-488).
+#[test]
+fn a_slanted_line_turns_and_mirrors_with_its_ends() {
+    let mut line = SchObject::new(SchId(0), SchKind::Line);
+    line.corner = Some(Point::mil(200.0, 100.0));
+    let mut turned = line.clone();
+    tr_edit::rotate_object_quarters(&mut turned, Point::ORIGIN, 1);
+    assert_eq!(turned.location, Point::ORIGIN);
+    assert_eq!(turned.corner, Some(Point::mil(-100.0, 200.0)));
+    tr_edit::mirror_object(&mut line, Point::ORIGIN, true);
+    assert_eq!(line.location, Point::ORIGIN);
+    assert_eq!(line.corner, Some(Point::mil(-200.0, 100.0)));
+}

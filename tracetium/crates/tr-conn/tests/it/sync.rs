@@ -1093,6 +1093,7 @@ fn with_classes() -> (Netlist, BoardBuilder) {
         }],
         diff_pair_classes: vec![dclass("Fast", &["D"])],
         warnings: Vec::new(),
+        ..Default::default()
     };
     (d, b)
 }
@@ -1916,4 +1917,48 @@ fn a_removed_part_gives_up_its_net_when_its_designator_goes_to_a_net_name_of_two
     assert!(after.net_by_name("GONE").is_none(), "{list:?}");
     let stays = after.net_by_name("STAYS").unwrap().id;
     assert_eq!(after.pads_of(r5).next().unwrap().net, Some(stays));
+}
+
+/// PR 200 r1-1: a member the board has no net for is kept by its name; taking it out of the design's class takes it
+/// out of the board's class too, so that a later net of that name does not join the class.
+#[test]
+fn a_member_without_a_net_leaves_the_class_with_the_design() {
+    let design = |members: &[&str]| {
+        let mut d = Netlist::default();
+        d.classes.net_classes.push(dclass("Power", members));
+        // a design of one sheet; the classes of a larger one do not tell which members have no net
+        d.classes.lists_absent = true;
+        d
+    };
+    let mut b = Board::builder(2, mm(1.6));
+    let l = run_all(&design(&["FUTURE"]), &mut b);
+    assert!(l.changes.iter().all(|c| c.done == Some(Ok(()))), "{l:?}");
+    let power = |b: &BoardBuilder| {
+        let mut all = b.board().net_classes().iter();
+        all.find(|c| c.name == "Power").unwrap().clone()
+    };
+    assert_eq!(power(&b).absent, ["FUTURE"]);
+
+    let gone = design(&[]);
+    let l = diff(&gone, b.board(), &SyncOptions::default());
+    let rows: Vec<_> = l.changes.iter().map(|c| c.kind.clone()).collect();
+    assert_eq!(
+        rows,
+        [ChangeKind::RemoveClassMember {
+            kind: ClassKind::Net,
+            class: "Power".into(),
+            member: "FUTURE".into(),
+        }]
+    );
+    let l = run_all(&gone, &mut b);
+    assert!(l.changes.iter().all(|c| c.done == Some(Ok(()))), "{l:?}");
+    assert!(power(&b).absent.is_empty());
+    assert!(diff(&gone, b.board(), &SyncOptions::default())
+        .changes
+        .is_empty());
+    let n = b.net("FUTURE");
+    assert!(
+        !power(&b).nets.contains(&n),
+        "a removed member caught a later net"
+    );
 }

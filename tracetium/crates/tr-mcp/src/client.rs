@@ -1803,9 +1803,10 @@ fn m1_steps(
     let area_hole = hole["repoured"][0]["copper_area_mm2"]
         .as_f64()
         .unwrap_or(0.0);
-    // the pour keeps its board-edge clearance around the hole too: d = the first enabled Board Outline Clearance rule
-    // by priority of the sample (rules3, read before set_board_shape), 0 when there is none; the loss must lie in a
-    // window of ± 0.5 mm² (arc segments of the rounded corners) around the 4 x 4 mm hole grown by d (A-139)
+    // the pour keeps the larger of two rules away from the hole (MEASURED, Q-456): the Clearance rule (`gap`, 0.2 mm in
+    // the sample) and the first enabled Board Outline Clearance rule by priority (rules3, read before set_board_shape;
+    // 0 when there is none); the loss must lie in a window of ± 0.5 mm² (arc segments of the rounded corners) around
+    // the 4 x 4 mm hole grown by it (A-139)
     let edge = rules3["rules"]
         .as_array()
         .and_then(|a| {
@@ -1816,7 +1817,8 @@ fn m1_steps(
         .and_then(|r| r["value"].as_str())
         .and_then(|v| v.trim_end_matches(" mm").parse::<f64>().ok())
         .unwrap_or(0.0);
-    let (hole_loss, hole_want) = (area_cut - area_hole, grown_square_mm2(4.0, edge));
+    let away = edge.max(gap.as_f64().unwrap_or(0.0));
+    let (hole_loss, hole_want) = (area_cut - area_hole, grown_square_mm2(4.0, away));
     want(
         hole["undo"] == "Define Board Cutout"
             && hole["object"]["kind"] == "board_cutout"
@@ -1824,7 +1826,7 @@ fn m1_steps(
             && (hole_loss - hole_want).abs() <= 0.5,
         || {
             format!(
-                "board cutout: {area_cut} → {area_hole} mm², lost {hole_loss:.3} mm², expected {hole_want:.3} ± 0.5 mm² (board edge clearance {edge} mm); {hole}"
+                "board cutout: {area_cut} → {area_hole} mm², lost {hole_loss:.3} mm², expected {hole_want:.3} ± 0.5 mm² (clearance {away} mm, of it at the board edge {edge} mm); {hole}"
             )
         },
     )?;
@@ -2002,7 +2004,7 @@ fn m1_steps(
     // after reopening finds the board in sync with the schematic
     const M1PCB: &str = "Main.PcbDoc";
     let m1_dir = work.join("M1");
-    // GND gets a second place in the schematic (a net with one pin is not transferred): a power port on the pin
+    // GND gets a second place in the schematic, so that there is something to pour: a power port on the pin
     // where the tenth and the eleventh part meet
     let g = peer.tool(
         "place_power_port",
@@ -2240,7 +2242,7 @@ fn m1_steps(
         format!("{shape}")
     })?;
     // the order of the chain, read from the board: the part after X is the one whose pad 1 is on the net of X's
-    // pad 2; the chain starts at the part whose pad 1 has no net (VCC has one pin and is not transferred)
+    // pad 2; the chain starts at the part whose pad 1 is on VCC (one pin, but named)
     let read_parts = |peer: &mut Peer| -> Result<Vec<BoardPart>, String> {
         let comps = peer.tool(
             "get_board",
@@ -2271,7 +2273,7 @@ fn m1_steps(
     let parts0 = read_parts(peer)?;
     let mut order: Vec<usize> = parts0
         .iter()
-        .position(|p| p.1[0].1.is_empty())
+        .position(|p| p.1[0].1 == "VCC")
         .into_iter()
         .collect();
     while let Some(&last) = order.last() {

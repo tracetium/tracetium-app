@@ -13,6 +13,10 @@ use std::io::{Read, Write};
 use tr_model::units::Coord;
 use tr_model::Board;
 
+#[path = "pcblib_make.rs"]
+mod make;
+pub use make::{make_pcblib, make_pcblib_of, MadeLibrary};
+
 /// One footprint of a library: name, description / height from its parameters, primitives as a board (no
 /// component – everything free, footprint origin = board origin).
 #[derive(Debug, Clone)]
@@ -1188,6 +1192,12 @@ fn new_free_other_pad(p: &tr_model::Pad, copper_count: u8) -> crate::Result<Vec<
         };
         crate::Error::NotWritable(format!("pad {}: {why}", p.name))
     };
+    // the half turn of a flip leaves a simple shape as it is
+    if p.rotation != 0.0 && p.rotation != 180.0 {
+        return Err(not(err(
+            "a turned pad needs a pad of the same kind in the library",
+        )));
+    }
     let tpl = crate::pcbwrite::fresh_pad_record_on(p, &copper, || Ok(0xffff)).map_err(not)?;
     let mut name = vec![0u8];
     name.extend(p.name.chars().map(|c| {

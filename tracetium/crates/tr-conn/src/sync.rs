@@ -1657,19 +1657,23 @@ fn class_rows(design: &Netlist, board: &Board, kinds: &mut Vec<(ChangeKind, Opti
         );
     }
     // net classes
+    let design_nets: HashSet<&str> = design
+        .components
+        .iter()
+        .flat_map(|c| c.pins.iter().filter_map(|(_, n)| n.as_deref()))
+        .collect();
     for c in dcl.net_classes.iter().filter(|c| user_class_name(&c.name)) {
-        let have = board
-            .net_classes()
-            .iter()
-            .find(|b| b.name == c.name)
-            .map(|b| {
-                b.nets
-                    .iter()
-                    .filter(|n| !net_gone.contains(n))
-                    .filter_map(|n| net_name(*n))
-                    .collect()
-            });
-        members(ClassKind::Net, c, have, &|_| true, kinds);
+        let on_board = board.net_classes().iter().find(|b| b.name == c.name);
+        let have =
+            on_board.map(|b| crate::net_members::after_the_rows(board, b, c, &net_gone, &net_name));
+        // where the design does not list the members without a net, theirs on the board are no difference – except a
+        // name the design has a net of: that net would join the class the design does not have it in
+        let live = |m: &str| {
+            dcl.lists_absent
+                || design_nets.contains(m)
+                || !on_board.is_some_and(|b| b.absent.iter().any(|a| a == m))
+        };
+        members(ClassKind::Net, c, have, &live, kinds);
     }
     // differential pairs: by nets, then by name
     let mut pair_name: HashMap<&str, String> = HashMap::new(); // design pair → its name on the board
@@ -2311,7 +2315,7 @@ fn run(
     });
     // a board knows a net by its name only: pins of several sheet nets of one name would be joined there. No pin goes to
     // such a net, and a pin that should go there keeps the net it has; so does one for a name the board does not get.
-    let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(&design.nets)
+    let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(design)
         .into_iter()
         .map(|(name, nets)| (name, crate::same_name::text(name, &nets)))
         .collect();
@@ -2325,6 +2329,12 @@ fn run(
             }
             _ => None,
         })
+        .collect();
+    // the nets the design brings to the board
+    let transferred: HashSet<&str> = design
+        .components
+        .iter()
+        .flat_map(|c| c.pins.iter().filter_map(|(_, n)| n.as_deref()))
         .collect();
     // component classes list designators: they follow the renamed components, all at once (R1 <-> R2 may swap)
     let mut des_renames: Vec<(String, String)> = Vec::new();
@@ -2547,6 +2557,7 @@ fn run(
                     }
                     let n = b.net_mut(*board).ok_or("net is gone")?;
                     n.name = to.clone();
+                    b.join_absent_class_members(*board);
                     Ok(())
                 }
                 ChangeKind::RemovePinFromNet {
@@ -2607,7 +2618,7 @@ fn run(
                     if b.board().pads().iter().any(|p| p.net == Some(*board)) {
                         return Err("the net still has pins".into());
                     }
-                    b.remove(*board).map(|_| ()).ok_or("net is gone".into())
+                    crate::net_members::remove_net(design, b, *board)
                 }
                 ChangeKind::AddRule {
                     rule,
@@ -2709,26 +2720,7 @@ fn run(
                         b.add_to_component_class(class, member);
                         Ok(())
                     }
-                    ClassKind::Net => {
-                        let n = b
-                            .board()
-                            .net_by_name(member)
-                            .map(|n| n.id)
-                            .ok_or_else(|| format!("unknown net {member}"))?;
-                        let id = b
-                            .board()
-                            .net_classes()
-                            .iter()
-                            .find(|c| c.name == *class)
-                            .map(|c| c.id)
-                            .ok_or_else(|| format!("unknown net class {class}"))?;
-                        if let Some(c) = b.net_class_mut(id) {
-                            if !c.nets.contains(&n) {
-                                c.nets.push(n);
-                            }
-                        }
-                        Ok(())
-                    }
+                    ClassKind::Net => crate::net_members::add(b, class, member, &transferred),
                     ClassKind::DiffPair => {
                         let cl = b
                             .board()
@@ -2757,16 +2749,7 @@ fn run(
                             b.remove_from_component_class(class, member);
                         }
                         ClassKind::Net => {
-                            let n = b.board().net_by_name(member).map(|n| n.id);
-                            let id = b
-                                .board()
-                                .net_classes()
-                                .iter()
-                                .find(|c| c.name == *class)
-                                .map(|c| c.id);
-                            if let (Some(n), Some(c)) = (n, id.and_then(|id| b.net_class_mut(id))) {
-                                c.nets.retain(|x| *x != n);
-                            }
+                            crate::net_members::remove(b, class, member);
                         }
                         ClassKind::DiffPair => {
                             b.remove_from_diff_pair_class(class, member);

@@ -286,8 +286,9 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   left without pins goes, the footprint goes), and a changed footprint is exchanged; the saved board file no longer
   holds them. When the schematic has far fewer parts than the board, the removals are proposed switched off and
   the answer says so – they run only when the assistant switches them on by number. On a board file holding
-  something the removal cannot handle, such a row fails its check and names the reason. A net with a single pin is
-  not transferred unless the project says so.
+  something the removal cannot handle, such a row fails its check and names the reason. A net with a single pin
+  is transferred when a net label, power port, Off Sheet Connector or a port that no sheet entry joins is on it;
+  with Allow Single Pin Nets every visible pin has a net.
 - **Pours start solid and straight-edged.** `place_polygon_pour` makes a solid pour with straight edges and the
   default settings; a new pour removes dead copper, so a pour that reaches no pad or via of its net has no copper.
   `set_polygon_pour` then changes its settings like the Properties panel does (each field is one undo step, and
@@ -333,7 +334,7 @@ Not every edit can be written to those files yet. The rule the assistant can rel
   (UNPROVEN until measured there) – it reads back in Tracetium before it replaces anything.
 - **Project options are written at once.** `set_project_options` is the OK of Project › Project Options…: the
   changed options go straight into the project file – no save is needed and undo does not take them back; the
-  answer's `before` holds the old values. Options of rooms and of the class kinds this version does not generate
+  answer's `before` holds the old values. Options of rooms and structure classes this version does not act on
   are shown (`kept_only`) and never changed. A KiCad project keeps its classes in its own
   project file: both tools answer with the window's sentence.
 - **Rules are applied whole.** `set_rule` changes one rule (values, scopes, enabled, its place among the rules of

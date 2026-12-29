@@ -2218,13 +2218,9 @@ pub fn patch_with(
             );
         }
     }
-    if base.keepouts().len() != edited.keepouts().len()
-        || base
-            .keepouts()
-            .iter()
-            .zip(edited.keepouts().iter())
-            .any(|(a, b)| a != b)
-    {
+    // (a deleted rule area went with its list in pass 1)
+    let same = |e: &tr_model::Keepout| base.keepouts().get(e.id) == Some(e);
+    if !edited.keepouts().iter().all(same) {
         problems.push(
             "a keep-out was added or changed – rule areas of a KiCad board are not saved yet"
                 .into(),
@@ -3381,6 +3377,22 @@ fn picture(b: &Board) -> Vec<String> {
             z.name,
             z.settings.priority,
             nm(z.settings.clearance.unwrap_or(0))
+        ));
+    }
+    for k in b.keepouts().iter() {
+        let tr_model::KeepoutGeom::Area(s) = &k.geom else {
+            continue;
+        };
+        let ring = |c: &tr_model::Contour| -> Vec<(Coord, Coord, bool)> {
+            let v = c.vertices.iter();
+            v.map(|v| (nm(v.p.x), nm(v.p.y), v.arc.is_some())).collect()
+        };
+        let holes: Vec<_> = s.holes.iter().map(ring).collect();
+        v.push(format!(
+            "rule area {:?} {:?} {:?} {holes:?}",
+            k.layers,
+            k.restrict,
+            ring(&s.outer)
         ));
     }
     v.sort();

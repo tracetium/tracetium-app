@@ -230,6 +230,10 @@ impl TracetiumApp {
                 offer.text = format!("the board has another outline. {why}");
                 return Some(offer);
             }
+            if !same_outline(board.outline(), &o.saved) {
+                let note = "The outline was changed here too, and that is not saved yet.";
+                offer.notes.push(note.into());
+            }
             offer.notes.extend(left_outside(board, new));
         }
         offer.what = What::Outline(new.clone(), doc);
@@ -510,6 +514,7 @@ mod tests {
             outline: Some(Outline {
                 new: Ok(new.clone()),
                 holes: true,
+                saved: old.clone(),
             }),
         };
         let mut status = Status {
@@ -586,6 +591,23 @@ mod tests {
             .ed
             .undo());
         assert_eq!(outline(&app), old);
+
+        // an outline changed here and not saved is named before Accept replaces it
+        let note = |app: &TracetiumApp| {
+            let notes = app.solidcraft_offers(&doc, &status)[1].notes.join(" ");
+            notes.contains("changed here too")
+        };
+        assert!(!note(&app));
+        let mut mine = old.clone();
+        for v in mine.vertices.iter_mut().filter(|v| v.p.x == right) {
+            v.p.x += mm(2.0);
+        }
+        app.accept_outline("Demo.PcbDoc", "MB1", mine);
+        assert!(note(&app));
+        let p = app.project.as_mut().unwrap();
+        let open = p.boards.get_mut("Demo.PcbDoc").unwrap();
+        assert!(open.as_mut().unwrap().ed.undo());
+        assert!(!note(&app));
 
         // Not Now: this outline is not offered again, another one is
         app.solidcraft_answer(&doc, Answer::Keep(offers[1].clone()));

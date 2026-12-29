@@ -214,7 +214,8 @@ pub fn all() -> Vec<ToolDef> {
                 stands and the box of their lines – associative marks one that follows a pad or track; classes: \
                 net classes, component classes and differential pair classes (kind net / component / \
                 differential_pair) with their members by name – auto marks a class the board keeps itself, such \
-                as All Components, whose member list is not stored; differential_pairs: name, positive and negative \
+                as All Components, whose member list is not stored, members_without_net are the names a net class lists \
+                although the board has no such net; differential_pairs: name, positive and negative \
                 net, the pair classes it is in. Classes and pairs come to the board with update_pcb (from the \
                 schematic's directives, buses and sheets); these two parts only read them. connections: the \
                 connection lines the window draws – every pair of points of a net that copper does not join yet \
@@ -782,7 +783,8 @@ pub fn all() -> Vec<ToolDef> {
             title: "Place a wire",
             description: "Place › Wire: one wire through the given vertices (mil), at least two, consecutive vertices \
                 different. A wire connects where its END or a vertex meets a pin's connection point, another wire's \
-                end, a net label or a power port; crossing wires do not connect. One undo step.",
+                end, a net label or a power port; crossing wires do not connect. A wire that goes on from the end \
+                of another one becomes part of it: id and object are then the joined wire. One undo step.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "points": {"type": "array", "minItems": 2, "maxItems": 500, "items": point("Vertex, mil")}}),
                 &["document", "points"]),
@@ -1156,8 +1158,8 @@ pub fn all() -> Vec<ToolDef> {
             title: "Delete objects",
             description: "Delete objects of a document, like selecting them and pressing Delete – ONE undo step, the \
                 user (or the tool undo) brings them back. Sheet: top-level objects (a part goes with its pins and \
-                texts). Board: free tracks, arcs, vias, free pads, fills, strings, copper regions and polygon pours; \
-                other objects stay and are returned in not_deleted. Never deletes a file.",
+                texts). Board: free tracks, arcs, vias, free pads, fills, strings, copper regions, polygon pours and components with their pads \
+                and drawing; other objects stay and are returned in not_deleted. Never deletes a file.",
             input: obj(json!({"document": {"type": "string", "description": DOC},
                 "ids": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "integer", "minimum": 0}}}),
                 &["document", "ids"]),
@@ -1995,7 +1997,9 @@ pub fn all() -> Vec<ToolDef> {
             description: "Project › Project Options… as the window shows it: class_generation – which classes the \
                 schematics give the board with update_pcb: net_classes_for_buses (one net class per named bus), \
                 net_classes_for_components (one net class <Designator>_Nets per component with the nets on its \
-                pins), user_defined_component_classes (ClassName parameter of a part, see set_parameter), \
+                pins), separate_net_classes_for_bus_sections (with the buses: also one per label of a part of the bus), \
+                net_classes_for_named_signal_harnesses (one per harness with a net label, design of one sheet only), \
+                user_defined_component_classes (ClassName parameter of a part, see set_parameter), \
                 user_defined_net_classes (Parameter Set directives, see place_directive) and per sheet \
                 component_classes (one component class with the sheet's parts); differential_pair_suffixes – the \
                 project's own net name endings that make a pair, beside the built-in _P / _N; kept_only – stored \
@@ -2013,6 +2017,9 @@ pub fn all() -> Vec<ToolDef> {
                 sheet, too), null when stored_hierarchy_mode names no scope (compiled as hierarchical); \
                 ports_name_nets, sheet_entries_name_nets, power_port_names_take_priority, \
                 higher_level_names_take_priority, append_sheet_numbers_to_local_nets – what names a net. \
+                allow_single_pin_nets – every pin has a net on the board, also an unconnected one (off: a pin \
+                alone on its net only with a net label, power port, Off Sheet Connector or a port that no \
+                sheet entry joins). \
                 Not for KiCad projects.",
             input: obj(json!({}), &[]),
             output: out(json!({"project": {"type": "string"}, "class_generation": {"type": "object"},
@@ -2025,6 +2032,7 @@ pub fn all() -> Vec<ToolDef> {
                 "power_port_names_take_priority": {"type": "boolean"},
                 "higher_level_names_take_priority": {"type": "boolean"},
                 "append_sheet_numbers_to_local_nets": {"type": "boolean"},
+                "allow_single_pin_nets": {"type": "boolean"},
                 "multi_channel": {"type": "object"}})),
             read_only: true,
             edits: false,
@@ -2033,7 +2041,8 @@ pub fn all() -> Vec<ToolDef> {
             name: "set_project_options",
             title: "Change the project options",
             description: "Project › Project Options…: tick or untick the Class Generation boxes \
-                (net_classes_for_buses, net_classes_for_components, user_defined_component_classes, \
+                (net_classes_for_buses, net_classes_for_components, separate_net_classes_for_bus_sections, \
+                net_classes_for_named_signal_harnesses, user_defined_component_classes, \
                 user_defined_net_classes, sheets with component_classes per document) and add or remove \
                 differential pair suffix pairs (a suffix starts with _ and holds no blank; _P / _N are built in), \
                 set the Connection Matrix (connection_matrix_all = All Off / Warning / Error / Fatal as a level \
@@ -2051,13 +2060,18 @@ pub fn all() -> Vec<ToolDef> {
                 power port; off: after the net label), \
                 higher_level_names_take_priority (of several names of one kind the one of the highest sheet; off: the \
                 first in the alphabet), append_sheet_numbers_to_local_nets (a net named by a net label gets \
-                its sheet number, LOC_2) – these five change names, not connections – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
+                its sheet number, LOC_2) – these five change names, not connections, \
+                allow_single_pin_nets (every pin has a net on the board, also an unconnected one; off: a pin alone \
+                on its net only with a net label, power port, Off Sheet Connector or a port that no sheet entry \
+                joins) – then OK. set_to_installation_defaults presses Set To Installation Defaults on the named tabs \
                 first (the values a new project starts with); the boxes named in the same call then win. Only what you name changes. \
                 OK writes the changed options into the PROJECT FILE at once – this is not an undo step and \
                 needs no save; the answer's before holds the old values to set them back. The schematics then \
                 compile with the new options (list_nets, list_parts, update_pcb). Not for KiCad projects.",
             input: obj(json!({"net_classes_for_buses": {"type": "boolean"},
                 "net_classes_for_components": {"type": "boolean"},
+                "separate_net_classes_for_bus_sections": {"type": "boolean"},
+                "net_classes_for_named_signal_harnesses": {"type": "boolean"},
                 "set_to_installation_defaults": {"type": "array", "maxItems": 4, "items": {"type": "string",
                     "enum": ["class_generation", "comparator", "eco_generation", "options", "error_reporting", "multi_channel"]}},
                 "user_defined_component_classes": {"type": "boolean"},
@@ -2069,6 +2083,7 @@ pub fn all() -> Vec<ToolDef> {
                 "power_port_names_take_priority": {"type": "boolean"},
                 "higher_level_names_take_priority": {"type": "boolean"},
                 "append_sheet_numbers_to_local_nets": {"type": "boolean"},
+                "allow_single_pin_nets": {"type": "boolean"},
                 "remove_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "string"}},
                 "set_parameters": {"type": "array", "maxItems": 1000, "items": {"type": "object",
                     "required": ["name", "value"], "additionalProperties": false,
@@ -2104,6 +2119,7 @@ pub fn all() -> Vec<ToolDef> {
                 "power_port_names_take_priority": {"type": "boolean"},
                 "higher_level_names_take_priority": {"type": "boolean"},
                 "append_sheet_numbers_to_local_nets": {"type": "boolean"},
+                "allow_single_pin_nets": {"type": "boolean"},
                 "multi_channel": {"type": "object"},
                 "changed": {"type": "array", "items": {"type": "string"}},
                 "before": {"type": "object"}})),

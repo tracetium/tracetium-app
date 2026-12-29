@@ -24,6 +24,8 @@ pub struct LoadedBoard {
     pub ghost_meshes: Vec<tr_render::board::LayerMesh>,
     /// The data at the pointer (Q-495).
     pub cursor_info: crate::cursor_info::CursorInfo,
+    /// The track and via sizes chosen for Interactive Routing, kept while the board is open.
+    pub route_sizes: crate::route::RouteSizes,
 }
 
 impl LoadedBoard {
@@ -112,6 +114,8 @@ pub struct OpenProject {
     pub outjobs: HashMap<String, Result<tr_io_refeda::outjob::OutJob, String>>,
     /// Board 3D view state per board document (layer bar 2D / 3D, View › 3D Layout Mode, keys 2 / 3).
     pub view3d: HashMap<String, crate::view3d::View3d>,
+    /// What the current variant leaves out of the 3D views (Q-494).
+    pub left_out: crate::variants::LeftOut,
     /// Documents from Add New to Project that were never saved (QUEUE Q-012): the blank file bytes, written at the
     /// first save (see [`crate::adddoc`]).
     pub new_docs: HashMap<String, Vec<u8>>,
@@ -143,14 +147,19 @@ pub struct OpenProject {
     /// [`crate::TracetiumApp::conn_prefs`] when the project was opened, then every change in View Configuration).
     pub conn_defaults: crate::connections::ConnPrefs,
     /// How many times a sheet or a board was read into `sheets` / `boards`: a document read again starts at the edit
-    /// revision it had before, so its revision alone does not tell the two apart (Q-233).
+    /// revision it had before, so its revision alone does not tell the two apart (Q-233). Changed project options count
+    /// too.
     pub loads: u64,
     /// The sheet ↔ board mapping made last (Q-233, [`crate::cross_map`]). Session state.
     pub cross: crate::cross_map::CrossCache,
     /// What Cross Select Mode has carried over ([`crate::cross_select`]). Session state.
     pub(crate) cross_seen: Option<crate::cross_select::Seen>,
+    /// Boards read again after a save, for what the application itself keeps by id ([`crate::new_ids`]).
+    pub(crate) moved_ids: Vec<(String, std::sync::Arc<crate::new_ids::NewIds>)>,
     /// The colours of nets set with View › Set Net Colors ([`crate::net_colours`]). Session state, never in a file.
     pub net_colours: crate::net_colours::NetColours,
+    /// The net highlighted on the sheets ([`crate::net_highlight`]).
+    pub net_highlight: crate::net_highlight::NetHighlight,
 }
 
 /// Board view layer state (RefEDA: layer tabs at the bottom, View Configuration panel, single-layer mode Shift+S).
@@ -371,6 +380,7 @@ impl OpenProject {
             intlib_symbols: HashMap::new(),
             outjobs: HashMap::new(),
             view3d: HashMap::new(),
+            left_out: Default::default(),
             new_docs: HashMap::new(),
             drc: HashMap::new(),
             dfm: HashMap::new(),
@@ -382,9 +392,11 @@ impl OpenProject {
             conn_ui: Default::default(),
             conn_defaults: Default::default(),
             loads: 0,
+            moved_ids: Vec::new(),
             cross: Default::default(),
             cross_seen: None,
             net_colours: Default::default(),
+            net_highlight: Default::default(),
             kicad,
         })
     }
@@ -522,13 +534,9 @@ impl OpenProject {
             let (board, rs) =
                 tr_io_refeda::pcbdoc::read_pcbdoc_bytes(lb.ed.board.name(), &bytes)
                     .map_err(|e| format!("re-read after save – {}: {e}", path.display()))?;
-            let rev = lb.ed.revision + 1;
-            lb.ed = tr_edit::BoardEditor::new(board);
-            lb.ed.revision = rev;
+            let ids = crate::new_ids::read_again(lb, board);
             lb.stats = rs;
-            if let Some(sel) = self.board_selection.get_mut(doc) {
-                sel.clear();
-            }
+            self.follow_new_ids(doc, ids);
             return Ok(format!(
                 "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting){}",
                 path.display(),
@@ -625,6 +633,7 @@ impl OpenProject {
                             ghost: Vec::new(),
                             ghost_meshes: Vec::new(),
                             cursor_info: Default::default(),
+                            route_sizes: Default::default(),
                             stats: Default::default(),
                         })
                         .ok_or_else(|| format!("{lib}: no footprint {name}")),
@@ -662,16 +671,25 @@ impl OpenProject {
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),
+                        route_sizes: Default::default(),
                     }
                 });
                 self.boards.insert(doc.to_string(), r);
                 return &self.boards[doc];
             }
-            let r = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
-                .map(|(board, stats)| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let r = std::fs::read(&path)
+                .map_err(Into::into)
+                .and_then(|file| {
+                    let (board, stats) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes(&name, &file)?;
+                    Ok((board, stats, tr_io_refeda::pcbwrite::removal_refusal(&file)))
+                })
+                .map(|(board, stats, pads_stay)| {
                     let scene = tr_render::board::build_scene(&board);
+                    let mut ed = tr_edit::BoardEditor::new(board);
+                    ed.pads_stay = pads_stay;
                     LoadedBoard {
-                        ed: tr_edit::BoardEditor::new(board),
+                        ed,
                         scene,
                         scene_rev: 0,
                         modified_pours: Default::default(),
@@ -679,10 +697,11 @@ impl OpenProject {
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),
+                        route_sizes: Default::default(),
                         stats,
                     }
                 })
-                .map_err(|e| format!("{}: {e}", path.display()));
+                .map_err(|e: tr_io_refeda::Error| format!("{}: {e}", path.display()));
             self.boards.insert(doc.to_string(), r);
         }
         &self.boards[doc]
@@ -1708,7 +1727,7 @@ impl OpenProject {
 
     pub fn variants(&self) -> Vec<tr_io_refeda::project::ProjectVariant> {
         let t = std::fs::read(&self.file).unwrap_or_default();
-        tr_io_refeda::project::parse_variants(&String::from_utf8_lossy(&t))
+        tr_io_refeda::project::parse_variants(&tr_io_refeda::project::project_text(t))
     }
 
     /// Tester issue #3: the names object mentions in text frames show (`@{"Id":"…\\<UniqueID>","ObjectType":n}`) –
@@ -1760,6 +1779,26 @@ impl OpenProject {
     /// same `tr_conn::compile` with the project's options that Project › Validate runs. Second value: load errors.
     /// Entry point for readers outside the UI (the MCP tool `list_nets`).
     pub fn compiled_netlist(&mut self) -> (tr_conn::Netlist, Vec<String>) {
+        self.compiled_with(Default::default())
+    }
+
+    /// The board-level designators of the project's annotation file (Q-104), by uid path; empty without one.
+    pub(crate) fn board_designators(&self) -> std::collections::BTreeMap<String, String> {
+        std::fs::read(crate::syncopts::annotation_file_of(&self.file))
+            .map(|b| tr_conn::parse_board_designators(&String::from_utf8_lossy(&b)))
+            .unwrap_or_default()
+    }
+
+    /// [`OpenProject::compiled_netlist`] with the designators the board has (the ones Update PCB gives it).
+    pub(crate) fn compiled_as_on_board(&mut self) -> (tr_conn::Netlist, Vec<String>) {
+        let names = self.board_designators();
+        self.compiled_with(names)
+    }
+
+    fn compiled_with(
+        &mut self,
+        board_designators: std::collections::BTreeMap<String, String>,
+    ) -> (tr_conn::Netlist, Vec<String>) {
         let docs: Vec<String> = self
             .project
             .documents
@@ -1773,9 +1812,10 @@ impl OpenProject {
                 errs.push(e);
             }
         }
-        let opts = tr_conn::Options::from_prjpcb(&String::from_utf8_lossy(
+        let mut opts = tr_conn::Options::from_prjpcb(&String::from_utf8_lossy(
             &std::fs::read(&self.file).unwrap_or_default(),
         ));
+        opts.board_designators = board_designators;
         let ins: Vec<tr_conn::SheetIn> = docs
             .iter()
             .filter_map(|d| match self.sheets.get(d) {
@@ -1822,7 +1862,19 @@ impl OpenProject {
             return (Vec::new(), errs);
         }
         let nl = tr_conn::compile(&ins, &opts);
-        (tr_conn::protel::parts(&ins, &nl), errs)
+        let mut parts = tr_conn::protel::parts(&ins, &nl);
+        // the parts are found by their sheet designators, the board and the variants name them as the board does
+        let mut on_board = nl.clone();
+        tr_conn::apply_board_designators(&mut on_board, &self.board_designators());
+        let renamed: HashMap<&str, &str> = (nl.components.iter().zip(&on_board.components))
+            .map(|(sheet, board)| (sheet.designator.as_str(), board.designator.as_str()))
+            .collect();
+        for p in &mut parts {
+            if let Some(name) = renamed.get(p.designator.as_str()) {
+                p.designator = name.to_string();
+            }
+        }
+        (parts, errs)
     }
 }
 

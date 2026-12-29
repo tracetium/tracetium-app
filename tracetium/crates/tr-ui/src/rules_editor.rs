@@ -264,7 +264,7 @@ pub struct RulesEditor {
     /// Rule types this version checks that the board's Design Rule Checker options do not tick for Batch.
     pub batch_off: BTreeSet<RuleType>,
     /// Signature of the board's rules the copy was read from (the board can change under the window: undo).
-    base: u64,
+    pub(crate) base: u64,
     generation: u64,
     analysis: Option<(u64, Analysis)>,
     changed_at: f64,
@@ -287,7 +287,7 @@ pub fn fmt_len(c: Coord, mil: bool) -> String {
     format!("{} {unit}", if s == "-0" { "0" } else { s })
 }
 
-fn rules_signature(b: &Board) -> u64 {
+pub(crate) fn rules_signature(b: &Board) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for r in b.rules().iter().filter(|r| !r.is_derived()) {
@@ -413,7 +413,7 @@ impl RulesEditor {
         self.touch();
     }
 
-    fn touch(&mut self) {
+    pub(crate) fn touch(&mut self) {
         self.generation += 1;
     }
 
