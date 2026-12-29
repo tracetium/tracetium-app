@@ -1,10 +1,10 @@
-//! Edit › Paste Special… › Paste Array… on a board or a footprint (QUEUE Q-506): the window with the numbers, the preview
-//! of every copy under the pointer, and the click that places them all as one undo step. The places and the names come
-//! from [`tr_edit::PasteArray`]; the preview is drawn from the same calculation.
+//! Edit › Paste Special… › Paste Array… on a board or a footprint (QUEUE Q-506): the window with the numbers, the
+//! preview of every copy under the pointer, and the click that places them all as one undo step. The places and the
+//! names come from [`tr_edit::PasteArray`]; the preview is drawn from the same calculation.
 //!
 //! As the reference tool does (measured in 26.10.1): a line takes one click, the first copy goes there; a circle takes
-//! its centre first and then the first copy. OUR choices: the centre can also come from the window, and the pad increment
-//! starts at the span of the copied pad numbers, so a copied pair 1, 2 goes on with 3, 4.
+//! its centre first and then the first copy. OUR choices: the centre can also come from the window, and the pad
+//! increment starts at the span of the copied pad numbers, so a copied pair 1, 2 goes on with 3, 4.
 use crate::{project::LoadedBoard, propfield, Action, BoardPasteReq, TracetiumApp};
 use std::sync::Arc;
 use tr_edit::{BoardClip, BoardEditor, PasteArray, PasteOptions, Spread};

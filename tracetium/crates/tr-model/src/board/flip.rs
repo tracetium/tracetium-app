@@ -42,8 +42,8 @@ impl BoardBuilder {
     /// Flip a component to the other board side (RefEDA `L`): everything it owns is mirrored in X about the vertical
     /// line through `axis_x` and moved to the opposite layer (copper top ↔ bottom, overlay / paste / mask sides,
     /// a mechanical layer of a pair of `Stackup::mechanical_pairs` ↔ its partner – tracks, arcs, fills, regions,
-    /// texts and 3D bodies; through-hole stacks swap top / bottom), texts toggle `mirrored`, angles become their mirror images, the
-    /// component's side flips and its rotation becomes `180 − rotation` (RefEDA's own flip; see
+    /// texts and 3D bodies; through-hole stacks swap top / bottom), texts toggle `mirrored`, angles become their mirror
+    /// images, the component's side flips and its rotation becomes `180 − rotation` (RefEDA's own flip; see
     /// [`Component::rotation`], since 0.13.1 – was `360 − rotation`); 3D bodies are turned over
     /// (`rotation[2] + 180°`, see [`ComponentBody`], since 0.13.1); an extruded body only mirrors its outline and
     /// keeps `rotation` ([`ComponentBody::extruded_origin`], Q-319).

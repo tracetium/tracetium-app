@@ -1,13 +1,14 @@
-//! Paste Array (QUEUE Q-506): several copies of the board clipboard in one undo step, in a line (count, step X and Y) or
-//! on a circle (centre, angle between the copies, each copy turned with the circle or not), with the numbers of the
+//! Paste Array (QUEUE Q-506): several copies of the board clipboard in one undo step, in a line (count, step X and Y)
+//! or on a circle (centre, angle between the copies, each copy turned with the circle or not), with the numbers of the
 //! designators and of the free pads counting on from copy to copy.
 //!
-//! Every copy is placed from the original, never from the copy before it, so nothing adds up: copy `k` stands at exactly
+//! Every copy is placed from the original, never from the copy before it, so nothing adds up: copy `k` stands at
+//! exactly
 //! `k` steps, on a circle at `k` times the angle, on the length grid of the file.
 //!
 //! As the reference tool does (measured in 26.10.1): the first copy is not turned, designators count on from the
-//! original at the given step and skip taken ones. OUR choice, different there: pad numbers of any number of copied pads
-//! move on by whole steps until none of them is taken by another free pad.
+//! original at the given step and skip taken ones. OUR choice, different there: pad numbers of any number of copied
+//! pads move on by whole steps until none of them is taken by another free pad.
 use crate::board::{paste_into, BoardClip, BoardEditor, PasteOptions};
 use std::collections::HashSet;
 use tr_model::units::{file_len, norm_deg, Angle, Point};
@@ -187,9 +188,9 @@ impl PasteArray {
 }
 
 impl BoardEditor {
-    /// Edit › Paste Special › Paste Array: the clipboard pasted `array.count` times as ONE undo step, the reference point
-    /// of the first copy at `first`. `opts` and `shift_record` as in [`BoardEditor::paste_special`]; `then` runs on the
-    /// new objects inside the same step.
+    /// Edit › Paste Special › Paste Array: the clipboard pasted `array.count` times as ONE undo step, the reference
+    /// point of the first copy at `first`. `opts` and `shift_record` as in [`BoardEditor::paste_special`]; `then` runs
+    /// on the new objects inside the same step.
     #[allow(clippy::too_many_arguments)]
     pub fn paste_array(
         &mut self,
@@ -267,7 +268,8 @@ fn is_round(p: &Pad) -> bool {
         }
 }
 
-/// Turn one pasted object by `deg` about `center`, its points on the length grid of the file (its writer refuses others).
+/// Turn one pasted object by `deg` about `center`, its points on the length grid of the file (its writer refuses
+/// others).
 fn turn(b: &mut BoardBuilder, id: ObjectId, center: Point, deg: Angle) {
     match b.board().kind_of(id) {
         Some(ObjKind::Component) => {

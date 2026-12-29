@@ -1,6 +1,6 @@
-//! QUEUE Q-506: Paste Array on a board and in a footprint – the exact place of every copy, checked against places worked
-//! out here (not with the code under test), the numbers of designators and pads, the bottom side, one undo step, and a
-//! board that saves and reads back with every copy where it was placed.
+//! QUEUE Q-506: Paste Array on a board and in a footprint – the exact place of every copy, checked against places
+//! worked out here (not with the code under test), the numbers of designators and pads, the bottom side, one undo step,
+//! and a board that saves and reads back with every copy where it was placed.
 use tr_edit::{BoardClip, BoardEditor, PasteArray, PasteOptions, Pasted, Spread};
 use tr_model::units::{file_len, mil, mm, Point};
 use tr_model::{Board, BoardBuilder, ComponentId, Layer, PadShape, Side};

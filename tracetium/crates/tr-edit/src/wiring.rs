@@ -145,9 +145,9 @@ pub fn place_click(
 
 /// Does a click at `p` end the wire (`bus`: the bus) being placed? Measured in RefEDA (Q-477): a wire ends on every
 /// electrical point of another object – anywhere on a wire or bus, the end of a shown pin, a port end, sheet entry,
-/// power port, net label, No ERC marker, bus entry and harness entry; a bus ends on another bus, a net label, a port end
-/// and a sheet entry, whatever their name, not on a wire. The command itself goes on. UNVERIFIED for a bus: a pin, a
-/// power port, a No ERC marker, a bus entry and a harness entry (they do not end it here).
+/// power port, net label, No ERC marker, bus entry and harness entry; a bus ends on another bus, a net label, a port
+/// end and a sheet entry, whatever their name, not on a wire. The command itself goes on. UNVERIFIED for a bus: a pin,
+/// a power port, a No ERC marker, a bus entry and a harness entry (they do not end it here).
 pub fn ends_line(sheet: &Sheet, p: Point, bus: bool) -> bool {
     let at = |o: &SchObject| connection_points(sheet, o).contains(&p);
     let on = |o: &SchObject| o.points.windows(2).any(|w| on_segment(p, w[0], w[1]));
