@@ -1936,7 +1936,10 @@ pub fn read_pcbdoc_mapped(
     }
     b.pours_pass_edge(true);
     st.skipped.append(&mut comp.notes);
-    Ok((b.build(), st, map))
+    let board = b.build();
+    st.notes
+        .extend(crate::edge_notes::negative_edge_distances(&board));
+    Ok((board, st, map))
 }
 
 /// Does a reference of the dimension record name an object?

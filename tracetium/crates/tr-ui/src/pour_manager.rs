@@ -524,14 +524,15 @@ impl crate::TracetiumApp {
         let n = lb
             .ed
             .edit_with(label, |b| crate::pour_edit::repour_in(b, &set));
-        lb.modified_pours.retain(|id| !set.contains(id));
+        let line = format!("{label} {doc}: {n} polygon(s) poured");
+        let line = crate::pour_left::after_repour(lb, &set, line);
         let board = lb.board().clone();
         let rev = lb.ed.revision;
         let modified = lb.modified_pours.clone();
         let keep = (m.selected.clone(), m.anchor, m.sort, m.ascending);
         *m = PourManager::new(&doc, &board, rev, &modified);
         (m.selected, m.anchor, m.sort, m.ascending) = keep;
-        self.messages = vec![format!("{label} {doc}: {n} polygon(s) poured")];
+        self.messages = vec![line];
     }
 
     /// A command of the window that changes the board at once (Q-101): the waiting changes are applied first, then

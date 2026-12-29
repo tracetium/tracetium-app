@@ -68,6 +68,10 @@ impl Default for LayerArtOptions {
     }
 }
 
+/// What the user reads when [`LayerArtReport::mask_left_out`] is set.
+pub const MASK_LEFT_OUT: &str =
+    "the solder mask is left out: the board or an object on it reaches farther than 1.07 m from the origin";
+
 /// Counts of [`layer_art`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayerArtReport {
@@ -81,6 +85,8 @@ pub struct LayerArtReport {
     pub pour_pieces: usize,
     /// Polygons without a computed fill (`Polygon::fill == None`).
     pub unpoured: usize,
+    /// The solder mask was asked for and is left out: the board reaches farther than [`tr_geom::reach::REACH_TEXT`].
+    pub mask_left_out: bool,
     /// Pads whose own hole is not inside the land (land drawn without a hole).
     pub pad_hole_outside: usize,
     /// Pads whose hole covers the whole land (nothing drawn).
@@ -939,6 +945,10 @@ pub fn layer_shapes_on(
 ) -> (Vec<LayerShapes>, LayerArtReport) {
     let (mut out, mut rep) = layer_shapes(b, thickness, o);
     let Some(mo) = &o.mask else { return (out, rep) };
+    if !tr_geom::reach::board_in_reach(b) {
+        rep.mask_left_out = true;
+        return (out, rep);
+    }
     let n = b.copper_count();
     let st = b.stackup();
     let sides: Vec<(Side, u8)> = if n == 0 {

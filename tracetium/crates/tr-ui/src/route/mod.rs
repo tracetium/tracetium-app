@@ -272,6 +272,7 @@ pub fn clearance_boundaries(
     };
     let stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(255, 120, 200));
     let mut drawn = 0;
+    let from = engine_place(cursor);
     let mut areas: tr_geom::boolean::Shapes = Vec::new();
     for id in world.query_bbox(&bb) {
         let Some(it) = world.get(id) else {
@@ -306,8 +307,13 @@ pub fn clearance_boundaries(
                 // exact: the convex piece with its rounding grown by the clearance; merged below
                 let tol = tr_model::units::um(1.0).max((0.5 / scale.max(1e-9)) as tr_model::Coord);
                 let ring = tr_geom::boolean::convex_round(&ccw(pts), (r + clr) as f64, tol, false);
-                if ring.len() >= 3 {
-                    areas.push(vec![ring.into_iter().map(tr_geom::boolean::ip).collect()]);
+                match near_ring(ring, from) {
+                    Ok(r) if r.len() >= 3 => areas.push(vec![r]),
+                    Ok(_) => {}
+                    Err(r) => {
+                        let pts = r.iter().chain(r.first()).map(|p| to_screen(*p));
+                        painter.add(egui::Shape::line(pts.collect(), stroke));
+                    }
                 }
             }
         }
@@ -318,7 +324,7 @@ pub fn clearance_boundaries(
         for ring in shape {
             let mut pts: Vec<egui::Pos2> = ring
                 .iter()
-                .map(|q| to_screen(tr_geom::boolean::pt(*q)))
+                .map(|q| to_screen(tr_geom::boolean::pt(*q) + from))
                 .collect();
             if let Some(f) = pts.first().copied() {
                 pts.push(f);
@@ -327,6 +333,30 @@ pub fn clearance_boundaries(
         }
     }
     drawn
+}
+
+/// `cursor` on the 1 nm grid of the polygon engine: the outlines beside it are merged relative to this point, so they
+/// can lie anywhere.
+fn engine_place(cursor: tr_model::Point) -> tr_model::Point {
+    let snap = |v: tr_model::Coord| v - v.rem_euclid(tr_geom::boolean::GRID);
+    tr_model::Point::new(snap(cursor.x), snap(cursor.y))
+}
+
+/// `ring` seen from `from`, for the polygon engine; the ring itself when it is too large for it (it is drawn alone).
+fn near_ring(
+    ring: Vec<tr_model::Point>,
+    from: tr_model::Point,
+) -> Result<Vec<tr_geom::boolean::IP>, Vec<tr_model::Point>> {
+    let mut bb = tr_model::Rect::EMPTY;
+    for p in &ring {
+        bb.include(*p - from);
+    }
+    if tr_geom::reach::in_reach(bb) {
+        let near = ring.iter().map(|p| tr_geom::boolean::ip(*p - from));
+        Ok(near.collect())
+    } else {
+        Err(ring)
+    }
 }
 
 /// `pts` counter-clockwise (the convex pieces' orientation is not promised).
@@ -373,6 +403,8 @@ pub fn area_boundaries(
         },
         locked: false,
     };
+    let from = engine_place(cursor);
+    let mut alone = Vec::new();
     let mut areas: tr_geom::boolean::Shapes = Vec::new();
     for id in world.query_bbox(&bb) {
         let Some(it) = world.get(id) else {
@@ -389,15 +421,21 @@ pub fn area_boundaries(
                 tr_model::units::um(1.0),
                 false,
             );
-            if ring.len() >= 3 {
-                areas.push(vec![ring.into_iter().map(tr_geom::boolean::ip).collect()]);
+            match near_ring(ring, from) {
+                Ok(r) if r.len() >= 3 => areas.push(vec![r]),
+                Ok(_) => {}
+                Err(r) => alone.push(r),
             }
         }
     }
     tr_geom::boolean::union_all(std::iter::once(&areas))
         .into_iter()
         .flatten()
-        .map(|ring| ring.into_iter().map(tr_geom::boolean::pt).collect())
+        .map(|ring| {
+            let at = |q| tr_geom::boolean::pt(q) + from;
+            ring.into_iter().map(at).collect()
+        })
+        .chain(alone)
         .collect()
 }
 
@@ -932,6 +970,41 @@ mod tests {
         }
         // the corners are arcs: points between the axis directions exist round the corner (4, 2)
         assert!(rings[0].iter().any(|q| q.x > mm(4.1) && q.y > mm(2.1)));
+    }
+
+    /// The same area 3 m from the origin, beyond the range of the polygon engine, has the same boundary.
+    #[test]
+    fn area_boundaries_do_not_depend_on_the_place() {
+        use tr_model::units::mm;
+        use tr_route::item::{ConstClearance, Item, NetId, Shape};
+        let rings = |from: tr_model::Point, side: f64| {
+            let mut w = tr_route::world::World::new(mm(1.0));
+            let p = |x: f64, y: f64| from + tr_model::Point::new(mm(x), mm(y));
+            for x in [0.0, 2.0] {
+                w.insert(Item {
+                    id: 0,
+                    net: NetId(7),
+                    shape: Shape::Poly {
+                        pts: vec![p(x, 0.0), p(x + side, 0.0), p(x + side, 2.0), p(x, 2.0)],
+                        r: 0,
+                        layer: 0,
+                    },
+                    locked: false,
+                });
+            }
+            let clr = ConstClearance(mm(0.5));
+            let mut r = super::area_boundaries(&w, &clr, None, 0, mm(0.2), p(2.0, 1.0));
+            r.iter_mut().flatten().for_each(|q| *q = *q - from);
+            r
+        };
+        let here = rings(tr_model::Point::ORIGIN, 2.0);
+        assert_eq!(here.len(), 1);
+        assert_eq!(
+            rings(tr_model::Point::new(mm(3000.0), mm(-3000.0)), 2.0),
+            here
+        );
+        // an area wider than the range is drawn alone, not left out
+        assert_eq!(rings(tr_model::Point::ORIGIN, 2500.0).len(), 2);
     }
 
     use super::FrameProf;

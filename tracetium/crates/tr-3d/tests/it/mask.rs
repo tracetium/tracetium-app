@@ -349,3 +349,39 @@ fn via_openings_follow_side_rules() {
     assert!(open("Top Solder", 0.34) && !open("Top Solder", 0.36));
     assert!(open("Bottom Solder", 0.39) && !open("Bottom Solder", 0.41));
 }
+
+#[test]
+fn a_board_too_far_for_the_booleans_has_no_mask_and_says_so() {
+    let far = |x: f64| {
+        let mut b = tr_model::BoardBuilder::from_board(synth::artwork_board());
+        let at = tr_model::Point::new(tr_model::units::mm(x), 0);
+        b.add_track(Layer::Copper(0), at, at, 1000, None);
+        b.build()
+    };
+    let export = |b: &tr_model::Board| {
+        let o = ModelExportOptions {
+            layers: Some(opts()),
+            ..Default::default()
+        };
+        let models = BTreeMap::new();
+        let r = tr_3d::from_model::export_board_step(
+            b,
+            &models,
+            |_| None,
+            &o,
+            "far.step",
+            "2026-01-01",
+        );
+        r.unwrap().1.warnings
+    };
+    let told = |w: Vec<String>| w.iter().any(|t| t == tr_3d::layers::MASK_LEFT_OUT);
+    for (x, left_out) in [(1.0, false), (1500.0, true), (5000.0, true)] {
+        let b = far(x);
+        let loops = board_spec(&b, &ModelExportOptions::default()).0.loops();
+        let (ls, rep) = layer_shapes_on(&b, &loops, 1.6, &opts());
+        assert_eq!(rep.mask_left_out, left_out, "{x}");
+        let has = ls.iter().any(|l| matches!(l.layer, Layer::SolderMask(_)));
+        assert_eq!(has, !left_out, "{x}");
+        assert_eq!(told(export(&b)), left_out, "{x}");
+    }
+}

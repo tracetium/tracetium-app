@@ -15,6 +15,7 @@
 //! The functions taking a [`LoadedBoard`] have no window: the MCP tools and the tests call them.
 
 use crate::pour_edit::{self, outline_box, repour_in, repour_set};
+use crate::pour_left::{contours_refused, left_pours, outlines_refused};
 use crate::project::LoadedBoard;
 use tr_geom::outline_ops::{self, Piece};
 use tr_model::units::{to_mm, Coord, Point};
@@ -107,13 +108,14 @@ pub struct SliceHit {
 /// The unshelved pours of `layer` that the line path `path`, `width` wide, cuts into two or more pieces (spec §4.3).
 /// A path that only notches a pour, or misses it, is no hit.
 pub fn slice_hits(board: &Board, layer: Layer, path: &[Point], width: Coord) -> Vec<SliceHit> {
-    if path.len() < 2 || width <= 0 {
+    if path.len() < 2 || width <= 0 || path_refused(path, width).is_some() {
         return Vec::new();
     }
     tr_geom::model::pour_order(board)
         .into_iter()
         .filter_map(|id| board.polygon(id))
         .filter(|p| p.layer == layer && !p.shelved)
+        .filter(|p| outlines_refused(board, &[p.id]).is_none())
         .filter_map(|p| {
             let cut = outline_ops::slice(&p.outline, path, width, tol_of(p));
             (cut.pieces.len() >= 2).then(|| SliceHit {
@@ -124,6 +126,28 @@ pub fn slice_hits(board: &Board, layer: Layer, path: &[Point], width: Coord) -> 
             })
         })
         .collect()
+}
+
+fn path_refused(path: &[Point], width: Coord) -> Option<String> {
+    let band = Contour::from_points(path.iter().copied());
+    let band = Contour::rect(band.bbox().inflate(width));
+    contours_refused("the line", [&band])
+}
+
+/// Why the line of a slice cuts nothing apart.
+pub fn slice_miss(board: &Board, layer: Layer, path: &[Point], width: Coord) -> String {
+    let on = board.polygons().iter();
+    let on = on.filter(|p| p.layer == layer && !p.shelved);
+    let ids: Vec<PolygonId> = on.map(|p| p.id).collect();
+    if let Some(why) = path_refused(path, width) {
+        return format!("Slice Polygon Pour: {why}");
+    }
+    let far = outlines_refused(board, &ids);
+    let far = far.map_or(String::new(), |why| format!(". Not looked at: {why}"));
+    format!(
+        "Slice Polygon Pour: the line cuts no polygon pour of {} apart (it must start and end outside the pour) – nothing changed{far}",
+        board.stackup().layer_name(layer)
+    )
 }
 
 /// The question of the Confirm window for these hits.
@@ -212,6 +236,9 @@ pub fn combine(
         .filter_map(|id| board.polygon(*id))
         .filter(|p| !p.shelved)
         .collect();
+    if let Some(why) = outlines_refused(board, sel) {
+        return Err(why);
+    }
     let mut layers: Vec<Layer> = pours.iter().map(|p| p.layer).collect();
     layers.sort();
     layers.dedup();
@@ -336,6 +363,9 @@ pub fn subtract(
             "{} is on another layer than {} – nothing changed",
             c0.name, b0.name
         ));
+    }
+    if let Some(why) = outlines_refused(board, &[base, clicked]) {
+        return Err(why);
     }
     let tol = tol_of(b0).min(tol_of(c0));
     if outline_ops::common_area(&b0.outline, &c0.outline, tol) <= 0.0 {
@@ -529,6 +559,15 @@ fn clip_to_copper(fill: &[tr_model::Shape], a: Point, b: Point, hw: Coord) -> Ve
 /// the remainder strip of a box that is no whole number of pitches) gets no track through it – it and every other
 /// piece the tracks do not cover become free regions ([`uncovered`]), one per solid piece instead of slices.
 pub fn exploded(board: &Board, p: &tr_model::Polygon) -> Exploded {
+    // R-Q-126: the lattice is anchored at the zone box like the pour's (not the outline box: the board edge
+    // clearance or a cut-out moves its corner, and the lines would run through the holes)
+    let tol = tr_geom::model::pour_tol(p.settings.arc_tolerance);
+    let zb = tr_geom::model::zone_of(board, p, tol).bbox;
+    exploded_at(p, tr_model::Rect::new(zb.min, zb.max))
+}
+
+/// [`exploded`] with the lattice of a hatched pour anchored at the box `bb`.
+fn exploded_at(p: &tr_model::Polygon, bb: tr_model::Rect) -> Exploded {
     let fill: Vec<tr_model::Shape> = p.fill.clone().unwrap_or_default();
     let mut e = Exploded::default();
     match p.settings.fill {
@@ -549,11 +588,6 @@ pub fn exploded(board: &Board, p: &tr_model::Polygon) -> Exploded {
         } => {
             let w = track_width.max(1);
             let hw = w / 2;
-            // R-Q-126: the lattice is anchored at the zone box like the pour's (not the outline box: the board edge
-            // clearance or a cut-out moves its corner, and the lines would run through the holes)
-            let tol = tr_geom::model::pour_tol(p.settings.arc_tolerance);
-            let zb = tr_geom::model::zone_of(board, p, tol).bbox;
-            let bb = tr_model::Rect::new(zb.min, zb.max);
             let (x0, y0, x1, y1) = (bb.min.x + hw, bb.min.y + hw, bb.max.x - hw, bb.max.y - hw);
             let mut lines_v: Vec<(Point, Point)> = vec![
                 (Point::new(x0, y0), Point::new(x1, y0)),
@@ -692,12 +726,84 @@ pub fn exploded(board: &Board, p: &tr_model::Polygon) -> Exploded {
     e
 }
 
+/// Why [`exploded`] cannot take the pour `p` apart even on a board without far objects: the pour, the board shape or
+/// its copper reaches farther than the polygon engine. `None` = it can.
+fn copper_out_of_reach(board: &Board, p: &tr_model::Polygon) -> Option<String> {
+    // every contour of the stored copper, holes too: `exploded` hands all of them to the engine
+    let copper = p
+        .fill
+        .iter()
+        .flatten()
+        .flat_map(|s| std::iter::once(&s.outer).chain(&s.holes));
+    let shape = tr_geom::reach::shape_hinders(board, p).then(|| board.outline());
+    let own = std::iter::once(&p.outline).chain(copper);
+    contours_refused(&p.name, own.chain(shape))
+}
+
+/// Why the copper of the hatched or outline-only pour `p` cannot be computed (it, the board shape, its copper or an
+/// object in or beside it reaches farther than the polygon engine), `None` = it can. `left` = [`left_pours`].
+fn out_of_reach(
+    board: &Board,
+    p: &tr_model::Polygon,
+    left: &std::collections::BTreeMap<tr_model::PolygonId, tr_geom::reach::LeftWhy>,
+) -> Option<String> {
+    copper_out_of_reach(board, p).or_else(|| {
+        left.contains_key(&p.id).then(|| {
+            let far = tr_geom::reach::REACH_TEXT;
+            format!("{} cannot be computed: an object in or beside it reaches farther than {far} – nothing changed", p.name)
+        })
+    })
+}
+
+/// Most of the hatch bars a save may lose beside a far object: a lattice at the right place leaves only bits at track
+/// ends, one shifted across a direction leaves about half.
+const MAX_BARS_LOST: f64 = 0.2;
+
+/// The part of the hatch bars of `fill` that `tracks` leave uncovered, 0 to 1.
+fn bars_lost(fill: &[tr_model::Shape], tracks: &[(Point, Point, Coord)], w: Coord) -> f64 {
+    let area = |s: &[tr_model::Shape]| tr_geom::boolean::area(&to_bo(s));
+    let bars = bar_copper(fill, w * 3 / 4);
+    let all = area(&bars);
+    if all <= 0.0 {
+        return 0.0;
+    }
+    area(&uncovered(&bars, tracks)) / all
+}
+
+/// [`exploded`] for a pour with an object in or beside it that reaches farther than the polygon engine. The object may
+/// have grown after the pour or come after it, and that moves the lattice: of the places the lattice can be at, the
+/// one whose tracks cover the copper best. Refused when the tracks would lose more than [`MAX_BARS_LOST`] of the bars.
+fn exploded_beside_far(board: &Board, p: &tr_model::Polygon) -> Result<Exploded, String> {
+    let tr_model::PourFill::Hatched { track_width, .. } = p.settings.fill else {
+        return Ok(exploded_at(p, p.outline.bbox()));
+    };
+    let fill = p.fill.as_deref().unwrap_or_default();
+    let tries = tr_geom::reach_cut::lattice_boxes(board, p).into_iter();
+    let tries = tries.map(|bb| {
+        let e = exploded_at(p, bb);
+        (bars_lost(fill, &e.tracks, track_width.max(1)), e)
+    });
+    let best = tries.min_by(|a, b| a.0.total_cmp(&b.0));
+    match best {
+        Some((lost, e)) if lost <= MAX_BARS_LOST => Ok(e),
+        _ => Err(format!(
+            "the hatch of {} cannot be found in its copper: an object in or beside it reaches farther than {}. Move \
+             or delete the object, then repour",
+            p.name,
+            tr_geom::reach::REACH_TEXT
+        )),
+    }
+}
+
 /// Q-121 part 2: the board in the form a RefEDA file keeps it – a poured hatched / outline-only pour has its copper
 /// as tracks carrying the pour (`Track::pour`, `polygon_fill`; border tracks `pour_outline`), the lattice / band of
 /// [`exploded`], and no areas (N-051, measured: hatch tracks 0x000C, border 0x000E, no region). The tracks of any
 /// poured pour that came from the file go (the pour is written anew). Copper the lattice tracks do not cover (the
 /// solid pieces `exploded` gives as regions) is NOT saved – how RefEDA keeps such copper of a hatched pour is not
-/// measured. `Ok(None)` = nothing to change.
+/// measured. `Ok(None)` = nothing to change. A poured hatched / outline-only pour that cannot be taken apart
+/// ([`copper_out_of_reach`]) is refused with the reason: the engine would panic, and its copper cannot be written. Any
+/// other far object is no reason to refuse by itself: a pour beside it keeps the copper it had, and its tracks are
+/// looked for in that copper ([`exploded_beside_far`]).
 pub fn file_form(board: &Board) -> Result<Option<Board>, String> {
     let poured: Vec<&tr_model::Polygon> = board
         .polygons()
@@ -721,8 +827,17 @@ pub fn file_form(board: &Board) -> Result<Option<Board>, String> {
     for t in stale {
         b.remove(t);
     }
-    for p in poured.into_iter().filter(|p| hatch(p)) {
-        let e = exploded(board, p);
+    let poured: Vec<_> = poured.into_iter().filter(|p| hatch(p)).collect();
+    if let Some(why) = poured.iter().find_map(|p| copper_out_of_reach(board, p)) {
+        return Err(why);
+    }
+    let tr_geom::reach::Pourable { board: near, left } = tr_geom::reach::pourable(board);
+    for p in poured {
+        let e = if left.contains_key(&p.id) {
+            exploded_beside_far(board, p)?
+        } else {
+            exploded(&near, p)
+        };
         if !e.arcs.is_empty() {
             return Err(format!(
                 "the outline-only pour {} has arc edges – its border arcs cannot be saved yet (not measured, Q-121)",
@@ -855,6 +970,18 @@ pub fn explode(lb: &mut LoadedBoard, sel: &[PolygonId]) -> Result<(String, Vec<O
             )
         });
     }
+    // a hatched or outline-only pour is taken apart by computing with its copper, a solid one is only copied
+    let left = left_pours(board);
+    for id in &with {
+        let computed = |p: &&tr_model::Polygon| p.settings.fill != tr_model::PourFill::Solid;
+        if let Some(why) = board
+            .polygon(*id)
+            .filter(computed)
+            .and_then(|p| out_of_reach(board, p, &left))
+        {
+            return Err(why);
+        }
+    }
     let done = names(board, &with);
     let segments = with
         .iter()
@@ -983,10 +1110,8 @@ impl crate::TracetiumApp {
         }
         let hits = slice_hits(lb.board(), layer, &path, width);
         if hits.is_empty() {
-            let name = lb.board().stackup().layer_name(layer);
-            self.messages.push(format!(
-                "Slice Polygon Pour: the line cuts no polygon pour of {name} apart (it must start and end outside the pour) – nothing changed"
-            ));
+            let why = slice_miss(lb.board(), layer, &path, width);
+            self.messages.push(why);
             return;
         }
         self.slice_pending = Some(SlicePending {

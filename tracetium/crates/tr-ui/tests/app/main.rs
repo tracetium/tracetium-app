@@ -73,6 +73,7 @@ mod eco_net_names;
 mod editor_beta;
 mod entry_sync;
 mod fab_view;
+mod far_board;
 mod filter_query_q124;
 mod find_similar;
 mod find_text;
