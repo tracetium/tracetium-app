@@ -4,7 +4,7 @@
 
 use crate::boolean::{self, Shapes};
 use crate::model::{keepout_gap, poly_of, CONTOUR_TOL};
-use crate::shape::{Shape, UM};
+use crate::shape::{Pt, Shape, UM};
 use tr_model::rules::{scope_matches, ObjCtx};
 use tr_model::{Board, Coord, Layer, Polygon, RegionKind, RuleKind, Scope};
 
@@ -112,6 +112,31 @@ pub(crate) fn grown(area: &Shapes, rho: Coord, tol: Coord) -> Shapes {
     vec![vec![corners.map(|(x, y)| boolean::IP::new(x, y)).to_vec()]]
 }
 
+/// The largest gap that still takes more copper: twice the range of the polygon engine (about 2.1 m), from one end of
+/// it past the other. A gap read from a file is bounded by it before any arithmetic.
+pub(crate) const REACH: Coord = 2 * boolean::LIM * boolean::GRID;
+
+/// The zero-area parts of board contour `ring` (slits of the outline, spikes of a cut-out) with `hw` to each side, as
+/// [`boolean::lost_contour_edges`] takes them. A width the polygon engine has no room for beside the ring (a rule of
+/// metres, r2-1 of the review of PR 329) grows a thin capsule of each part by [`grown`] instead: never less than the
+/// rule asks, more only in the corners of the rectangle that [`grown`] takes then.
+pub(crate) fn lost_edges(ring: &[Pt], outline: bool, hw: Coord, tol: Coord) -> Vec<Shapes> {
+    let reach = ring
+        .iter()
+        .map(|q| q.x.abs().max(q.y.abs()))
+        .max()
+        .unwrap_or(0);
+    // a capsule end polygon lies at most 1 / cos(π/8) of `hw` out, plus the chord tolerance and rounding
+    let out = hw
+        .saturating_add(hw / 8)
+        .saturating_add(tol + 2 * boolean::GRID);
+    if reach.saturating_add(out) <= boolean::LIM * boolean::GRID {
+        return boolean::lost_contour_edges(ring, outline, hw, tol);
+    }
+    let thin = boolean::lost_contour_edges(ring, outline, boolean::GRID, tol);
+    thin.iter().map(|s| grown(s, hw, tol)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +224,41 @@ mod tests {
             let lim = boolean::LIM;
             assert_eq!(cut.len(), 1, "{gap}");
             assert_eq!(bounds(&cut[0]), [-lim, -lim, lim, lim], "{gap}");
+        }
+    }
+
+    /// The spike of a cut-out (a zero-area part the overlay loses) under a rule of 3 m and one past every number (r2-1
+    /// of the review of PR 329): taken whole, cut to the range of the engine, without a stop. An ordinary width
+    /// keeps the capsule of [`boolean::lost_contour_edges`].
+    #[test]
+    fn a_spike_of_a_cut_out_with_a_clearance_of_metres_does_not_stop() {
+        let pts = [
+            (1500, 1500),
+            (1600, 1500),
+            (1600, 1600),
+            (1500, 1600),
+            (1500, 1500),
+            (1300, 1300),
+            (1500, 1500),
+        ];
+        let ring: Vec<Pt> = pts
+            .iter()
+            .map(|&(x, y)| Point::mil(x as f64, y as f64))
+            .collect();
+        let tol = 5 * UM;
+        let near = lost_edges(&ring, false, mil(12.0), tol);
+        assert_eq!(
+            near,
+            boolean::lost_contour_edges(&ring, false, mil(12.0), tol)
+        );
+        assert_eq!(near.len(), 2, "the spike out and back");
+        let lim = boolean::LIM;
+        for hw in [mm(3000.0), REACH, Coord::MAX] {
+            let wide = lost_edges(&ring, false, hw, tol);
+            assert_eq!(wide.len(), 2, "{hw}");
+            for w in &wide {
+                assert_eq!(bounds(w), [-lim, -lim, lim, lim], "{hw}");
+            }
         }
     }
 }

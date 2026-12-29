@@ -286,32 +286,49 @@ fn damaged_cavities_do_not_stop_a_pour() {
     assert_gap(1500.0 - right as f64 / mil(1.0) as f64, 12.0, "far away");
 }
 
-/// A clearance rule of 3 m, which a file can hold, at a cavity and at a board cut-out (r1-1 of the review of PR 329):
-/// the pour is made, and no copper is left on a board this small.
+/// A clearance rule of 3 m, which a file can hold, at a cavity, at a board cut-out (r1-1 of the review of PR 329) and
+/// at a cut-out with a retraced spike (r2-1): the pour is made, and no copper is left on a board this small. Dead
+/// copper stays, so an empty pour is the obstacle's doing; 12 mil leaves copper with every obstacle (the control).
 #[test]
 fn a_cavity_under_a_clearance_of_metres_leaves_no_copper() {
-    for cutout in [false, true] {
-        let mut b = Board::builder(2, mil(62.0));
-        b.pours_pass_edge(true);
-        let rect = |a: f64, c: f64| Rect::new(Point::mil(a, a), Point::mil(c, c));
-        b.outline_rect(rect(0.0, 2000.0));
-        if cutout {
-            b.add_cutout(Contour::rect(rect(1500.0, 1600.0)));
-        } else {
-            let cavity = Shape::new(Contour::rect(rect(400.0, 600.0)));
-            b.add_region(Layer::Copper(0), cavity, RegionKind::Cavity, None);
+    let rect = |a: f64, c: f64| Rect::new(Point::mil(a, a), Point::mil(c, c));
+    let spiked = [
+        (1500.0, 1500.0),
+        (1600.0, 1500.0),
+        (1600.0, 1600.0),
+        (1500.0, 1600.0),
+        (1500.0, 1500.0),
+        (1300.0, 1300.0),
+        (1500.0, 1500.0),
+    ];
+    for obstacle in ["cavity", "cut-out", "spiked cut-out"] {
+        for (gap, copper) in [(mil(12.0), true), (mm(3000.0), false)] {
+            let mut b = Board::builder(2, mil(62.0));
+            b.pours_pass_edge(true);
+            b.outline_rect(rect(0.0, 2000.0));
+            match obstacle {
+                "cavity" => {
+                    let cavity = Shape::new(Contour::rect(rect(400.0, 600.0)));
+                    b.add_region(Layer::Copper(0), cavity, RegionKind::Cavity, None);
+                }
+                "cut-out" => {
+                    b.add_cutout(Contour::rect(rect(1500.0, 1600.0)));
+                }
+                _ => {
+                    b.add_cutout(Contour::from_points(spiked.map(|(x, y)| Point::mil(x, y))));
+                }
+            }
+            let kind = RuleKind::Clearance { gap };
+            b.add_rule("Clearance", 1, Scope::All, Scope::All, kind);
+            let outline = Contour::rect(rect(100.0, 1900.0));
+            let settings = PourSettings {
+                remove_dead_copper: false,
+                ..PourSettings::default()
+            };
+            let p = b.add_polygon("P", Layer::Copper(0), outline, None, settings);
+            let fill = poured(b.board(), p);
+            assert_eq!(!fill.is_empty(), copper, "{obstacle} {gap}");
         }
-        let kind = RuleKind::Clearance { gap: mm(3000.0) };
-        b.add_rule("Clearance", 1, Scope::All, Scope::All, kind);
-        let outline = Contour::rect(rect(100.0, 1900.0));
-        let p = b.add_polygon(
-            "P",
-            Layer::Copper(0),
-            outline,
-            None,
-            PourSettings::default(),
-        );
-        assert!(poured(b.board(), p).is_empty(), "cut-out {cutout}");
     }
 }
 

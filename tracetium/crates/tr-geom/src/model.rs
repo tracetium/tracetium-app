@@ -1965,12 +1965,13 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
-    let cut_gap = crate::pour_edge::cutout_gap(b, p, cut_gap);
+    // a gap past the range of the engine takes no more copper (r2-1 of the review of PR 329)
+    let cut_gap = crate::pour_edge::cutout_gap(b, p, cut_gap).min(crate::pour_edge::REACH);
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {
             if cut_gap > 0 {
-                crate::pour_edge::grown(&poly(c), cut_gap.saturating_add(slack + arc_extra(c)), tol)
+                crate::pour_edge::grown(&poly(c), cut_gap + slack + arc_extra(c), tol)
             } else {
                 boolean::inflated_area(&poly(c), arc_extra(c).max(boolean::GRID), tol)
             }
@@ -1980,13 +1981,13 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // lost by the overlay but measured by the board-edge check (run 24)
     let lost_hw = |c: &Contour, edge: Coord| {
         if edge > 0 {
-            edge + slack + arc_extra(c)
+            edge.saturating_add(slack + arc_extra(c))
         } else {
             slack.max(boolean::GRID) + arc_extra(c)
         }
     };
     if slits && !b.outline().is_empty() {
-        cut.extend(boolean::lost_contour_edges(
+        cut.extend(crate::pour_edge::lost_edges(
             &ring_of(b.outline(), tol),
             true,
             lost_hw(b.outline(), edge),
@@ -1994,7 +1995,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         ));
     }
     for (_, c) in b.board_cutouts() {
-        cut.extend(boolean::lost_contour_edges(
+        cut.extend(crate::pour_edge::lost_edges(
             &ring_of(c, tol),
             false,
             lost_hw(c, cut_gap),
