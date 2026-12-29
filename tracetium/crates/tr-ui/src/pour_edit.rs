@@ -506,8 +506,8 @@ fn cutouts_now(b: &Board) -> Vec<CutoutSeen> {
 }
 
 /// The poured pours a change of cutouts from `old` to `new` reaches: a polygon pour cutout cuts the pours of its
-/// own layer, a cavity too (on Multi-Layer those of every layer), a board cutout the pours of every layer (the last two keep a clearance, so the reach is
-/// wider by [`EDGE_MARGIN_MM`]). Returns them with the area that changed.
+/// own layer, a cavity too (on Multi-Layer those of every layer), a board cutout the pours of every layer (the last
+/// two keep a clearance, so the reach is wider by [`EDGE_MARGIN_MM`]). Returns them with the area that changed.
 pub fn pours_at_cutouts(
     board: &Board,
     old: &[CutoutSeen],

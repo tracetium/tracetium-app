@@ -1970,7 +1970,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         .board_cutouts()
         .map(|(_, c)| {
             if cut_gap > 0 {
-                boolean::ngon_dilate(&poly(c), cut_gap + slack + arc_extra(c), tol)
+                crate::pour_edge::grown(&poly(c), cut_gap.saturating_add(slack + arc_extra(c)), tol)
             } else {
                 boolean::inflated_area(&poly(c), arc_extra(c).max(boolean::GRID), tol)
             }

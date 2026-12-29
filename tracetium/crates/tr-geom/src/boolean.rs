@@ -25,7 +25,8 @@ pub type IP = IntPoint<i32>;
 /// shapes -> contours (first outer CCW, then holes CW) -> points
 pub type Shapes = Vec<Vec<Vec<IP>>>;
 
-const LIM: i64 = (1 << 30) - 1;
+/// The largest grid coordinate the overlay takes, to each side.
+pub(crate) const LIM: i64 = (1 << 30) - 1;
 
 /// `bb` cut to the range the overlay can hold. Windows (tiles grown by a pour
 /// reach) may stick out of it; no copper does, so clipping with the cut

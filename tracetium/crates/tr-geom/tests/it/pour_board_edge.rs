@@ -286,8 +286,37 @@ fn damaged_cavities_do_not_stop_a_pour() {
     assert_gap(1500.0 - right as f64 / mil(1.0) as f64, 12.0, "far away");
 }
 
-/// The rules, layers and nets of a cavity (Q-520), measured on a square cavity of 200 mil with a hole of 120: the copper
-/// keeps the pair Poly–Region of the clearance rule outside and in the hole, 0 lets it touch.
+/// A clearance rule of 3 m, which a file can hold, at a cavity and at a board cut-out (r1-1 of the review of PR 329):
+/// the pour is made, and no copper is left on a board this small.
+#[test]
+fn a_cavity_under_a_clearance_of_metres_leaves_no_copper() {
+    for cutout in [false, true] {
+        let mut b = Board::builder(2, mil(62.0));
+        b.pours_pass_edge(true);
+        let rect = |a: f64, c: f64| Rect::new(Point::mil(a, a), Point::mil(c, c));
+        b.outline_rect(rect(0.0, 2000.0));
+        if cutout {
+            b.add_cutout(Contour::rect(rect(1500.0, 1600.0)));
+        } else {
+            let cavity = Shape::new(Contour::rect(rect(400.0, 600.0)));
+            b.add_region(Layer::Copper(0), cavity, RegionKind::Cavity, None);
+        }
+        let kind = RuleKind::Clearance { gap: mm(3000.0) };
+        b.add_rule("Clearance", 1, Scope::All, Scope::All, kind);
+        let outline = Contour::rect(rect(100.0, 1900.0));
+        let p = b.add_polygon(
+            "P",
+            Layer::Copper(0),
+            outline,
+            None,
+            PourSettings::default(),
+        );
+        assert!(poured(b.board(), p).is_empty(), "cut-out {cutout}");
+    }
+}
+
+/// The rules, layers and nets of a cavity (Q-520), measured on a square cavity of 200 mil with a hole of 120: the
+/// copper keeps the pair Poly–Region of the clearance rule outside and in the hole, 0 lets it touch.
 #[test]
 fn a_cavity_counts_by_the_clearance_rule_and_its_layer() {
     let top = Layer::Copper(0);
