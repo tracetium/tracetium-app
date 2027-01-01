@@ -294,6 +294,52 @@ fn smd_to_corner_ends_at_every_joint_and_checks_pads_with_a_hole() {
     }
 }
 
+#[test]
+fn smd_to_corner_reports_ends_on_and_just_outside_the_pad_edge() {
+    let c = |b: BoardBuilder| {
+        check(
+            &b.build(),
+            RuleType::SmdToCorner,
+            ViolationKind::SmdToCorner,
+        )
+    };
+    // Measured: an end on the pad edge is a collision; an end strictly inside it is not reported.
+    for gap in [-2 * UM, -UM / 2, -1, 0, UM / 2, UM, 2 * UM] {
+        for bend in [false, true] {
+            for reverse in [false, true] {
+                let mut b = empty_board();
+                rule(&mut b, RuleKind::SmdToCorner { distance: 600 * UM });
+                let net = b.net("A");
+                let pad_id = pad(&mut b, 5_000, 5_000, net);
+                let centre = p(5_000, 5_000);
+                let end = centre + p(500, 0) + tr_model::Point::new(gap, 0);
+                let (from, to) = if reverse {
+                    (end, centre)
+                } else {
+                    (centre, end)
+                };
+                let track = b.add_track(TOP, from, to, 200 * UM, Some(net));
+                if bend {
+                    b.add_track(TOP, end, end + p(0, 3_000), 200 * UM, Some(net));
+                }
+                let v = c(b);
+                if gap < 0 {
+                    assert!(
+                        v.is_empty(),
+                        "inside: {gap}, bend {bend}, reverse {reverse}"
+                    );
+                } else {
+                    assert_eq!(v.len(), 1, "gap {gap}, bend {bend}, reverse {reverse}");
+                    assert_eq!(v[0].actual, Some(gap));
+                    assert_eq!(v[0].at, end);
+                    assert_eq!(v[0].objects[0], pad_id.into());
+                    assert_eq!(v[0].objects[1], track.into());
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- SMD Entry
 
 /// A pad `w` × 1 mm at (10, 10) mm and a 0.2 mm track from its centre to `to` (µm).
@@ -518,6 +564,102 @@ fn smd_to_plane_counts_from_the_pad_centre_along_tracks_only() {
     b.add_fill(TOP, p(11_900, 9_500), p(14_000, 10_500), 0.0, Some(g));
     b.add_via(p(14_000, 10_000), 600 * UM, 300 * UM, Some(g));
     assert_eq!(c(b)[0].actual, None);
+}
+
+#[test]
+fn smd_to_plane_finds_vias_and_plated_pads_on_track_bodies() {
+    // Measured: the first plane connection counts even when the track continues beyond it.
+    for after_joint in [false, true] {
+        let length = if after_joint { 3 * MM } else { MM };
+        for through_pad in [false, true] {
+            for far_via in [false, true] {
+                for distance in [0, length] {
+                    let mut b = plane_board(distance, false);
+                    let net = b.net("GND");
+                    let source = b.board().pads().iter().next().unwrap().id;
+                    let (at, far) = if after_joint {
+                        b.add_track(
+                            TOP,
+                            p(12_000, 10_000),
+                            p(14_000, 10_000),
+                            200 * UM,
+                            Some(net),
+                        );
+                        (p(13_000, 10_000), p(14_000, 10_000))
+                    } else {
+                        (p(11_000, 10_000), p(12_000, 10_000))
+                    };
+                    let target = if through_pad {
+                        b.add_th_pad(
+                            None,
+                            "T",
+                            at,
+                            PadShape::round(600 * UM),
+                            Hole::round(300 * UM, true),
+                            Some(net),
+                        )
+                        .0
+                    } else {
+                        b.add_via(at, 600 * UM, 300 * UM, Some(net)).0
+                    };
+                    if far_via {
+                        b.add_via(far, 600 * UM, 300 * UM, Some(net));
+                    }
+                    let v = check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
+                    if distance == length {
+                        assert!(
+                            v.is_empty(),
+                            "joint {after_joint}, pad {through_pad}, far {far_via}"
+                        );
+                    } else {
+                        assert_eq!(v.len(), 1);
+                        assert_eq!(v[0].actual, Some(length));
+                        assert_eq!(v[0].objects, [source.into(), tr_model::ObjectId(target)]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn smd_to_plane_chooses_the_shortest_body_connection_among_routes() {
+    let mut b = plane_board(0, true);
+    let net = b.net("GND");
+    // The existing 2 mm route ends at a via. This 10 mm route meets a via after only 1 mm.
+    b.add_track(
+        TOP,
+        p(10_000, 10_000),
+        p(10_000, 20_000),
+        200 * UM,
+        Some(net),
+    );
+    let first = b.add_via(p(10_000, 11_000), 600 * UM, 300 * UM, Some(net));
+    let v = check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].actual, Some(MM));
+    assert_eq!(v[0].objects[1], first.into());
+}
+
+#[test]
+fn smd_to_plane_ignores_body_objects_without_a_plane_connection() {
+    let mut b = plane_board(0, true);
+    let net = b.net("GND");
+    let other = b.net("OTHER");
+    b.add_via_span(p(11_000, 10_000), 600 * UM, 300 * UM, 0, 0, Some(net));
+    b.add_via(p(11_000, 10_000), 600 * UM, 300 * UM, Some(other));
+    b.add_via(p(11_000, 11_000), 600 * UM, 300 * UM, Some(net));
+    b.add_th_pad(
+        None,
+        "N",
+        p(11_000, 10_000),
+        PadShape::round(600 * UM),
+        Hole::round(300 * UM, false),
+        Some(net),
+    );
+    let v = check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].actual, Some(2 * MM));
 }
 
 /// One SMD pad of `shape` at (10, 10) mm and one 0.2 mm track from `from` to `to` that leaves it (the far end on

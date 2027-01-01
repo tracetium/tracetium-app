@@ -13,7 +13,9 @@ mod notch;
 use crate::batch::Ctx;
 use crate::violation::{f64_pair, mm_pair, mm_text, Violation, ViolationKind};
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
-use tr_geom::dist::{intersects, point_in_rings, pt_arc_d2, pt_seg_dist2, seg_seg_dist2, ArcG};
+use tr_geom::dist::{
+    core_of, depth_in, intersects, point_in_rings, pt_arc_d2, pt_seg_dist2, seg_seg_dist2, ArcG,
+};
 use tr_geom::shape::{Pt, Shape};
 use tr_model::{
     Board, Coord, Layer, NetId, ObjectId, Pad, PadId, PadShape, PadShapeKind, PadStack, Range3,
@@ -596,19 +598,24 @@ struct Exit {
 
 /// The SMD pads with a net and, for each, the tracks (not arcs) that leave its copper.
 fn smd_exits<'b>(r: &Routed<'b>) -> Vec<(&'b Pad, NetId, u8, Shape, Vec<Exit>)> {
-    pad_exits(r, |pad| match pad.stack {
-        PadStack::Smd {
-            layer: Layer::Copper(l),
-            ..
-        } => l..l + 1,
-        _ => 0..0,
-    })
+    pad_exits(
+        r,
+        |pad| match pad.stack {
+            PadStack::Smd {
+                layer: Layer::Copper(l),
+                ..
+            } => l..l + 1,
+            _ => 0..0,
+        },
+        false,
+    )
 }
 
-/// [`smd_exits`] for every pad on the copper layers that `layers` gives for it.
+/// [`smd_exits`] for every pad on the copper layers that `layers` gives for it; `edge_ends` includes ends on its edge.
 fn pad_exits<'b>(
     r: &Routed<'b>,
     layers: impl Fn(&Pad) -> std::ops::Range<u8>,
+    edge_ends: bool,
 ) -> Vec<(&'b Pad, NetId, u8, Shape, Vec<Exit>)> {
     let mut out = Vec::new();
     let nets = (r.board.pads().iter()).filter_map(|p| Some((p, p.net.filter(|n| r.holds(*n))?)));
@@ -617,14 +624,18 @@ fn pad_exits<'b>(
             continue;
         };
         let ends = r.ends_in_pad(pad, net, l);
+        let core = edge_ends.then(|| core_of(&shape, tr_geom::shape::DEFAULT_CHORD_TOL));
         let mut exits = Vec::new();
         for (i, is_a) in &ends {
             let q = &r.prims[*i];
-            // a track with both ends in the pad does not leave it
-            if q.arc.is_some() || ends.contains(&(*i, !*is_a)) {
+            let (inside, outside) = (q.far(!*is_a), q.far(*is_a));
+            // Connection tolerance must not hide an end on, or just outside, the actual copper edge.
+            let edge_end = core
+                .as_ref()
+                .is_some_and(|s| depth_in(s, inside) > 0.0 && depth_in(s, outside) <= 0.0);
+            if q.arc.is_some() || (ends.contains(&(*i, !*is_a)) && !edge_end) {
                 continue;
             }
-            let (inside, outside) = (q.far(!*is_a), q.far(*is_a));
             exits.push(Exit {
                 prim: *i,
                 inside,
@@ -658,7 +669,7 @@ pub(crate) fn smd_to_corner(c: &Ctx, r: &Routed) -> Vec<Violation> {
         PadStack::Smd { .. } => 0..0,
         _ => 0..r.n,
     };
-    for (pad, net, layer, _, exits) in pad_exits(r, layers) {
+    for (pad, net, layer, _, exits) in pad_exits(r, layers, true) {
         let Some(rule) = model_rule(c, &RuleType::SmdToCorner, pad.id.0) else {
             continue;
         };
@@ -921,17 +932,35 @@ pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
         let RuleKind::SmdToPlane { distance } = rule.kind else {
             continue;
         };
-        // a via / through pad at `p` that reaches a plane of the net
-        let target = |p: Pt, reach: Coord| -> Option<u64> {
-            if let Some(v) = r.via_at(net, layer, p, reach) {
-                if planes.iter().any(|l| v.spans(*l)) {
-                    return Some(v.id.0);
-                }
-            }
-            r.pad_at(net, layer, p, reach, Some(pad.id))
-                .filter(|t| !t.is_smd() && t.hole.as_ref().is_none_or(|h| h.plated))
-                .map(|t| t.id.0)
-        };
+        // Plane connections can meet a track anywhere along its body, as well as at an endpoint.
+        let mut targets: Vec<(u64, Pt, Shape)> = r
+            .vias
+            .get(&net)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| r.board.via(*id))
+            .filter(|v| planes.iter().any(|l| v.spans(*l)))
+            .filter_map(|v| {
+                let d = v.diameter_on(layer)?;
+                Some((
+                    v.id.0,
+                    v.position,
+                    Shape::Circle {
+                        c: v.position,
+                        r: d.max(v.hole) / 2,
+                    },
+                ))
+            })
+            .collect();
+        targets.extend(
+            r.pads
+                .get(&net)
+                .into_iter()
+                .flatten()
+                .filter_map(|id| r.board.pad(*id))
+                .filter(|p| !p.is_smd() && p.hole.as_ref().is_none_or(|h| h.plated))
+                .filter_map(|p| Some((p.id.0, p.position, r.pad_shape(p, layer)?))),
+        );
         // shortest path: (cost, primitive, arrived at its end A?)
         let mut heap: BinaryHeap<(std::cmp::Reverse<i64>, usize, bool)> = BinaryHeap::new();
         let mut done: HashSet<(usize, bool)> = HashSet::new();
@@ -946,25 +975,65 @@ pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 && (shape.as_ref().zip(land)).is_some_and(|(pad, via)| intersects(pad, &via))
         });
         let mut best: Option<(i64, u64)> = on_pad.map(|v| (0, v.id.0));
+        // Inspect only the part actually traversed (a junction may enter the middle of a track).
+        // Record its target before queuing the far end, so a long track cannot hide a shorter connection.
+        let follow = |cost: i64,
+                      i: usize,
+                      from: Pt,
+                      at_a: bool,
+                      heap: &mut BinaryHeap<_>,
+                      best: &mut Option<(i64, u64)>| {
+            let q = &r.prims[i];
+            let to = q.far(!at_a);
+            let segment = Shape::Capsule {
+                a: from,
+                b: to,
+                hw: q.hw.saturating_add(TOL),
+            };
+            let (dx, dy) = (to.x as f64 - from.x as f64, to.y as f64 - from.y as f64);
+            let len = dx.hypot(dy);
+            for (id, position, land) in &targets {
+                if !intersects(&segment, land) {
+                    continue;
+                }
+                let t = if len == 0.0 {
+                    0.0
+                } else {
+                    (((position.x as f64 - from.x as f64) * dx
+                        + (position.y as f64 - from.y as f64) * dy)
+                        / len.powi(2))
+                    .clamp(0.0, 1.0)
+                };
+                let candidate = (cost.saturating_add((t * len).round() as i64), *id);
+                if best.is_none_or(|old| candidate < old) {
+                    *best = Some(candidate);
+                }
+            }
+            heap.push((
+                std::cmp::Reverse(cost.saturating_add(len.round() as i64)),
+                i,
+                at_a,
+            ));
+        };
         if best.is_none() {
             for (i, is_a) in r.ends_in_pad(pad, net, layer) {
                 let q = &r.prims[i];
                 if q.arc.is_none() {
-                    let start = dist(pad.position, if is_a { q.a } else { q.b });
-                    heap.push((std::cmp::Reverse((start + q.len).round() as i64), i, !is_a));
+                    let from = if is_a { q.a } else { q.b };
+                    let start = dist(pad.position, from).round() as i64;
+                    follow(start, i, from, !is_a, &mut heap, &mut best);
                 }
             }
         }
         while let Some((std::cmp::Reverse(cost), i, at_a)) = heap.pop() {
+            if best.is_some_and(|(len, _)| cost >= len) {
+                break;
+            }
             if !done.insert((i, at_a)) {
                 continue;
             }
             let q = &r.prims[i];
             let p = if at_a { q.a } else { q.b };
-            if let Some(t) = target(p, q.hw) {
-                best = Some((cost, t));
-                break;
-            }
             // the path ends in an SMD pad
             if r.pad_at(net, layer, p, q.hw, Some(pad.id)).is_some() {
                 continue;
@@ -976,20 +1045,14 @@ pub(crate) fn smd_to_plane(c: &Ctx, r: &Routed) -> Vec<Violation> {
                 }
                 match hit {
                     Hit::A => {
-                        heap.push((std::cmp::Reverse(cost + nx.len.round() as i64), j, false))
+                        follow(cost, j, nx.a, false, &mut heap, &mut best);
                     }
-                    Hit::B => heap.push((std::cmp::Reverse(cost + nx.len.round() as i64), j, true)),
+                    Hit::B => {
+                        follow(cost, j, nx.b, true, &mut heap, &mut best);
+                    }
                     Hit::Body => {
-                        heap.push((
-                            std::cmp::Reverse(cost + dist(p, nx.a).round() as i64),
-                            j,
-                            true,
-                        ));
-                        heap.push((
-                            std::cmp::Reverse(cost + dist(p, nx.b).round() as i64),
-                            j,
-                            false,
-                        ));
+                        follow(cost, j, p, true, &mut heap, &mut best);
+                        follow(cost, j, p, false, &mut heap, &mut best);
                     }
                 }
             }
