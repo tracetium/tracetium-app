@@ -6,7 +6,7 @@ use crate::common;
 use common::*;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
-use tr_check::{run_batch, BatchOptions, OnlineState, Violation, ViolationKind};
+use tr_check::{run_batch, BatchOptions, BoardFacts, OnlineState, Violation, ViolationKind};
 use tr_model::{
     Board, CopperKind, Hole, HoleKind, Layer, NetScope, ObjectId, PadShape, PadShapeKind, Point,
     Range3, Rect, RuleKind, RuleType, Scope, Side, StackEntry,
@@ -653,6 +653,179 @@ fn a_class_without_a_list_of_members_is_reported_instead_of_guessed() {
             .any(|w| w.contains("\"Inside\", scope 1: not evaluated for 2 of")),
         "{warnings:?}"
     );
+}
+
+#[test]
+fn unlisted_classes_do_not_hide_rules_for_the_other_class_kind() {
+    for component_unknown in [true, false] {
+        for pattern in ["Inside Board", "Inside*", "*"] {
+            for object_scope in [false, true] {
+                let mut b = two_pairs();
+                let (x, y) = (b.net("A"), b.net("B"));
+                b.add_diff_pair("D1", x, y);
+                let c = b.add_component("U1", "QFN", p(0, 0), 0.0, Side::Top);
+                let tracks: Vec<_> = b.board().tracks().iter().map(|t| t.id).collect();
+                for id in &tracks {
+                    b.track_mut(*id).expect("track").component = Some(c);
+                }
+                let function = if component_unknown {
+                    b.add_component_class("Inside Board", vec![], true);
+                    "InDifferentialPairClass"
+                } else {
+                    b.add_diff_pair_class("Inside Board", vec![], true);
+                    "InComponentClass"
+                };
+                let prefix = if object_scope { "IsTrack And " } else { "" };
+                let text = format!("{prefix}Not {function}('{pattern}')");
+                let scope = Scope::Query(text.clone());
+                b.add_rule(
+                    "Other class kind",
+                    1,
+                    scope,
+                    Scope::All,
+                    RuleKind::Clearance { gap: 500 * UM },
+                );
+                b.add_rule(
+                    "Rest",
+                    2,
+                    Scope::All,
+                    Scope::All,
+                    RuleKind::Clearance { gap: 100 * UM },
+                );
+                let board = b.build();
+                // The tracks have no classes of the queried kind. Their edge gap is 400 - 200 = 200 um.
+                let (rows, warnings) = clearance_rows(&board);
+                assert_eq!(rows, both_layers(500, "Other class kind"), "{text}");
+                assert!(warnings.is_empty(), "{text}: {warnings:?}");
+                let types = [RuleType::Clearance].into_iter().collect();
+                let online = OnlineState::new(&board, &types).violations();
+                let rows: Vec<_> = online
+                    .iter()
+                    .map(|v| (v.layer, v.required.unwrap(), v.rule_name.clone()))
+                    .collect();
+                assert_eq!(rows, both_layers(500, "Other class kind"), "online: {text}");
+                for (layer, pair) in tracks.chunks_exact(2).enumerate() {
+                    assert_eq!(
+                        board.clearance_between(
+                            pair[0].into(),
+                            pair[1].into(),
+                            Layer::Copper(layer as u8)
+                        ),
+                        500 * UM,
+                        "board: {text}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn acute_angle_rules_use_differential_pair_classes_of_the_net() {
+    for scope in [
+        Scope::DiffPairClass("Fast".into()),
+        Scope::Query("InDifferentialPairClass('Fast')".into()),
+        Scope::Query("InDifferentialPairClass('F*')".into()),
+        Scope::Query("InDifferentialPairClass('All Differential Pairs')".into()),
+    ] {
+        let mut b = empty_board();
+        let nets = [b.net("P"), b.net("N"), b.net("SPARE")];
+        b.add_diff_pair("D1", nets[0], nets[1]);
+        b.add_diff_pair_class("Fast", vec!["D1".into()], false);
+        b.add_diff_pair_class("All Differential Pairs", vec![], true);
+        b.add_component_class("Inside Board", vec![], true);
+        b.add_rule(
+            "Pair acute",
+            1,
+            scope.clone(),
+            Scope::All,
+            RuleKind::AcuteAngle {
+                min_angle_deg: 90.0,
+                tracks_only: true,
+            },
+        );
+        b.add_rule(
+            "Rest",
+            2,
+            Scope::All,
+            Scope::All,
+            RuleKind::AcuteAngle {
+                min_angle_deg: 30.0,
+                tracks_only: true,
+            },
+        );
+        let mut expected = Vec::new();
+        for (k, net) in nets.into_iter().enumerate() {
+            let x = 10_000 + 20_000 * k as i64;
+            let a = b.add_track(
+                Layer::Copper(0),
+                p(x, 10_000),
+                p(x + 10_000, 10_000),
+                200 * UM,
+                Some(net),
+            );
+            let z = b.add_track(
+                Layer::Copper(0),
+                p(x, 10_000),
+                p(x + 7_000, 17_000),
+                200 * UM,
+                Some(net),
+            );
+            if k < 2 {
+                expected.push(vec![ObjectId::from(a), ObjectId::from(z)]);
+            }
+        }
+        let board = b.build();
+        let options = BatchOptions {
+            types: [RuleType::AcuteAngle].into(),
+            ..BatchOptions::default()
+        };
+        let result = run_batch(&board, &options, &AtomicBool::new(false), &mut |_| {});
+        // Vectors (10, 0) and (7, 7) meet at 45 degrees: only the pair's 90-degree rule is broken.
+        assert_eq!(result.violations.len(), 2, "{scope:?}: {result:?}");
+        assert!(
+            result.warnings.is_empty(),
+            "{scope:?}: {:?}",
+            result.warnings
+        );
+        for v in &result.violations {
+            assert_eq!(v.detail, ViolationKind::AcuteAngle);
+            assert_eq!(v.rule_name, "Pair acute");
+            assert!(v.message.contains("45.0° < 90.0°"), "{}", v.message);
+            assert!(expected.contains(&v.objects), "{:?}", v.objects);
+        }
+    }
+}
+
+#[test]
+fn unlisted_pair_classes_remain_unknown_when_evaluating_a_net() {
+    let mut b = empty_board();
+    let (pos, neg, spare) = (b.net("P"), b.net("N"), b.net("SPARE"));
+    b.add_diff_pair("D1", pos, neg);
+    b.add_diff_pair_class("Inside Board", vec![], true);
+    let facts = BoardFacts::build(b.board());
+    for text in [
+        "InDifferentialPairClass('Inside Board')",
+        "InDifferentialPairClass('Inside*')",
+        "Not InDifferentialPairClass('*')",
+    ] {
+        let expr = tr_model::query::parse(text).expect("valid query");
+        for net in [pos, neg] {
+            assert_eq!(
+                facts.with_net_facts(net, |f| expr.matches(f)),
+                None,
+                "{text}"
+            );
+        }
+    }
+    let expr = tr_model::query::parse("InDifferentialPairClass('*')").expect("valid query");
+    assert_eq!(
+        facts.with_net_facts(spare, |f| expr.matches(f)),
+        Some(false)
+    );
+    b.add_diff_pair_class("Fast", vec!["D1".into()], false);
+    let facts = BoardFacts::build(b.board());
+    assert_eq!(facts.with_net_facts(pos, |f| expr.matches(f)), Some(true));
 }
 
 /// A through-hole pad of net A 0.2 mm from a track of net B.

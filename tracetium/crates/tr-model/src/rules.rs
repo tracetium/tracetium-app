@@ -526,8 +526,10 @@ pub struct Known<'a> {
     /// Classes of that component and of the differential pair of the context.
     pub component_classes: Option<&'a [&'a str]>,
     pub diff_pair_classes: Option<&'a [&'a str]>,
-    /// See [`crate::query::Facts::unlisted_classes`].
-    pub unlisted_classes: &'a [&'a str],
+    /// See [`crate::query::Facts::unlisted_component_classes`].
+    pub unlisted_component_classes: &'a [&'a str],
+    /// See [`crate::query::Facts::unlisted_diff_pair_classes`].
+    pub unlisted_diff_pair_classes: &'a [&'a str],
     /// Names of all copper layers: a through-hole pad is on every one of them.
     pub all_layers: Option<&'a [&'a str]>,
     /// Every via is on all copper layers too; `false` = the board has blind or buried ones, so the layers of a via are
@@ -573,7 +575,8 @@ pub fn scope_matches_known(
         footprint: known.footprint,
         component_classes: known.component_classes,
         diff_pair_classes: known.diff_pair_classes,
-        unlisted_classes: known.unlisted_classes,
+        unlisted_component_classes: known.unlisted_component_classes,
+        unlisted_diff_pair_classes: known.unlisted_diff_pair_classes,
         ..o.facts(kind)
     })
 }

@@ -50,7 +50,8 @@ pub struct BoardFacts<'b> {
     /// Classes by designator / by pair name, and the classes without a list of members.
     component_classes: HashMap<&'b str, Vec<&'b str>>,
     diff_pair_classes: HashMap<&'b str, Vec<&'b str>>,
-    unlisted_classes: Vec<&'b str>,
+    unlisted_component_classes: Vec<&'b str>,
+    unlisted_diff_pair_classes: Vec<&'b str>,
 }
 
 fn blank_row(id: ObjectId, obj_kind: ObjKind, kind: &'static str) -> ObjRow {
@@ -294,7 +295,8 @@ impl<'b> BoardFacts<'b> {
             layer_names,
             component_classes: board.component_class_map(),
             diff_pair_classes: board.diff_pair_class_map(),
-            unlisted_classes: board.unlisted_class_names(),
+            unlisted_component_classes: board.unlisted_component_class_names(),
+            unlisted_diff_pair_classes: board.unlisted_diff_pair_class_names(),
         }
     }
 
@@ -370,7 +372,8 @@ impl<'b> BoardFacts<'b> {
             exists_on: Some(&exists),
             footprint: comp.map(|c| c.footprint.as_str()),
             component_classes: Some(component_classes),
-            unlisted_classes: &self.unlisted_classes,
+            unlisted_component_classes: &self.unlisted_component_classes,
+            unlisted_diff_pair_classes: &self.unlisted_diff_pair_classes,
             pad_name: r.pad_name.as_deref(),
             // pad classes are not in the model yet: unknown
             pad_classes: None,
@@ -400,10 +403,17 @@ impl<'b> BoardFacts<'b> {
     pub fn with_net_facts<R>(&self, net: NetId, f: impl FnOnce(&Facts) -> R) -> R {
         let no_classes: Vec<&str> = Vec::new();
         let name = self.board.net_name(Some(net));
+        let pair = self.board.diff_pair_of(net);
+        let diff_pair_classes = pair
+            .and_then(|d| self.diff_pair_classes.get(d.name.as_str()))
+            .unwrap_or(&no_classes);
         f(&Facts {
             net: name,
             net_classes: self.net_classes.get(&net).unwrap_or(&no_classes),
-            diff_pair: self.board.diff_pair_of(net).map(|d| d.name.as_str()),
+            diff_pair: pair.map(|d| d.name.as_str()),
+            diff_pair_classes: Some(diff_pair_classes),
+            unlisted_component_classes: &self.unlisted_component_classes,
+            unlisted_diff_pair_classes: &self.unlisted_diff_pair_classes,
             kind: Some("Net"),
             layer_name: Some(""),
             copper_count: Some(self.board.copper_count()),

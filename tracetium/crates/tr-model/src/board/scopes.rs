@@ -60,15 +60,17 @@ impl Board {
             Vec::new()
         };
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let (component_classes, diff_pair_classes, unlisted) = if asks("class") {
-            (
-                o.component.map(|d| self.component_class_names(d)),
-                o.diff_pair.map(|d| self.diff_pair_class_names(d)),
-                self.unlisted_class_names(),
-            )
-        } else {
-            Default::default()
-        };
+        let (component_classes, diff_pair_classes, unlisted_components, unlisted_pairs) =
+            if asks("class") {
+                (
+                    o.component.map(|d| self.component_class_names(d)),
+                    o.diff_pair.map(|d| self.diff_pair_class_names(d)),
+                    self.unlisted_component_class_names(),
+                    self.unlisted_diff_pair_class_names(),
+                )
+            } else {
+                Default::default()
+            };
         let known = Known {
             copper_count: Some(self.copper_count()),
             layer_name: layer_name.as_deref(),
@@ -77,7 +79,8 @@ impl Board {
             vias_on_all: self.vias_span_all(),
             component_classes: Some(component_classes.as_deref().unwrap_or_default()),
             diff_pair_classes: Some(diff_pair_classes.as_deref().unwrap_or_default()),
-            unlisted_classes: &unlisted,
+            unlisted_component_classes: &unlisted_components,
+            unlisted_diff_pair_classes: &unlisted_pairs,
         };
         crate::rules::scope_matches_known(scope, o, kind, &known)
     }
@@ -166,19 +169,21 @@ impl Board {
         class_map(all, list)
     }
 
-    /// The reference tool's own classes the file has without members: who is in them is not known.
-    pub fn unlisted_class_names(&self) -> Vec<&str> {
-        let comps = self
-            .component_classes
+    /// The reference tool's own component classes without members: who is in them is not known.
+    pub fn unlisted_component_class_names(&self) -> Vec<&str> {
+        self.component_classes
             .iter()
-            .filter(|c| c.auto && c.members.is_empty() && c.name != ALL_COMPONENTS);
-        let pairs = self
-            .diff_pair_classes
-            .iter()
-            .filter(|c| c.auto && c.members.is_empty() && c.name != ALL_DIFF_PAIRS);
-        comps
+            .filter(|c| c.auto && c.members.is_empty() && c.name != ALL_COMPONENTS)
             .map(|c| c.name.as_str())
-            .chain(pairs.map(|c| c.name.as_str()))
+            .collect()
+    }
+
+    /// The reference tool's own differential pair classes without members: who is in them is not known.
+    pub fn unlisted_diff_pair_class_names(&self) -> Vec<&str> {
+        self.diff_pair_classes
+            .iter()
+            .filter(|c| c.auto && c.members.is_empty() && c.name != ALL_DIFF_PAIRS)
+            .map(|c| c.name.as_str())
             .collect()
     }
 }

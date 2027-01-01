@@ -100,7 +100,8 @@ impl ModelClearance {
         };
         let component_classes = component.map_or_else(Vec::new, |c| strs(&c.classes));
         let diff_pair_classes = strs(&nc.diff_pair_classes);
-        let unlisted = strs(&self.unlisted_classes);
+        let unlisted_components = strs(&self.unlisted_component_classes);
+        let unlisted_pairs = strs(&self.unlisted_diff_pair_classes);
         let names: Vec<&str> = self.layer_names.iter().map(String::as_str).collect();
         let known = Known {
             all_layers: Some(&names),
@@ -110,7 +111,8 @@ impl ModelClearance {
             footprint: component.map(|c| c.footprint.as_str()),
             component_classes: Some(&component_classes),
             diff_pair_classes: Some(&diff_pair_classes),
-            unlisted_classes: &unlisted,
+            unlisted_component_classes: &unlisted_components,
+            unlisted_diff_pair_classes: &unlisted_pairs,
         };
         let kind = KIND_NAMES[kind as usize];
         let (mut m1, mut m2): (Mask, Mask) = (0, 0);

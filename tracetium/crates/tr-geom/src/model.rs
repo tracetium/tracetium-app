@@ -1140,7 +1140,8 @@ pub struct ModelClearance {
     /// per dense net: name, classes, diff pair
     net_ctx: Vec<NetCtx>,
     components: HashMap<u64, CompCtx>,
-    unlisted_classes: Vec<String>,
+    unlisted_component_classes: Vec<String>,
+    unlisted_diff_pair_classes: Vec<String>,
     /// the class lists as captured (their edits are not in the journal)
     class_lists: (Vec<tr_model::ComponentClass>, Vec<tr_model::DiffPairClass>),
     /// name of every copper layer
@@ -1406,8 +1407,13 @@ impl ModelClearance {
                 b.component_classes().to_vec(),
                 b.diff_pair_classes().to_vec(),
             ),
-            unlisted_classes: b
-                .unlisted_class_names()
+            unlisted_component_classes: b
+                .unlisted_component_class_names()
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            unlisted_diff_pair_classes: b
+                .unlisted_diff_pair_class_names()
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
