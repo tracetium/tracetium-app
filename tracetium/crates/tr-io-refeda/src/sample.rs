@@ -1897,7 +1897,7 @@ fn more_violations_pcbdoc(path: &Path, fixed: bool, courtyard: bool) -> std::io:
         ),
         (
             23,
-            head("SMDToCorner", any, "MOREVCOR") + "|DISTANCE=20mil",
+            head("SMDToCorner", any, "MOREVCOR") + "|DISTANCE=200000",
         ),
         (
             24,
@@ -1906,7 +1906,7 @@ fn more_violations_pcbdoc(path: &Path, fixed: bool, courtyard: bool) -> std::io:
         ),
         (
             46,
-            head("SMDToPlane", any, "MOREVPLN") + "|DISTANCE=100mil",
+            head("SMDToPlane", any, "MOREVPLN") + "|DISTANCE=1000000",
         ),
         (
             51,

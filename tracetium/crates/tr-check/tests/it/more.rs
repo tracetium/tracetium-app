@@ -229,11 +229,115 @@ fn smd_to_corner_measures_from_the_pad_edge_to_the_first_bend() {
         "{}",
         v[0].message
     );
-    // at the limit and 1 µm inside it
-    assert!(c(&corner_board(500 * UM, true)).is_empty());
-    assert_eq!(c(&corner_board(502 * UM, true)).len(), 1);
-    // a straight track has no corner
-    assert!(c(&corner_board(600 * UM, false)).is_empty());
+    // measured in RefEDA: only what is more than 1 mil short is reported
+    let mil = tr_model::units::mil(1.0);
+    assert!(c(&corner_board(500 * UM + mil, true)).is_empty());
+    assert_eq!(c(&corner_board(500 * UM + mil + 1, true)).len(), 1);
+    // measured in RefEDA: the joint of two tracks in one line is a corner too
+    let v = c(&corner_board(600 * UM, false));
+    assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)));
+    // 0 checks nothing
+    assert!(c(&corner_board(0, true)).is_empty());
+}
+
+/// Measured in RefEDA: the end of the first track counts whatever is there, and a pad with a hole is checked like an SMD
+/// pad.
+#[test]
+fn smd_to_corner_ends_at_every_joint_and_checks_pads_with_a_hole() {
+    let c = |b: BoardBuilder| {
+        check(
+            &b.build(),
+            RuleType::SmdToCorner,
+            ViolationKind::SmdToCorner,
+        )
+    };
+    let board = |hole: bool| {
+        let mut b = empty_board();
+        rule(&mut b, RuleKind::SmdToCorner { distance: 600 * UM });
+        let a = b.net("A");
+        if hole {
+            let (land, hole) = (PadShape::rect(MM, MM), Hole::round(500 * UM, true));
+            b.add_th_pad(None, "P", p(5_000, 5_000), land, hole, Some(a));
+        } else {
+            pad(&mut b, 5_000, 5_000, a);
+        }
+        b.add_track(TOP, p(5_000, 5_000), p(6_000, 5_000), 200 * UM, Some(a));
+        (b, a)
+    };
+    for hole in [false, true] {
+        let (mut b, a) = board(hole);
+        b.add_track(TOP, p(6_000, 5_000), p(9_000, 5_000), 400 * UM, Some(a));
+        assert_eq!(c(b)[0].actual, Some(500 * UM), "width, hole {hole}");
+        let (mut b, a) = board(hole);
+        let via = b.add_via(p(6_000, 5_000), 600 * UM, 300 * UM, Some(a));
+        let v = c(b);
+        assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)));
+        assert_eq!(v[0].objects[2], via.into());
+        let v = c(board(hole).0);
+        assert_eq!((v.len(), v[0].actual), (1, Some(500 * UM)), "open end");
+        assert_eq!(v[0].objects.len(), 2);
+        // in the middle of another pad, of 0.9 mm: a row for each pad
+        let (mut b, a) = board(hole);
+        let size = PadShape::rect(900 * UM, 900 * UM);
+        b.add_smd_pad(None, "Q", p(6_000, 5_000), TOP, size, Some(a));
+        let mut gaps: Vec<_> = c(b).iter().map(|v| v.actual.unwrap() / UM).collect();
+        gaps.sort();
+        assert_eq!(gaps, [500, 550], "hole {hole}");
+        // a track that runs through another pad and ends far behind it passes
+        let mut b = empty_board();
+        rule(&mut b, RuleKind::SmdToCorner { distance: 600 * UM });
+        let a = b.net("A");
+        pad(&mut b, 5_000, 5_000, a);
+        pad(&mut b, 6_500, 5_000, a);
+        b.add_track(TOP, p(5_000, 5_000), p(9_000, 5_000), 200 * UM, Some(a));
+        assert!(c(b).is_empty());
+    }
+}
+
+#[test]
+fn smd_to_corner_reports_ends_on_and_just_outside_the_pad_edge() {
+    let c = |b: BoardBuilder| {
+        check(
+            &b.build(),
+            RuleType::SmdToCorner,
+            ViolationKind::SmdToCorner,
+        )
+    };
+    // Measured: an end on the pad edge is a collision; an end strictly inside it is not reported.
+    for gap in [-2 * UM, -UM / 2, -1, 0, UM / 2, UM, 2 * UM] {
+        for bend in [false, true] {
+            for reverse in [false, true] {
+                let mut b = empty_board();
+                rule(&mut b, RuleKind::SmdToCorner { distance: 600 * UM });
+                let net = b.net("A");
+                let pad_id = pad(&mut b, 5_000, 5_000, net);
+                let centre = p(5_000, 5_000);
+                let end = centre + p(500, 0) + tr_model::Point::new(gap, 0);
+                let (from, to) = if reverse {
+                    (end, centre)
+                } else {
+                    (centre, end)
+                };
+                let track = b.add_track(TOP, from, to, 200 * UM, Some(net));
+                if bend {
+                    b.add_track(TOP, end, end + p(0, 3_000), 200 * UM, Some(net));
+                }
+                let v = c(b);
+                if gap < 0 {
+                    assert!(
+                        v.is_empty(),
+                        "inside: {gap}, bend {bend}, reverse {reverse}"
+                    );
+                } else {
+                    assert_eq!(v.len(), 1, "gap {gap}, bend {bend}, reverse {reverse}");
+                    assert_eq!(v[0].actual, Some(gap));
+                    assert_eq!(v[0].at, end);
+                    assert_eq!(v[0].objects[0], pad_id.into());
+                    assert_eq!(v[0].objects[1], track.into());
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- SMD Entry
@@ -398,11 +502,20 @@ fn smd_to_plane_is_the_track_length_to_the_via_that_reaches_the_plane() {
         v[0].message
     );
     assert_eq!(v[0].actual, None);
-    // a via on the pad itself: length 0
+    // 0 stays switched on: only a via in the pad or touching it passes
+    let v = c(&plane_board(0, true).build());
+    assert_eq!((v.len(), v[0].required), (1, Some(0)));
+    // a via on the pad itself or touching it passes
     let mut b = plane_board(0, false);
     let g = b.net("GND");
     b.add_via(p(10_200, 10_000), 600 * UM, 300 * UM, Some(g));
     assert!(c(&b.build()).is_empty());
+    let mut b = plane_board(0, false);
+    b.add_via(p(10_000, 10_790), 600 * UM, 300 * UM, Some(g));
+    assert!(c(&b.build()).is_empty(), "touches with 10 µm");
+    let mut b = plane_board(0, false);
+    b.add_via(p(10_000, 10_810), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(&b.build()).len(), 1, "10 µm beside the pad");
     // a blind via that does not reach the plane layer does not count; a pad of a net without a plane is not checked
     let mut b = plane_board(10 * MM, false);
     let (g, s) = (b.net("GND"), b.net("SIG"));
@@ -411,18 +524,142 @@ fn smd_to_plane_is_the_track_length_to_the_via_that_reaches_the_plane() {
     assert_eq!(c(&b.build()).len(), 1);
 }
 
+/// Measured in RefEDA: a pad of 40 mil with a via 40 mil from its edge gives 60 mil, wherever in the pad the track
+/// starts; another SMD pad, an arc and a fill on the way end the search.
 #[test]
-fn smd_to_plane_follows_the_shortest_path_through_other_pads() {
-    let c = |b: &Board| check(b, RuleType::SmdToPlane, ViolationKind::SmdToPlane);
-    // pad – 2 mm – second pad – 1 mm – via: 3 mm for the first pad, 1 mm for the second
-    let mut b = plane_board(1500 * UM, false);
-    let g = b.net("GND");
+fn smd_to_plane_counts_from_the_pad_centre_along_tracks_only() {
+    let c = |b: BoardBuilder| check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
+    let board = || {
+        let mut b = plane_board(0, false);
+        let g = b.net("GND");
+        (b, g)
+    };
+    // the track starts 0.3 mm beside the centre and ends in a via 1 mm further
+    let (mut b, g) = board();
+    pad(&mut b, 30_000, 10_000, g);
+    b.add_track(TOP, p(30_300, 10_000), p(31_300, 10_000), 200 * UM, Some(g));
+    b.add_via(p(31_300, 10_000), 600 * UM, 300 * UM, Some(g));
+    let lengths: Vec<_> = c(b).iter().map(|v| v.actual).collect();
+    assert_eq!(lengths, [None, Some(1300 * UM)]);
+    // two ways to a via: the shorter one
+    let (mut b, g) = board();
+    b.add_track(TOP, p(12_000, 10_000), p(12_000, 14_000), 200 * UM, Some(g));
+    b.add_track(TOP, p(12_000, 10_000), p(12_000, 9_000), 200 * UM, Some(g));
+    b.add_via(p(12_000, 14_000), 600 * UM, 300 * UM, Some(g));
+    b.add_via(p(12_000, 9_000), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(b)[0].actual, Some(3 * MM));
+    // pad – 2 mm – second pad – 1 mm – via: only the second pad has a path
+    let (mut b, g) = board();
     pad(&mut b, 12_000, 10_000, g);
     b.add_track(TOP, p(12_000, 10_000), p(12_000, 11_000), 200 * UM, Some(g));
     b.add_via(p(12_000, 11_000), 600 * UM, 300 * UM, Some(g));
-    let v = c(&b.build());
+    let lengths: Vec<_> = c(b).iter().map(|v| v.actual).collect();
+    assert_eq!(lengths, [None, Some(MM)]);
+    // the track goes on as an arc, or through a fill
+    let (mut b, g) = board();
+    b.add_arc(TOP, p(12_000, 11_000), MM, 270.0, 360.0, 200 * UM, Some(g));
+    b.add_via(p(13_000, 11_000), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(b)[0].actual, None);
+    let (mut b, g) = board();
+    b.add_fill(TOP, p(11_900, 9_500), p(14_000, 10_500), 0.0, Some(g));
+    b.add_via(p(14_000, 10_000), 600 * UM, 300 * UM, Some(g));
+    assert_eq!(c(b)[0].actual, None);
+}
+
+#[test]
+fn smd_to_plane_finds_vias_and_plated_pads_on_track_bodies() {
+    // Measured: the first plane connection counts even when the track continues beyond it.
+    for after_joint in [false, true] {
+        let length = if after_joint { 3 * MM } else { MM };
+        for through_pad in [false, true] {
+            for far_via in [false, true] {
+                for distance in [0, length] {
+                    let mut b = plane_board(distance, false);
+                    let net = b.net("GND");
+                    let source = b.board().pads().iter().next().unwrap().id;
+                    let (at, far) = if after_joint {
+                        b.add_track(
+                            TOP,
+                            p(12_000, 10_000),
+                            p(14_000, 10_000),
+                            200 * UM,
+                            Some(net),
+                        );
+                        (p(13_000, 10_000), p(14_000, 10_000))
+                    } else {
+                        (p(11_000, 10_000), p(12_000, 10_000))
+                    };
+                    let target = if through_pad {
+                        b.add_th_pad(
+                            None,
+                            "T",
+                            at,
+                            PadShape::round(600 * UM),
+                            Hole::round(300 * UM, true),
+                            Some(net),
+                        )
+                        .0
+                    } else {
+                        b.add_via(at, 600 * UM, 300 * UM, Some(net)).0
+                    };
+                    if far_via {
+                        b.add_via(far, 600 * UM, 300 * UM, Some(net));
+                    }
+                    let v = check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
+                    if distance == length {
+                        assert!(
+                            v.is_empty(),
+                            "joint {after_joint}, pad {through_pad}, far {far_via}"
+                        );
+                    } else {
+                        assert_eq!(v.len(), 1);
+                        assert_eq!(v[0].actual, Some(length));
+                        assert_eq!(v[0].objects, [source.into(), tr_model::ObjectId(target)]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn smd_to_plane_chooses_the_shortest_body_connection_among_routes() {
+    let mut b = plane_board(0, true);
+    let net = b.net("GND");
+    // The existing 2 mm route ends at a via. This 10 mm route meets a via after only 1 mm.
+    b.add_track(
+        TOP,
+        p(10_000, 10_000),
+        p(10_000, 20_000),
+        200 * UM,
+        Some(net),
+    );
+    let first = b.add_via(p(10_000, 11_000), 600 * UM, 300 * UM, Some(net));
+    let v = check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
     assert_eq!(v.len(), 1);
-    assert_eq!(v[0].actual, Some(3 * MM));
+    assert_eq!(v[0].actual, Some(MM));
+    assert_eq!(v[0].objects[1], first.into());
+}
+
+#[test]
+fn smd_to_plane_ignores_body_objects_without_a_plane_connection() {
+    let mut b = plane_board(0, true);
+    let net = b.net("GND");
+    let other = b.net("OTHER");
+    b.add_via_span(p(11_000, 10_000), 600 * UM, 300 * UM, 0, 0, Some(net));
+    b.add_via(p(11_000, 10_000), 600 * UM, 300 * UM, Some(other));
+    b.add_via(p(11_000, 11_000), 600 * UM, 300 * UM, Some(net));
+    b.add_th_pad(
+        None,
+        "N",
+        p(11_000, 10_000),
+        PadShape::round(600 * UM),
+        Hole::round(300 * UM, false),
+        Some(net),
+    );
+    let v = check(&b.build(), RuleType::SmdToPlane, ViolationKind::SmdToPlane);
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].actual, Some(2 * MM));
 }
 
 /// One SMD pad of `shape` at (10, 10) mm and one 0.2 mm track from `from` to `to` that leaves it (the far end on
@@ -1067,7 +1304,7 @@ fn the_sample_board_has_one_violation_of_each_of_the_nine_checks() {
     }
     let nine = [
         (NetAntenna, RuleType::NetAntennae, "Net Antennae: Track (ANT) ends open, stub 3.810 mm > 0.000 mm on Top Layer"),
-        (SmdToCorner, RuleType::SmdToCorner, "SMD To Corner: 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the first corner of Track (CORN) on Top Layer"),
+        (SmdToCorner, RuleType::SmdToCorner, "SMD To Corner: 0.254 mm < 0.508 mm from the edge of Pad C1 (CORN) to the end of Track (CORN) on Top Layer"),
         (SmdEntry, RuleType::SmdEntry, "SMD Entry: Track (ENTRY) leaves Pad E1 (ENTRY) through a long side of the pad, which the rule does not allow on Top Layer"),
         (SmdToPlane, RuleType::SmdToPlane, "SMD To Plane: 5.080 mm > 2.540 mm of track from Pad S1 (PLN) to Via (PLN), which reaches the plane on Top Layer"),
         (UncoupledLength, RuleType::DiffPairsRouting, "Differential Pairs Routing: net D_P of pair D runs"),
