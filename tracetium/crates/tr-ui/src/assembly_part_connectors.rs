@@ -4,6 +4,8 @@
 //! * Properties of the part › Add Connector, then a click on the part in the 3D view: the cable ends there and leaves
 //!   straight away from the surface. The STEP file is only read; the place belongs to the part and moves with it.
 //! * Name, pins, place and direction are typed in Properties too. Every change is one undo step.
+//! * Wire places: a pin gets a place of its own by another click (each wire of a motor goes to its own tag). It is typed
+//!   there too, Clear takes it away.
 //! * A connector of a part is listed among the connectors of the boards: Connect with Harness and the column Plugged
 //!   into take it as they take one of a board. It has no nets, and nothing is joined to it directly.
 
@@ -25,11 +27,13 @@ const STRAIGHT: f64 = 0.9999;
 /// How far the mark of a connector shows the direction of its cable, points.
 const MARK: f32 = 22.0;
 
-/// The next click in the 3D view says where a connector of `part` is: a new one, or `connector`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The next click in the 3D view says where a connector of `part` is: a new one, or `connector`, or
+/// where the wire of its pin `pin` ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
     pub part: OurId,
     pub connector: Option<OurId>,
+    pub pin: Option<String>,
 }
 
 /// A place on the surface of a part in the assembly, mm, and the direction away from the surface.
@@ -40,13 +44,17 @@ pub struct Spot {
 }
 
 /// A field of a connector in Properties.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
     Name,
     Pins,
     /// X, Y or Z in the coordinates of the STEP file.
     At(usize),
+    /// X, Y or Z of the place of a pin: its number in the list of pins, then the axis.
+    PinAt(usize, usize),
 }
+
+const AXES: [&str; 3] = ["X", "Y", "Z"];
 
 impl Field {
     const ALL: [Field; 5] = [
@@ -61,9 +69,7 @@ impl Field {
         match self {
             Field::Name => "name",
             Field::Pins => "pins",
-            Field::At(0) => "X",
-            Field::At(1) => "Y",
-            Field::At(_) => "Z",
+            Field::At(k) | Field::PinAt(_, k) => AXES[k.min(2)],
         }
     }
 
@@ -72,7 +78,20 @@ impl Field {
             Field::Name => c.designator.clone(),
             Field::Pins => c.pins().join(", "),
             Field::At(k) => length_text(c.at[k.min(2)]),
+            Field::PinAt(pin, k) => {
+                let at = c.pins().get(pin).and_then(|p| c.pin_place(p));
+                at.map_or_else(String::new, |at| length_text(at[k.min(2)]))
+            }
         }
+    }
+
+    /// The fields Properties show for `c`.
+    fn all(c: &PartConnector) -> Vec<Field> {
+        let placed = |i: &usize| c.pin_place(&c.pins()[*i]).is_some();
+        let pins = (0..c.pins().len()).filter(placed);
+        let mut all = Field::ALL.to_vec();
+        all.extend(pins.flat_map(|i| (0..3).map(move |k| Field::PinAt(i, k))));
+        all
     }
 }
 
@@ -142,16 +161,42 @@ impl AssemblyDoc {
         if !(self.view_mode == ViewMode::Both && self.view3d.last) {
             self.set_view_mode(ViewMode::View3d);
         }
-        self.parts.pick = Some(Pick { part, connector });
+        self.parts.pick = Some(Pick {
+            part,
+            connector,
+            pin: None,
+        });
+    }
+
+    /// As [`Self::pick_connector_place`], for the end of the wire of `pin` of `connector`.
+    pub fn pick_pin_place(&mut self, part: OurId, connector: OurId, pin: &str) {
+        self.pick_connector_place(part, Some(connector));
+        if let Some(pick) = &mut self.parts.pick {
+            pick.pin = Some(pin.to_string());
+        }
     }
 
     /// What the next click in the 3D view is for.
     pub fn connector_pick(&self) -> Option<Pick> {
         let there = |p: &Pick| {
             let part = self.assembly().part(p.part);
-            part.is_some_and(|part| p.connector.is_none_or(|c| part.connector(c).is_some()))
+            let has = |c: OurId| {
+                let c = part.and_then(|part| part.connector(c));
+                c.is_some_and(|c| p.pin.as_ref().is_none_or(|pin| c.pins().contains(pin)))
+            };
+            part.is_some() && p.connector.is_none_or(has)
         };
-        self.parts.pick.filter(there)
+        self.parts.pick.clone().filter(there)
+    }
+
+    /// What the view asks for while it waits for that click.
+    pub(crate) fn connector_pick_ask(&self) -> Option<String> {
+        let pick = self.connector_pick()?;
+        let part = &self.assembly().part(pick.part)?.designator;
+        Some(match pick.pin {
+            Some(pin) => format!("Click the place on {part} where the wire of pin {pin} ends"),
+            None => format!("Click the place on {part} where the cable goes"),
+        })
     }
 
     pub(crate) fn stop_connector_pick(&mut self) {
@@ -172,9 +217,15 @@ impl AssemblyDoc {
             )
         })?;
         let (at, out) = in_file(&part.transform, spot);
-        match pick.connector {
-            None => self.ed.add_part_connector(pick.part, at, out).map(|_| ()),
-            Some(id) => self.ed.edit_part_connector(id, "Move Connector", |c| {
+        match (pick.connector, pick.pin) {
+            (None, _) => self.ed.add_part_connector(pick.part, at, out).map(|_| ()),
+            (Some(id), Some(pin)) => {
+                self.ed
+                    .edit_part_connector(id, &format!("Place Pin {pin} of"), |c| {
+                        c.set_pin_place(&pin, Some(at));
+                    })
+            }
+            (Some(id), None) => self.ed.edit_part_connector(id, "Move Connector", |c| {
                 c.at = at;
                 c.point_along(out);
             }),
@@ -239,6 +290,19 @@ impl AssemblyDoc {
                 self.ed
                     .edit_part_connector(id, "Move Connector", |c| c.at[k.min(2)] = v)
             }
+            Field::PinAt(i, k) => {
+                let v = crate::parse_length(text, UNITS_PER_MM)
+                    .ok_or("Not a length – type a number in mm, e.g. 20")?;
+                let c = self.assembly().part_connector(id).map(|(_, c)| c);
+                let pin = c.and_then(|c| c.pins().get(i)).cloned();
+                let pin = pin.ok_or("the pin is gone")?;
+                self.ed
+                    .edit_part_connector(id, &format!("Move Pin {pin} of"), |c| {
+                        let mut at = c.pin_place(&pin).unwrap_or(c.at);
+                        at[k.min(2)] = v;
+                        c.set_pin_place(&pin, Some(at));
+                    })
+            }
         };
         done.map_err(|e| e.message)?;
         self.refresh(false);
@@ -248,7 +312,7 @@ impl AssemblyDoc {
 
 fn field_id(doc: &AssemblyDoc, connector: OurId, f: Field) -> egui::Id {
     let id = connector.to_string();
-    egui::Id::new(("assembly_part_connector", &doc.path, id, f.label()))
+    egui::Id::new(("assembly_part_connector", &doc.path, id, f))
 }
 
 /// Before a save: the texts typed into the fields of the connectors of `part` and not entered yet are taken.
@@ -259,7 +323,7 @@ pub(crate) fn take_typed(
 ) -> Result<(), String> {
     let list = doc.assembly().part(part).map(|p| p.connectors.clone());
     for c in list.unwrap_or_default() {
-        for f in Field::ALL {
+        for f in Field::all(&c) {
             let fid = field_id(doc, c.id(), f);
             let typed = ctx.data_mut(|d| d.remove_temp::<String>(fid));
             if let Some(t) = typed.filter(|t| *t != f.text(&c)) {
@@ -290,7 +354,7 @@ pub(crate) fn section(ui: &mut Ui, doc: &mut AssemblyDoc, part: OurId) {
         ui.weak("Where a cable ends at this part. Add one, then use Connect with Harness.");
     }
     let mut done = None;
-    let picking = doc.connector_pick();
+    let picking = doc.connector_pick().is_some_and(|x| x.part == part);
     for c in &p.connectors {
         let id = c.id();
         let named = |what: &str| format!("Connector {} {what}", c.designator);
@@ -357,6 +421,9 @@ pub(crate) fn section(ui: &mut Ui, doc: &mut AssemblyDoc, part: OurId) {
                 done = Some(gone);
             }
         });
+        if let Some(cleared) = wire_places(ui, doc, part, c) {
+            done = Some(cleared);
+        }
         ui.add_space(4.0);
     }
     ui.horizontal(|ui| {
@@ -366,15 +433,12 @@ pub(crate) fn section(ui: &mut Ui, doc: &mut AssemblyDoc, part: OurId) {
         if add.clicked() {
             doc.pick_connector_place(part, None);
         }
-        if picking.is_some_and(|x| x.part == part) && ui.button("Stop").clicked() {
+        if picking && ui.button("Stop").clicked() {
             doc.stop_connector_pick();
         }
     });
-    if picking.is_some_and(|x| x.part == part) {
-        ui.colored_label(
-            ui.visuals().warn_fg_color,
-            format!("Click the place on {} in the 3D view", p.designator),
-        );
+    if let (true, Some(ask)) = (picking, doc.connector_pick_ask()) {
+        ui.colored_label(ui.visuals().warn_fg_color, format!("{ask} in the 3D view"));
     }
     if let Some(done) = done {
         said(doc, &done);
@@ -382,6 +446,71 @@ pub(crate) fn section(ui: &mut Ui, doc: &mut AssemblyDoc, part: OurId) {
     if let Some(r) = doc.connector_refused() {
         ui.colored_label(ui.visuals().error_fg_color, &r.why);
     }
+}
+
+/// Where the wires of connector `c` end one by one; `Some`: Clear was clicked.
+fn wire_places(
+    ui: &mut Ui,
+    doc: &mut AssemblyDoc,
+    part: OurId,
+    c: &PartConnector,
+) -> Option<Result<(), String>> {
+    if c.pins().is_empty() {
+        return None;
+    }
+    let id = c.id();
+    let mut done = None;
+    let head = egui::CollapsingHeader::new(format!("Wire places of {}", c.designator))
+        .id_salt(("assembly_part_connector_pins", id))
+        .default_open(c.pins().iter().any(|p| c.pin_place(p).is_some()));
+    head.show(ui, |ui| {
+        for (i, pin) in c.pins().iter().enumerate() {
+            let named = |what: &str| format!("Connector {} pin {pin} {what}", c.designator);
+            let placed = c.pin_place(pin).is_some();
+            ui.horizontal(|ui| {
+                ui.label(format!("Pin {pin}"));
+                let place = ui.button("Place Wire").on_hover_text(
+                    "Then click the place on the part where the wire of this pin ends",
+                );
+                place.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, named("place")));
+                if place.clicked() {
+                    doc.pick_pin_place(part, id, pin);
+                }
+                if !placed {
+                    ui.weak("at the connector");
+                    return;
+                }
+                let clear = ui
+                    .button("Clear")
+                    .on_hover_text("The wire ends at the connector again");
+                clear.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, named("clear")));
+                if clear.clicked() {
+                    let what = format!("Clear Place of Pin {pin} of");
+                    let cleared = doc.ed.edit_part_connector(id, &what, |c| {
+                        c.set_pin_place(pin, None);
+                    });
+                    doc.refresh(false);
+                    done = Some(cleared.map_err(|e| e.message));
+                }
+            });
+            if !placed {
+                continue;
+            }
+            ui.horizontal(|ui| {
+                for k in 0..3 {
+                    let f = Field::PinAt(i, k);
+                    ui.label(f.label())
+                        .on_hover_text("Where the wire ends, in the coordinates of the STEP file");
+                    let (value, bad) = shown(doc, c, f);
+                    let name = named(f.label());
+                    if let Some(t) = field(ui, field_id(doc, id, f), 58.0, &value, &name, bad) {
+                        let _ = doc.set_connector_text(id, f, &t);
+                    }
+                }
+            });
+        }
+    });
+    done
 }
 
 /// The text field `f` of connector `c` shows, and whether it is a refused text (drawn red).
@@ -392,7 +521,8 @@ fn shown(doc: &AssemblyDoc, c: &PartConnector, f: Field) -> (String, bool) {
     }
 }
 
-/// The connectors of the selected part over the 3D view: a dot, the direction of the cable, the name.
+/// The connectors of the selected part over the 3D view: a dot, the direction of the cable, the name, and the places of
+/// single pins with their numbers.
 pub(crate) fn draw(painter: &egui::Painter, doc: &AssemblyDoc, cam: &Camera, rect: egui::Rect) {
     let of = doc.connector_pick().map(|p| p.part).or(doc.selected_part());
     let Some(part) = of.and_then(|id| doc.assembly().part(id)) else {
@@ -408,6 +538,16 @@ pub(crate) fn draw(painter: &egui::Painter, doc: &AssemblyDoc, cam: &Camera, rec
         let far = f64::from(MARK / cam.scale.max(1e-3));
         let out = c.out().map(|v| v as f64 / ROTATION_ONE as f64);
         let (from, to) = (spot(at), spot([0, 1, 2].map(|k| at[k] + out[k] * far)));
+        for pin in c.pins() {
+            let Some(at) = c.pin_place(pin) else {
+                continue;
+            };
+            let at = spot(at.map(to_mm));
+            painter.circle_filled(at, 3.0, accent);
+            let font = egui::FontId::proportional(11.0);
+            let above = at + egui::vec2(4.0, -4.0);
+            painter.text(above, egui::Align2::LEFT_BOTTOM, pin, font, accent);
+        }
         painter.arrow(from, to - from, egui::Stroke::new(2.0, accent));
         painter.circle(
             from,

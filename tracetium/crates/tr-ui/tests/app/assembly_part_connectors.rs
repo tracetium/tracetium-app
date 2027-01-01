@@ -269,3 +269,52 @@ fn another_selection_or_view_ends_the_wait_for_a_click() {
     doc.set_view_mode(ViewMode::View3d);
     assert!(doc.connector_pick().is_none());
 }
+
+/// The two wires of a motor go to two tags: each pin gets a place of its own.
+#[test]
+fn a_wire_ends_at_the_place_its_pin_was_given() {
+    let (mut h, k, part, ends) = case("pc-wires");
+    on_top(&mut h, &k);
+    let plug = connectors(&h, &k, part)[0].id();
+    press(&mut h, "Wire places of J1");
+    press(&mut h, "Connector J1 pin 2 place");
+    assert!(h
+        .query_by_label("Click the place on Case where the wire of pin 2 ends · Escape stops")
+        .is_some());
+    let top = on_screen(&h, &k, TOP);
+    click_at(&mut h, top);
+    h.run_steps(3);
+    let c = connectors(&h, &k, part)[0].clone();
+    assert_eq!(c.pin_place("1"), None);
+    assert_eq!(c.pin_place("2").unwrap()[2], 45 * UNITS_PER_MM / 100);
+    type_into(&mut h, "Connector J1 pin 2 X", "7.5");
+    type_into(&mut h, "Connector J1 pin 2 Y", "0.1");
+    let c = connectors(&h, &k, part)[0].clone();
+    let want = [
+        75 * UNITS_PER_MM / 10,
+        UNITS_PER_MM / 10,
+        45 * UNITS_PER_MM / 100,
+    ];
+    assert_eq!(c.pin_place("2"), Some(want));
+    type_into(&mut h, "Connector J1 pin 2 Z", "low");
+    assert!(h.query_by_label_contains("Not a length").is_some());
+
+    // the drawn wire and its length go there
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    doc.sel_connectors = vec![ends[0], plug];
+    h.state_mut().assembly_run(&k, AsmCmd::ConnectHarness);
+    show_3d(&mut h);
+    let tube = laid(&mut h, &k);
+    let doc = &h.state().assembly_docs[&k];
+    let harness = doc.assembly().harnesses().next().unwrap().id();
+    assert_eq!(tube.id.harness, harness);
+    assert!(tube.free, "{:?}", tube.points);
+
+    let doc = h.state_mut().assembly_docs.get_mut(&k).unwrap();
+    doc.select_part(part);
+    h.run_steps(3);
+    press(&mut h, "Connector J1 pin 2 clear");
+    assert_eq!(connectors(&h, &k, part)[0].pin_place("2"), None);
+    h.state_mut().assembly_docs.get_mut(&k).unwrap().undo();
+    assert_eq!(connectors(&h, &k, part)[0].pin_place("2"), Some(want));
+}

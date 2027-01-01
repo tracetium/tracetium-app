@@ -183,3 +183,68 @@ fn a_damaged_connector_is_refused_with_its_place() {
     let e = Assembly::from_text(&format!("{head}\"parts\"{twice}")).unwrap_err();
     assert_eq!(e.kind, ErrorKind::DuplicateId, "{e:?}");
 }
+
+/// The two tags of a motor are apart: each wire goes to its own.
+#[test]
+fn pins_with_places_of_their_own_are_stored_and_their_wires_end_there() {
+    let mut j = joined();
+    let mut motor = j.asm.part(j.parts[1]).unwrap().clone();
+    let tags = &mut motor.connectors[0];
+    let place = [5 * UNITS_PER_MM, 7 * UNITS_PER_MM, -UNITS_PER_MM];
+    assert!(tags.set_pin_place("2", Some(place)) && !tags.set_pin_place("3", Some(place)));
+    j.asm.set_part(motor).unwrap();
+    let text = j.asm.to_text().unwrap();
+    let written =
+        "\"places\": [\n            [\"2\", [500000000, 700000000, -100000000]]\n          ]";
+    assert!(text.contains(written), "{text}");
+    let read = Assembly::from_text(&text).unwrap();
+    assert_eq!(read, j.asm);
+    assert_eq!(read.to_text().unwrap(), text);
+
+    let entry = read.harnesses().next().unwrap().id();
+    let runs = runs(
+        &read,
+        &BTreeMap::new(),
+        &BTreeMap::from([(entry, Ok(j.harness.clone()))]),
+    );
+    let side = runs[0].exits.iter().position(|e| e.connector == j.ends[1]);
+    let side = side.unwrap();
+    let ends: Vec<_> = runs[0]
+        .strands
+        .iter()
+        .map(|s| (s.pins[side], s.to_pin))
+        .collect();
+    let mut own = [false; 2];
+    own[side] = true;
+    // the motor is turned: +X of the file is +Y of the assembly, +Y is −X
+    assert!(ends.contains(&([-7.0, 105.0, -1.0], own)), "{ends:?}");
+    // the other wire stays at the connector
+    let other = ends.iter().find(|e| e.1 == [false; 2]).unwrap().0;
+    let far = (0..3)
+        .map(|k| (other[k] - [0.0, 105.0, 0.0][k]).powi(2))
+        .sum::<f64>();
+    assert!(far.sqrt() < 1.0, "{ends:?}");
+
+    // a pin that goes takes its place with it
+    let mut motor = read.part(j.parts[1]).unwrap().clone();
+    motor.connectors[0].set_pins(vec!["1".into()]);
+    motor.connectors[0].set_pins(vec!["1".into(), "2".into()]);
+    assert_eq!(motor.connectors[0].pin_place("2"), None);
+
+    for (row, why) in [
+        ("[\"9\", [0, 0, 0]]", "no pin 9"),
+        ("[\"2\", [0, 0, 0]], [\"2\", [0, 0, 0]]", "two places"),
+        ("[\"2\", [9223372036854775807, 0, 0]]", "10 000 mm"),
+        ("[\"2\"]", "must be [pin, [x, y, z]]"),
+        ("[\"2\", [0, 0]]", ""),
+    ] {
+        let bad = text.replacen("[\"2\", [500000000, 700000000, -100000000]]", row, 1);
+        assert_ne!(bad, text);
+        let e = Assembly::from_text(&bad).unwrap_err();
+        assert!(
+            e.field.starts_with("parts[") && e.line.is_some(),
+            "{row}: {e:?}"
+        );
+        assert!(e.message.contains(why), "{row}: {e:?}");
+    }
+}

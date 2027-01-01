@@ -754,10 +754,8 @@ impl Assembly3d {
                 .on_hover_text("Look straight down at the assembly (0)")
                 .on_disabled_hover_text("No board is drawn")
                 .clicked();
-            let part = doc.connector_pick().and_then(|p| doc.assembly().part(p.part));
-            if let Some(p) = part {
-                let ask = format!("Click the place on {} where the cable goes · Escape stops", p.designator);
-                ui.colored_label(ui.visuals().warn_fg_color, ask);
+            if let Some(ask) = doc.connector_pick_ask() {
+                ui.colored_label(ui.visuals().warn_fg_color, format!("{ask} · Escape stops"));
             } else {
                 ui.weak("Shift+right-drag or middle-drag turns · right-drag moves · wheel zooms · click selects");
             }
@@ -1050,7 +1048,7 @@ impl Assembly3d {
         if picking.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             doc.stop_connector_pick();
         }
-        if let (true, Some(pick)) = (resp.clicked(), picking) {
+        if let (true, Some(pick)) = (resp.clicked(), &picking) {
             let at = resp.interact_pointer_pos();
             let placed = self.placed.as_ref();
             let spot = at.and_then(|p| placed?.spot(pick.part, &cam, rect, p));
