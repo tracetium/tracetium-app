@@ -2,7 +2,7 @@
 
 use tr_check::{BoardFacts, RuleSet};
 use tr_geom::dist::contains_point;
-use tr_geom::model::{from_model, poly_of, pour_polygon, ModelClearance};
+use tr_geom::model::{from_model, poly_of, pour_opts, pour_polygon, ModelClearance};
 use tr_geom::shape::{Pt, Shape as GeomShape, MM, UM};
 use tr_model::*;
 
@@ -234,5 +234,30 @@ fn differential_pair_rules_reach_only_the_selected_components_lands() {
             "IsPoly",
             [selected, selected, false, false, false, false, false],
         );
+    }
+}
+
+#[test]
+fn a_damaged_polygon_layer_does_not_panic_while_building_connection_options() {
+    for layer in [2, u8::MAX] {
+        let (mut b, polygon, _) = scoped_board(2, 0);
+        connect_record(&mut b, "All", "All", 20, "Direct");
+        connect_record(
+            &mut b,
+            "IsPad and OnLayer('Top Layer')",
+            "IsPoly",
+            1,
+            "NoConnect",
+        );
+        b.polygon_mut(polygon).unwrap().layer = Layer::Copper(layer);
+        let board = b.board();
+        let opts = pour_opts(board, board.polygon(polygon).unwrap());
+        use tr_geom::pour::PadConnect::Direct;
+        assert_eq!(
+            (opts.connect, opts.smd_connect, opts.via_connect),
+            (Direct, Direct, Direct)
+        );
+        let g = from_model(board);
+        assert!(pour_polygon(&g, board, polygon, &ModelClearance::new(board)).is_none());
     }
 }

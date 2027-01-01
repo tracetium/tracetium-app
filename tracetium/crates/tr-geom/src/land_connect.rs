@@ -107,19 +107,24 @@ pub(crate) fn land_styles(
         .net
         .map(|x| b.classes_of(x).map(|c| c.name.as_str()).collect())
         .unwrap_or_default();
-    let pour_layer = b.stackup().layer_name(p.layer);
+    let copper_count = b.copper_count();
+    let layer = match p.layer {
+        Layer::Copper(i) if i >= copper_count => None,
+        l => Some(l),
+    };
+    let pour_layer = layer.map(|l| b.stackup().layer_name(l));
     let multi_layer = b.stackup().layer_name(Layer::MultiLayer);
     let pour = Facts {
         net: b.net_name(p.net),
         net_classes: &classes,
-        layer: Some(p.layer),
+        layer,
         diff_pair: p
             .net
             .and_then(|n| b.diff_pair_of(n))
             .map(|d| d.name.as_str()),
         kind: Some("Polygon"),
-        copper_count: Some(b.copper_count()),
-        layer_name: Some(&pour_layer),
+        copper_count: Some(copper_count),
+        layer_name: pour_layer.as_deref(),
         polygon: Some(Some(&p.name)),
         ..Default::default()
     };
@@ -128,8 +133,12 @@ pub(crate) fn land_styles(
         let land = Facts {
             component: designator,
             kind: Some(kind),
-            layer: Some(if smd { p.layer } else { Layer::MultiLayer }),
-            layer_name: Some(if smd { &pour_layer } else { &multi_layer }),
+            layer: if smd { layer } else { Some(Layer::MultiLayer) },
+            layer_name: if smd {
+                pour_layer.as_deref()
+            } else {
+                Some(&multi_layer)
+            },
             polygon: Some(None),
             ..pour
         };
