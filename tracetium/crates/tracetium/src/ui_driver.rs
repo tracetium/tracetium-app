@@ -8497,7 +8497,17 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             // the designator string moves on its own
             v.extend(retype("17.272mm", 8, "30mm"));
+            // and has a size and a font of its own
+            v.extend(retype("1.016mm", 7, "1.2mm"));
             v.extend([
+                k("Properties › Font", Step::Click(c("Stroke"))),
+                k("Font › TrueType", Step::Click(c("TrueType"))),
+                k("Font Name shown", Step::WaitLabel(c("Font Name"), 1)),
+                key("close the list (Escape)", egui::Key::Escape),
+            ]);
+            v.extend(retype("Arial", 5, "Consolas"));
+            v.extend([
+                k("Properties › Bold", Step::Click(c("Bold"))),
                 k("File", Step::Click(c("File"))),
                 k("File › Save", Step::Click(c("Save  Ctrl+S"))),
                 k("File", Step::Click(c("File"))),

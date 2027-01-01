@@ -71,6 +71,7 @@ mod board_string_inplace;
 mod board_string_over_track;
 mod board_string_props;
 mod board_text_repair;
+mod board_text_style;
 mod board_via_stitching;
 mod gerber_x2_origin;
 mod outjob_job_file;

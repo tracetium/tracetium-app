@@ -1969,7 +1969,8 @@ fn parts_key(p: &tr_model::ComponentParts) -> tr_model::ComponentParts {
 /// The transform that turns file component `t` (parts `tp`) into the added copy `c` (parts `cp`), if the copy's
 /// primitives are exactly the template's moved / rotated like the component (rebuilt with the model's own
 /// operations on a scratch board and the file-grid rounding of a rotation, as for a moved component). A string placed
-/// by hand may stand anywhere: [`string_moves::place_copied`] puts its record there.
+/// by hand may stand anywhere: [`string_moves::place_copied`] puts its record there. The component's own strings may have
+/// another size and font: [`restyle::style_copied`].
 fn clone_xf(
     t: &tr_model::Component,
     tp: &tr_model::ComponentParts,
@@ -2003,6 +2004,9 @@ fn clone_xf(
     for (m, x) in mp.texts.iter_mut().zip(&cp.texts) {
         if cp.hand_placed.contains(&x.id) {
             (m.position, m.rotation) = (x.position, x.rotation);
+        }
+        if let Some(style) = restyle::own_style(x).filter(|_| m.role == x.role) {
+            style.put_on(m);
         }
     }
     let cp = parts_key(cp);
@@ -2162,6 +2166,8 @@ struct PropPatch {
     locked: Option<bool>,
     /// Changed solder / paste mask of a pad or via (Q-284).
     masks: Option<masks::MaskPatch>,
+    /// New size, stroke width and font of a text.
+    style: Option<restyle::Style>,
     /// Changed size, shape, hole, layer or rotation of a free pad.
     pad: Option<pads::PadPatch>,
 }
@@ -3807,6 +3813,7 @@ fn plan(
             }
         }
     }
+    restyle::plan_text_styles(orig, e, &mut expect, map, &mut st);
     // free vias (a via of a component moved with it above)
     for x in e.vias().iter().filter(|x| x.component.is_none()) {
         let Some(o) = orig.vias().get(x.id) else {
@@ -4659,6 +4666,8 @@ mod keepout;
 pub(crate) mod masks;
 #[path = "pcbwrite_pads.rs"]
 mod pads;
+#[path = "pcbwrite_text_style.rs"]
+mod restyle;
 #[path = "pcbwrite_string_moves.rs"]
 mod string_moves;
 #[path = "pcbwrite_text_place.rs"]
@@ -5450,6 +5459,7 @@ fn write_pcbdoc_on(
                 }
             }
             let unedited = (rec == Rec::Texts).then(|| r.clone());
+            let mut restyled = false;
             if let Some(pp) = structure.props.get(&(rec, ix)) {
                 if r.len() < 14 {
                     return Err(err("record too short for a property edit"));
@@ -5467,6 +5477,9 @@ fn write_pcbdoc_on(
                 for (o, v) in &pp.u8s {
                     *r.get_mut(5 + o)
                         .ok_or_else(|| err("record too short for a byte property"))? = *v;
+                }
+                if let Some(style) = &pp.style {
+                    restyled = restyle::restyle(&mut r, style)?;
                 }
                 if let Some(l) = pp.layer {
                     if let Some(o) = v7_offset(rec) {
@@ -5523,7 +5536,7 @@ fn write_pcbdoc_on(
             let restrung = structure.text_strings.contains_key(&ix);
             if let Some(o) = unedited.filter(|o| *o != r || restrung) {
                 let sized = o.get(26..30) != r.get(26..30) || o.get(41..45) != r.get(41..45);
-                let resized = sized || restrung;
+                let resized = sized || restrung || restyled;
                 aligned_anew += usize::from(text_place::alignment_follows(&o, &mut r, resized)?);
             }
             if rec == Rec::Pads {
@@ -5683,6 +5696,11 @@ fn write_pcbdoc_on(
                         let id = tr_model::TextId(pid.0);
                         aligned_anew +=
                             usize::from(string_moves::place_copied(&mut r, edited, id)?);
+                        let before = r.clone();
+                        if restyle::style_copied(&mut r, edited, id)? {
+                            aligned_anew +=
+                                usize::from(text_place::alignment_follows(&before, &mut r, true)?);
+                        }
                     }
                     if rec == Rec::Bodies && c.xf.turns() {
                         let body = edited.bodies().get(tr_model::BodyId(pid.0));

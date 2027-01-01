@@ -48,7 +48,7 @@ pub(super) fn moved_alone(g: &mut [u8]) {
     }
 }
 
-/// Text record `r` was `before` until its properties were edited (`resized`: its string, height or stroke width). It
+/// Text record `r` was `before` until its properties were edited (`resized`: its string, size, stroke width or font). It
 /// stands at its position now; make its alignment point say the same. Returns true when the text is aligned left bottom
 /// from now on: where the point lies depends on the size of the string as the reference tool draws it, which we do not
 /// know, and a wrong one would put the text elsewhere there.
@@ -92,10 +92,10 @@ pub(super) fn aligned_anew(n: usize) -> Option<String> {
     match n {
         0 => None,
         1 => Some(
-            "1 text with a new string or size is aligned left bottom now, at the same place".into(),
+            "1 text with a new string, size or font is aligned left bottom now, at the same place".into(),
         ),
         _ => Some(format!(
-            "{n} texts with a new string or size are aligned left bottom now, at the same place"
+            "{n} texts with a new string, size or font are aligned left bottom now, at the same place"
         )),
     }
 }

@@ -327,15 +327,16 @@ pub(super) fn clone_sets(
         for (x, y) in tp.texts.iter().zip(&cp.texts) {
             tpl_texts.insert(y.id.0, x.text.clone());
         }
-        // a new text record is a stroke text (`new_text_record`)
+        // a new text record is a stroke or TrueType text (`new_text_record`)
         for tid in &own {
             let t = edited
                 .texts()
                 .get(*tid)
                 .ok_or_else(|| err("a string of the added component is missing"))?;
-            if t.font != tr_model::Font::Stroke || t.inverted.is_some() || t.barcode.is_some() {
+            let barcode = matches!(t.font, tr_model::Font::Barcode { .. }) || t.barcode.is_some();
+            if barcode || t.inverted.is_some() {
                 return Err(err(format!(
-                    "the string {:?} of an added component is not a plain stroke text – not saved yet",
+                    "the string {:?} of an added component is a barcode or inverted – not saved yet",
                     t.text
                 )));
             }

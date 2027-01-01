@@ -561,9 +561,10 @@ bprops_saved = [_tb.count(b"|X=700mil|"), _tb.count(_st.pack("<5i", 6300000, 600
                 _tb.count(b"\x02R7"), _tb.count(b"\x034k7"), _tb.count(b"\x02R1"),
                 # typed rotation 30 (not a 90° step)
                 _tb.count(b"|ROTATION= 3.00000000000000E+0001|"),
-                # the designator string moved on its own to X = 30 mm (with its height: the record repeats the place)
-                _tb.count(_st.pack("<3i", 11811024, 6346410, 400000))]
-bprops_ok = bprops_saved == [1, 1, 1, 1, 1, 0, 1, 1]
+                # the designator string moved on its own to X = 30 mm, 1.2 mm high, Consolas in bold
+                _tb.count(_st.pack("<3i", 11811024, 6346410, 472441)),
+                _tb.count(b"\x01\x01\x00" + "Consolas".encode("utf-16le") + b"\x00\x00")]
+bprops_ok = bprops_saved == [1, 1, 1, 1, 1, 0, 1, 1, 1]
 sheets_ok = sheets_ok and ubp.get("ok") is True and ubp.get("steps_done") == ubp.get("steps_total") and bprops_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and ubp.get(\"ok\") is True and ubp.get(\"steps_done\") == ubp.get(\"steps_total\") and bprops")
 # R3 locked free pad: the TH pad at (300,900) mil (geometry block: layer 74, flags u16, 10 bytes, x / y i32 in

@@ -562,7 +562,14 @@ fn dimension_properties(
 
 /// Said in Properties in place of the fields of a designator / comment string on a KiCad board.
 const OWN_STRING_KICAD: &str =
-    "It moves and turns with its component. Placing it alone cannot be saved to a KiCad file yet.";
+    "It moves and turns with its component. A place, size or font of its own cannot be saved to a KiCad file yet.";
+
+/// A length as the board fields show it.
+pub(crate) fn length_text(c: tr_model::Coord) -> String {
+    let s = format!("{:.4}", tr_model::units::to_mm(c));
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    format!("{}mm", if s == "-0" { "0" } else { s })
+}
 
 pub(crate) fn board_properties(
     ui: &mut egui::Ui,
@@ -576,11 +583,7 @@ pub(crate) fn board_properties(
     // Enter / leaving a field applies ONE undo step; X / Y relative to the board origin like the status bar
     let mut change = None;
     let org = board.origin();
-    let mm_text = |c: tr_model::Coord| {
-        let s = format!("{:.4}", tr_model::units::to_mm(c));
-        let s = s.trim_end_matches('0').trim_end_matches('.');
-        format!("{}mm", if s == "-0" { "0" } else { s })
-    };
+    let mm_text = length_text;
     // typed lengths snap to the file resolution (0.0001 mil) – a value the PcbDoc cannot hold would fail the
     // writer's read-back self-check on save
     let len_in = |t: &str| propfield::board_length_reason(t);
@@ -1142,6 +1145,7 @@ pub(crate) fn board_properties(
                                         }
                                     }
                                     ui.end_row();
+                                    board_text_style::rows(ui, id.0, &[t], true, &mut change);
                                 });
                         }
                     }
@@ -1175,34 +1179,8 @@ pub(crate) fn board_properties(
                                 }
                                 ui.end_row();
                                 xy_rows(ui, id.0, t.position, vec![*id], &mut change);
-                                for (label, kind, cur) in [
-                                    ("Text Height", 0u8, t.height),
-                                    ("Stroke Width", 1, t.stroke_width),
-                                ] {
-                                    if let Some(v) = len_row(
-                                        ui,
-                                        ("bptxt", id.0 * 4 + kind as u64),
-                                        label,
-                                        Some(cur),
-                                    ) {
-                                        change = Some(BoardPropChange::edit(
-                                            if kind == 0 {
-                                                "Change String Height"
-                                            } else {
-                                                "Change String Stroke Width"
-                                            },
-                                            move |b| {
-                                                if let Some(x) = b.text_mut(tid) {
-                                                    if kind == 0 {
-                                                        x.height = v;
-                                                    } else {
-                                                        x.stroke_width = v;
-                                                    }
-                                                }
-                                            },
-                                        ));
-                                    }
-                                }
+                                let font = !tr_edit::board::strings_stay(board);
+                                board_text_style::rows(ui, id.0, &[t], font, &mut change);
                                 ui.label("Rotation");
                                 if let Some(a) = propfield::rotation(
                                     ui,
@@ -1550,6 +1528,11 @@ pub(crate) fn board_properties(
                 .filter(|t| t.component.is_none())
                 .collect();
             let fids: Vec<tr_model::FillId> = fills.iter().map(|f| f.id).collect();
+            // free strings and designators / comments of components together
+            let strings: Vec<&tr_model::Text> = (many.iter())
+                .filter_map(|i| board.texts().get(tr_model::TextId(i.0)))
+                .filter(|t| t.component.is_none() || t.role != tr_model::TextRole::Free)
+                .collect();
             let xids: Vec<tr_model::TextId> = texts.iter().map(|t| t.id).collect();
             // Q-126: several free regions share Kind / Cavity Height / Layer / Net / Locked (mixed "*")
             let regions: Vec<&tr_model::Region> = many
@@ -1776,37 +1759,8 @@ pub(crate) fn board_properties(
                             }
                         }
                         ui.end_row();
-                        for (label, kind) in [("Text Height", 0u8), ("Stroke Width", 1)] {
-                            let cur = common(
-                                texts
-                                    .iter()
-                                    .map(|t| if kind == 0 { t.height } else { t.stroke_width })
-                                    .collect(),
-                            );
-                            if let Some(v) =
-                                len_row(ui, ("mtxt", key * 4 + kind as u64), label, cur)
-                            {
-                                let x2 = xids.clone();
-                                change = Some(BoardPropChange::edit(
-                                    if kind == 0 {
-                                        "Change String Height"
-                                    } else {
-                                        "Change String Stroke Width"
-                                    },
-                                    move |b| {
-                                        for t in &x2 {
-                                            if let Some(x) = b.text_mut(*t) {
-                                                if kind == 0 {
-                                                    x.height = v;
-                                                } else {
-                                                    x.stroke_width = v;
-                                                }
-                                            }
-                                        }
-                                    },
-                                ));
-                            }
-                        }
+                        let font = !tr_edit::board::strings_stay(board);
+                        board_text_style::rows(ui, key, &texts, font, &mut change);
                         let rot: Vec<f64> = texts.iter().map(|t| t.rotation).collect();
                         let cur = rot.first().copied().filter(|x| rot.iter().all(|y| y == x));
                         if let Some(a) = angle_row(ui, ("mtext", key), cur) {
@@ -1875,6 +1829,8 @@ pub(crate) fn board_properties(
                                 }
                             });
                         ui.end_row();
+                    } else if strings.len() == many.len() && !tr_edit::board::strings_stay(board) {
+                        board_text_style::rows(ui, key, &strings, true, &mut change);
                     } else if vias.len() == many.len() {
                         let d = common(vias.iter().map(|v| v.diameter).collect());
                         if let Some(d) = len_row(ui, ("md", key), "Diameter", d) {
