@@ -7,16 +7,24 @@
 //! degrees CCW, primitives in absolute coordinates, `Copper(0)` = top.
 
 use crate::board::{GeomBoard, Kind, Obj, Part, Pin};
+use crate::board_edge::{self, BoardEdge};
 use crate::boolean::{self, Shapes};
+use crate::check::{chord_slack, short_of, EDGE_SLACK};
+use crate::contours::rings_of;
+pub use crate::contours::{poly_of, ring_of};
 use crate::drc::ClearanceRule;
 use crate::index::{LayerId, LayerMask, ObjId, Placement};
-use crate::pour::{Hatch, PadConnect, PourOpts, Zone};
+pub use crate::land_connect::connect_of;
+use crate::land_connect::{component_lands, land_styles, lands_of_component, layer_connects};
+use crate::pour::{Hatch, PadConnect, PourOpts, ReliefAngles, Zone};
+use crate::range::{bounded_gap, edge_distance};
 use crate::shape::*;
+use crate::spokes::AutoSpokes;
 use std::collections::HashMap;
 use tr_model::rules::{scope_matches, scope_matches_kind, ObjCtx, Scope};
 use tr_model::{
-    Board, ConnectStyle, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape,
-    PadShapeKind, PolygonId, PourFill, RegionKind, RuleKind,
+    Board, Contour, CopperRef, Layer, NetId, ObjKind, ObjectId, PadShape, PadShapeKind, PolygonId,
+    PourFill, RegionKind, RuleKind,
 };
 
 /// Chord tolerance for contours with arc edges (regions, custom pads, outlines).
@@ -64,11 +72,8 @@ pub const SPOKE_ORIGIN: crate::pour::SpokeOrigin = crate::pour::SpokeOrigin::Sha
 /// at a slit it ignored; RefEDA's DRC along the slit is not probed – P3d).
 pub const OUTLINE_SLITS: bool = false;
 
-/// Spoke angle of plane reliefs whose plane-connect rule stores no angle:
-/// 0° (spokes on the board axes) until probe L2 answers RefEDA's default
-/// (then this one constant flips, e.g. to 45.0;
-/// `tests/refeda_probes.rs::probe_l2_*` covers both).
-pub const PLANE_RELIEF_ANGLE: f64 = 0.0;
+/// `tests/refeda_probes.rs::probe_l2_*` covers this angle and 0°.
+pub use tr_model::rules::PLANE_RELIEF_ANGLE;
 
 /// A plane relief with zero conductor width: no spoke, the land is isolated
 /// and a starved relief (`Isolated`, behaviour up to run 50) until probe L3
@@ -130,40 +135,7 @@ pub enum TextCopper {
     Box,
 }
 
-/// tr-model connect style → pour connection mode, spokes at `angle_deg`
-/// (from `RuleKind::PolygonConnectFull::relief_angle`; pad overrides carry
-/// none and take the pour's angle, see [`crate::pour::connect_mode`]).
-pub fn connect_of(c: ConnectStyle, angle_deg: f64) -> PadConnect {
-    match c {
-        ConnectStyle::Direct => PadConnect::Direct,
-        ConnectStyle::NoConnect => PadConnect::None,
-        ConnectStyle::Relief {
-            conductor_width,
-            entries,
-            air_gap,
-        } => PadConnect::Thermal {
-            gap: air_gap,
-            spoke_hw: conductor_width / 2,
-            spokes: entries,
-            angle_deg,
-        },
-    }
-}
-
-/// Closed ring of a contour; arcs flattened with chord error ≤ `tol`.
-pub fn ring_of(c: &Contour, tol: Coord) -> Vec<Pt> {
-    c.flatten(tol)
-}
-
-/// tr-model area → geometry polygon (even-odd rings).
-pub fn poly_of(s: &tr_model::Shape, tol: Coord) -> Poly {
-    Poly {
-        outer: ring_of(&s.outer, tol),
-        holes: s.holes.iter().map(|h| ring_of(h, tol)).collect(),
-    }
-}
-
-/// Pad copper shape at `pos` rotated by `rot` (degrees).
+/// Pad copper shape at `pos` rotated by `rot` (degrees). A custom shape without a corner is a point.
 pub fn pad_shape(ps: &PadShape, pos: Pt, rot: f64) -> Shape {
     match ps {
         PadShape::Simple {
@@ -256,6 +228,9 @@ pub fn pad_shape(ps: &PadShape, pos: Pt, rot: f64) -> Shape {
                 }
             }
         }
+        PadShape::Custom { shape } if shape.outer.vertices.is_empty() => {
+            Shape::Circle { c: pos, r: 0 }
+        }
         PadShape::Custom { shape } => {
             let moved = tr_model::Shape {
                 outer: shape.outer.rotated(Pt::new(0, 0), rot).translated(pos),
@@ -299,9 +274,12 @@ fn group_parts_h(items: Vec<(LayerId, Shape, PartTag)>) -> Vec<Part> {
         .collect()
 }
 
-/// A pad land that is no copper at all (zero size).
+/// A pad land that is no copper at all (zero size, or a custom shape without a corner).
 fn degenerate_land(s: &PadShape) -> bool {
-    matches!(s, PadShape::Simple { size_x, size_y, .. } if *size_x <= 0 || *size_y <= 0)
+    match s {
+        PadShape::Simple { size_x, size_y, .. } => *size_x <= 0 || *size_y <= 0,
+        PadShape::Custom { shape } => shape.outer.vertices.is_empty(),
+    }
 }
 
 /// Per-layer shapes of a pad incl. its drill (DESIGN.md §6b): the land where
@@ -379,6 +357,8 @@ pub fn pad_obj(p: &tr_model::Pad, n: u8, strip: u64) -> Option<Obj> {
         net: p.net,
         clearance: p.clearance,
         connect: p.connect.map(|c| connect_of(c, DEFAULT_ANGLE)),
+        connect_detail: p.connect_detail,
+        layer_connects: layer_connects(p, n),
         comp: p.component.map(|c| c.0),
         pin: Some(Pin::of(p)),
         smd: p.is_smd(),
@@ -472,7 +452,9 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
                 kind: Kind::Via,
                 net,
                 clearance: None,
-                connect: None,
+                connect: v.connect.map(|c| connect_of(c, DEFAULT_ANGLE)),
+                connect_detail: v.connect_detail,
+                layer_connects: Default::default(),
                 comp: None,
                 pin: None,
                 smd: false,
@@ -508,8 +490,10 @@ pub fn obj_of_planes(c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
             let fill = p.fill.as_ref().filter(|f| !f.is_empty())?;
             let mut rings: Vec<Vec<Pt>> = Vec::new();
             for s in fill {
-                rings.push(ring_of(&s.outer, CONTOUR_TOL));
-                rings.extend(s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL)));
+                rings.extend(piece_rings(s));
+            }
+            if rings.is_empty() {
+                return None;
             }
             let outer = rings.remove(0);
             one(
@@ -562,6 +546,7 @@ pub fn apply_pad_role(b: &Board, c: &CopperRef<'_>, o: &mut Obj) {
     if let CopperRef::Pad(p) = c {
         if anchor_covered(b, p, o) {
             o.connect = Some(PadConnect::Direct);
+            o.connect_detail = Default::default();
         }
         return;
     }
@@ -572,6 +557,8 @@ pub fn apply_pad_role(b: &Board, c: &CopperRef<'_>, o: &mut Obj) {
     o.pin = Some(Pin::of(p));
     o.smd = p.is_smd();
     o.connect = p.connect.map(|c| connect_of(c, DEFAULT_ANGLE));
+    o.connect_detail = p.connect_detail;
+    o.layer_connects = layer_connects(p, b.copper_count());
     if o.net.is_none() {
         o.net = p.net;
     }
@@ -607,7 +594,7 @@ fn anchor_covered(b: &Board, p: &tr_model::Pad, o: &Obj) -> bool {
 }
 
 /// [`obj_of_planes`] + [`apply_pad_role`].
-fn model_obj(b: &Board, c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
+pub(crate) fn model_obj(b: &Board, c: CopperRef<'_>, n: u8, planes: u64) -> Option<Obj> {
     let mut o = obj_of_planes(c, n, planes)?;
     apply_pad_role(b, &c, &mut o);
     Some(o)
@@ -625,7 +612,7 @@ pub fn copper_ref(b: &Board, id: ObjectId) -> Option<CopperRef<'_>> {
         ObjKind::Fill => CopperRef::Fill(b.fill(FillId(raw))?),
         ObjKind::Region => {
             let r = b.region(RegionId(raw))?;
-            if r.kind != RegionKind::Copper || r.flags.keepout {
+            if !r.kind.rules_as_copper() || r.flags.keepout {
                 return None;
             }
             CopperRef::Region(r)
@@ -910,12 +897,12 @@ pub fn text_obj(
     Some(o)
 }
 
-fn is_copper_obj(c: &CopperRef<'_>) -> bool {
+pub(crate) fn is_copper_obj(c: &CopperRef<'_>) -> bool {
     match c {
         CopperRef::Track(t) => !t.flags.keepout,
         CopperRef::Arc(t) => !t.flags.keepout,
         CopperRef::Fill(t) => !t.flags.keepout,
-        CopperRef::Region(r) => r.kind == RegionKind::Copper && !r.flags.keepout,
+        CopperRef::Region(r) => r.kind.rules_as_copper() && !r.flags.keepout,
         _ => true,
     }
 }
@@ -928,6 +915,8 @@ fn is_copper_obj(c: &CopperRef<'_>) -> bool {
 pub fn from_model(b: &Board) -> GeomBoard {
     from_model_planes(b, crate::plane::PlaneOpts::default()).0
 }
+
+pub use crate::other_objects::with_other_objects;
 
 /// [`from_model`] plus the plane cache it used (empty without plane layers).
 pub fn from_model_planes(
@@ -1160,10 +1149,14 @@ pub struct ModelClearance {
     /// (`RuleKind::ClearanceObjects`, tr-model 0.12) as [kind a × kind b]
     /// over [`KIND_NAMES`] codes + [`HOLE`]; `None` = the rule gap for all
     tables: Vec<Option<Box<[Coord; NK * NK]>>>,
+    /// region ids from here on are pieces of poured copper ([`ModelClearance::pour_pieces_from`])
+    pub(crate) pour_from: u64,
 }
 
 /// Object-kind code of a drill hole in the per-kind tables (RefEDA "Hole").
 const HOLE: u8 = 10;
+/// Object-kind code of poured copper (RefEDA "Poly").
+pub(crate) const POUR: u8 = 8;
 /// Kind codes in the per-kind tables (0 = unknown kind: the rule gap).
 const NK: usize = 11;
 
@@ -1177,7 +1170,7 @@ fn table_code(name: &str) -> Option<u8> {
         "Arc" => 5,
         "Fill" => 6,
         "Region" => 7,
-        "Poly" => 8,
+        "Poly" => POUR,
         "Text" => 9,
         "Hole" => HOLE,
         _ => return None,
@@ -1230,7 +1223,7 @@ const KIND_NAMES: [Option<&str>; 10] = [
     Some("Text"),
 ];
 
-fn kind_code(o: &Obj) -> u8 {
+pub(crate) fn kind_code(o: &Obj) -> u8 {
     match o.kind {
         Kind::Pad if o.smd => 2,
         Kind::Pad => 1,
@@ -1239,7 +1232,7 @@ fn kind_code(o: &Obj) -> u8 {
         Kind::Arc => 5,
         Kind::Fill => 6,
         Kind::Region => 7,
-        Kind::Pour => 8,
+        Kind::Pour => POUR,
         Kind::Text => 9,
     }
 }
@@ -1392,6 +1385,7 @@ impl ModelClearance {
         let max = rule_max.max(default).max(pad_max).max(plane_max);
         let mut mc = ModelClearance {
             tables,
+            pour_from: u64::MAX,
             planes,
             plane_gap,
             n_layers: n,
@@ -1591,14 +1585,18 @@ impl ModelClearance {
     /// object-kind table of the winning rule (tr-model 0.12).
     #[inline]
     pub fn between_objs(&self, a: &Obj, b: &Obj, layer: LayerId) -> Coord {
-        self.pick_kinds(self.mask_objs(a, b, layer), kind_code(a), kind_code(b))
+        self.pick_kinds(
+            self.mask_objs(a, b, layer),
+            self.table_kind(a),
+            self.table_kind(b),
+        )
     }
 
     /// Like [`Self::between_objs`] with `a` seen as a drill hole (table kind
     /// "Hole"; scopes still see `a`'s own kind, e.g. `IsPad`).
     #[inline]
     pub fn between_hole(&self, a: &Obj, b: &Obj, layer: LayerId) -> Coord {
-        self.pick_kinds(self.mask_objs(a, b, layer), HOLE, kind_code(b))
+        self.pick_kinds(self.mask_objs(a, b, layer), HOLE, self.table_kind(b))
     }
 
     /// Bits of the clearance rules that match the pair (either order).
@@ -1693,84 +1691,16 @@ impl ClearanceRule for ModelClearance {
 /// Pour options from a polygon's settings and the board's rules.
 ///
 /// Connection styles: the polygon's own `connect` (all pads and vias), else
-/// the first matching `PolygonConnectFull` rule (separate through-hole pad /
-/// SMD pad / via styles and the spoke angle, tr-model 0.4), else the plain
+/// the first `PolygonConnectFull` rule that matches the land, its component included (separate through-hole pad /
+/// SMD pad / via styles and spoke angles, tr-model 0.4), else the plain
 /// `PolygonConnect { style }` rule for pads and vias alike, else
 /// [`DEFAULT_RELIEF`]. Chord tolerance: `arc_tolerance` (clamped to
 /// [`MIN_POUR_TOL`]); `pour_over_same_net = false` keeps same-net tracks, arcs,
 /// fills and regions clear like other nets (pads / vias still connect).
 pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
     let s = &p.settings;
-    let name = b.net_name(p.net);
-    let classes: Vec<&str> = p
-        .net
-        .map(|x| b.classes_of(x).map(|c| c.name.as_str()).collect())
-        .unwrap_or_default();
-    let ctx = ObjCtx {
-        net: name,
-        classes: &classes,
-        layer: Some(p.layer),
-        component: None,
-        diff_pair: None,
-    };
-    // Connect rules are binary (object, polygon): each land kind is resolved
-    // as the pair (pour-net land of that kind, the polygon), so scopes such as
-    // `IsVia` / `IsPoly` evaluate (run 15). A `PolygonConnectFull` rule wins
-    // over a plain `PolygonConnect` (tr-io-refeda emits both for one rule).
-    let poly_ctx = ctx;
-    let style_for = |land: &str| -> (PadConnect, Option<f64>) {
-        let full = resolve_pair(
-            b,
-            |k| matches!(k, RuleKind::PolygonConnectFull { .. }),
-            (&poly_ctx, Some(land)),
-            (&poly_ctx, Some("Polygon")),
-        );
-        if let Some(tr_model::Rule {
-            kind:
-                RuleKind::PolygonConnectFull {
-                    th_pad,
-                    smd_pad,
-                    via,
-                    relief_angle,
-                },
-            ..
-        }) = full
-        {
-            let a = if relief_angle.is_finite() {
-                *relief_angle
-            } else {
-                DEFAULT_ANGLE
-            };
-            let st = match land {
-                "SMDPad" => *smd_pad,
-                "Via" => *via,
-                _ => *th_pad,
-            };
-            return (connect_of(st, a), Some(a));
-        }
-        match resolve_pair(
-            b,
-            |k| matches!(k, RuleKind::PolygonConnect { .. }),
-            (&poly_ctx, Some(land)),
-            (&poly_ctx, Some("Polygon")),
-        ) {
-            Some(tr_model::Rule {
-                kind: RuleKind::PolygonConnect { style },
-                ..
-            }) => (connect_of(*style, DEFAULT_ANGLE), None),
-            _ => (DEFAULT_RELIEF, None),
-        }
-    };
-    let ((th, a_th), (smd, a_smd), (via, a_via)) =
-        (style_for("Pad"), style_for("SMDPad"), style_for("Via"));
-    let angle = a_th.or(a_smd).or(a_via).unwrap_or(DEFAULT_ANGLE);
-    let (th, smd, via) = match s.connect {
-        Some(c) => {
-            let c = connect_of(c, angle);
-            (c, c, c)
-        }
-        None => (th, smd, via),
-    };
+    let general = land_styles(b, p, None);
+    let [th, smd, via] = general;
     let hatch = match s.fill {
         PourFill::Hatched {
             track_width,
@@ -1790,10 +1720,20 @@ pub fn pour_opts(b: &Board, p: &tr_model::Polygon) -> PourOpts {
         _ => None,
     };
     PourOpts {
-        connect: th,
-        smd_connect: smd,
-        via_connect: via,
-        relief_angle: angle,
+        connect: th.connect,
+        smd_connect: smd.connect,
+        via_connect: via.connect,
+        relief_angles: ReliefAngles {
+            pad: th.angle,
+            smd: smd.angle,
+            via: via.angle,
+        },
+        auto_spokes: AutoSpokes {
+            pad: th.auto,
+            smd: smd.auto,
+            via: via.auto,
+        },
+        by_component: component_lands(b, p, general),
         spoke_frame: SPOKE_FRAME,
         spoke_origin: SPOKE_ORIGIN,
         zero_width: POUR_ZERO_WIDTH_RELIEF,
@@ -1917,8 +1857,8 @@ pub fn pour_all(g: &mut GeomBoard, b: &mut tr_model::BoardBuilder, rule: &dyn Cl
     }
 }
 
-/// The area a polygon may pour into: its outline ∩ board outline − board
-/// cut-outs − polygon cut-out regions on its layer − keepouts that restrict
+/// The area a polygon may pour into: its outline ∩ board outline
+/// (see [`Board::pours_pass_edge`]) − board cut-outs − polygon cut-out regions on its layer − keepouts that restrict
 /// pours on its layer.
 pub fn zone_of(b: &Board, p: &tr_model::Polygon, tol: Coord) -> Zone {
     zone_of_slits(b, p, tol, OUTLINE_SLITS)
@@ -1938,7 +1878,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    let edge = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
+    let edge = edge_distance(edge_clearance_for(b, p.net, p.layer, Some("Polygon")));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
@@ -1951,7 +1891,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // circumscribed N-gon of the rule (`boolean::ngon_erode`), as RefEDA does
     // (main's R3 corpus comparison, run 15): straight edges then keep between
     // the rule and rule / cos(π/N) (≤ rule + tol) depending on direction.
-    if !b.outline().is_empty() {
+    if !b.outline().is_empty() && (edge > 0 || !b.pours_pass_edge()) {
         let d = edge + slack + arc_extra(b.outline());
         let o = if edge > 0 {
             boolean::ngon_erode(&poly(b.outline()), d, tol)
@@ -1960,11 +1900,12 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         };
         z = boolean::intersection(&z, &o);
     }
+    let cut_edge = edge_distance(crate::pour_edge::cutout_gap(b, p, edge));
     let mut cut: Vec<Shapes> = b
         .board_cutouts()
         .map(|(_, c)| {
-            if edge > 0 {
-                boolean::ngon_dilate(&poly(c), edge + slack + arc_extra(c), tol)
+            if cut_edge > 0 {
+                boolean::ngon_dilate(&poly(c), cut_edge + slack + arc_extra(c), tol)
             } else {
                 boolean::inflated_area(&poly(c), arc_extra(c).max(boolean::GRID), tol)
             }
@@ -1972,7 +1913,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         .collect();
     // zero-area contour parts (outline slits / spikes, flat cut-outs) are
     // lost by the overlay but measured by the board-edge check (run 24)
-    let lost_hw = |c: &Contour| {
+    let lost_hw = |c: &Contour, edge: Coord| {
         if edge > 0 {
             edge + slack + arc_extra(c)
         } else {
@@ -1983,7 +1924,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(b.outline(), tol),
             true,
-            lost_hw(b.outline()),
+            lost_hw(b.outline(), edge),
             tol,
         ));
     }
@@ -1991,7 +1932,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         cut.extend(boolean::lost_contour_edges(
             &ring_of(c, tol),
             false,
-            lost_hw(c),
+            lost_hw(c, cut_edge),
             tol,
         ));
     }
@@ -2043,7 +1984,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // keep-out flag their own layer), grown by the clearance rule between the
     // pour and the keep-out object (main's R3 RefEDA DRC finding 1, §6v)
     for (s, kind, comp) in keepout_prims(b, p.layer) {
-        let gap = keepout_gap(b, p, kind, comp);
+        let gap = bounded_gap(keepout_gap(b, p, kind, comp));
         cut.push(boolean::inflated(&s, gap + slack, tol, true));
     }
     if !cut.is_empty() {
@@ -2082,7 +2023,7 @@ pub fn keepout_ids(b: &Board) -> std::collections::BTreeSet<u64> {
     s.extend(
         b.regions()
             .iter()
-            .filter(|t| t.kind == RegionKind::Copper && is_keepout_for(t.layer, &t.flags, None))
+            .filter(|t| t.kind.rules_as_copper() && is_keepout_for(t.layer, &t.flags, None))
             .map(|t| t.id.0),
     );
     s
@@ -2101,70 +2042,42 @@ pub fn is_keepout_prim(b: &Board, id: ObjectId) -> bool {
         return is_keepout_for(t.layer, &t.flags, None);
     }
     if let Some(t) = b.region(RegionId(id.0)) {
-        return t.kind == RegionKind::Copper && is_keepout_for(t.layer, &t.flags, None);
+        return t.kind.rules_as_copper() && is_keepout_for(t.layer, &t.flags, None);
     }
     false
 }
 
-/// Keep-out primitives restricting copper layer `on`: (shape, rule-query
-/// kind, component).
+/// Bits per [`KIND_NAMES`] code of the copper a keep-out primitive forbids. Its layer and net do not matter: copper on
+/// the net of the keep-out is no exception (measured).
+fn forbidden_kinds(flags: &tr_model::PrimFlags) -> u16 {
+    use tr_model::PrimFlags as F;
+    let mask = flags.keepout_restrictions();
+    if mask == F::KEEPOUT_ALL {
+        return u16::MAX;
+    }
+    [
+        (F::KEEPOUT_TH_PAD, 1 << 1),
+        (F::KEEPOUT_SMD_PAD, 1 << 2),
+        (F::KEEPOUT_VIA, 1 << 3),
+        (F::KEEPOUT_TRACK, 1 << 4 | 1 << 5),
+        (F::KEEPOUT_COPPER, 1 << 6 | 1 << 7 | 1 << POUR | 1 << 9),
+    ]
+    .iter()
+    .filter(|(bit, _)| mask & bit != 0)
+    .fold(0, |all, (_, kinds)| all | kinds)
+}
+
+/// Keep-out primitives a pour on copper layer `on`, solid or hatched, keeps off: (shape, rule-query kind, component).
 pub fn keepout_prims(
     b: &Board,
     on: Layer,
 ) -> Vec<(Shape, &'static str, Option<tr_model::ComponentId>)> {
-    let ko = |l: Layer, f: &tr_model::PrimFlags| is_keepout_for(l, f, Some(on));
-    let mut out = Vec::new();
-    for t in b.tracks().iter().filter(|t| ko(t.layer, &t.flags)) {
-        out.push((
-            Shape::Capsule {
-                a: t.start,
-                b: t.end,
-                hw: t.width / 2,
-            },
-            "Track",
-            t.component,
-        ));
-    }
-    for a in b.arcs().iter().filter(|t| ko(t.layer, &t.flags)) {
-        let mut sw = tr_model::units::norm_deg(a.end_angle - a.start_angle);
-        if sw == 0.0 {
-            sw = 360.0;
-        }
-        out.push((
-            Shape::Arc {
-                c: a.center,
-                radius: a.radius,
-                start_deg: a.start_angle,
-                sweep_deg: sw,
-                hw: a.width / 2,
-            },
-            "Arc",
-            a.component,
-        ));
-    }
-    for f in b.fills().iter().filter(|t| ko(t.layer, &t.flags)) {
-        let r = tr_model::Rect::new(f.corner1, f.corner2);
-        let s = Shape::Rect {
-            c: r.center(),
-            hx: (r.max.x - r.min.x) / 2,
-            hy: (r.max.y - r.min.y) / 2,
-            rot_deg: f.rotation,
-            corner: Corner::Sharp,
-        };
-        out.push((s, "Fill", f.component));
-    }
-    for r in b
-        .regions()
-        .iter()
-        .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
-    {
-        out.push((
-            Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
-            "Region",
-            r.component,
-        ));
-    }
-    out
+    keepouts(b)
+        .into_iter()
+        .filter(|k| k.layer.is_none_or(|l| l == on))
+        .filter(|k| k.forbids & (1 << POUR) != 0)
+        .map(|k| (k.shape, k.kind, k.comp))
+        .collect()
 }
 
 /// Clearance between pour `p` and a keep-out object of rule-query kind
@@ -2240,33 +2153,50 @@ pub fn keepout_gap_for(
 }
 
 /// One keep-out primitive of [`keepout_prims_all`].
-pub type KeepoutPrim = (
-    ObjId,
-    Option<Layer>,
-    Shape,
-    &'static str,
-    Option<tr_model::ComponentId>,
-);
+pub struct KeepoutPrim {
+    /// The track, arc, fill or region that is the keep-out.
+    pub id: ObjId,
+    /// Copper layer it restricts; `None` = every copper layer (Keep-Out layer).
+    pub layer: Option<Layer>,
+    /// The area it keeps free.
+    pub shape: Shape,
+    /// Rule-query kind.
+    pub kind: &'static str,
+    /// The component it belongs to, if any.
+    pub comp: Option<tr_model::ComponentId>,
+    /// Kinds of copper it forbids, a bit per code of the object kinds.
+    forbids: u16,
+    /// A named region with the keep-out flag: only pours keep clear of it.
+    named: bool,
+}
 
-/// Keep-out primitives of the board with their ids: (id, copper layer it
-/// restricts – `None` = every copper layer (Keep-Out layer), shape, rule-query
-/// kind, component).
+/// Keep-out primitives of the board. A named region with the keep-out flag is left out: pours avoid it
+/// ([`keepout_prims`]), the rule check says nothing (Q-520, measured).
 pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
+    let mut all = keepouts(b);
+    all.retain(|k| !k.named);
+    all
+}
+
+/// Every keep-out primitive of the board, the named regions too.
+fn keepouts(b: &Board) -> Vec<KeepoutPrim> {
     let on = |l: Layer| if l == Layer::KeepOut { None } else { Some(l) };
     let ko = |l: Layer, f: &tr_model::PrimFlags| is_keepout_for(l, f, None);
     let mut out = Vec::new();
     for t in b.tracks().iter().filter(|t| ko(t.layer, &t.flags)) {
-        out.push((
-            gid(t.id),
-            on(t.layer),
-            Shape::Capsule {
+        out.push(KeepoutPrim {
+            id: gid(t.id),
+            layer: on(t.layer),
+            shape: Shape::Capsule {
                 a: t.start,
                 b: t.end,
                 hw: t.width / 2,
             },
-            "Track",
-            t.component,
-        ));
+            kind: "Track",
+            comp: t.component,
+            forbids: forbidden_kinds(&t.flags),
+            named: false,
+        });
     }
     for a in b.arcs().iter().filter(|t| ko(t.layer, &t.flags)) {
         let mut sw = tr_model::units::norm_deg(a.end_angle - a.start_angle);
@@ -2280,7 +2210,15 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
             sweep_deg: sw,
             hw: a.width / 2,
         };
-        out.push((gid(a.id), on(a.layer), s, "Arc", a.component));
+        out.push(KeepoutPrim {
+            id: gid(a.id),
+            layer: on(a.layer),
+            shape: s,
+            kind: "Arc",
+            comp: a.component,
+            forbids: forbidden_kinds(&a.flags),
+            named: false,
+        });
     }
     for f in b.fills().iter().filter(|t| ko(t.layer, &t.flags)) {
         let r = tr_model::Rect::new(f.corner1, f.corner2);
@@ -2291,20 +2229,30 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
             rot_deg: f.rotation,
             corner: Corner::Sharp,
         };
-        out.push((gid(f.id), on(f.layer), s, "Fill", f.component));
+        out.push(KeepoutPrim {
+            id: gid(f.id),
+            layer: on(f.layer),
+            shape: s,
+            kind: "Fill",
+            comp: f.component,
+            forbids: forbidden_kinds(&f.flags),
+            named: false,
+        });
     }
     for r in b
         .regions()
         .iter()
-        .filter(|r| r.kind == RegionKind::Copper && ko(r.layer, &r.flags))
+        .filter(|r| r.kind.rules_as_copper() && ko(r.layer, &r.flags))
     {
-        out.push((
-            gid(r.id),
-            on(r.layer),
-            Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
-            "Region",
-            r.component,
-        ));
+        out.push(KeepoutPrim {
+            id: gid(r.id),
+            layer: on(r.layer),
+            shape: Shape::Polygon(poly_of(&r.shape, CONTOUR_TOL)),
+            kind: "Region",
+            comp: r.component,
+            forbids: forbidden_kinds(&r.flags),
+            named: r.kind == RegionKind::Named && r.flags.keepout,
+        });
     }
     out
 }
@@ -2313,13 +2261,14 @@ pub fn keepout_prims_all(b: &Board) -> Vec<KeepoutPrim> {
 /// track too close to a region on the Keep-Out layer as a clearance
 /// violation; main's R3 DRC finding, DESIGN.md §6w): every copper object of
 /// `g` against every keep-out primitive restricting its layer, with the gap
-/// of [`keepout_gap_for`]. A keep-out owned by a component is checked
-/// against that component's own copper too (RefEDA probe K1, run 45: no
+/// of [`keepout_gap_for`], for the kinds of copper the keep-out forbids. A
+/// keep-out owned by a component is checked against that component's own copper too (RefEDA probe K1, run 45: no
 /// same-component exemption); drill holes (npth, landless barrels) are not
 /// checked (probe K2: RefEDA agrees). Model `Keepout` objects (the editor's keep-outs) are
 /// checked too, for the kinds they restrict (tracks → tracks / arcs, vias,
-/// pads; pours are cut by them anyway), overlap only: `required` 0, touching
-/// the edge allowed. Violations: `a` = copper object, `b` = keep-out id.
+/// pads incl. their unplated holes, pours: a stored fill may be older than the
+/// keep-out), overlap only: `required` 0, touching the edge allowed, one
+/// violation per object and keep-out (its first layer). Violations: `a` = copper object, `b` = keep-out id.
 pub fn check_keepouts(g: &GeomBoard, b: &Board) -> Vec<crate::drc::Violation> {
     let mut kc = KeepoutChecker::new(b);
     let mut out = Vec::new();
@@ -2349,9 +2298,6 @@ struct KoItem {
 }
 /// (copper net, copper kind code, copper component, layer, keep-out table code, keep-out component)
 type KoGapKey = (Option<NetId>, u8, Option<u64>, LayerId, u8, Option<u64>);
-/// Overlap a copper object must exceed to violate a model `Keepout` (chord
-/// tolerance of the flattened shapes; touching the edge is allowed).
-const KO_OVERLAP_TOL: Coord = 10 * NM;
 type KoBox = rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f64; 2]>, u32>;
 
 /// The keep-out primitives prepared for per-object checks ([`check_keepouts`]
@@ -2366,6 +2312,7 @@ pub struct KeepoutChecker {
     /// ids of the keep-out primitives
     ids: std::collections::BTreeSet<ObjId>,
     gaps: HashMap<KoGapKey, Coord>,
+    overlap: crate::keepout_overlap::Overlap,
 }
 
 impl KeepoutChecker {
@@ -2373,23 +2320,23 @@ impl KeepoutChecker {
         use rstar::primitives::{GeomWithData, Rectangle};
         let n = b.copper_count();
         let mut items = Vec::new();
-        for (id, layer, s, kind, comp) in keepout_prims_all(b) {
-            let layers = match layer {
+        for k in keepout_prims_all(b) {
+            let layers = match k.layer {
                 None => LayerMask::all(n),
                 Some(l) => match copper_index(l, n) {
                     Some(i) => LayerMask::single(i),
                     None => continue,
                 },
             };
-            let core = crate::dist::core_of(&s, CONTOUR_TOL);
+            let core = crate::dist::core_of(&k.shape, CONTOUR_TOL);
             items.push(KoItem {
-                id,
+                id: k.id,
                 layers,
                 core,
-                shape: s,
-                kind,
-                comp,
-                kinds: u16::MAX,
+                shape: k.shape,
+                kind: k.kind,
+                comp: k.comp,
+                kinds: k.forbids,
                 exact: false,
             });
         }
@@ -2398,7 +2345,8 @@ impl KeepoutChecker {
             let r = &k.restrict;
             let kinds = if r.tracks { 1 << 4 | 1 << 5 } else { 0 }
                 | if r.vias { 1 << 3 } else { 0 }
-                | if r.pads { 1 << 1 | 1 << 2 } else { 0 };
+                | if r.pads { 1 << 1 | 1 << 2 } else { 0 }
+                | if r.pours { 1 << POUR } else { 0 };
             let mut layers = LayerMask(0);
             for l in 0..n {
                 if k.layers.contains(Layer::Copper(l), n) {
@@ -2477,6 +2425,7 @@ impl KeepoutChecker {
             reach,
             ids,
             gaps: HashMap::new(),
+            overlap: Default::default(),
         }
     }
 
@@ -2505,7 +2454,15 @@ impl KeepoutChecker {
             return;
         }
         let kc = kind_code(o);
-        for part in o.parts.iter().filter(|p| !p.npth && !p.hole) {
+        // model keep-outs this object is already reported for
+        let mut done: Vec<usize> = Vec::new();
+        let ko_tol = crate::keepout_overlap::tolerance(b, o, kc == POUR);
+        let pad = o.kind == Kind::Pad;
+        for part in o.parts.iter() {
+            let hole = part.npth || part.hole;
+            if hole && !(pad && part.npth) {
+                continue;
+            }
             let bb = part.core.bbox().inflate(self.reach);
             let env = AABB::from_corners(
                 [bb.min.x as f64, bb.min.y as f64],
@@ -2519,7 +2476,7 @@ impl KeepoutChecker {
             near.sort_unstable();
             for k in near {
                 let it = &self.items[k];
-                if it.kinds & (1 << kc) == 0 {
+                if it.kinds & (1 << kc) == 0 || (hole && !it.exact) || done.contains(&k) {
                     continue;
                 }
                 for l in part
@@ -2530,32 +2487,20 @@ impl KeepoutChecker {
                     let raw = core_dist(&part.core, &it.core);
                     let d = (raw - part.core.r - it.core.r).max(0.0);
                     if it.exact {
-                        // overlap only: penetration beyond the chord tolerance
-                        // (round cores), or a shared area (two polygon cores)
-                        let hit = if part.core.r + it.core.r > 0.0 {
-                            part.core.r + it.core.r - raw > KO_OVERLAP_TOL as f64
-                        } else {
-                            raw == 0.0 && {
-                                let pa = boolean::to_polys(&part.shape, CONTOUR_TOL, false);
-                                let x = boolean::intersection(
-                                    &pa,
-                                    &boolean::to_polys(&it.shape, CONTOUR_TOL, false),
-                                );
-                                boolean::area(&x) > (KO_OVERLAP_TOL as f64).powi(2)
-                            }
-                        };
-                        if hit {
-                            let at = core_witness_at(&part.core, &it.core, raw);
+                        let ko = (k, &it.core, &it.shape);
+                        if self.overlap.exceeds(&part.core, ko, ko_tol, raw) {
+                            done.push(k);
                             out.push(crate::drc::Violation {
                                 layer: l,
                                 a: o.id,
                                 b: it.id,
                                 actual: 0.0,
                                 required: 0,
-                                at,
+                                at: core_witness_at(&part.core, &it.core, raw),
                             });
                         }
-                        continue;
+                        // the same shapes on every layer
+                        break;
                     }
                     let key = (
                         o.net,
@@ -2691,8 +2636,8 @@ type EdgeSeg = rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f64
 /// ([`check_board_edge`] is a loop over [`EdgeChecker::check_obj`]); valid
 /// until the outline, a cut-out or a `BoardOutlineClearance` rule changes.
 pub struct EdgeChecker {
-    /// (id, ring, closed polyline core)
-    contours: Vec<(ObjId, Vec<Pt>, crate::dist::Core)>,
+    /// The outside of the board, then its cut-outs.
+    edges: Vec<BoardEdge>,
     tree: rstar::RTree<EdgeSeg>,
     outline_k: Option<usize>,
     gaps: std::collections::HashMap<(Option<NetId>, u8, u8), Coord>,
@@ -2708,34 +2653,24 @@ impl EdgeChecker {
     /// [`EdgeChecker::new`] with the probe-L1 choice given: `plane_rule =
     /// false` skips plane pieces (see [`PLANE_EDGE_RULE`]).
     pub fn with_plane_edge_rule(b: &Board, plane_rule: bool) -> Self {
-        use crate::dist::{Core, CoreKind};
         use rstar::primitives::{GeomWithData, Rectangle};
-        let mut contours: Vec<(ObjId, Vec<Pt>, Core)> = Vec::new();
-        let mut add = |id: ObjId, c: &Contour, cutout: bool| {
+        let (rings, slack) = board_edge::outside(b);
+        let outline = BoardEdge::new(OUTLINE_ID, rings, slack);
+        let cutout = |(id, c): (ObjectId, &Contour)| {
             let ring = ring_of(c, CONTOUR_TOL);
-            // the outline's zero-width slits are no board edge when pours
-            // ignore them (RefEDA probe P3 outline half, run 59)
-            let ring = if !cutout && !OUTLINE_SLITS {
-                boolean::drop_ring_spikes(&ring)
-            } else {
-                ring
-            };
             // a zero-area cut-out is no board edge (RefEDA probe P3, run 45)
-            if ring.len() < 3 || (cutout && boolean::ring_is_flat(&ring)) {
-                return;
+            if ring.len() < 3 || boolean::ring_is_flat(&ring) {
+                return None;
             }
-            let mut closed = ring.clone();
-            closed.push(ring[0]);
-            contours.push((id, ring, Core::new(CoreKind::Polyline(closed), 0.0)));
+            let slack = if c.has_arcs() { CONTOUR_TOL } else { 0 };
+            BoardEdge::new(id.0, vec![ring], slack)
         };
-        if !b.outline().is_empty() {
-            add(OUTLINE_ID, b.outline(), false);
-        }
-        for (id, c) in b.board_cutouts() {
-            add(id.0, c, true);
-        }
+        let cutouts = b.board_cutouts().filter_map(cutout);
+        let edges: Vec<BoardEdge> = outline.into_iter().chain(cutouts).collect();
         let mut segs: Vec<EdgeSeg> = Vec::new();
-        for (k, (_, ring, _)) in contours.iter().enumerate() {
+        for (k, ring) in
+            (edges.iter().enumerate()).flat_map(|(k, e)| e.rings.iter().map(move |r| (k, r)))
+        {
             for i in 0..ring.len() {
                 let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
                 let r = Rectangle::from_corners(
@@ -2745,9 +2680,9 @@ impl EdgeChecker {
                 segs.push(GeomWithData::new(r, k as u32));
             }
         }
-        let outline_k = contours.iter().position(|c| c.0 == OUTLINE_ID);
+        let outline_k = edges.iter().position(|e| e.id == OUTLINE_ID);
         EdgeChecker {
-            contours,
+            edges,
             tree: rstar::RTree::bulk_load(segs),
             outline_k,
             gaps: Default::default(),
@@ -2764,7 +2699,7 @@ impl EdgeChecker {
         o: &crate::board::Obj,
         out: &mut Vec<crate::drc::Violation>,
     ) {
-        use crate::dist::{core_dist, core_witness, point_in_rings};
+        use crate::dist::core_witness;
         use rstar::AABB;
         if !self.plane_rule && crate::plane::is_plane_id(o.id) {
             return;
@@ -2791,16 +2726,15 @@ impl EdgeChecker {
                 );
                 near.sort_unstable();
                 near.dedup();
-                for (k, (eid, ring, e)) in self.contours.iter().enumerate() {
+                for (k, edge) in self.edges.iter().enumerate() {
                     let is_outline = Some(k) == self.outline_k;
                     if near.binary_search(&k).is_err() {
                         // no edge within reach: entirely inside or outside this contour
-                        let inside = point_in_rings(rep, std::slice::from_ref(ring));
-                        if inside != is_outline {
+                        if edge.contains(rep) != is_outline {
                             out.push(crate::drc::Violation {
                                 layer: l,
                                 a: o.id,
-                                b: *eid,
+                                b: edge.id,
                                 actual: 0.0,
                                 required: gap,
                                 at: rep,
@@ -2808,19 +2742,23 @@ impl EdgeChecker {
                         }
                         continue;
                     }
-                    let raw = core_dist(c, e) - c.r;
+                    let (distance, line) = edge.nearest(c);
+                    let raw = distance - c.r;
                     // copper crossing the outline / sitting in a cut-out counts as 0
-                    let wrong_side =
-                        raw <= 0.0 || point_in_rings(rep, std::slice::from_ref(ring)) != is_outline;
+                    let wrong_side = raw <= 0.0 || edge.contains(rep) != is_outline;
                     let actual = if wrong_side { 0.0 } else { raw };
-                    if wrong_side || raw < gap as f64 - 1e-6 {
+                    let short = || {
+                        let slack = EDGE_SLACK + edge.slack + chord_slack(b, o.id, l);
+                        short_of(raw, gap, slack)
+                    };
+                    if wrong_side || short() {
                         out.push(crate::drc::Violation {
                             layer: l,
                             a: o.id,
-                            b: *eid,
+                            b: edge.id,
                             actual,
                             required: gap,
-                            at: core_witness(c, e),
+                            at: core_witness(c, line),
                         });
                     }
                 }
@@ -3030,12 +2968,17 @@ fn model_shapes<'a>(it: impl Iterator<Item = &'a Vec<Vec<boolean::IP>>>) -> Vec<
 
 /// Geometry rings of model shapes, exactly as [`sync`] reads them.
 fn shape_rings(v: &[tr_model::Shape]) -> Vec<Vec<Pt>> {
-    let mut out = Vec::new();
-    for s in v {
-        out.push(ring_of(&s.outer, CONTOUR_TOL));
-        out.extend(s.holes.iter().map(|h| ring_of(h, CONTOUR_TOL)));
+    v.iter().flat_map(piece_rings).collect()
+}
+
+/// Rings of one piece of a fill, in the order connectivity reads them by. A piece without a corner (a damaged file) is
+/// no copper.
+fn piece_rings(s: &tr_model::Shape) -> Vec<Vec<Pt>> {
+    if s.outer.vertices.is_empty() {
+        return Vec::new();
     }
-    out
+    let holes = rings_of(&s.holes, CONTOUR_TOL);
+    crate::conn_pieces::orient(ring_of(&s.outer, CONTOUR_TOL), holes)
 }
 
 /// The polygon fields a pour depends on (everything but the fill).
@@ -3395,6 +3338,8 @@ impl PourCache {
                     net: p.net,
                     clearance: None,
                     connect: None,
+                    connect_detail: Default::default(),
+                    layer_connects: Default::default(),
                     comp: None,
                     pin: None,
                     smd: false,
@@ -3512,8 +3457,18 @@ impl PourCache {
                     });
                     continue;
                 }
-                ObjKind::Net | ObjKind::NetClass | ObjKind::DiffPair | ObjKind::Component => {
+                ObjKind::Net | ObjKind::NetClass | ObjKind::DiffPair => {
                     ctx_changes.push((id, kind))
+                }
+                ObjKind::Component => {
+                    ctx_changes.push((id, kind));
+                    // a new or renamed component: another connect rule may name it now
+                    let stale = |(pid, tp): (&u64, &crate::tiled::TiledPour)| {
+                        let p = b.board().polygon(PolygonId(*pid))?;
+                        let now = lands_of_component(b.board(), p, id.0);
+                        (now.as_ref() != tp.opts.by_component.get(&id.0)).then_some(*pid)
+                    };
+                    work.full.extend(self.pours.iter().filter_map(stale));
                 }
                 _ => {}
             }

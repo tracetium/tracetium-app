@@ -8,7 +8,10 @@ use tr_pdn_ac::{
     PlacedRegulator, PlanePair, Port, Regulator, Site, Spreading, Sweep, SweepRange,
     TargetImpedance, ZPoint, RELATIONS,
 };
-use tr_pdn_report::{html, html_with_impedance, LimitBasis, RailImpedance};
+use tr_pdn_report::{
+    html, html_with_impedance, impedance_file_name, impedance_html, LimitBasis, PageAbout,
+    RailImpedance,
+};
 
 use crate::report::{confirmed, info, key, problem, result, row, section, ESTIMATE};
 
@@ -135,7 +138,7 @@ impl Rail {
     }
 
     fn page(&self) -> String {
-        html_with_impedance(&problem(), &result(), &confirmed(), &[self.view()])
+        html_with_impedance(&problem(), &result(), &confirmed(), &[self.view()], &[])
     }
 }
 
@@ -186,8 +189,24 @@ fn x_of(f: f64) -> f64 {
 #[test]
 fn without_a_rail_the_page_is_the_same_byte_for_byte() {
     let dc = html(&problem(), &result(), &info());
-    assert_eq!(dc, html_with_impedance(&problem(), &result(), &info(), &[]));
+    assert_eq!(
+        dc,
+        html_with_impedance(&problem(), &result(), &info(), &[], &[])
+    );
     assert!(!dc.contains("mpedance"));
+}
+
+/// An outdated result is not shown, and the page says so, with or without another rail.
+#[test]
+fn a_rail_left_out_is_named() {
+    let old = ["VCC <1>".to_string()];
+    let rail = Rail::new(two_capacitors());
+    for rails in [vec![], vec![rail.view()]] {
+        let page = html_with_impedance(&problem(), &result(), &confirmed(), &rails, &old);
+        let part = impedance(&page);
+        assert!(part.contains("Not in this report: VCC &lt;1&gt;."));
+        assert_eq!(part.contains("Seen from"), !rails.is_empty());
+    }
 }
 
 #[test]
@@ -386,6 +405,7 @@ fn a_proposal_that_reaches_the_target_says_so_with_its_reasons() {
     let page = rail.page();
     let part = impedance(&page);
     assert!(part.contains(&format!("Proposed capacitors ({})", proposal.added.len())));
+    assert!(part.contains("stands the voltage is not checked"));
     assert!(proposal.met);
     assert!(part.contains(
         "With these capacitors |Z| stays at or below 82.50 mΩ from 10 kHz to 50 MHz, highest "
@@ -644,4 +664,42 @@ fn names_cannot_add_markup_and_nothing_is_loaded() {
     for word in ["http:", "https:", "<link", "url("] {
         assert!(!bad.contains(word), "{word}");
     }
+}
+
+/// The page without a voltage drop has the same section and nothing that needs a result of the drop.
+#[test]
+fn the_impedance_has_a_page_of_its_own() {
+    let mut rail = Rail::new(two_capacitors());
+    rail.assumptions = vec!["C1 < C2".into()];
+    rail.target = Some((
+        volts_and_amperes(),
+        LimitBasis::Estimate {
+            reason: "typical".into(),
+        },
+    ));
+    let about = PageAbout {
+        board: "A & B.PcbDoc",
+        project: "",
+        date: "2026-01-02 03:04",
+        version: "1.2",
+    };
+    let page = impedance_html(&about, &[rail.view()], &[]);
+    assert!(page.starts_with("<!DOCTYPE html>") && page.ends_with("</body></html>\n"));
+    assert!(page.contains("<h1>Impedance – A &amp; B.PcbDoc</h1>"));
+    assert!(page.contains(tr_pdn_report::NOT_MEASURED));
+    assert!(!page.contains("<th>Project</th>"));
+    let heads: Vec<&str> = page
+        .split("<h2>")
+        .skip(1)
+        .filter_map(|p| p.split("</h2>").next())
+        .collect();
+    assert_eq!(heads, ["Impedance", "Assumptions (2)", "Version"]);
+    let list = section(&page, "Assumptions (2)");
+    assert!(list.contains("Impedance of net:1 at U1</td><td>C1 &lt; C2"));
+    assert!(list.contains("target (estimate)"));
+    // the same section as on the page of the voltage drop, but for the name of the net
+    let own = impedance(&page).replace("net:1", "P3V3");
+    assert_eq!(own, impedance(&rail.page()));
+    let name = impedance_file_name("boards/Main.PcbDoc");
+    assert_eq!(name, "Impedance - Main.html");
 }

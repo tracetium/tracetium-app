@@ -5,7 +5,9 @@
 //! * "Nets with no driving source" – input pins but no output / IO / open collector / open emitter / power / Hi-Z pin
 //!   and no power port on the net;
 //!
-//! * "Duplicate nets" (Q-400) – separate nets of one name, checked only where an Off Sheet Connector is on one of them.
+//! * "Sheet symbols" (Q-390, Q-418) – several top sheets, symbols and entries `Repeat(…)` that do not give what is
+//!   drawn ([`Netlist::placing_notes`]).
+//! * "Duplicate nets" (Q-400, Q-390) – separate nets of one name ([`crate::same_name`]).
 //!   The number of this type in the project file is not known, so it is always an error (level UNVERIFIED).
 //! * "Off-grid object" (R20261103T0108) – a part, net label or directive (parameter set) whose location is off its
 //!   sheet's snap grid (text frames are not checked); matches the reference's 139 findings on a corpus project exactly.
@@ -290,7 +292,14 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
             .iter()
             .filter(|p| p.electrical == Some(PinElectrical::Input))
             .count();
-        if inputs > 0 && n.pins.len() == 1 {
+        // MEASURED for hidden power pins (the only kind measured): nothing about its one pin when that is a hidden
+        // pin. UNVERIFIED for a hidden pin of another electrical type; it is treated the same.
+        let hidden = |p: &crate::PinRef| {
+            let sheet = sheets.iter().find(|(doc, _)| *doc == p.sheet);
+            let pin = sheet.zip(p.object).and_then(|((_, sh), o)| sh.get(o));
+            pin.is_some_and(|o| o.hidden)
+        };
+        if inputs > 0 && n.pins.len() == 1 && !hidden(&n.pins[0]) {
             v.push(Violation {
                 kind: "Nets containing floating input pins",
                 level: default_level(10),
@@ -326,7 +335,7 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
             });
         }
     }
-    for (name, nets) in crate::off_sheet::clashes(&nl.nets) {
+    for (name, nets) in crate::same_name::nets_of_one_name(nl) {
         let mut places = Vec::new();
         for n in &nets {
             let names: Vec<&str> = n.identifiers.iter().map(|(_, t)| t.as_str()).collect();
@@ -335,10 +344,16 @@ pub fn check_with(nl: &Netlist, sheets: &[(&str, &Sheet)], levels: &Levels) -> V
         v.push(Violation {
             kind: "Duplicate nets",
             level: 2,
-            text: crate::off_sheet::clash_text(name, nets.len()),
+            text: crate::same_name::text(name, &nets),
             places,
         });
     }
+    v.extend(nl.placing_notes.iter().map(|(level, note)| Violation {
+        kind: "Sheet symbols",
+        level: *level as _,
+        text: note.clone(),
+        places: Vec::new(),
+    }));
     v.extend(off_grid(sheets, levels.of(0, default_level(0))));
     // project levels for the net checks (reference kinds 13 / 10 / 9); a level of 0 drops the type
     v.retain_mut(|x| {
@@ -429,7 +444,7 @@ fn io_col(io: &str, entry: bool) -> usize {
 /// ERC on two corpus projects (spec = the legacy prototype W14 slice 2, our own code):
 /// * pairs are evaluated inside a SHEET-LOCAL net: wire islands, joined on that sheet by net labels of the same text,
 ///   by ports when the project allows port net names (`AllowPortNetNames=1`: a port joins the net label of its name),
-///   and project-wide by power ports of the same text;
+///   and project-wide by power ports of the same text (in Strict Hierarchical scope only on their sheet, Q-390);
 /// * one violation per such net, listing every object that takes part in a reported pair;
 /// * plus pin–pin pairs of one compiled net that sit in different sheet-local nets (joined through ports / entries) –
 ///   one violation per compiled net.
@@ -442,6 +457,7 @@ pub fn connection_problems(
     sheets: &[(&str, &Sheet)],
     prj_text: &str,
 ) -> Vec<Violation> {
+    use crate::hidden_pins::same_case;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use tr_model::sch::SchKind;
     use tr_model::units::Point;
@@ -455,8 +471,13 @@ pub fn connection_problems(
         Wire(usize, usize),
         Point(usize, i64, i64),
         Label(usize, String),
-        Power(String),
+        /// The sheet of a local power port; `None` = the port joins every sheet.
+        Power(Option<usize>, String),
+        /// A net that hidden pins name, in [`same_case`]; the sheet as for a power port.
+        Hidden(Option<usize>, String),
     }
+    let local_power = crate::stored_hierarchy_mode(prj_text).and_then(crate::Scope::of_stored)
+        == Some(crate::Scope::StrictHierarchical);
     let mut par: HashMap<Key, Key> = HashMap::new();
     fn find(par: &mut HashMap<Key, Key>, k: &Key) -> Key {
         let mut k = k.clone();
@@ -477,6 +498,15 @@ pub fn connection_problems(
             par.insert(ra, rb);
         }
     }
+    let named_by_hidden_pins: BTreeSet<Key> = sheets
+        .iter()
+        .enumerate()
+        .flat_map(|(si, (_, sh))| {
+            let pins = sh.of_kind(SchKind::Pin).filter(|p| p.hidden);
+            let nets = pins.filter_map(|p| crate::hidden_pins::net(sh, p));
+            nets.map(move |net| Key::Hidden(local_power.then_some(si), same_case(net)))
+        })
+        .collect();
     // (key, object name, matrix column)
     let mut objs: Vec<(Key, String, usize)> = Vec::new();
     // the sheet object behind `objs[i]` (same index)
@@ -523,7 +553,12 @@ pub fn connection_problems(
         }
         for o in sh.power_ports() {
             let k = raw(&mut isl, o.location);
-            union(&mut par, &k, &Key::Power(o.text.clone()));
+            let on = local_power.then_some(si);
+            union(&mut par, &k, &Key::Power(on, o.text.clone()));
+            let hidden = Key::Hidden(on, same_case(&o.text));
+            if named_by_hidden_pins.contains(&hidden) {
+                union(&mut par, &k, &hidden);
+            }
         }
         for c in sh.of_kind(SchKind::Component) {
             let des = sh
@@ -535,7 +570,21 @@ pub fn connection_problems(
                 .children(c.id)
                 .filter(|o| o.kind == SchKind::Pin && sh.child_visible(o))
             {
-                let k = raw(&mut isl, p.pin_end());
+                // (a KiCad project has no matrix and does not come here)
+                let k = match crate::hidden_pins::net(sh, p) {
+                    _ if !p.hidden => raw(&mut isl, p.pin_end()),
+                    None => continue, // on no net
+                    Some(net) => {
+                        let net = same_case(net);
+                        let key = Key::Hidden(local_power.then_some(si), net.clone());
+                        for o in sh.of_kind(SchKind::NetLabel) {
+                            if same_case(&o.text) == net {
+                                union(&mut par, &key, &Key::Label(si, o.text.clone()));
+                            }
+                        }
+                        key
+                    }
+                };
                 objs.push((k, format!("Pin {des}-{}", p.text), pin_col(p.electrical)));
                 obj_place.push(child_place(doc, sh, p.id));
             }

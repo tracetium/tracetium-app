@@ -236,6 +236,116 @@ fn corpus_parts_rebuilt_as_new_parts_read_back_alike() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The text records of a `Data` stream as `KEY=value` lists, a pin as an empty list.
+fn raw_records(data: &[u8]) -> Vec<Vec<(String, String)>> {
+    records::split_raw(data)
+        .unwrap()
+        .iter()
+        .map(|(kind, r)| match kind {
+            0 => records::parse_props(&r[4..])
+                .0
+                .into_iter()
+                .map(|(k, v)| (k.to_ascii_uppercase(), v))
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// The Comment record of a part with nothing drawn is, key for key, the measured one: comment set, a
+/// text starting with `=`, and not set (`*`).
+#[test]
+fn the_comment_of_a_part_is_written_as_measured_right_after_the_designator() {
+    let d = dir("comment");
+    let p = sample(&d);
+    let before = std::fs::read(&p).unwrap();
+    for (name, comment, stored) in [
+        ("C1", "Q329 comment", "Q329 comment"),
+        ("C2", "=Value", "=Value"),
+        ("C3", "", "*"),
+        ("C4", " * ", "*"),
+    ] {
+        let objs = vec![
+            ldo_objects().remove(0),
+            ldo_objects().remove(2),
+            schlib::comment_object(comment),
+        ];
+        schlib::add_schlib_component_with_objects(Some(&p), &p, name, "", &objs).unwrap();
+        let bytes = std::fs::read(&p).unwrap();
+        let recs = raw_records(&stream(&bytes, &format!("/{name}/Data")));
+        assert_eq!(recs.len(), 3, "{name}");
+        assert_eq!(recs[1][0], ("RECORD".into(), "34".into()), "{name}");
+        let mut want = vec![
+            ("RECORD", "41"),
+            ("INDEXINSHEET", "-1"),
+            ("OWNERPARTID", "-1"),
+            ("LOCATION.X", "-5"),
+            ("LOCATION.Y", "-15"),
+            ("COLOR", "8388608"),
+            ("FONTID", "1"),
+        ];
+        want.extend([("TEXT", stored), ("NAME", "Comment")]);
+        let (uid, rest) = recs[2].split_last().unwrap();
+        let rest: Vec<(&str, &str)> = rest.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(rest, want, "{name}");
+        assert_eq!(uid.0, "UNIQUEID");
+        assert!(uid.1.len() == 8 && uid.1.chars().all(|c| c.is_ascii_uppercase()));
+        // the part that was in the library keeps its bytes
+        assert!(stream(&bytes, "/RES/Data") == stream(&before, "/RES/Data"));
+        let lib = schlib::read_schlib_bytes(&bytes).unwrap();
+        let c = lib.iter().find(|c| c.name == name).unwrap();
+        let o = &c.objects[2];
+        assert_eq!(
+            (o.kind, o.name.as_str(), o.text.as_str(), o.hidden),
+            (SchKind::Parameter, "Comment", stored, false)
+        );
+        assert_eq!(o.owner.map(|w| w.0), Some(0));
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Editing another object of the part keeps the Comment record byte for byte, `IndexInSheet` included.
+#[test]
+fn an_unedited_comment_record_keeps_its_bytes_when_the_part_is_saved() {
+    let d = dir("comment_keep");
+    let p = d.join("Proj.SchLib");
+    let mut objs = ldo_objects();
+    objs.insert(3, schlib::comment_object("LDO 3.3V"));
+    objs[5].props.set("OwnerIndex", "4");
+    schlib::add_schlib_component_with_objects(None, &p, "LDO3", "", &objs).unwrap();
+    let before = std::fs::read(&p).unwrap();
+    let c = schlib::read_schlib_bytes(&before).unwrap().remove(0);
+    let edits: Vec<LibEdit> = c
+        .objects
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let mut e = LibEdit {
+                props: o.props.clone(),
+                record: Some(i),
+                untouched: o.kind != SchKind::Designator,
+            };
+            if o.kind == SchKind::Designator {
+                e.props.set("Text", "IC?");
+            }
+            e
+        })
+        .collect();
+    schlib::write_schlib_component(&before, &c, &edits, &p).unwrap();
+    let after = std::fs::read(&p).unwrap();
+    let comment = |bytes: &[u8]| -> Vec<u8> {
+        let data = stream(bytes, "/LDO3/Data");
+        let recs = records::split_raw(&data).unwrap();
+        let r = recs
+            .iter()
+            .find(|(k, r)| *k == 0 && r[4..].starts_with(b"|RECORD=41|INDEXINSHEET=-1|"));
+        r.expect("the comment record").1.to_vec()
+    };
+    assert!(comment(&before) == comment(&after));
+    assert!(before != after);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn a_new_library_never_overwrites_an_existing_file() {
     let d = dir("exists");
@@ -330,4 +440,186 @@ fn a_failed_self_check_leaves_the_library_as_it_was() {
     assert_eq!(std::fs::read(&p).unwrap(), before);
     assert!(!d.join("Sample.SchLib.tmp").exists());
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Every body graphic of a new part says that it is one (Q-452), else a click on it selects the graphic, not the part.
+#[test]
+fn the_body_graphics_of_a_new_part_are_marked_as_its_body() {
+    let d = dir("body");
+    let path = d.join("Body.SchLib");
+    let mut objects = ldo_objects();
+    let mut line =
+        tr_io_refeda::schdoc::new::lib_line(Point::mil(0.0, 0.0), Point::mil(100.0, 0.0));
+    tr_io_refeda::schdoc::sync_props(&mut line);
+    objects.insert(2, edit(line.props));
+    // the implementation list moved by one record
+    objects[5].props.set("OwnerIndex", "4");
+    schlib::add_schlib_component_with_objects(None, &path, "LDO3", "", &objects).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let data = stream(&bytes, "/LDO3/Data");
+    let raw = String::from_utf8_lossy(&data).into_owned();
+    for start in ["|RECORD=14|", "|RECORD=13|"] {
+        assert!(
+            raw.contains(&format!("{start}ISNOTACCESIBLE=T|OWNERPARTID=1|")),
+            "{raw}"
+        );
+    }
+
+    // a pin, the designator and the models are no body
+    assert_eq!(raw.matches("ISNOTACCESIBLE").count(), 2);
+}
+
+/// Q-488: a library of many parts: header list, `Weight` and fonts, read here record by record; a part that cannot be
+/// stored is named and the others stay.
+#[test]
+fn a_library_of_many_parts_in_one_write() {
+    use tr_io_refeda::schlib_build::{replace_library, schlib_of_parts, storable_name, NewPart};
+    let part = |name: &str, objects: Vec<LibEdit>| NewPart {
+        name: name.into(),
+        description: format!("{name} text"),
+        objects,
+    };
+    let mut off_grid = ldo_objects();
+    for o in &mut off_grid {
+        if o.props.get("RECORD") == Some("2") {
+            o.props.set("Location.X_Frac", "5");
+        }
+    }
+    let parts = [
+        part("B1", ldo_objects()),
+        part("OFF", off_grid),
+        part("A2", ldo_objects()),
+    ];
+    let font = |name: &str, size: u16| tr_model::sch::SchFont {
+        name: name.into(),
+        size,
+        bold: size == 14,
+        italic: false,
+        underline: false,
+        rotation: 0,
+    };
+    let built = schlib_of_parts(&parts, &[font("Arial", 10), font("Courier New", 14)]).unwrap();
+    let [(1, why)] = built.left_out.as_slice() else {
+        panic!("{:?}", built.left_out)
+    };
+    assert!(why.contains("grid"), "{why}");
+
+    let mut cf = cfb::CompoundFile::open(std::io::Cursor::new(&built.bytes)).unwrap();
+    let mut read = |name: &str| {
+        let mut d = Vec::new();
+        std::io::Read::read_to_end(&mut cf.open_stream(name).unwrap(), &mut d).unwrap();
+        d
+    };
+    let header = records::parse_props(&read("/FileHeader")[4..]);
+    let stored = ldo_objects().len();
+    let expected = [
+        ("CompCount", "2".to_string()),
+        ("LibRef0", "B1".into()),
+        ("LibRef1", "A2".into()),
+        ("CompDescr1", "A2 text".into()),
+        ("Weight", (2 * stored).to_string()),
+        ("FontIdCount", "2".into()),
+        ("FontName2", "Courier New".into()),
+        ("Size2", "14".into()),
+        ("Bold2", "T".into()),
+    ];
+    for (k, v) in expected {
+        assert_eq!(header.get(k), Some(v.as_str()), "{k}");
+    }
+    assert_eq!(header.get("LibRef2"), None);
+    for name in ["B1", "A2"] {
+        let data = read(&format!("/{name}/Data"));
+        assert_eq!(records::split_raw(&data).unwrap().len(), stored);
+    }
+    assert!(schlib_of_parts(&parts[1..2], &[]).is_err());
+
+    // the same parts give the same streams again, and every part is stored as in a library of its own
+    let fonts = [font("Arial", 10), font("Courier New", 14)];
+    let streams = |bytes: &[u8]| {
+        let mut c = cfb::CompoundFile::open(std::io::Cursor::new(bytes)).unwrap();
+        let of_file: Vec<_> = c.walk().filter(|e| e.is_stream()).collect();
+        let mut all = std::collections::BTreeMap::new();
+        for e in of_file {
+            let mut d = Vec::new();
+            std::io::Read::read_to_end(&mut c.open_stream(e.path()).unwrap(), &mut d).unwrap();
+            all.insert(e.path().to_string_lossy().replace('\\', "/"), d);
+        }
+        all
+    };
+    // each write makes new unique ids
+    let streams = |bytes: &[u8]| {
+        let mut all = streams(bytes);
+        for d in all.values_mut() {
+            let key = b"|UniqueID=";
+            let at: Vec<_> = (0..d.len()).filter(|i| d[*i..].starts_with(key)).collect();
+            for i in at {
+                d[i + key.len()..][..8].fill(b'?');
+            }
+        }
+        all
+    };
+    let file = streams(&built.bytes);
+    assert_eq!(
+        streams(&schlib_of_parts(&parts, &fonts).unwrap().bytes),
+        file
+    );
+    for p in [&parts[0], &parts[2]] {
+        let one = schlib_of_parts(std::slice::from_ref(p), &fonts).unwrap();
+        let stream = format!("/{}/Data", p.name);
+        assert_eq!(streams(&one.bytes)[&stream], file[&stream], "{stream}");
+    }
+
+    // names: what a storage cannot be called, its length, and the streams a library has itself
+    let taken = ["Res".to_string()];
+    for (name, stored) in [
+        ("RES", "RES_2"),
+        ("a/b:c", "a_b_c"),
+        ("storage", "storage_2"),
+        ("  ", "Component"),
+        ("..", "__"),
+    ] {
+        assert_eq!(storable_name(name, &taken), stored);
+    }
+    // the names the library file keeps for itself: a component called so is stored under another one, not left out
+    for name in ["FileHeader", "library", "SectionKeys", "FileVersionInfo"] {
+        assert_eq!(storable_name(name, &[]), format!("{name}_2"));
+    }
+    let long = "x".repeat(40);
+    let first = storable_name(&long, &[]);
+    let second = storable_name(&long, std::slice::from_ref(&first));
+    assert_eq!((first.len(), second.len()), (31, 31));
+    assert!(second.ends_with("x_2"));
+    // a storage name counts UTF-16 units: 31 of them are 15 of these characters
+    assert_eq!(
+        storable_name(&"\u{1F600}".repeat(18), &[]).chars().count(),
+        15
+    );
+    // the file compares in capitals, where the micro sign and the Greek letter are one
+    let micro = storable_name("C10\u{b5}F", &[]);
+    assert_eq!(
+        storable_name("C10\u{3bc}F", std::slice::from_ref(&micro)),
+        "C10\u{3bc}F_2"
+    );
+    let both = [
+        part(&micro, ldo_objects()),
+        part("C10\u{3bc}F_2", ldo_objects()),
+    ];
+    assert!(schlib_of_parts(&both, &[]).unwrap().left_out.is_empty());
+    // a pin text that the binary record cannot hold is a short reason
+    let mut omega = ldo_objects();
+    for o in &mut omega {
+        if o.props.get("RECORD") == Some("2") {
+            o.props.set("Name", "\u{3a9}");
+        }
+    }
+    let e = schlib_of_parts(&[part("OHM", omega)], &[])
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("cannot hold") && e.len() < 200, "{e}");
+
+    // an existing file is changed as a whole
+    let path = dir("many").join("Old.SchLib");
+    std::fs::write(&path, b"old").unwrap();
+    replace_library(&path, &built.bytes).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), built.bytes);
 }

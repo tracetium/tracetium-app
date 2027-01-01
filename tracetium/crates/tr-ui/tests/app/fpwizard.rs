@@ -166,7 +166,8 @@ fn batch_csv_import_adds_the_good_rows() {
     let csv = dir.join("wizard_batch.csv");
     std::fs::write(
         &csv,
-        "Chip2PinSM,,,,,,,,,,,,\nFootprintName,FootprintDescription,Lmin,Lmax,Wmin,Wmax,Tmin,Tmax,Amin,Amax,PackageType,PolarityPin,DensityLevel\nE2B_R0603,,1.5,1.7,0.7,0.9,0.2,0.5,,0.5,R,,N\nE2B_C0402,,0.95,1.05,0.45,0.55,0.15,0.35,,0.4,C,,M\nBAD,,1.7,1.5,0.7,0.9,0.2,0.5,,0.55,R,,N\n",
+        // with the UTF-8 mark, as a spreadsheet saves it
+        "\u{feff}Chip2PinSM,,,,,,,,,,,,\nFootprintName,FootprintDescription,Lmin,Lmax,Wmin,Wmax,Tmin,Tmax,Amin,Amax,PackageType,PolarityPin,DensityLevel\nE2B_R0603,,1.5,1.7,0.7,0.9,0.2,0.5,,0.5,R,,N\nE2B_C0402,,0.95,1.05,0.45,0.55,0.15,0.35,,0.4,C,,M\nBAD,,1.7,1.5,0.7,0.9,0.2,0.5,,0.55,R,,N\n",
     )
     .unwrap();
     let mut h = open_library(&prj);

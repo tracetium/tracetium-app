@@ -70,7 +70,7 @@ pub(super) fn set_parameter(app: &mut TracetiumApp, args: &Value) -> ToolResult 
             if comment {
                 return Err(ToolError::new(
                     "invalid",
-                    "The Comment of a part is not removed (Properties has no ✕ for it)",
+                    "The Comment of a part is not removed (Properties has no delete button for it)",
                 )
                 .hint("set value \"\" to empty it"));
             }
@@ -81,11 +81,10 @@ pub(super) fn set_parameter(app: &mut TracetiumApp, args: &Value) -> ToolResult 
             label = "Remove Parameter".to_string();
         }
         Some((pid, _, old, was_visible)) => {
-            if value.is_some() && tr_ui::place::parameter_locked(&ed.sheet, pid) {
-                return Err(ToolError::new(
-                    "invalid",
-                    tr_ui::place::locked_reason(&name),
-                ));
+            if let Some(p) = ed.sheet.get(pid).filter(|p| p.value_locked()) {
+                if value.is_some() {
+                    return Err(ToolError::new("invalid", tr_ui::place::locked_reason(p)));
+                }
             }
             let Some(l) = tr_ui::place::change_parameter(ed, pid, value, visible) else {
                 return Err(ToolError::new(

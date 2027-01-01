@@ -401,10 +401,6 @@ fn pair_radius_minimum_keeps_exactly_one_micrometre_of_margin() {
         assert_eq!(expected, half_span + 100_000);
         let actual = tr_ui::PairPrefs::min_radius(&style);
         assert_eq!(actual, expected, "width {width}, gap {gap}");
-        // Omitting the margin or using 0.5 / 2 um must fail the same exact expectation.
-        for wrong in [half_span, half_span + 50_000, half_span + 200_000] {
-            assert_ne!(wrong, expected);
-        }
         for (stored, clamped) in [
             (expected - 1, expected),
             (expected, expected),

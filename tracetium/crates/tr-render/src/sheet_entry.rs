@@ -1,5 +1,4 @@
-//! The look of a sheet entry (record 16 on a sheet symbol; QUEUE Q-228 phase 3, owner click-through 2026-11-21:
-//! "sheet entries do not look like the reference").
+//! The look of a sheet entry (record 16 on a sheet symbol; sheet entries must look like the reference).
 //!
 //! Measured in the reference (scratch sheet of five sheet symbols: I/O type 0…3 on all four sides, Style 0…3, the
 //! four arrow kinds on Input / Bidirectional entries, colours, a harness type; vector export + captures agree,

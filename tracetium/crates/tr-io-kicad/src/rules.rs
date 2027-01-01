@@ -14,7 +14,8 @@
 //! forms other than a plain name and the `*` / `?` wildcards, the older `nets` list inside a class.
 
 use crate::num::coord_to_mm;
-use tr_model::units::Coord;
+use crate::range::MAX_COORD;
+use tr_model::units::{Coord, UNITS_PER_MM};
 use tr_model::{Board, BoardBuilder, NetId};
 
 /// One class of `net_settings.classes`: its name and the lengths it carries (key as the file spells it).
@@ -70,10 +71,22 @@ const NOT_A_LENGTH: [&str; 3] = [
 ];
 
 /// A JSON number of millimetres → internal units. The files spell 0.2 as `0.19999999999999998`: rounding to the
-/// nanometre gives the value the user typed.
-fn length(v: &serde_json::Value) -> Option<Coord> {
-    let f = v.as_f64().filter(|f| f.is_finite())?;
-    Some((f * 1e6).round() as Coord * 100)
+/// nanometre gives the value the user typed. `Ok(None)` = no number, `Err` = a number beyond [`MAX_COORD`]; `key` and
+/// `owner` name it in the sentence.
+fn length(v: &serde_json::Value, key: &str, owner: &str) -> Result<Option<Coord>, String> {
+    let Some(mm) = v.as_f64() else {
+        return Ok(None);
+    };
+    // the cast saturates, so a huge number stays beyond the limit
+    let c = ((mm * 1e6).round() as Coord).saturating_mul(100);
+    if (-MAX_COORD..=MAX_COORD).contains(&c) {
+        Ok(Some(c))
+    } else {
+        Err(format!(
+            "the project file is damaged – {key} of {owner} is {v} mm, beyond the {} mm a size is read up to",
+            MAX_COORD / UNITS_PER_MM
+        ))
+    }
 }
 
 /// Read the net classes and constraints of a project file's text.
@@ -98,7 +111,7 @@ pub fn read_project_rules(text: &str) -> Result<ProjectRules, String> {
             ) {
                 continue;
             }
-            if let (true, Some(l)) = (v.is_number(), length(v)) {
+            if let Some(l) = length(v, k, &format!("net class \"{name}\""))? {
                 values.push((k.clone(), l));
             }
         }
@@ -133,11 +146,14 @@ pub fn read_project_rules(text: &str) -> Result<ProjectRules, String> {
     }
     if let Some(r) = j["board"]["design_settings"]["rules"].as_object() {
         for (k, v) in r {
-            match length(v) {
-                Some(l) if v.is_number() && !NOT_A_LENGTH.contains(&k.as_str()) => {
-                    out.constraints.push((k.clone(), l))
-                }
-                _ => out.other_keys.push(k.clone()),
+            let l = if NOT_A_LENGTH.contains(&k.as_str()) {
+                None
+            } else {
+                length(v, k, "the board constraints")?
+            };
+            match l {
+                Some(l) => out.constraints.push((k.clone(), l)),
+                None => out.other_keys.push(k.clone()),
             }
         }
     }

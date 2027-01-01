@@ -1,5 +1,5 @@
-//! The look of a directive – a Parameter Set (record 43) and the differential-pair directive (QUEUE Q-228, owner
-//! click-through 2026-11-21: sheet objects must look like the reference).
+//! The look of a directive – a Parameter Set (record 43) and the differential-pair directive (sheet objects must
+//! look like the reference).
 //!
 //! Measured in the reference (scratch sheet with sets of both Styles at Orientation 0..3, long names, a set with a
 //! visible parameter and two differential-pair directives; read from its vector export, the captures agree). Location
@@ -25,6 +25,10 @@ use tr_model::units::{mil, Point, Rect};
 
 /// Colour of the differential pair's shadow copy (measured on a red directive).
 pub const SHADOW_RGB: (u8, u8, u8) = (0xD0, 0xA1, 0x9E);
+
+/// No directive draws its strokes, and none starts its label, farther than this from its location along X or Y, in any
+/// look and orientation: the shadow of a differential pair ends 220 mil away, and half its pen is 5.
+pub const REACH_MIL: f64 = 225.0;
 
 /// Corners of the drawn circles (a closed polygon close enough to the circle at every zoom).
 const CIRCLE_SEGMENTS: usize = 48;

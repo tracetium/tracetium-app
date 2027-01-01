@@ -204,3 +204,81 @@ fn routing_panel_shows_and_drives_the_route() {
         "routing panel gone after the tool ends"
     );
 }
+
+/// Leave Interactive Routing (Esc) and start it again.
+fn again(h: &mut Harness<'static, TracetiumApp>, at: egui::Pos2) {
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!has_text(h, "ROUTING"), "the command has ended");
+    h.hover_at(at);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::W);
+    h.run();
+    h.run();
+    assert!(has_text(h, "ROUTING"));
+}
+
+/// The settings a route without a net would use now.
+fn sizes(h: &Harness<'static, TracetiumApp>) -> (i64, i64, i64) {
+    let st = h.state();
+    let b = st.project.as_ref().unwrap().boards[DOC].as_ref().unwrap();
+    let s = st.route.as_ref().unwrap().settings(b.board(), None, 0);
+    (s.width, s.via_diameter, s.via_hole)
+}
+
+#[test]
+fn typed_sizes_are_kept_when_the_command_ends() {
+    let mut h = harness();
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let at = view.to_screen(Point::new(mil(570.0), mil(850.0)));
+    h.hover_at(at);
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::W);
+    h.run();
+    h.run();
+    let rule = sizes(&h);
+    retype(&mut h, &mm3(rule.0), "0.41mm");
+    retype(&mut h, &mm3(rule.1), "0.93mm");
+    let typed = sizes(&h);
+    assert_ne!((typed.0, typed.1), (rule.0, rule.1));
+    assert_eq!(typed.2, rule.2);
+    again(&mut h, at);
+    assert_eq!(sizes(&h), typed);
+    assert!(has_text(&h, "(User, 4)"), "the heads-up display says so");
+    // Use rule values goes back for good
+    h.get_by_label("Use rule values").click();
+    h.run();
+    again(&mut h, at);
+    assert_eq!(sizes(&h), rule);
+}
+
+/// LENGTH and the heads-up display count the route in progress, not every route since the command started.
+#[test]
+fn the_length_starts_at_zero_with_every_route() {
+    let mut h = harness();
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let at = |x: f64, y: f64| view.to_screen(Point::new(mil(x), mil(y)));
+    h.hover_at(at(570.0, 600.0));
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::W);
+    h.run();
+    let routed = |h: &Harness<'static, TracetiumApp>| h.state().route.as_ref().unwrap().routed;
+    let near = |a: i64, want: f64| (a - mil(want)).abs() < mil(10.0);
+    click(&mut h, at(570.0, 600.0), egui::PointerButton::Primary);
+    click(&mut h, at(570.0, 800.0), egui::PointerButton::Primary);
+    assert!(near(routed(&h), 200.0), "{}", routed(&h));
+    click(&mut h, at(570.0, 900.0), egui::PointerButton::Primary);
+    assert!(near(routed(&h), 300.0), "both pieces: {}", routed(&h));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(near(routed(&h), 300.0), "the finished route still shows");
+    click(&mut h, at(300.0, 900.0), egui::PointerButton::Primary);
+    assert_eq!(routed(&h), 0, "a new route");
+    click(&mut h, at(300.0, 1000.0), egui::PointerButton::Primary);
+    assert!(near(routed(&h), 100.0), "{}", routed(&h));
+    assert!(has_text(&h, &mm3(routed(&h))));
+    // Backspace takes the piece back, the length with it
+    h.key_press(egui::Key::Backspace);
+    h.run();
+    assert_eq!(routed(&h), 0);
+}

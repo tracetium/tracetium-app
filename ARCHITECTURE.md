@@ -6,6 +6,9 @@ One native Rust process (no WebView, no local HTTP server, no sidecar).
 1. **One process, one executable.** No server, no listening port, no sidecar, no embedded browser, no Python at runtime.
    Background work = threads inside the process. External programs only as optional, user-triggered tools
    (FreeCAD for MCAD round trips, ngspice for simulation) – started on demand, never required to edit.
+   The program works without a network. Its only connection: opening Help › Quick Guides… downloads the texts of the
+   guides from tracetium.com (docs/guides.md); it can be switched off there and never runs with `--mcp`.
+   Encryption is the system's own (on Linux the installed OpenSSL 3 library); no C code is compiled for it.
 2. **Rust only.** No C/C++ in the build. A C++ library via FFI only after an owner decision (fallback, e.g. OpenCascade).
 3. **Licence: MIT OR Apache-2.0** (dual, Rust convention). Consequences:
    - **Clean room.** Never read, copy or translate source code of GPL/AGPL projects – KiCad (GPL-3), AGPL format libraries,
@@ -34,11 +37,13 @@ One native Rust process (no WebView, no local HTTP server, no sidecar).
 | `tr-edit` | command pattern: every edit = command → undo/redo, transactions (drag = one transaction), dirty tracking |
 | `tr-conn` | connectivity / netlist (multi-sheet, hierarchy, harness, variants), incremental |
 | `tr-geom` | geometry: R-tree spatial index (`rstar`), polygon booleans / offsets (`i_overlay`), clearance, pour fill |
+| `tr-dim` | dimension geometry: lines, arrow heads, texts and handles of the ten board dimension kinds from the values of a record; no file or UI code |
 | `tr-io-refeda` | SchDoc / PcbDoc / PrjPcb / SchLib / PcbLib / OutJob / BomDoc read + write via OLE (`cfb`), clean room |
 | `tr-io-*` | KiCad, Eagle, PADS, Gerber import; later own open text format (owner decision later) |
 | `tr-out` | Gerber X2, NC drill, ODB++, IPC-2581, BOM, pick & place, netlists, reports, vector PDF (`krilla`), DXF |
 | `tr-check` | ERC, DRC (on demand); rule packs (house rules = optional data file) |
 | `tr-route` | interactive router: walkaround, push & shove, diff pairs, length tuning – clean room |
+| `tr-fanout` | Route menu: which tracks, arcs and vias Un-Route removes; stubs with vias for SMD pads (Fanout), every place asked of the online check through `tr_check::fit` |
 | `tr-3d` | STEP export of the board assembly (board solid + placed component STEP models, transform only – no CAD kernel); 3D view via `truck` tessellation, mesh cache (glTF) next to the library, FreeCAD conversion as fallback |
 | `tr-render` | GPU renderer (`wgpu`): one 2D pipeline for schematic + PCB (instanced primitives, tessellated polygons, text via glyph atlas), layer colours, selection/hover overlays |
 | `tr-ui` | `egui` + `egui_dock`: menus, tabs, Projects / Properties / Messages / Navigator / Components panels, dialogs, keyboard + mouse map (RefEDA behaviour, W97 spec) |

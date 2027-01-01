@@ -81,6 +81,7 @@ fn zoo() -> Zoo {
         RegionKind::PolygonCutout,
         RegionKind::BoardCutout,
         RegionKind::Cavity,
+        RegionKind::Named,
     ]
     .into_iter()
     .enumerate()
@@ -88,7 +89,7 @@ fn zoo() -> Zoo {
         let s = Shape::new(square(40.0 + 6.0 * i as f64, 5.0, 4.0));
         b.add_region(top, s, kind, None);
     }
-    b.add_cutout(square(70.0, 5.0, 4.0));
+    b.add_cutout(square(76.0, 5.0, 4.0));
     let settings = PourSettings::default();
     let poured = b.add_polygon("P1", top, square(5.0, 20.0, 10.0), Some(net), settings);
     b.polygon_mut(poured).unwrap().fill = Some(vec![Shape::new(square(5.0, 20.0, 10.0))]);
@@ -115,6 +116,9 @@ fn zoo() -> Zoo {
     b.text_mut(hidden_text).unwrap().hidden = true;
     let empty_text = b.add_text(Layer::Overlay(Side::Top), Point::mm(5.0, 48.0), mm(1.0), "");
     b.push_dimension(Dimension {
+        measured: Vec::new(),
+        arcs: Vec::new(),
+        more_texts: Vec::new(),
         layer: Layer::Mechanical(1),
         kind: 1,
         lines: vec![tr_model::DimLine {
@@ -207,6 +211,7 @@ fn drawn_kinds_are_drawn_and_file_hidden_objects_are_hidden() {
         BoardKind::PolygonCutout,
         BoardKind::BoardCutout,
         BoardKind::Cavity,
+        BoardKind::NamedRegion,
         BoardKind::Dimension,
     ] {
         let r = inv.of_kind(k);
@@ -282,7 +287,7 @@ fn objects_without_a_shape_are_counted_silent() {
 /// object and for a pour without copper, and the inventory says `placeholder`.
 #[test]
 fn objects_without_a_look_are_shown_as_placeholders() {
-    use tr_render::board::{PLACEHOLDER_KEEPOUT, PLACEHOLDER_POUR};
+    use tr_render::board::{PLACEHOLDER_KEEPOUT, PLACEHOLDER_NO_NET};
     let z = zoo();
     let inv = inventory(&z.board);
     let v = |id| inv.verdict(BoardItem::Object(id));
@@ -301,7 +306,7 @@ fn objects_without_a_look_are_shown_as_placeholders() {
     assert_eq!(inv.placeholders(), 2);
     assert_eq!(
         inv.placeholder_kinds(),
-        vec![(PLACEHOLDER_POUR, 1), (PLACEHOLDER_KEEPOUT, 1)]
+        vec![(PLACEHOLDER_NO_NET, 1), (PLACEHOLDER_KEEPOUT, 1)]
     );
     assert_eq!(inv.first_placeholder(), Some(BoardItem::Object(z.unpoured)));
     // the scene the canvas paints holds exactly these two, each on its object's layer and first vertex
@@ -319,7 +324,7 @@ fn objects_without_a_look_are_shown_as_placeholders() {
                 z.unpoured,
                 top,
                 square(35.0, 20.0, 10.0).flatten(mm(0.005))[0],
-                "unsupported: polygon pour without copper".to_string()
+                "polygon pour without net and copper".to_string()
             ),
             (
                 z.keepout,
@@ -474,6 +479,22 @@ fn every_primitive_kind_lists_its_layer() {
     assert_eq!(inv.silent(), 0);
 }
 
+/// A board or footprint made from nothing: both overlays can be drawn on, the layers without an object stay away.
+#[test]
+fn an_empty_board_offers_its_copper_and_both_overlays() {
+    let board = BoardBuilder::new(2, mm(1.6)).build();
+    let scene = tr_render::board::build_scene(&board);
+    assert_eq!(
+        scene.present_layers(),
+        [
+            Layer::Copper(0),
+            Layer::Copper(1),
+            Layer::Overlay(Side::Top),
+            Layer::Overlay(Side::Bottom),
+        ]
+    );
+}
+
 /// What the user gets: the layers are offered (layer tabs, View Configuration) in the tab order, the ones that
 /// were off by default stay off, and the scene holds each layer once, drawn from the bottom of the board up.
 #[test]
@@ -555,6 +576,9 @@ fn a_dimension_layer_is_listed_once() {
     let l = Layer::Overlay(Side::Top);
     b.add_track(l, Point::mm(2.0, 2.0), Point::mm(20.0, 2.0), mm(0.2), None);
     b.push_dimension(Dimension {
+        measured: Vec::new(),
+        arcs: Vec::new(),
+        more_texts: Vec::new(),
         layer: l,
         kind: 1,
         lines: vec![tr_model::DimLine {

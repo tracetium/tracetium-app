@@ -97,10 +97,7 @@ fn a_part_goes_into_the_projects_schlib_with_pins_designator_and_footprint() {
     );
     assert_eq!(made.designator, "U?");
     assert_eq!(made.footprint.as_deref(), Some("R0603"));
-    assert_eq!(
-        made.warnings,
-        ["comment not stored (record 41 not measured, D-106)"]
-    );
+    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
     // body 600 x 300 mil from (0, -300) to (600, 0); 300-mil pins pointing away from it
     let want = [
         ("1", "GND", Point::mil(100.0, -600.0)),
@@ -148,16 +145,29 @@ fn a_part_goes_into_the_projects_schlib_with_pins_designator_and_footprint() {
     let m = model(&objs).expect("footprint model under the implementation list");
     assert_eq!(m.props.get("ModelName"), Some("R0603"));
     assert_eq!(m.props.get("ModelDatafileEntity0"), Some("Sample.PcbLib"));
-    // condition p2-1: the description is the component description, the comment is not written anywhere
+    // the description is the component description, the comment its own parameter right after the designator, visible,
+    // where every library part has it
     let comp = &objs[0];
     assert_eq!(
         comp.props.get("ComponentDescription"),
         Some("3.3 V regulator")
     );
-    assert!(!objs
+    assert!(!comp.props.0.iter().any(|(_, v)| v == "LDO 3.3V"));
+    let at = objs
         .iter()
-        .any(|o| o.props.0.iter().any(|(_, v)| v == "LDO 3.3V")));
-    assert!(!objs.iter().any(|o| o.kind == SchKind::Parameter));
+        .position(|o| o.kind == SchKind::Designator)
+        .unwrap();
+    let comment = &objs[at + 1];
+    assert_eq!(
+        (comment.kind, comment.name.as_str(), comment.text.as_str()),
+        (SchKind::Parameter, "Comment", "LDO 3.3V")
+    );
+    assert_eq!(
+        (comment.hidden, comment.location),
+        (false, Point::mil(-50.0, -150.0))
+    );
+    let parameters = objs.iter().filter(|o| o.kind == SchKind::Parameter);
+    assert_eq!(parameters.count(), 1);
     // the library tab shows the new part, the old one still reads
     let p = app.project.as_mut().unwrap();
     let names: Vec<String> = p
@@ -170,6 +180,24 @@ fn a_part_goes_into_the_projects_schlib_with_pins_designator_and_footprint() {
     assert!(names.contains(&"RES".to_string()), "{names:?}");
     let pick = p.lib_pick["Sample.SchLib"];
     assert_eq!(names[pick], "LDO3");
+}
+
+#[test]
+fn a_part_without_a_comment_stores_the_star() {
+    let (mut app, d) = sample_app("nocomment");
+    let p = app.project.as_mut().unwrap();
+    let mut s = ldo("R0603");
+    s.comment = "  ".into();
+    s.pins.remove(0);
+    let made = p.create_lib_symbol(None, &s).unwrap();
+    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+    let objs = part(&d.join("Sample.SchLib"), "LDO3");
+    let c = objs.iter().find(|o| o.kind == SchKind::Parameter).unwrap();
+    assert_eq!(
+        (c.name.as_str(), c.text.as_str(), c.hidden),
+        ("Comment", "*", false)
+    );
+    assert_eq!(c.location, Point::mil(-50.0, -150.0));
 }
 
 #[test]
@@ -271,6 +299,9 @@ fn a_bad_spec_or_library_writes_nothing() {
     let mut s = ldo("R0603");
     s.description = "a|b".into();
     assert!(invalid(p, None, s).contains("'|'"));
+    let mut s = ldo("R0603");
+    s.comment = "a|b".into();
+    assert!(invalid(p, None, s).contains("comment \"a|b\" holds a '|'"));
     assert!(invalid(p, Some("Sample.IntLib"), ldo("R0603")).contains("not a schematic library"));
     match p.create_lib_symbol(Some("..\\Elsewhere.SchLib"), &ldo("R0603")) {
         Err(SymbolError::OutsideProject(t)) => {

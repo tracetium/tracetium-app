@@ -20,6 +20,7 @@
 //! order may hold both kinds of rows (made from the decisions of the Differences window): board rows first, then
 //! sheet rows. Sheet rows are executed as ONE undo step ("Update Schematics") per sheet.
 
+use crate::reader_notes::Part;
 use std::collections::{BTreeMap, BTreeSet};
 use tr_conn::compare::{self, SchRow, SheetProp};
 use tr_conn::sync::{
@@ -42,6 +43,8 @@ pub struct EcoFootprints {
     /// Footprints placed whose 3D bodies in the older record form were left out (footprint name → count; vias and
     /// the other bodies are placed since Q-096 phase 5).
     pub left_out: std::cell::RefCell<BTreeMap<String, usize>>,
+    /// The project's: takes what could not be read of the libraries found outside its documents.
+    pub reader_notes: crate::reader_notes::ReaderNotes,
     /// The board is a native KiCad board.
     pub kicad_board: bool,
     /// A KiCad board: its file as read, and the text of a footprint of the project's footprint libraries
@@ -78,10 +81,16 @@ impl EcoFootprints {
             dirs,
             extra: Default::default(),
             left_out: Default::default(),
+            reader_notes: Default::default(),
             kicad_board: false,
             kicad: None,
             removal_refusal: None,
         }
+    }
+
+    /// From now on only libraries are searched, not the parts of the board.
+    pub(crate) fn forget_board(&mut self) {
+        self.board = tr_model::BoardBuilder::new(2, 0).build();
     }
 
     fn lib_footprint(&self, f: &LibFootprint, library: &str) -> Footprint {
@@ -115,11 +124,9 @@ impl EcoFootprints {
             .map(|d| d.join(name))
             .find(|p| p.is_file())
             .and_then(|path| {
-                if lower.ends_with(".intlib") {
-                    tr_io_refeda::pcblib::read_intlib_footprints(&path).ok()
-                } else {
-                    tr_io_refeda::pcblib::read_pcblib(&path).ok()
-                }
+                let r = self.reader_notes.footprints(&path);
+                r.map_err(|e| self.reader_notes.add(&path, Part::Footprints, vec![e]))
+                    .ok()
             })
             .map(std::sync::Arc::new);
         self.extra.borrow_mut().insert(lower, r.clone());
@@ -227,7 +234,9 @@ impl EcoFootprints {
                 return Ok(f);
             }
         }
-        looked.push("the board".into());
+        if !self.board.components().is_empty() {
+            looked.push("the board".into());
+        }
         Err(format!(
             "footprint {name} not found (looked in: {})",
             looked.join(", ")
@@ -711,6 +720,10 @@ const COL_ACTION: f32 = 62.0;
 const COL_OBJECT: f32 = 330.0;
 const COL_DOC: f32 = 130.0;
 const COL_MARK: f32 = 46.0;
+/// Room kept for the start of the Message column and the gaps between the columns.
+const MESSAGE_START: f32 = 96.0;
+/// Least height of the notes above the rows (one line and a part of the next: it can be scrolled).
+const MIN_NOTES: f32 = 28.0;
 
 /// A grid cell of a fixed width whose content starts at the left.
 fn cell<R>(ui: &mut egui::Ui, width: f32, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -858,7 +871,7 @@ impl crate::TracetiumApp {
     }
 
     /// The footprint sources for board `board` (loads the project's footprint libraries).
-    fn eco_footprints(&mut self, board: &str) -> Option<EcoFootprints> {
+    pub(crate) fn eco_footprints(&mut self, board: &str) -> Option<EcoFootprints> {
         let p = self.project.as_mut()?;
         let lib_docs: Vec<String> = p
             .project
@@ -899,12 +912,14 @@ impl crate::TracetiumApp {
                     .iter()
                     .any(|(d, _)| file_name(d).eq_ignore_ascii_case(&name))
             {
-                if let Ok(fps) = tr_io_refeda::pcblib::read_intlib_footprints(&part_lib) {
-                    libs.push((name, std::sync::Arc::new(fps)));
+                match p.reader_notes.footprints(&part_lib) {
+                    Ok(fps) => libs.push((name, std::sync::Arc::new(fps))),
+                    Err(e) => p.reader_notes.add(&part_lib, Part::Footprints, vec![e]),
                 }
             }
         }
         let mut fp = EcoFootprints::new(libs, b, dirs);
+        fp.reader_notes = p.reader_notes.clone();
         fp.kicad_board = p.is_kicad() && crate::kicad::kicad_ext(board) == Some("kicad_pcb");
         if fp.kicad_board {
             if let Some(k) = &p.kicad {
@@ -1276,7 +1291,15 @@ impl crate::TracetiumApp {
                     let before: BTreeSet<tr_model::ComponentId> =
                         ed.board.components().iter().map(|c| c.id).collect();
                     done = ed.edit_with("Update PCB Document", |b| {
-                        sync::execute(&mut w.list, &w.design, b, &src, &w.placement)
+                        let done = sync::execute(&mut w.list, &w.design, b, &src, &w.placement);
+                        if !src.kicad_board {
+                            // a part exchanged under an angle lies between the units of the file
+                            let all: Vec<_> = b.board().components().iter().map(|c| c.id).collect();
+                            for id in all.into_iter().filter(|id| !before.contains(id)) {
+                                tr_io_refeda::pcbwrite::snap_component_to_file_grid(b, id);
+                            }
+                        }
+                        done
                     });
                     w.revision = ed.revision;
                     added = ed
@@ -1535,44 +1558,10 @@ impl crate::TracetiumApp {
             for e in edits.iter().filter(|e| e.key == compare::KEY_ADD_MODEL) {
                 let Some(v) = &e.value else { continue };
                 let (name, lib) = v.split_once('\u{1}').unwrap_or((v.as_str(), ""));
-                let list = ed
-                    .sheet
-                    .children(e.id)
-                    .find(|o| o.kind == tr_model::sch::SchKind::ImplementationList)
-                    .map(|o| o.id);
-                let list = match list {
-                    Some(l) => l,
-                    None => {
-                        let mut l = tr_model::sch::SchObject::new(
-                            tr_model::sch::SchId(0),
-                            tr_model::sch::SchKind::ImplementationList,
-                        );
-                        l.owner = Some(e.id);
-                        l.props.set("RECORD", "44".to_string());
-                        l.props.set("OwnerIndex", e.id.0.to_string());
-                        let id = tr_model::sch::SchId(base + added.len() as u32);
-                        added.push(l);
-                        id
-                    }
-                };
-                let mut m = tr_model::sch::SchObject::new(
-                    tr_model::sch::SchId(0),
-                    tr_model::sch::SchKind::Implementation,
-                );
-                m.owner = Some(list);
-                m.props.set("RECORD", "45".to_string());
-                m.props.set("OwnerIndex", list.0.to_string());
-                m.props.set("ModelName", name.to_string());
-                m.props.set("ModelType", "PCBLIB".to_string());
-                m.props.set("DatafileCount", "1".to_string());
-                m.props.set("ModelDatafileKind0", "PCBLib".to_string());
-                if !lib.is_empty() {
-                    m.props.set("ModelDatafileEntity0", lib.to_string());
-                }
-                m.props.set("IsCurrent", "T".to_string());
-                m.props
-                    .set("UniqueID", new_unique_id(base as u64 + added.len() as u64));
-                added.push(m);
+                let next = base + added.len() as u32;
+                added.extend(crate::place::footprint_model(
+                    &ed.sheet, e.id, name, lib, next,
+                ));
             }
             // Q-117: a parameter the board has and the part has not (hidden, at the part's location)
             for e in edits.iter().filter(|e| e.key == compare::KEY_ADD_PARAMETER) {
@@ -1887,17 +1876,30 @@ impl crate::TracetiumApp {
                         }
                     });
                 }
-                for n in &w.notes {
-                    ui.label(n);
+                // many warnings of the schematic scroll: the rows and the buttons below them keep their place
+                if !w.notes.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .id_salt("eco_notes")
+                        .max_height((ui.available_height() * 0.25).max(MIN_NOTES))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for n in &w.notes {
+                                ui.label(n);
+                            }
+                        });
                 }
                 let row_h = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+                // in a narrow window the objects give way, so that the message starts inside it and no line is wider
+                // than the window (it would take the Close button at the right end along)
+                let others = COL_ENABLE + 18.0 + COL_ACTION + COL_DOC + 2.0 * COL_MARK + MESSAGE_START;
+                let col_object = (ui.available_width() - others).clamp(80.0, COL_OBJECT);
                 // column titles
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for (wd, t) in [
                         (COL_ENABLE + 18.0, "Enable"),
                         (COL_ACTION, "Action"),
-                        (COL_OBJECT, "Affected Object"),
+                        (col_object, "Affected Object"),
                         (COL_DOC, "Affected Document"),
                         (COL_MARK, "Check"),
                         (COL_MARK, "Done"),
@@ -1929,7 +1931,9 @@ impl crate::TracetiumApp {
                 let avail = ui.available_height() - footer;
                 egui::ScrollArea::vertical()
                     .id_salt("eco_rows")
-                    .max_height(avail.max(120.0))
+                    // (a low window has few rows, never a button row outside of it)
+                    .min_scrolled_height(0.0)
+                    .max_height(avail.max(row_h))
                     .auto_shrink([false, false])
                     .show_rows(ui, row_h, lines.len(), |ui, range| {
                         for line in &lines[range] {
@@ -1998,7 +2002,7 @@ impl crate::TracetiumApp {
                                                     .selectable(false),
                                             )
                                         });
-                                        let obj = cell(ui, COL_OBJECT, row_h, |ui| {
+                                        let obj = cell(ui, col_object, row_h, |ui| {
                                             ui.add(
                                                 egui::Button::selectable(
                                                     selected,
@@ -2242,7 +2246,7 @@ impl crate::TracetiumApp {
 }
 
 /// A fresh `UniqueID` for a record the editor adds (8 capital letters, as the files carry them – QUEUE Q-104).
-fn new_unique_id(salt: u64) -> String {
+pub(crate) fn new_unique_id(salt: u64) -> String {
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)

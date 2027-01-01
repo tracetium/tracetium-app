@@ -11,6 +11,8 @@ use egui::accesskit::{Node, NodeId, Role, Toggled};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// For so many frames a text field has to stay where it is before a pointer click goes to it.
+const STILL_FRAMES: u32 = 3;
 /// Minimum time between two scripted pointer clicks, longer than egui's double-click window (0.3 s).
 const CLICK_GAP: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -33,9 +35,8 @@ const M1_ROW_X: [f64; 20] = [
 ];
 const M1_ROW_Y: f64 = 75.438;
 /// M1 scenario step 10: what the save of PCB1 reports as added – 20 components with 2 pads, a silk line, a
-/// designator and a comment string each (120 records) and the two free pads (the 18 net records are not part of
-/// this count).
-const M1_SAVED: &str = "122 added, 0 deleted";
+/// designator and a comment string each (120 records), the two free pads and the 18 nets.
+const M1_SAVED: &str = "140 added, 0 deleted";
 
 /// The part of a canvas rect a scripted pointer may use: the canvas minus the Active Bar band at its top
 /// (tr_ui::activebar::BAR_BAND, full width – the bar is centred and its width depends on the editor).
@@ -96,6 +97,9 @@ pub enum Step {
     WaitTabGone(String),
     /// Wait until the dock layout keeps documents in the document area (host-reported `tr_ui::layout_ok`).
     WaitLayoutOk,
+    /// Wait until at least `n` floating canvas overlays (tool bar, beta notice) are drawn and none overlaps another,
+    /// leaves its canvas or spills its text (host-reported `tr_ui::overlay::problems`).
+    WaitOverlaysClear(usize),
     /// Ask the window for this inner size in logical points (QUEUE Q-019; the host sends the viewport command).
     SetWindowSize(f32, f32),
     /// Test hook (Q-074): boards with at least this many copper objects get their online first check / rebuilds on
@@ -203,7 +207,7 @@ pub enum Step {
     /// Wait until the board's last paint drew exactly .1 3D bodies, .2 of them hatched (QUEUE Q-437).
     WaitBodies(String, usize, usize),
     /// Wait until the sheet painter of this document drew exactly .1 Standard title blocks as measured, exactly .2 as
-    /// the placeholder `unsupported: standard title block`, and at least .3 special strings with a value from a
+    /// the placeholder `unsupported: title block`, and at least .3 special strings with a value from a
     /// project parameter (paint stats `title_block` / `title_block_placeholder` / `special_from_project`, QUEUE Q-240).
     WaitTitleBlock(String, usize, usize, usize),
     /// Wait until the sheet painter of this document drew exactly .1 lines in ClipToRect text frames and counted
@@ -218,6 +222,8 @@ pub enum Step {
     /// dash-dot style, with at least .2 dashes and dots in all (paint stats `styled_lines` / `style_marks`, QUEUE
     /// Q-228).
     WaitLineStyles(String, usize, usize),
+    /// The sheet draws this many line end shapes (QUEUE Q-404).
+    WaitLineEnds(String, usize),
     /// Wait until the sheet painter of this document drew exactly .1 ports in the measured look with exactly .2
     /// arrow tips on them in all (paint stats `ports` / `port_tips`, QUEUE Q-228).
     WaitPorts(String, usize, usize),
@@ -262,6 +268,9 @@ pub enum Step {
     /// Wait until the last paint of board `doc` drew exactly `n` violation markers inside the view
     /// (`tr_ui::violations::painted`) – QUEUE Q-041.
     WaitMarkers(String, usize),
+    /// Wait until the last paint of board `doc` drew the origin marker at (x, y) mil
+    /// (`tr_ui::board_origin::painted`) – QUEUE Q-395.
+    WaitOriginMarker(String, f64, f64),
     /// Wait until the last paint of board `doc` drew exactly this many DFM markers inside the view: (errors,
     /// warnings) of `tr_ui::dfm::painted` – QUEUE Q-118.
     WaitDfmMarkers(String, usize, usize),
@@ -365,6 +374,10 @@ pub enum Step {
     /// QUEUE Q-232 ph4: wait until exactly this many native tool windows are open (host-reported). `InWindow(title)`
     /// acts in a tool window when no extra window holds a tab of that title.
     WaitToolWindows(usize),
+    /// The first widget with this label is whole inside the acting window (a button below the edge cannot be clicked).
+    WaitInside(String),
+    /// Remember where the first widget with this label is; a later step with the same label fails when it moved.
+    SamePlace(String),
     /// QUEUE Q-232 ph4: close the acting native window as its × does (`ViewportCommand::Close`).
     CloseWindow,
     /// A file dropped onto the window (drag & drop from the system file manager) – path only. Injected into
@@ -420,6 +433,10 @@ pub struct DriverState {
     pub tabs: Vec<String>,
     /// `tr_ui::layout_ok` of the dock after every frame (host).
     pub layout_ok: bool,
+    /// Names of the canvas overlays drawn in the last frame (host).
+    pub overlays: Vec<String>,
+    /// `tr_ui::overlay::problems` of those overlays (host); empty = clean.
+    pub overlay_problems: Vec<String>,
     /// Dock leaves after every frame (host): leaf rect, tab titles, on the main surface (false = floating window).
     pub leaves: Vec<(egui::Rect, Vec<String>, bool)>,
     /// Brand slice 2: (dark?, panel fill rgb, first proportional + monospace font name) of the last frame.
@@ -432,6 +449,8 @@ pub struct DriverState {
     pub selected: HashMap<String, usize>,
     /// Current layer per board document (`Debug` form of the layer), set by the host after every frame.
     pub current_layer: HashMap<String, String>,
+    /// Where the target of this step was and for how many frames since (see `stands_still`).
+    still: Option<(egui::Pos2, u32)>,
     /// When the last pointer press was delivered (see [`CLICK_GAP`]).
     last_press: Option<std::time::Instant>,
     /// What the last frame painted per document, set by the host after every frame.
@@ -482,6 +501,8 @@ pub struct DriverState {
     acting_missed: u32,
     /// Q-232 spec §8.5: the last ViewportInfo the platform reported per viewport (RawInput::viewports).
     vp_info: std::collections::HashMap<egui::ViewportId, egui::ViewportInfo>,
+    /// Step::SamePlace: where the widgets were.
+    places: HashMap<String, egui::Rect>,
     /// Step::DropFile: the file to inject into the next frame's `dropped_files` (drained by the driver plugin).
     pending_drop: Option<egui::DroppedFileHandle>,
 }
@@ -491,6 +512,7 @@ impl DriverState {
         DriverState {
             steps,
             timeout_frames: 600,
+            still: None,
             ..Default::default()
         }
     }
@@ -622,7 +644,18 @@ impl DriverState {
         ]
     }
 
+    /// The target of this step was at `at` in the last [`STILL_FRAMES`] frames too. A list scrolls to its target over
+    /// up to 0.3 s: on a machine with fast frames a pointer click after a few of them hits what passes by.
+    fn stands_still(&mut self, at: egui::Pos2) -> bool {
+        match &mut self.still {
+            Some((pos, frames)) if *pos == at => *frames += 1,
+            other => *other = Some((at, 0)),
+        }
+        self.still.is_some_and(|(_, frames)| frames >= STILL_FRAMES)
+    }
+
     fn finish_step(&mut self, ok: bool, detail: String) {
+        self.still = None;
         let (path, step) = self.steps[self.next].clone();
         self.log.push(StepLog {
             path,
@@ -1051,13 +1084,16 @@ impl DriverState {
                     .collect();
                 v.sort_by_key(|n| n.order);
                 match v.first().map(|n| n.rect.center()) {
-                    Some(c) => {
+                    Some(c) if self.stands_still(c) => {
                         self.queue
                             .extend(Self::click_events(c, egui::Modifiers::NONE, false));
                         self.finish_step(true, format!("at [{:.1} {:.1}]", c.x, c.y));
                     }
+                    Some(_) if timeout => {
+                        self.finish_step(false, format!("text field {t:?} never stands still"))
+                    }
                     None if timeout => self.finish_step(false, format!("no text field {t:?}")),
-                    None => {}
+                    _ => {}
                 }
             }
             s @ (Step::ScrollToField(_) | Step::ScrollTo(_)) => {
@@ -1300,6 +1336,17 @@ impl DriverState {
                     self.finish_step(false, d);
                 }
             }
+            Step::WaitOriginMarker(doc, x, y) => {
+                let ctx = self.ctx.as_ref();
+                let got = ctx.and_then(|c| tr_ui::board_origin::painted(c, &doc));
+                let want = tr_model::Point::mil(x, y);
+                let d = format!("origin marker {got:?}, want {want:?}");
+                if got == Some(want) {
+                    self.finish_step(true, d);
+                } else if timeout {
+                    self.finish_step(false, d);
+                }
+            }
             Step::WaitDfmMarkers(doc, e, w) => {
                 let got = self.ctx.as_ref().map(|c| tr_ui::dfm::painted(c, &doc));
                 let d = format!("DFM markers (errors, warnings) {got:?}, want ({e}, {w})");
@@ -1462,6 +1509,31 @@ impl DriverState {
                     self.finish_step(false, d);
                 }
             }
+            Step::WaitInside(l) => {
+                let size = match self.acting {
+                    Some((_, v)) => self
+                        .vp_info
+                        .get(&v)
+                        .and_then(|i| i.inner_rect)
+                        .map(|r| (r.width(), r.height())),
+                    None => self.window_size,
+                };
+                let rect = self.find(&l, 0).map(|n| n.rect);
+                let inside = matches!((rect, size), (Some(r), Some((w, h)))
+                    if r.min.x >= 0.0 && r.min.y >= 0.0 && r.max.x <= w && r.max.y <= h);
+                if inside || timeout {
+                    self.finish_step(inside, format!("{l:?} at {rect:?}, window {size:?}"));
+                }
+            }
+            Step::SamePlace(l) => match self.find(&l, 0).map(|n| n.rect) {
+                Some(r) => {
+                    let was = *self.places.entry(l.clone()).or_insert(r);
+                    let same = was.min.distance(r.min) <= 0.5;
+                    self.finish_step(same, format!("{l:?} at {r:?}, was {was:?}"));
+                }
+                None if timeout => self.finish_step(false, format!("{l:?} not found")),
+                None => {}
+            },
             Step::CloseWindow => match (self.acting, self.ctx.clone()) {
                 (Some((id, v)), Some(ctx)) => {
                     ctx.send_viewport_cmd_to(v, egui::ViewportCommand::Close);
@@ -1860,6 +1932,16 @@ impl DriverState {
                     self.finish_step(true, format!("{now:?}"));
                 } else if timeout {
                     self.finish_step(false, format!("window {now:?}, want {w} x {h}"));
+                }
+            }
+            Step::WaitOverlaysClear(n) => {
+                if self.overlays.len() >= n && self.overlay_problems.is_empty() {
+                    self.finish_step(true, format!("{:?}", self.overlays));
+                } else if timeout {
+                    self.finish_step(
+                        false,
+                        format!("overlays {:?}: {:?}", self.overlays, self.overlay_problems),
+                    );
                 }
             }
             Step::WaitLayoutOk => {
@@ -2337,6 +2419,14 @@ impl DriverState {
                     self.finish_step(true, d);
                 } else if timeout {
                     self.finish_step(false, d);
+                }
+            }
+            Step::WaitLineEnds(doc, n) => {
+                let st = self.paint.get(&doc).copied().unwrap_or_default();
+                let ok = st.line_ends == n && st.objects > 0;
+                if ok || timeout {
+                    let d = format!("line ends {} objects {}", st.line_ends, st.objects);
+                    self.finish_step(ok, d);
                 }
             }
             Step::WaitPorts(doc, n, tips) => {
@@ -3426,6 +3516,11 @@ fn m1_step13_drc(board: &str) -> Vec<(String, Step)> {
 
 /// Named scripts. `arg` = the synthetic sample project file (written with `--write-sample`).
 pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    listed_here(name, arg).or_else(|| scripts::by_name(name, arg))
+}
+
+/// The older scripts and the modules not moved to [`scripts`] yet. A new script goes into its module only (G22).
+fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     match name {
         // R1 open usability + the main R1/R2/R3/R4 menu paths, all through real clicks on the sample project
@@ -3464,7 +3559,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             k("Demo.OutJob tab open", Step::WaitTab(c("Demo.OutJob"))),
             k(
                 "OutJob › Settings of Pick Place",
-                Step::WaitContains(c("mm, CSV, columns: Designator / Comment / Footprint")),
+                Step::WaitContains(c("mm, CSV + text, columns: Designator / Comment / Footprint")),
             ),
             k(
                 "OutJob › Generate Content",
@@ -4179,6 +4274,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             Some(v)
         }
         "tune" => route_scripts::tune(arg),
+        "tuneclip" => tune_scripts::tuneclip(arg),
+        "tunepairarc" => tune_scripts::tunepairarc(arg),
         "pair" => route_scripts::pair(arg),
         "layout" => route_scripts::layout(arg),
         "routepanel" => route_scripts::routepanel(arg),
@@ -4615,18 +4712,35 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // QUEUE Q-325 (Q-308 step 4): ui_driver/draft_scripts.rs (G23)
         "refusedvalue" => draft_scripts::refused_value(arg),
         "schclip" => clip_scripts::sch_clip(arg),
+        "copyref" => clip_scripts::board_reference(arg), // Q-479 (G23)
         "pinplace" => lib_scripts::pin_place(arg), // Q-342 step 2 (G23)
         "noercval" => erc_scripts::noerc_validate(arg), // Q-402 step 2 (G23)
+        "fabview" => fab_scripts::fab_view(arg), // Q-357
         "offsheet" => erc_scripts::off_sheet_connector(arg), // Q-400 step 1 (G23)
+        "offplace" => erc_scripts::place_off_sheet_connector(arg), // Q-400 step 3
+        "repeatsheet" => erc_scripts::repeated_sheet(arg), // Q-418 (G23)
         "findtext" => find_scripts::find_text(arg), // Q-408 (G22)
         "netnegate" | "netnegate2" => net_label_scripts::by_name(name, arg), // Q-338 (G22)
+        "replacetext" => find_scripts::replace_text(arg), // Q-409 (G22)
         "alignsheet" => align_scripts::align_sheet(arg), // Q-406, Q-407 (G22)
+        "angleneck" => drc_scripts::angle_neck(arg), // Q-431 (G22)
+        "xprobe" => cross_scripts::cross_probe(arg), // Q-233 (G22)
+        "xselect" => cross_scripts::cross_select(arg),
+        "xwindows" => cross_scripts::cross_windows(arg),
         "recentdocs" => env_scripts::recent_docs(arg), // Q-343 (G23)
         // G23
-        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" => sheet_grid_scripts::by_name(name, arg),
+        "arrangerect" | "sheetsnap" | "selcopper" | "selphys" | "pinshort" | "view3dpresets" | "entrysync" | "makeschlib" | "boardorigin" | "pourshelve" => sheet_grid_scripts::by_name(name, arg),
+        "picklist" => sheet_grid_scripts::by_name(name, arg), // Q-397 (G23)
+        "docoptions" => doc_option_scripts::doc_options(arg), // Q-347
         "altdrag" => drag_scripts::alt_drag(arg), // Q-344 (G23)
         "ctrldrag" => drag_scripts::ctrl_drag(arg), // Q-293 (G23)
         "paramgrid" => param_scripts::param_grid(arg), // Q-340 step 2 (G23)
+        "damagedlibs" => damaged_scripts::damaged_libraries(arg), // Q-250 (G22)
+        "ordervariant" => variant_scripts::order_variant(arg), // Q-288 (G22)
+        "partprops" => part_properties_scripts::part_props(arg), // Q-349
+        "paramstate" => param_scripts::param_state(arg), // Q-355 (G23)
+        "parammgr" => param_table_scripts::param_table(arg), // Q-410 (G22)
+        "paramlockfields" => param_lock_scripts::param_lock_fields(arg), // Q-355 (G22)
         "partupright" => param_scripts::part_upright(arg), // Q-364 (G23)
         // QUEUE Q-041 phase 4 (spec §4.6, acceptance 5): a Design Rule Check row takes the user to its violation –
         // Demo.PcbDoc, Tools › Design Rule Check… › Run (the sample board has three nets in pieces), a double-click
@@ -4782,7 +4896,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("the toast is gone", Step::WaitNoPrefix(c("Toast:"))),
                 k(
                     "summary line counts every type",
-                    Step::WaitPrefix(c("[Info] 20 violations; checked: Clearance 4, Width 1, Routing Layers 1, Routing Via Style 1, Short-Circuit 1, Un-Routed Net 2, Minimum Annular Ring 2, SMD To Corner 0, Component Clearance 0, Hole Size 1, Un-Connected Pin 1, SMD To Plane 0, Height 1, Differential Pairs Routing 0, Hole To Hole Clearance 1, Minimum Solder Mask Sliver 0, Silk To Solder Mask Clearance 0, Silk To Silk Clearance 0, Net Antennae 0, SMD Entry 0, Modified Polygon 1, Board Outline Clearance 1, Polygon neck 1, Starved thermal 1")),
+                    Step::WaitPrefix(c("[Info] 20 violations; checked: Clearance 4, Width 1, Routing Layers 1, Routing Via Style 1, Short-Circuit 1, Un-Routed Net 2, Minimum Annular Ring 2, Acute Angle 0, SMD To Corner 0, Component Clearance 0, Hole Size 1, Un-Connected Pin 1, SMD To Plane 0, SMD Neck-Down 0, Height 1, Differential Pairs Routing 0, Hole To Hole Clearance 1, Minimum Solder Mask Sliver 0, Silk To Solder Mask Clearance 0, Silk To Silk Clearance 0, Net Antennae 0, SMD Entry 0, Modified Polygon 1, Board Outline Clearance 1, Polygon neck 1, Starved thermal 1")),
                 ),
             ];
             v.extend([
@@ -5334,7 +5448,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("the toast is gone", Step::WaitNoPrefix(c("Toast:"))),
                 k(
                     "summary line: one per type",
-                    Step::WaitPrefix(c("[Info] 9 violations; checked: Clearance 0, Width 0, Routing Layers 0, Routing Via Style 0, Short-Circuit 0, Un-Routed Net 0, Minimum Annular Ring 0, SMD To Corner 1, Component Clearance 1, Hole Size 0, Un-Connected Pin 0, SMD To Plane 1, Height 0, Differential Pairs Routing 1, Hole To Hole Clearance 0, Minimum Solder Mask Sliver 1, Silk To Solder Mask Clearance 1, Silk To Silk Clearance 1, Net Antennae 1, SMD Entry 1, Modified Polygon 0, Board Outline Clearance 0")),
+                    Step::WaitPrefix(c("[Info] 9 violations; checked: Clearance 0, Width 0, Routing Layers 0, Routing Via Style 0, Short-Circuit 0, Un-Routed Net 0, Minimum Annular Ring 0, Acute Angle 0, SMD To Corner 1, Component Clearance 1, Hole Size 0, Un-Connected Pin 0, SMD To Plane 1, SMD Neck-Down 0, Height 0, Differential Pairs Routing 1, Hole To Hole Clearance 0, Minimum Solder Mask Sliver 1, Silk To Solder Mask Clearance 1, Silk To Silk Clearance 1, Net Antennae 1, SMD Entry 1, Modified Polygon 0, Board Outline Clearance 0")),
                 ),
                 k("a marker per violation", Step::WaitMarkers(pcb.clone(), 9)),
                 k(
@@ -5772,7 +5886,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // then as a Custom Query with a syntax error (the error names the column) and corrected, Max Width typed,
         // Priorities… (Width_1 one step down), Apply (one undo step), OK, File › Save, and the window opened
         // again shows the saved rule; then the clearance form (second scope, Advanced matrix: Via / Track gets its
-        // own value) and Cancel, which asks before the pending edit is dropped.
+        // own value), No Connect for a new polygon connect rule, and Cancel, which asks before the pending edits
+        // are dropped.
         "rulesedit" => {
             let pcb = c("Demo.PcbDoc");
             let ctrl_a = || Step::Key(egui::Key::A, egui::Modifiers::COMMAND);
@@ -5941,6 +6056,46 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitContains(c("1 object pairs differ from the minimum clearance")),
                 ),
                 k("settle (matrix shown)", Step::Frames(20)),
+                // the pairs differ: the minimum clearance is "N/A" and a value typed there is every pair's
+                k(
+                    "Minimum Clearance › field (N/A)",
+                    Step::ClickField(c("Minimum Clearance field")),
+                ),
+                k("Minimum Clearance › select all", ctrl_a()),
+                k("Minimum Clearance › type 0.2", Step::Type(c("0.2"))),
+                k(
+                    "Minimum Clearance › Enter",
+                    Step::Key(egui::Key::Enter, egui::Modifiers::NONE),
+                ),
+                k(
+                    "no pair has a value of its own",
+                    Step::WaitContains(c("every pair of object kinds uses the minimum clearance")),
+                ),
+                k("settle (matrix shown)", Step::Frames(20)),
+                // Q-438: No Connect can be chosen for a polygon connect rule, the grid follows
+                k(
+                    "tree › Polygon Connect Style",
+                    Step::Click(c("Polygon Connect Style rules")),
+                ),
+                k("settle (grid shown)", Step::Frames(10)),
+                k("Polygon Connect Style › New Rule", Step::Click(c("New Rule"))),
+                k(
+                    "the new rule is in the tree and open",
+                    Step::WaitLabel(c("Rule PolygonConnect"), 1),
+                ),
+                k("settle (form shown)", Step::Frames(20)),
+                // 0 and 1 = the row label and its text run
+                k("Connect Style drop-down", Step::ClickNth(c("Connect Style"), 2)),
+                k("Connect Style › NoConnect", Step::Click(c("NoConnect"))),
+                k("settle (value taken)", Step::Frames(10)),
+                k(
+                    "tree › Polygon Connect Style again",
+                    Step::Click(c("Polygon Connect Style rules")),
+                ),
+                k(
+                    "the grid lists the new value",
+                    Step::WaitContains(c("Connect Style = NoConnect")),
+                ),
                 k("Cancel", Step::Click(c("Cancel"))),
                 k(
                     "Cancel asks: pending edits",
@@ -5985,22 +6140,22 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 "3D view drawn on the GPU (vertex buffers + depth buffer, gpu3d)",
                 Step::WaitContains(c("0 bodies · GPU")),
             ),
-            // QUEUE Q-226 (owner report 18e, striped cylinders): the 442 triangles of the sample board's round drill
+            // QUEUE Q-226 (owner report 18e, striped cylinders): the 458 triangles of the sample board's round drill
             // walls and of the arc walls of its copper / mask sheets carry vertex normals and are shaded smoothly (the
             // flat faces stay flat)
             k(
-                "3D view: curved surfaces smooth-shaded (442 of 1444 triangles, vertex normals)",
-                Step::WaitContains(c("1444 triangles · 0 bodies · GPU")),
+                "3D view: curved surfaces smooth-shaded (458 of 1436 triangles, vertex normals)",
+                Step::WaitContains(c("1436 triangles · 0 bodies · GPU")),
             ),
             k(
-                "3D view: 442 smooth-shaded triangles",
-                Step::WaitContains(c("° · 442 smooth-shaded")),
+                "3D view: 458 smooth-shaded triangles",
+                Step::WaitContains(c("° · 458 smooth-shaded")),
             ),
             // QUEUE Q-226 (owner report 18d, copper drawn bare): both sides' copper lies under the solder-mask sheet
             // (628 triangles: dark green on laminate, lighter over copper), copper shows only at the mask openings
             k(
                 "3D view: copper under solder mask (628 solder-mask triangles)",
-                Step::WaitContains(c("442 smooth-shaded · 628 solder-mask")),
+                Step::WaitContains(c("458 smooth-shaded · 628 solder-mask")),
             ),
             k(
                 "no Active Bar in 3D",
@@ -7114,11 +7269,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ),
             k("settle", Step::Frames(5)),
         ]),
-        "kicad_sch" => kicad_scripts::kicad_sch(arg),
-        "kicad_inst" => kicad_scripts::kicad_inst(arg),
-        "kicad_turn" => kicad_scripts::kicad_turn(arg),
-        "kicad_paste" => kicad_scripts::kicad_paste(arg),
-        "kicad_place" => kicad_scripts::kicad_place(arg),
+        // QUEUE Q-351: ui_driver/close_scripts.rs (G23)
+        "freeclose" => close_scripts::freeclose(arg),
+        "folderclose" => close_scripts::folderclose(arg),
         // QUEUE Q-120 part 2 (Place › Sheet Entry, a sheet of the reference format; the sample in a folder of its
         // own): Place › Sheet Entry – the entry floats on the right edge of the sheet symbol under the cursor, a click
         // anchors it (Entry1, 500 mil below the top edge); a click away from the symbol places nothing; Tab pauses
@@ -7210,16 +7363,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle", Step::Frames(5)),
             ])
         }
-        "kicad_entry" => kicad_scripts::kicad_entry(arg),
-        "autosave_kicad" => kicad_scripts::autosave_kicad(arg),
-        "autosave_kicad_recover" => kicad_scripts::autosave_kicad_recover(arg),
-        "kicad_open" => kicad_scripts::kicad_open(arg),
-        "kicad_rules" => kicad_scripts::kicad_rules(arg),
-        "kicad_pcb" => kicad_scripts::kicad_pcb(arg),
-        "kicad_gfx" => kicad_scripts::kicad_gfx(arg),
-        "kicad_eco" => kicad_scripts::kicad_eco(arg),
-        "kicad_glued" => kicad_scripts::kicad_glued(arg),
-        "kicad_flip" => kicad_scripts::kicad_flip(arg),
         // RUNBOOK §4g gap 14: a middle-click on a document tab closes it (unmodified: at once; modified: Save / Don't
         // Save / Cancel first, like Ctrl+F4)
         "middletab" => Some(vec![
@@ -7336,6 +7479,20 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 Step::ZoomWorld(c("Top.SchDoc"), 1100.0, 4200.0, 3.0),
             ),
             k("settle", Step::Frames(5)),
+            // the letters are now larger than the font texture of any graphics card
+            k(
+                "zoom in as far as it goes on the name of the right entry",
+                Step::ZoomWorld(c("Top.SchDoc"), 2850.0, 4800.0, 5000.0),
+            ),
+            k("settle", Step::Frames(5)),
+            k(
+                "the view is at its deepest",
+                Step::WaitView(c("Top.SchDoc"), 2850.0, 4800.0, 1.0, 1e6, 1e7),
+            ),
+            k(
+                "the name is still drawn",
+                Step::WaitPainted(c("Top.SchDoc"), 1, 1),
+            ),
         ]),
         // QUEUE Q-147 (P-env-0136 + P-shortcuts-0034): the zoom commands on Top.SchDoc of the sample – View › Area
         // by a drag, View › Zoom Last (back and forth), View › Around Point by two clicks, the Z menu at the pointer
@@ -7615,8 +7772,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        "savedel" => save_scripts::save_delete(arg), // Q-375 (G23)
-        "saveasname" => save_scripts::save_as_name(arg), // Q-362 (G23)
         // owner click-test #2 item 4 (remaining kinds): a selected wire's vertex drags on its own (RefEDA), one undo
         // step, File › Save
         "wire" => {
@@ -7919,6 +8074,28 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     "close the menu (Escape)",
                     Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
                 ),
+                // mirrored about the cursor (14.5 mm on the grid, the part was at 15.24) and dropped 5.1 higher
+                k("Properties › X", Step::WaitLabel(c("13.76mm"), 1)),
+                k("Properties › Y", Step::WaitLabel(c("20.34mm"), 1)),
+                k(
+                    "Properties › Layer combo (the layer tab below the board is node 0)",
+                    Step::ClickNth(c("Bottom Layer"), 1),
+                ),
+                k("Layer › Top Layer", Step::ClickNth(c("Top Layer"), 1)),
+                k("settle (flipped)", Step::Frames(5)),
+                k(
+                    "Properties › X: a symmetric part stays in its place",
+                    Step::WaitLabel(c("13.76mm"), 1),
+                ),
+                k("Edit", Step::Click(c("Edit"))),
+                k(
+                    "Edit shows Undo Flip Component",
+                    Step::WaitLabel(c("Undo Flip Component  Ctrl+Z"), 1),
+                ),
+                k(
+                    "close the menu (Escape)",
+                    Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+                ),
                 k("settle", Step::Frames(5)),
             ])
         }
@@ -7950,6 +8127,11 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     "sheet: click the bus start",
                     Step::ClickWorld(top.clone(), 5000.0, 4000.0),
                 ),
+                k(
+                    "corner at (7000,4000) mil",
+                    Step::ClickWorld(top.clone(), 7000.0, 4000.0),
+                ),
+                k("settle", Step::Frames(3)),
                 k(
                     "sheet: click the bus end (corner inserted)",
                     Step::ClickWorld(top.clone(), 7000.0, 5000.0),
@@ -8269,6 +8451,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     "board: click the via at (1000,600) mil",
                     Step::ClickWorld(pcb.clone(), 1000.0, 600.0),
                 ),
+                k("pick list › the via", Step::ClickContains(c("Via "))), // Q-397: it lies on the track's end
                 k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
             ]);
             v.extend(retype("0.6096mm", 8, "1.2mm"));
@@ -8303,6 +8486,18 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitLabel(c("Undo Rotate  Ctrl+Z"), 1),
                 ),
                 key("close the menu (Escape)", egui::Key::Escape),
+                k(
+                    "board: click the string R7 beside its component",
+                    Step::ClickWorld(pcb.clone(), 690.0, 655.0),
+                ),
+                k(
+                    "Properties shows Designator",
+                    Step::WaitLabel(c("Designator"), 1),
+                ),
+            ]);
+            // the designator string moves on its own
+            v.extend(retype("17.272mm", 8, "30mm"));
+            v.extend([
                 k("File", Step::Click(c("File"))),
                 k("File › Save", Step::Click(c("Save  Ctrl+S"))),
                 k("File", Step::Click(c("File"))),
@@ -9537,7 +9732,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle (stored)", Step::Frames(10)),
             ])
         }
-        "placetabp" => placetab_scripts::placetabp(arg),
         "partkeys" => {
             // RUNBOOK §4g gap 17 [UX-BASE placement Tab] slice 8: Child.SchDoc – Place › Part… › RES › OK, Space turns
             // the part on the cursor 90° CCW, X mirrors it, Tab pauses (Properties › Part shows Rotation 90 and
@@ -9619,9 +9813,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ];
             Some(v)
         }
-        "placetabd" => placetab_scripts::placetabd(arg),
-        "placetabj" => placetab_scripts::placetabj(arg),
-        "placetabl" => placetab_scripts::placetabl(arg),
         "fpnewpad" => {
             // QUEUE Q-292 (headless twin: tr-ui tests/app/footprint_new_pad_designator.rs): Sample.PcbLib › R0603 –
             // Place › Pad, Tab (Properties › Pad › Designator 3), Designator → EP1, Resume, two clicks place EP1 and
@@ -9948,12 +10139,11 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                             Step::ClickWorld(sheet.clone(), a, y),
                         ),
                         k("settle", Step::Frames(3)),
+                        // the pin ends the wire, the tool goes on (Q-477)
                         k(
                             &format!("click ends it on the next pin end ({b},{y}) mil"),
                             Step::ClickWorld(sheet.clone(), b, y),
                         ),
-                        k("settle", Step::Frames(3)),
-                        key("Esc finishes the wire", egui::Key::Escape),
                         k("settle", Step::Frames(3)),
                     ]);
                 }
@@ -10535,6 +10725,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         }
         "newproj" => project_scripts::new_proj(arg), // Q-011, moved for G23 (Q-353)
         "newtmpl" => project_scripts::new_tmpl(arg), // Q-353
+        "winproject" => project_scripts::window_goes_with_project(arg), // Q-460
+        "prjend" => project_scripts::prj_end(arg), // Q-442
+        "netscope" => project_scripts::net_scope(arg), // Q-390
         "addnewlib" => addnew_scripts::add_new_lib(arg), // Q-354
         "kicadaddnew" => addnew_scripts::kicad_add_new(arg), // Q-354
         "newbrowse" => {
@@ -11684,7 +11877,12 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k("settle", Step::Frames(3)),
                 k(
-                    "click (6500,6200): 45° first, then horizontal",
+                    "click (6200,6200): 45° first",
+                    Step::ClickWorld(top.clone(), 6200.0, 6200.0),
+                ),
+                k("settle", Step::Frames(3)),
+                k(
+                    "click (6500,6200): then horizontal",
                     Step::ClickWorld(top.clone(), 6500.0, 6200.0),
                 ),
                 k("settle", Step::Frames(3)),
@@ -12470,8 +12668,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             v.push(k("settle", Step::Frames(10)));
             Some(v)
         }
-        "placetabw" => placetab_scripts::placetabw(arg),
-        "placetabb" => placetab_scripts::placetabb(arg),
         "rq115" => {
             // QUEUE R-Q-115 (review of Q-115, S1-1) in the INSTALLED app: P, V, Tab pauses the via placement, Properties
             // Hole Size 0.7112mm → 0.35mm and Diameter 1.27mm → 0.65mm (no multiples of 0.1 mm), Resume placement, a
@@ -12619,9 +12815,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        "placetabs" => placetab_scripts::placetabs(arg),
-        "placetab" => placetab_scripts::placetab(arg),
-        "placetabsch" => placetab_scripts::placetabsch(arg),
         "compclip" => {
             // RUNBOOK §4g gap 7b [UX-BASE board clipboard components]: click pad 1 of R1 (Properties shows Component),
             // Ctrl+C, pointer 10 mm above R1, Ctrl+V (Edit › Undo Paste; the copy is R2), Edit › Copy / Paste of the
@@ -12774,8 +12967,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitEnabled(c("Add to component class"), true),
                 ),
                 k(
-                    "Paste Special shows Paste Array… (disabled)",
-                    Step::WaitEnabled(c("Paste Array…"), false),
+                    "Paste Special shows Paste Array…",
+                    Step::WaitEnabled(c("Paste Array…"), true),
                 ),
                 k(
                     "Duplicate designator on",
@@ -12979,7 +13172,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle", Step::Frames(5)),
             ])
         }
-        "backsync" | "showdiff" | "complinks" => design_sync_scripts::backsync(name, arg),
         "q134" => {
             // QUEUE Q-134 in the INSTALLED app on the sample project: Child.SchDoc – the GND power port of R1 pin 1
             // and the SIG port of pin 2 deleted, net labels placed instead at the same wire ends but SWAPPED (SIG on
@@ -13101,9 +13293,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        "syncopts" => design_sync_scripts::syncopts(arg),
-        "ecosync" | "ecolong" => design_sync_scripts::ecosync(name, arg),
-        "ecoremove" => design_sync_scripts::ecoremove(arg),
         "wslink" => {
             // QUEUE Q-163 (D-080): a project linked to a Workspace of the reference tool – Linked.PrjPcb of the
             // sample folder names a managed project (ManagedProjectGUID / VaultGUID, a fixture of the install test).
@@ -13875,13 +14064,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        // QUEUE Q-096 phase 5 / Q-319 / Q-437: ui_driver/eco_scripts.rs (G23)
-        "ecobodies" | "ecoturn" | "ecoarcs" | "bodies2d" => eco_scripts::bodies(name, arg),
-        "diffrules" => eco_scripts::rule_differences(arg), // Q-303 (G23)
-        "ecoclasses" => design_sync_scripts::ecoclasses(arg),
-        "ecoparams" => design_sync_scripts::ecoparams(arg),
-        "ecoparamsback" => design_sync_scripts::ecoparamsback(arg),
-        "compnets" => design_sync_scripts::compnets(arg),
         "q171dir" => {
             // QUEUE Q-171 (Q-054 / Q-117 leftovers): Active Bar › right-click the directives group › Parameter Set;
             // X / Y mirror the directive on the cursor (X turns a flag pointing right round, Y keeps it; Space turns
@@ -14604,7 +14786,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        "ecorooms" => design_sync_scripts::ecorooms(arg),
         "classgen" => {
             // QUEUE Q-054 phase 7 (acceptance 8; P-sch-pcb-0061 … 0063): Project › Project Options…. A part R2 is
             // placed on Child.SchDoc (as in ecosync). Class Generation: "Component Classes" of Child.SchDoc is
@@ -17012,7 +17193,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     "Properties › Layer combo (Mechanical 1; the layer tab below the board is node 0)",
                     Step::ClickNth(c("Mechanical 1"), 1),
                 ),
-                k("Layer › Top Overlay", Step::Click(c("Top Overlay"))),
+                k("Layer › Top Overlay", Step::ClickNth(c("Top Overlay"), 1)),
                 k("Edit", Step::Click(c("Edit"))),
                 k(
                     "Edit shows Undo Change Dimension Layer",
@@ -17429,6 +17610,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
+        "betanarrow" => beta_scripts::narrow(arg), // Q-310 step 3 (G22)
         "editorbeta" => {
             // QUEUE Q-236 step 2 (D-129): the first schematic / PCB editor tab of a project session shows the beta notice
             // once - a "[Warning] <EDITOR_BETA_WARNING>" row in Messages and a dismissible strip on the canvas; Dismiss
@@ -17466,6 +17648,10 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k(
                     "canvas beta notice shows Dismiss",
                     Step::WaitLabel(c("Dismiss"), 1),
+                ),
+                k(
+                    "beta notice and tool bar do not overlap, text inside the notice",
+                    Step::WaitOverlaysClear(2),
                 ),
                 k("beta notice › Dismiss", Step::Click(c("Dismiss"))),
                 k("beta notice gone", Step::WaitGone(c("Dismiss"))),
@@ -19256,11 +19442,12 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // sample folder (pads A1 (300,600) / A2 (800,600) mil, an associative dimension A1 – A2 at y = 750 mil
             // reading 12.70mm). Pad A2 selected by a click, Ctrl+→ (one 0.1 mm step) and Ctrl+Shift+→ (ten): the
             // dimension follows in the move's own step – clicked, Properties › Value reads 13.80mm and its Rotation
-            // is a label (associative); Edit › Undo → 12.80mm, Redo → 13.80mm. Then P, D, L, numpad + twice (Bottom
-            // Layer, then Mechanical 1), Shift+Space (clockwise: vertical), clicks (100,100) (200,500) (150,300) mil, Esc, Esc;
-            // the new dimension clicked: Value 10.20mm, Rotation field 270.000 → 0 (Enter): Value 2.60mm, Edit shows
-            // Undo Change Dimension Rotation; File › Save (install_test checks the moved pad reference
-            // REFERENCE1POINTX ≈ 843.307 mil, still Pad, and the third record on MECHANICAL1 with ANGLE 0)
+            // is a label (associative); Edit › Undo → 12.80mm, Redo → 13.80mm. Then P, D, L, numpad + four times
+            // (Bottom Layer, both overlays, Mechanical 1), Shift+Space (clockwise: vertical), clicks (100,100)
+            // (200,500) (150,300) mil, Esc, Esc; the new dimension clicked: Value 10.20mm, Rotation field 270.000 → 0
+            // (Enter): Value 2.60mm, Edit shows Undo Change Dimension Rotation; File › Save (install_test checks the
+            // moved pad reference REFERENCE1POINTX ≈ 843.307 mil, still Pad, and the third record on MECHANICAL1 with
+            // ANGLE 0)
             let pcb = c("Dimensions.PcbDoc");
             let project = std::path::Path::new(arg)
                 .with_file_name("Dimensions")
@@ -19345,6 +19532,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 key("L (P, D, L = Place Linear Dimension)", egui::Key::L),
                 // the layer tabs list every copper layer since Q-099: Top Layer → Bottom Layer → Mechanical 1
                 key("numpad + (next layer: Bottom Layer)", egui::Key::Plus),
+                key("numpad + (next layer: Top Overlay)", egui::Key::Plus),
+                key("numpad + (next layer: Bottom Overlay)", egui::Key::Plus),
                 key("numpad + (next layer: Mechanical 1)", egui::Key::Plus),
                 k(
                     "the current layer is Mechanical 1",
@@ -19410,7 +19599,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // (245,315) (700,315) (700,700) (245,700) mil – the first one on the top pad P1, so the pour takes its net –
             // Esc closes the outline and pours it, Esc leaves; Edit › Undo Place Polygon Pour offered; P, G, corners
             // (900,400) (1100,400) (1100,600) (900,600), Esc, Esc; a click on a free spot inside the first pour selects
-            // it (Properties › Polygon Pour), Tools › Polygon Pours › Repour Selected, File › Save (install_test checks
+            // it (Properties › Polygon Pour), Tools › Polygon Pours › Repour Selected, File › Save.
+            // Before that, a sheet open in another tab leaves the schematic commands of Place off on the board, and the
+            // second pour (no net, so no copper) shows its placeholder and the area 0.000 mm² (install_test checks
             // three Polygons6 records incl. the two new names and their fill records in both region streams)
             let pcb = c("Demo.PcbDoc");
             let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
@@ -19428,12 +19619,21 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitLabel(c("Demo.PrjPcb"), 1),
                 ),
                 k(
+                    "Projects › double-click Top.SchDoc",
+                    Step::DoubleClick(c("Top.SchDoc"), false),
+                ),
+                k("Top.SchDoc tab open", Step::WaitTab(c("Top.SchDoc"))),
+                k(
                     "Projects › double-click Demo.PcbDoc",
                     Step::DoubleClick(c("Demo.PcbDoc"), false),
                 ),
                 k("Demo.PcbDoc tab open", Step::WaitTab(pcb.clone())),
                 k("settle (view fitted)", Step::Frames(10)),
                 k("Place", Step::Click(c("Place"))),
+                k(
+                    "Place › Wire is off on a board",
+                    Step::WaitEnabled(c("Wire  P, W"), false),
+                ),
                 k("Place › Polygon Pour", Step::Click(c("Polygon Pour  P, G"))),
             ];
             for (x, y) in [
@@ -19471,6 +19671,18 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             v.extend([
                 key("Esc closes the second outline", egui::Key::Escape),
                 key("Esc leaves the tool", egui::Key::Escape),
+                k(
+                    "the second pour (no net) shows its placeholder",
+                    Step::WaitUnsupported(pcb.clone(), 1),
+                ),
+                k(
+                    "click inside the second pour (1000,500) mil",
+                    Step::ClickWorld(pcb.clone(), 1000.0, 500.0),
+                ),
+                k(
+                    "Properties: no copper area",
+                    Step::WaitLabel(c("0.000 mm²"), 1),
+                ),
                 k("Edit", Step::Click(c("Edit"))),
                 k(
                     "Edit shows Undo Place Polygon Pour",
@@ -19478,8 +19690,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 key("close the menu (Escape)", egui::Key::Escape),
                 k(
-                    "click a free spot inside the first pour (600,650) mil",
-                    Step::ClickWorld(pcb.clone(), 600.0, 650.0),
+                    // not on the designator of R1 at (600,640) mil: a click there selects the designator
+                    "click a free spot inside the first pour (300,650) mil",
+                    Step::ClickWorld(pcb.clone(), 300.0, 650.0),
                 ),
                 k(
                     "Properties shows the polygon pour",
@@ -19666,8 +19879,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // Name → MY_POUR, Net DP_P → GND, Remove Dead Copper off, Remove Necks Less Than 0.2mm, Remove Islands Less
             // Than 0.5 (mm²), Arc Approximation 0.02mm, Outline Vertices: X of the first corner 6.2mm → 5mm, Repour,
             // Fill Mode Hatched (Track Width, Hatch Mode incl. Horizontal / Vertical) / None / Solid,
-            // Pour Over Same Net (all three states, the third one saved – Q-121), Remove Necks › Obey Rules, Shelve
-            // (Save refused while the pour has a net – Q-121) /
+            // Pour Over Same Net (all three states, the third one saved – Q-121), Remove Necks › Obey Rules, Shelve /
             // Restore, Assign Net… + click on the pad (DP_P), right-click › Polygon Actions › Repour Selected, Locked,
             // Ignore On-Line DRC Violations – each one its own undo step in Edit; File › Save (install_test checks
             // the keys of the saved Polygons6 record).
@@ -19740,22 +19952,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                         &format!("{what} shows {item}"),
                         Step::WaitLabel(c(item), 1),
                     ),
-                ]
-            };
-            let save_refused = |why: &str| -> Vec<(String, Step)> {
-                vec![
-                    k("File", Step::Click(c("File"))),
-                    k("File › Save", Step::Click(c("Save  Ctrl+S"))),
-                    k(
-                        &format!("Messages: not saved – {why}"),
-                        Step::WaitContains(c(why)),
-                    ),
-                    k("File", Step::Click(c("File"))),
-                    k(
-                        "File › Save stays enabled (nothing was written)",
-                        Step::WaitEnabled(c("Save  Ctrl+S"), true),
-                    ),
-                    key("close the menu (Escape)", egui::Key::Escape),
                 ]
             };
             let mut v = vec![
@@ -19897,11 +20093,9 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 "the row names the Width rule's value",
                 Step::WaitLabel(c("0.254mm (Width rule)"), 1),
             ));
-            // Shelve takes the copper away; a shelved pour WITH A NET is not written yet (its stored net is not
-            // measured, Q-121 – shelved pours without a net are saved), Restore pours again
+            // Shelve takes the copper away, Restore pours again (saving a shelved pour: script pourshelve, Q-440)
             v.extend(press("Properties › Shelve", "Shelve"));
             v.extend(undo_offered("Shelve Polygon"));
-            v.extend(save_refused("shelved polygon pour with a net cannot be saved yet"));
             v.extend(press("Properties › Restore", "Restore"));
             v.extend(undo_offered("Restore Polygon"));
             // Assign Net…: the click on the pad P1 gives the pour its net (DP_P) back
@@ -21599,8 +21793,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle", Step::Frames(5)),
             ])
         }
-        // QUEUE Q-215 ph3 step c: ui_driver/assembly_scripts.rs (G23)
-        "mbconnect" => assembly_scripts::connect(arg),
         "mbcheck" => {
             // QUEUE Q-215 ph4 in the INSTALLED app (spec docs/features Q-215 §6 ph4, §7d.6 step c): the prepared
             // assembly Nine.TrMbd of the step's sample folder (fixtures of install_steps.json: boards MB1 = main,
@@ -21752,10 +21944,6 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             ]);
             Some(v)
         }
-        // QUEUE Q-215 ph4b step d: ui_driver/assembly_scripts.rs (G23)
-        "mbblock" => assembly_scripts::block_view(arg),
-        // QUEUE Q-215 ph5 step d: the 3D view of an assembly
-        "mb3d" => assembly_scripts::stack_3d(arg),
         "winfacts" => {
             // QUEUE Q-232 spec §8.5 (measurement, not an install test): what the platform reports about monitors and
             // per-window DPI. Messages goes to its own window, the facts are logged, the window is moved to the point
@@ -21868,8 +22056,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             let pcb = c("Demo.PcbDoc");
             let gpu = || {
                 k(
-                    "3D view on the GPU: 1444 triangles, 0 bodies",
-                    Step::WaitContains(c("1444 triangles · 0 bodies · GPU")),
+                    "3D view on the GPU: 1436 triangles, 0 bodies",
+                    Step::WaitContains(c("1436 triangles · 0 bodies · GPU")),
                 )
             };
             v.extend([
@@ -22872,8 +23060,8 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // pour is cut in the same undo step), a click on the cutout's edge selects it (Properties › Region with
             // the Kind list), a drag moves it, the corner handle reshapes it, Properties › Kind makes it a Board
             // Cutout; Design › Board Shape › Define Board Cutout draws a second one, Delete removes it; a second
-            // polygon pour cutout stays; File › Save (install_test checks the region records: KIND=1 on TOP, KIND=3 on
-            // MULTILAYER).
+            // polygon pour cutout stays; File › Save (install_test checks the region records: KIND=1 on TOP, a board
+            // cutout on MULTILAYER).
             let pcb = c("Demo.PcbDoc");
             let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
             let undo_offered = |what: &str| {
@@ -24809,7 +24997,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
         // QUEUE Q-240 (RefEDA Kind 8): install_steps.json patches the sample: Top.SchDoc gets TitleBlockOn=T (A4 –
         // the measured Standard block: lines, captions, Size / Date / File) and its document parameter PartB the
         // value `*`, the project parameter PartB=PRJ9 (so =PartA+'-'+PartB takes the project value); Child.SchDoc
-        // becomes A3 with the block on – not measured, so the placeholder and ONE Messages line.
+        // gets a sheet style that names no size, with the block on – no known look, so the placeholder and ONE Messages line.
         "tbprec" => {
             let top = c("Top.SchDoc");
             let child = c("Child.SchDoc");
@@ -24845,12 +25033,12 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k("Child.SchDoc tab open", Step::WaitTab(child.clone())),
                 k(
-                    "A3: block not measured -> placeholder, not drawn",
+                    "unknown sheet style: no known block -> placeholder, not drawn",
                     Step::WaitTitleBlock(child.clone(), 0, 1, 0),
                 ),
                 k(
                     "Messages: the title block placeholder is said",
-                    Step::WaitPrefix(c("[Warning] Child.SchDoc: the standard title block")),
+                    Step::WaitPrefix(c("[Warning] Child.SchDoc: the title block")),
                 ),
                 k(
                     "Projects › double-click Top.SchDoc (another tab in front)",
@@ -24860,7 +25048,7 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k("settle", Step::Frames(5)),
                 k(
                     "Messages › double-click the title block row",
-                    Step::DoubleClickPrefix(c("[Warning] Child.SchDoc: the standard title block")),
+                    Step::DoubleClickPrefix(c("[Warning] Child.SchDoc: the title block")),
                 ),
                 k(
                     "Child.SchDoc is centred on the placeholder",
@@ -25197,6 +25385,10 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 k(
                     "Top.SchDoc: three styled lines drawn as dashes and dots",
                     Step::WaitLineStyles(top.clone(), 3, 12),
+                ),
+                k(
+                    "the dotted polyline ends in an arrow (Q-404)",
+                    Step::WaitLineEnds(top.clone(), 1),
                 ),
                 k(
                     "none of them is a placeholder",
@@ -26049,24 +26241,36 @@ pub fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
 mod addnew_scripts;
 mod align_scripts;
 mod assembly_scripts;
+mod beta_scripts;
 mod body_scripts;
 mod clip_scripts;
+mod close_scripts;
+mod cross_scripts;
+mod damaged_scripts;
 mod design_sync_scripts;
+mod doc_option_scripts;
 mod draft_scripts;
 mod drag_scripts;
+mod drc_scripts;
 mod eco_scripts;
 mod env_scripts;
 mod erc_scripts;
+mod fab_scripts;
 mod fill_scripts;
 mod find_scripts;
 mod kicad_scripts;
 mod lib_scripts;
 mod net_label_scripts;
+mod param_lock_scripts;
 mod param_scripts;
+mod param_table_scripts;
+mod part_properties_scripts;
 mod placetab_scripts;
 mod project_scripts;
 mod route_scripts;
-mod save_scripts;
+mod scripts;
 mod sheet_grid_scripts;
 #[cfg(test)]
 mod tests;
+mod tune_scripts;
+mod variant_scripts;

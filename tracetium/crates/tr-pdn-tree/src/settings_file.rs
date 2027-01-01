@@ -1,20 +1,32 @@
 //! Text form of the settings document ([`crate::settings`]): the `.TrPdn` file beside the project.
 //!
 //! One document has exactly one text: UTF-8 JSON, LF, 2 spaces of indent, a final newline, keys in the order below,
-//! nets and devices sorted by ID, pins in pin order, integers only.
+//! nets and devices sorted by ID, pins in pin order, ignored components by designator, integers only.
 //!
 //! ```text
 //! format   "tracetium-pdn"
-//! version  1
+//! version  1, 2 with the key impedance, or 3 when an entry there has candidates
 //! id       pdn_…
+//! board    the board document as the project names it, or null
 //! limits   { max_drop_ppm, max_current_density, max_barrel_current_ua }
 //!          each { estimate: n } filled in by the program, { value: n } the user's, or null = not checked
+//! copper   { temperature_mc, plating_nm }
+//! detail   coarse | normal | fine
 //! nets     [ { id: prl_…, net: name, role: supply | ground | not_power } ]
 //! devices  [ { id: pdv_…, component: { designator, source_key: text or null }, kind, … } ]
-//!   source     v_uv, r_out_uohm, pos, neg
-//!   regulator  v_out_uv, r_out_uohm, input: { efficiency_ppm } or { bias_na }, in_pos, in_neg, out_pos, out_neg
+//!   source     v_uv, r_out_uohm, max_current_ua, pos, neg
+//!   regulator  v_out_uv, r_out_uohm, input: { efficiency_ppm } or { bias_na }, max_current_ua,
+//!              in_pos, in_neg, out_pos, out_neg
 //!   load       current_ua or pin_currents_ua: [ [pin, µA] ], pos, neg
 //!   series     r_uohm, v_drop_uv, a, b
+//! ignored  [ { designator, source_key: text or null } ]
+//! impedance  only when there is an entry:
+//!          [ { supply: prl_…, return: prl_… or null, load: component or null, load_pin: text or null,
+//!              regulators: [ { component, r_uohm, l_fh } ],
+//!              dielectric: { eps_r_ppm, loss_tangent_ppm },
+//!              capacitors: [ { component, c_ff, esr_uohm, esl_fh, left_out: true | false } ],
+//!              target: { supply_uv, ripple_ppm, step_ua }, f_min_hz, f_max_hz,
+//!              candidates: [ { name, c_ff, esr_uohm, esl_fh } ] only when there is one } ]
 //! ```
 //! A terminal is `{ net: prl_…, pins: [ … ] }`. A value the user has not given is `null`.
 //!
@@ -26,16 +38,21 @@ use tr_model::our_id::{self, IdKind, OurId};
 use tr_model::our_json::{self, quoted, JsonErrorKind, Limits as TextLimits, Node, Val};
 
 use crate::settings::{
-    ComponentRef, DeviceKind, ErrorKind, Limit, Limits, LoadCurrent, NetRole, Pins, PowerDevice,
-    PowerNet, PowerNetwork, RegulatorInput, SettingsError,
+    ComponentRef, Copper, Detail, DeviceKind, ErrorKind, Limit, Limits, LoadCurrent, NetRole, Pins,
+    PowerDevice, PowerNet, PowerNetwork, RegulatorInput, SettingsError,
 };
 
 /// Value of the `format` key.
 pub const FORMAT: &str = "tracetium-pdn";
-/// The format version this program writes, and the newest it reads.
-pub const VERSION: i64 = 1;
+/// The newest format version this program reads. A document is written in the oldest version that has all its keys: one
+/// without an impedance input keeps version 1 and its text, so an older program still opens it.
+pub const VERSION: i64 = 3;
+/// The version without the key `impedance`.
+const FIRST_VERSION: i64 = 1;
 /// File name extension (without the dot).
 pub const EXTENSION: &str = "TrPdn";
+
+mod impedance;
 
 impl PowerNetwork {
     /// The one text of the document. `Err` when [`PowerNetwork::validate`] finds a problem.
@@ -102,6 +119,10 @@ fn text(s: impl ToString) -> Node {
     node(Val::Str(s.to_string()))
 }
 
+fn text_or_null(s: Option<&String>) -> Node {
+    s.map_or(node(Val::Null), text)
+}
+
 fn number(v: Option<i64>) -> Node {
     node(v.map_or(Val::Null, Val::Int))
 }
@@ -111,10 +132,15 @@ fn list(items: impl Iterator<Item = Node>) -> Node {
 }
 
 fn document(doc: &PowerNetwork) -> Node {
-    object(vec![
+    let version = match doc.impedance.is_empty() {
+        true => FIRST_VERSION,
+        false => impedance::version(&doc.impedance),
+    };
+    let mut keys = vec![
         ("format", text(FORMAT)),
-        ("version", number(Some(VERSION))),
+        ("version", number(Some(version))),
         ("id", text(doc.id)),
+        ("board", text_or_null(doc.board.as_ref())),
         (
             "limits",
             object(
@@ -126,6 +152,14 @@ fn document(doc: &PowerNetwork) -> Node {
             ),
         ),
         (
+            "copper",
+            object(vec![
+                ("temperature_mc", number(doc.copper.temperature_mc)),
+                ("plating_nm", number(doc.copper.plating_nm)),
+            ]),
+        ),
+        ("detail", text(doc.detail.as_str())),
+        (
             "nets",
             list(doc.nets.iter().map(|n| {
                 object(vec![
@@ -136,6 +170,19 @@ fn document(doc: &PowerNetwork) -> Node {
             })),
         ),
         ("devices", list(doc.devices.iter().map(device))),
+        ("ignored", list(doc.ignored.iter().map(component))),
+    ];
+    if !doc.impedance.is_empty() {
+        let all = doc.impedance.iter().map(impedance::write);
+        keys.push(("impedance", list(all)));
+    }
+    object(keys)
+}
+
+fn component(c: &ComponentRef) -> Node {
+    object(vec![
+        ("designator", text(&c.designator)),
+        ("source_key", text_or_null(c.source_key.as_ref())),
     ])
 }
 
@@ -148,16 +195,9 @@ fn limit(l: Limit) -> Node {
 }
 
 fn device(d: &PowerDevice) -> Node {
-    let key = d.component.source_key.as_ref();
     let mut keys = vec![
         ("id", text(d.id)),
-        (
-            "component",
-            object(vec![
-                ("designator", text(&d.component.designator)),
-                ("source_key", key.map_or(node(Val::Null), text)),
-            ]),
-        ),
+        ("component", component(&d.component)),
         ("kind", text(d.kind.as_str())),
     ];
     match &d.kind {
@@ -196,6 +236,9 @@ fn device(d: &PowerDevice) -> Node {
             ("r_uohm", number(*r_uohm)),
             ("v_drop_uv", number(*v_drop_uv)),
         ]),
+    }
+    if d.kind.delivers() {
+        keys.push(("max_current_ua", number(d.max_current_ua)));
     }
     for (key, t) in d.kind.terminals() {
         let pins = list(t.pins.iter().map(text));
@@ -340,6 +383,21 @@ impl<'a> At<'a> {
         }
     }
 
+    fn text_or_null(&self) -> Result<Option<String>, SettingsError> {
+        match self.node.val {
+            Val::Null => Ok(None),
+            _ => self.text().map(|s| Some(s.to_string())),
+        }
+    }
+
+    fn component(&self) -> Result<ComponentRef, SettingsError> {
+        self.only(&["designator", "source_key"])?;
+        Ok(ComponentRef {
+            designator: self.get("designator")?.text()?.to_string(),
+            source_key: self.get("source_key")?.text_or_null()?,
+        })
+    }
+
     fn int(&self) -> Result<i64, SettingsError> {
         match self.node.val {
             Val::Int(v) => Ok(v),
@@ -384,15 +442,34 @@ fn read(root: &Node) -> Result<PowerNetwork, SettingsError> {
         return Err(fail(ErrorKind::Format, &format, message));
     }
     let version = root.get("version")?;
-    match version.int()? {
-        VERSION => {}
+    let version_nr = version.int()?;
+    match version_nr {
+        FIRST_VERSION..=VERSION => {}
         v if v > VERSION => {
             let message = format!("version {v} is newer than this program reads ({VERSION})");
             return Err(fail(ErrorKind::Version, &version, message));
         }
         v => return Err(fail(ErrorKind::Value, &version, format!("no version {v}"))),
     }
-    root.only(&["format", "version", "id", "limits", "nets", "devices"])?;
+    let known = [
+        "format",
+        "version",
+        "id",
+        "board",
+        "limits",
+        "copper",
+        "detail",
+        "nets",
+        "devices",
+        "ignored",
+        "impedance",
+    ];
+    // the last one came with version 2
+    let first = known.len() - 1;
+    root.only(match version_nr {
+        FIRST_VERSION => &known[..first],
+        _ => &known,
+    })?;
 
     let limits = root.get("limits")?;
     limits.only(&[
@@ -400,13 +477,29 @@ fn read(root: &Node) -> Result<PowerNetwork, SettingsError> {
         "max_current_density",
         "max_barrel_current_ua",
     ])?;
+    let copper = root.get("copper")?;
+    copper.only(&["temperature_mc", "plating_nm"])?;
+    let detail = root.get("detail")?;
+    let word = detail.text()?;
     Ok(PowerNetwork {
         id: root.get("id")?.id(IdKind::PowerNetwork)?,
+        board: root.get("board")?.text_or_null()?,
         limits: Limits {
             max_drop_ppm: read_limit(&limits.get("max_drop_ppm")?)?,
             max_current_density: read_limit(&limits.get("max_current_density")?)?,
             max_barrel_current_ua: read_limit(&limits.get("max_barrel_current_ua")?)?,
         },
+        copper: Copper {
+            temperature_mc: copper.get("temperature_mc")?.int_or_null()?,
+            plating_nm: copper.get("plating_nm")?.int_or_null()?,
+        },
+        detail: Detail::ALL
+            .into_iter()
+            .find(|d| d.as_str() == word)
+            .ok_or_else(|| {
+                let message = format!("unknown detail \"{word}\"");
+                fail(ErrorKind::Value, &detail, message)
+            })?,
         nets: root
             .get("nets")?
             .items()?
@@ -419,6 +512,20 @@ fn read(root: &Node) -> Result<PowerNetwork, SettingsError> {
             .iter()
             .map(read_device)
             .collect::<Result<_, _>>()?,
+        ignored: root
+            .get("ignored")?
+            .items()?
+            .iter()
+            .map(At::component)
+            .collect::<Result<_, _>>()?,
+        impedance: match root.find("impedance")? {
+            Some(all) => all
+                .items()?
+                .iter()
+                .map(|i| impedance::read(i, version_nr))
+                .collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        },
     })
 }
 
@@ -459,7 +566,7 @@ fn read_device(d: &At<'_>) -> Result<PowerDevice, SettingsError> {
     let pins = |key: &str| d.get(key)?.pins();
     let kind = match kind_at.text()? {
         "source" => {
-            only(&["v_uv", "r_out_uohm", "pos", "neg"])?;
+            only(&["v_uv", "r_out_uohm", "max_current_ua", "pos", "neg"])?;
             DeviceKind::Source {
                 v_uv: int("v_uv")?,
                 r_out_uohm: int("r_out_uohm")?,
@@ -472,6 +579,7 @@ fn read_device(d: &At<'_>) -> Result<PowerDevice, SettingsError> {
                 "v_out_uv",
                 "r_out_uohm",
                 "input",
+                "max_current_ua",
                 "in_pos",
                 "in_neg",
                 "out_pos",
@@ -517,19 +625,15 @@ fn read_device(d: &At<'_>) -> Result<PowerDevice, SettingsError> {
             return Err(fail(ErrorKind::Value, &kind_at, message));
         }
     };
-    let component = d.get("component")?;
-    component.only(&["designator", "source_key"])?;
-    let key = component.get("source_key")?;
+    let max_current_ua = match kind.delivers() {
+        true => int("max_current_ua")?,
+        false => None,
+    };
     Ok(PowerDevice {
         id: d.get("id")?.id(IdKind::PowerDevice)?,
-        component: ComponentRef {
-            designator: component.get("designator")?.text()?.to_string(),
-            source_key: match key.node.val {
-                Val::Null => None,
-                _ => Some(key.text()?.to_string()),
-            },
-        },
+        component: d.get("component")?.component()?,
         kind,
+        max_current_ua,
     })
 }
 

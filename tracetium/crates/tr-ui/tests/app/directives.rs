@@ -242,3 +242,73 @@ fn several_directives_are_edited_together() {
     assert_eq!(params(&h, b), [s("ClassName", "Signals")]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// QUEUE Q-355: a locked parameter behind the directive's own fields – the class name and the pair box are read-only
+/// (also when only one of several selected directives is locked) and nothing is written until it is unlocked.
+#[test]
+fn a_locked_class_name_and_pair_flag_are_read_only() {
+    let dir = std::env::temp_dir().join(format!("tr-directive-lock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(DOC);
+    let at = |x: f64| Point::new(mil(x), mil(2000.0));
+    let (a, b) = {
+        let p = app.project.as_mut().unwrap();
+        let ed = p.editor(DOC).unwrap();
+        let a = tr_ui::place::directive(ed, at(4000.0), true, 0, "Signals", "Fast").unwrap();
+        let b = tr_ui::place::directive(ed, at(4600.0), true, 0, "Signals", "Fast").unwrap();
+        for name in ["ClassName", "DifferentialPair"] {
+            let id = ed.sheet.children(a).find(|c| c.name == name).unwrap().id;
+            tr_ui::place::set_parameter_locked(ed, id, true).unwrap();
+        }
+        p.selection.insert(DOC.into(), vec![a]);
+        (a, b)
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 900.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    let field = |h: &Harness<'static, TracetiumApp>, v: &str| {
+        h.query_all(by().role(Role::TextInput))
+            .filter(|n| n.value().as_deref() == Some(v))
+            .count()
+    };
+    let (pa, pb, d0) = (params(&h, a), params(&h, b), depth(&h));
+    for many in [false, true] {
+        if many {
+            let p = h.state_mut().project.as_mut().unwrap();
+            p.selection.insert(DOC.into(), vec![a, b]);
+            h.run();
+            h.get_by_label("2 objects selected");
+        }
+        assert_eq!(field(&h, "Signals"), 0, "no field for the locked name");
+        assert!(field(&h, "Fast") > 0, "the free one is a field");
+        h.get_by_label("Half of a differential pair").click();
+        h.run();
+        h.run();
+        assert_eq!((params(&h, a), params(&h, b)), (pa.clone(), pb.clone()));
+        assert_eq!(depth(&h), d0);
+    }
+    {
+        let p = h.state_mut().project.as_mut().unwrap();
+        let ed = p.editor(DOC).unwrap();
+        let ids: Vec<SchId> = ed.sheet.children(a).map(|c| c.id).collect();
+        for id in ids {
+            tr_ui::place::set_parameter_locked(ed, id, false);
+        }
+    }
+    h.run();
+    retype(&mut h, "Signals", "Clocks");
+    h.get_by_label("Half of a differential pair").click();
+    h.run();
+    h.run();
+    for d in [a, b] {
+        let names: Vec<(String, String)> = params(&h, d);
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.contains(&("ClassName".into(), "Clocks".into())));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

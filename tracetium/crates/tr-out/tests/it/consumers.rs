@@ -55,8 +55,8 @@ fn tr_ui_struct_literals_and_fields() {
     };
     let gopts = GerberOptions {
         software_version: "Tracetium test".to_string(),
-        creation_date: None,
         project_id: Some("consumer".to_string()),
+        ..Default::default()
     };
     let mut f = tr_out::fabrication_set(&board, &gopts);
     let job = tr_out::gbrjob::gerber_job(&board, &f, &gopts);

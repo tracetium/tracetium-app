@@ -1,5 +1,5 @@
 //! The tool layer without a window: every tool of phase 1 against the synthetic sample project, the error model and
-//! the safety limits (spec R3 §8 A, B, E; §5).
+//! the safety limits.
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use tr_mcp::pump::{Input, Pump};
 use tr_mcp::Server;
 use tr_ui::TracetiumApp;
 
-// the TR_PERF_SLACK helper of the tr-geom tests (Q-304; tr-mcp does not depend on tr-3d / tr-geom)
+// the TR_PERF_SLACK helper of the tr-geom tests (tr-mcp does not depend on tr-3d / tr-geom)
 use crate::perf;
 
 /// A fresh copy of the sample project in its own folder (tests write into it).
@@ -60,7 +60,7 @@ impl Client {
         let r = v["result"].clone();
         assert!(r["content"][0]["text"].is_string(), "{r}");
         assert!(r["structuredContent"].is_object(), "{r}");
-        // Q-359: the summary first, then the structured content again as JSON text
+        // the summary first, then the structured content again as JSON text
         let c = r["content"].as_array().unwrap();
         assert_eq!(c.len(), 2, "{r}");
         let json: Value = serde_json::from_str(c[1]["text"].as_str().unwrap()).unwrap();
@@ -118,6 +118,7 @@ fn initialize_and_tool_list() {
         "list_parts",
         "list_nets",
         "export_design",
+        "get_mcad_snapshot",
         "get_rules",
         "get_messages",
         "validate",
@@ -157,6 +158,8 @@ fn initialize_and_tool_list() {
         "place_sheet_symbol",
         "list_footprints",
         "set_footprint",
+        "set_footprint_model",
+        "update_footprints",
         "import_library_items",
         "add_existing_document",
         "add_rule",
@@ -532,6 +535,29 @@ fn a_new_document_is_saved_only_inside_the_project_folder() {
         .any(|d| d["document"] == "Power.SchDoc" && d["saved_once"] == true));
 }
 
+/// Both tools close the project, so both are refused before anything is done while a window holds changes nobody applied.
+/// create_project made the project first and then failed to open it.
+#[test]
+fn a_window_with_unapplied_changes_refuses_another_project_before_it_is_made() {
+    let (mut c, prj) = Client::with_sample("unapplied");
+    let folder = prj.parent().unwrap().to_path_buf();
+    c.app.mcp_project_roots = vec![folder.clone()];
+    c.app.open_sheet_numbering();
+    c.app.sheet_numbering.as_mut().unwrap().rows[0].sheet_number = "77".into();
+    let place = folder.display().to_string();
+    for (tool, args) in [
+        ("open_project", json!({"path": prj.display().to_string()})),
+        ("create_project", json!({"location": place, "name": "New"})),
+    ] {
+        let e = c.err(tool, args);
+        assert_eq!(e["code"], "busy", "{tool}");
+        let text = e["message"].as_str().unwrap();
+        assert!(text.contains("Sheet Numbering For Project"), "{text}");
+    }
+    assert!(!folder.join("New").exists());
+    assert!(c.app.unapplied_ask.is_none(), "the user is not asked");
+}
+
 #[test]
 fn tools_that_change_documents_wait_for_the_user() {
     let (mut c, _) = Client::with_sample("busy");
@@ -604,7 +630,7 @@ fn timing_the_pump_answers_in_order_a_few_per_frame_and_survives_the_end_of_inpu
     for _ in 0..1000 {
         assert_eq!(pump.frame(&mut app), 0);
     }
-    // 0.1 ms × `TR_PERF_SLACK` (Q-304): asserted in debug builds too, so it is a timing test
+    // 0.1 ms × `TR_PERF_SLACK`: asserted in debug builds too, so it is a timing test
     let limit = perf::slacked(0.1);
     assert!(
         t.elapsed().as_secs_f64() * 1000.0 / 1000.0 < limit,

@@ -12,8 +12,11 @@
 //!   component clearance.
 //! * [`online`] – the same list kept current edit by edit, for the online check behind its switch
 //!   ([`online::OnlineState`]).
+//! * [`fit`] – does new copper fit: the online check asked by the commands that place copper by themselves.
 //! * [`dfm`] – the manufacturability check (QUEUE Q-118): the board against a maker profile, on the same engines
 //!   ([`dfm::run`]).
+//! * [`fab`] / [`fab_view_data`] – fabrication files read back: into a board for that check, and as a set of layers
+//!   to look at, query and measure.
 //! * [`report`] – the report page of a finished batch check ([`report::html`]).
 //!
 //! Clean room: written from the reference documentation, file observations and own design (no third-party source).
@@ -24,10 +27,13 @@ pub mod copper;
 pub mod dfm;
 pub mod dfm_report;
 pub mod fab;
+pub mod fab_view_data;
 pub mod facts;
+pub mod fit;
 pub mod more;
 pub mod online;
 pub mod padexit;
+pub mod past_outline;
 pub mod report;
 pub mod ruleset;
 pub mod surface;

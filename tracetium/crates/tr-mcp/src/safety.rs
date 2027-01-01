@@ -14,6 +14,9 @@ pub fn waiting_for_user(app: &TracetiumApp) -> Option<String> {
     if app.close_prompt.is_some() {
         return w("the question about unsaved changes (Save / Don't Save / Cancel)");
     }
+    if app.unapplied_ask.is_some() {
+        return w("the question about windows with unapplied changes (Discard Changes / Cancel)");
+    }
     if app.recover.is_some() {
         return w("the Recover Documents window");
     }

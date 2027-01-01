@@ -311,7 +311,12 @@ fn polygon_connect_full_styles_and_angle() {
         th_pad: relief,
         smd_pad: ConnectStyle::NoConnect,
         via: ConnectStyle::Direct,
-        relief_angle: 90.0,
+        th_pad_angle: 90.0,
+        smd_pad_angle: 90.0,
+        via_angle: 90.0,
+        th_pad_auto: None,
+        smd_pad_auto: None,
+        via_auto: None,
     };
     let (b, poly, [_, _, _, _]) = pour_board(Some(full), PourSettings::default());
     let p = b.board().polygon(poly).unwrap();
@@ -377,7 +382,7 @@ fn plain_polygon_connect_rule_still_applies_to_all_kinds() {
         (o.connect, o.smd_connect, o.via_connect),
         (PadConnect::Direct, PadConnect::Direct, PadConnect::Direct)
     );
-    assert_eq!(o.relief_angle, 45.0);
+    assert_eq!(o.relief_angles, tr_geom::pour::ReliefAngles::all(45.0));
 }
 
 #[test]
@@ -705,4 +710,364 @@ fn kind_scoped_polygon_connect_rules() {
         (o2.connect, o2.smd_connect, o2.via_connect),
         (th, PadConnect::None, PadConnect::Direct)
     );
+}
+
+/// Whether the pour has copper in the relief gap of the land at `at`, in direction `deg`.
+fn spoke_at(fill: &[tr_model::Shape], at: Point, r: Coord, deg: f64) -> bool {
+    let (s, c) = deg.to_radians().sin_cos();
+    inside(
+        fill,
+        Point::new(
+            at.x + (r as f64 * c) as Coord,
+            at.y + (r as f64 * s) as Coord,
+        ),
+    )
+}
+
+/// Q-438: every land kind has its own spoke angle in the file (measured: THPAD 135, SMDPAD 90 in one rule); the pour
+/// used the through-hole angle for all of them. The polygon's own connect style and a pad's own relief carry no
+/// angle and take the one of the land's kind.
+#[test]
+fn every_land_kind_gets_its_own_spoke_angle() {
+    let record = |angles: [&str; 3]| -> Vec<(String, String)> {
+        let kinds = ["THPAD", "SMDPAD", "VIA"].into_iter().zip(angles);
+        let keys = kinds.flat_map(|(k, a)| {
+            [
+                ("CONNECTSTYLE", "Relief"),
+                ("RELIEFCONDUCTORWIDTH", "0.3mm"),
+                ("RELIEFENTRIES", "4"),
+                ("AIRGAPWIDTH", "0.4mm"),
+                ("POLYGONRELIEFANGLE", a),
+            ]
+            .map(|(key, v)| (format!("{k}.{key}"), v.to_string()))
+        });
+        let head = [
+            ("RULEKIND", "PolygonConnect"),
+            ("NAME", "pc"),
+            ("PRIORITY", "1"),
+        ];
+        let head = head.map(|(k, v)| (k.to_string(), v.to_string()));
+        head.into_iter().chain(keys).collect()
+    };
+    let own = ConnectStyle::Relief {
+        conductor_width: 300 * UM,
+        entries: 4,
+        air_gap: 400 * UM,
+    };
+    for (angles, straight) in [
+        (["135 Angle", "90 Angle", "45 Angle"], [false, true, false]),
+        (["90 Angle", "45 Angle", "90 Angle"], [true, false, true]),
+    ] {
+        for connect in [None, Some(own)] {
+            let settings = PourSettings {
+                connect,
+                ..PourSettings::default()
+            };
+            let (mut b, poly, _) = pour_board(None, settings);
+            b.add_rule_record(None, record(angles));
+            let g = from_model(b.board());
+            let rule = ModelClearance::new(b.board());
+            let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+            // radius of a point in the gap, straight right of the land and on its diagonal
+            let lands = [
+                (5, 1000 * UM, 1000 * UM),
+                (12, 700 * UM, 950 * UM),
+                (19, 500 * UM, 500 * UM),
+            ];
+            for ((x, r, diagonal), straight) in lands.into_iter().zip(straight) {
+                let at = Point::new(x * MM, 10 * MM);
+                let got = (
+                    spoke_at(&fill, at, r, 0.0),
+                    spoke_at(&fill, at, diagonal, 45.0),
+                );
+                let ctx = format!("land at {x} mm, angles {angles:?}, polygon style {connect:?}");
+                assert_eq!(got, (straight, !straight), "{ctx}");
+            }
+        }
+    }
+}
+
+/// Q-438: a connection set on the pad or via itself replaces the rule for that land only – style, spoke angle,
+/// Conductors Auto and the width of a closed gap (measured in RefEDA).
+#[test]
+fn a_land_with_its_own_connection_does_not_follow_the_rule() {
+    let rule_style = ConnectStyle::Relief {
+        conductor_width: 300 * UM,
+        entries: 4,
+        air_gap: 400 * UM,
+    };
+    let own = |entries| ConnectStyle::Relief {
+        conductor_width: 300 * UM,
+        entries,
+        air_gap: 400 * UM,
+    };
+    let detail = |angle, auto| tr_model::ConnectDetail {
+        angle,
+        auto,
+        closed_gap: None,
+    };
+    let closed = tr_model::ConnectDetail {
+        closed_gap: Some(700 * UM),
+        ..Default::default()
+    };
+    // (style, detail, copper right of the land, on its diagonal); the rule has four spokes at 90
+    type Case = (ConnectStyle, tr_model::ConnectDetail, bool, bool);
+    let cases: [Case; 6] = [
+        (own(4), detail(Some(45.0), None), false, true),
+        (own(4), detail(None, None), true, false),
+        // Auto: round lands have their spokes on the diagonals, the square pad on its sides (below)
+        (own(4), detail(Some(90.0), Some(0)), false, true),
+        (own(2), detail(Some(45.0), None), false, true),
+        (ConnectStyle::Direct, Default::default(), true, true),
+        (ConnectStyle::NoConnect, closed, false, false),
+    ];
+    for (style, detail, right, diagonal) in cases {
+        let (mut b, poly, _) = pour_board(None, PourSettings::default());
+        b.add_rule(
+            "pc",
+            1,
+            Scope::All,
+            Scope::All,
+            RuleKind::PolygonConnectFull {
+                th_pad: rule_style,
+                smd_pad: rule_style,
+                via: rule_style,
+                th_pad_angle: 90.0,
+                smd_pad_angle: 90.0,
+                via_angle: 90.0,
+                th_pad_auto: None,
+                smd_pad_auto: None,
+                via_auto: None,
+            },
+        );
+        let (pads, via) = {
+            let b = b.board();
+            let pads: Vec<_> = b.pads().iter().map(|p| p.id).collect();
+            (pads, b.vias().iter().next().unwrap().id)
+        };
+        let ctx = format!("{style:?} {detail:?}");
+        let check = |b: &BoardBuilder, set: [bool; 3]| {
+            let g = from_model(b.board());
+            let rule = ModelClearance::new(b.board());
+            let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+            let lands = [
+                (5, 1000 * UM, 1000 * UM),
+                (12, 700 * UM, 950 * UM),
+                (19, 500 * UM, 500 * UM),
+            ];
+            for ((x, r, diag), set) in lands.into_iter().zip(set) {
+                let at = Point::new(x * MM, 10 * MM);
+                let got = (spoke_at(&fill, at, r, 0.0), spoke_at(&fill, at, diag, 45.0));
+                let rectangle = detail.auto.is_some() && x == 12;
+                let want = match set {
+                    true if rectangle => (true, false),
+                    true => (right, diagonal),
+                    false => (true, false),
+                };
+                assert_eq!(got, want, "land at {x} mm: {ctx}");
+            }
+            fill
+        };
+        check(&b, [false; 3]);
+        {
+            let v = b.via_mut(via).unwrap();
+            (v.connect, v.connect_detail) = (Some(style), detail);
+        }
+        let fill = check(&b, [false, false, true]);
+        if style == ConnectStyle::NoConnect {
+            // the gap has the land's own width, not the clearance of the rules
+            let r = b.board().via(via).unwrap().diameter / 2;
+            let at = Point::new(19 * MM, 10 * MM);
+            assert!(!spoke_at(&fill, at, r + 690 * UM, 0.0));
+            assert!(spoke_at(&fill, at, r + 710 * UM, 0.0));
+        }
+        for p in pads {
+            let p = b.pad_mut(p).unwrap();
+            (p.connect, p.connect_detail) = (Some(style), detail);
+        }
+        check(&b, [true; 3]);
+    }
+}
+
+/// Q-438: a pad with its own shape per layer has its own connection per layer; a layer without one follows the rule.
+#[test]
+fn a_connection_for_one_layer_leaves_the_others_to_the_rule() {
+    let own = tr_model::LayerConnect {
+        style: ConnectStyle::NoConnect,
+        detail: tr_model::ConnectDetail {
+            closed_gap: Some(700 * UM),
+            ..Default::default()
+        },
+    };
+    for (on_top, open) in [(true, false), (false, true)] {
+        let (mut b, poly, [th, ..]) = pour_board(None, PourSettings::default());
+        let style = ConnectStyle::Direct;
+        b.add_rule(
+            "pc",
+            1,
+            Scope::All,
+            Scope::All,
+            RuleKind::PolygonConnect { style },
+        );
+        let layers = &mut b.pad_mut(tr_model::PadId(th.0)).unwrap().layer_connects;
+        *(if on_top {
+            &mut layers.top
+        } else {
+            &mut layers.bottom
+        }) = Some(own);
+        let g = from_model(b.board());
+        let rule = ModelClearance::new(b.board());
+        let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+        // the pour is on the top layer; the pad has a radius of 0.8 mm
+        let at = Point::new(5 * MM, 10 * MM);
+        assert_eq!(spoke_at(&fill, at, 1400 * UM, 0.0), open, "top: {on_top}");
+        assert!(spoke_at(&fill, at, 1600 * UM, 0.0));
+    }
+}
+
+/// The closed gap around a rectangular pad has square corners like a relief (measured on a poured board, Q-438).
+#[test]
+fn the_closed_gap_of_a_square_pad_has_square_corners() {
+    let (mut b, poly, [_, smd, ..]) = pour_board(None, PourSettings::default());
+    let p = b.pad_mut(tr_model::PadId(smd.0)).unwrap();
+    p.connect = Some(ConnectStyle::NoConnect);
+    p.connect_detail.closed_gap = Some(500 * UM);
+    let g = from_model(b.board());
+    let rule = ModelClearance::new(b.board());
+    let fill = pour_polygon(&g, b.board(), poly, &rule).unwrap();
+    // pad 1 x 1 mm at (12, 10), so the gap ends 1 mm from its middle on both axes
+    let corner = |d| Point::new(12 * MM + d, 10 * MM + d);
+    assert!(!inside(&fill, corner(990 * UM)));
+    assert!(inside(&fill, corner(1010 * UM)));
+}
+
+/// Two 0603-like parts on one pour; a connect rule for `InComponent('J2')` has priority over the general relief.
+fn component_rule_board() -> (BoardBuilder, PolygonId, RuleId) {
+    let mut b = Board::builder(2, MM * 16 / 10);
+    b.outline_rect(Rect::new(Point::new(0, 0), Point::new(30 * MM, 20 * MM)));
+    let gnd = b.net("GND");
+    for (name, x) in [("J2", 8), ("R1", 20)] {
+        let c = b.add_component(name, "X", Point::new(x * MM, 10 * MM), 0.0, Side::Top);
+        b.add_smd_pad(
+            Some(c),
+            "1",
+            Point::new(x * MM, 6 * MM),
+            Layer::Copper(0),
+            PadShape::rect(MM, MM),
+            Some(gnd),
+        );
+        b.add_th_pad(
+            Some(c),
+            "2",
+            Point::new(x * MM, 14 * MM),
+            PadShape::round(1600 * UM),
+            Hole::round(800 * UM, true),
+            Some(gnd),
+        );
+    }
+    b.add_via(Point::new(14 * MM, 10 * MM), 600 * UM, 300 * UM, Some(gnd));
+    let relief = |conductor_width, air_gap| ConnectStyle::Relief {
+        conductor_width,
+        entries: 4,
+        air_gap,
+    };
+    let of_j2 = b.add_rule(
+        "J2",
+        1,
+        Scope::Query("InComponent('J2')".into()),
+        Scope::All,
+        RuleKind::PolygonConnect {
+            style: ConnectStyle::Direct,
+        },
+    );
+    b.add_rule(
+        "all",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::PolygonConnect {
+            style: relief(200 * UM, 400 * UM),
+        },
+    );
+    let poly = b.add_polygon(
+        "GND",
+        Layer::Copper(0),
+        Contour::rect(Rect::new(Point::new(0, 0), Point::new(30 * MM, 20 * MM))),
+        Some(gnd),
+        PourSettings::default(),
+    );
+    (b, poly, of_j2)
+}
+
+/// Is the relief ring of the pads at `x` filled? Beside the SMD pad and beside the through-hole pad, 0.2 mm out, away
+/// from the spokes. The points follow from the drawing, not from the pour.
+fn ring_filled(fill: &[tr_model::Shape], x: i64) -> [bool; 2] {
+    [
+        Point::new(x * MM + 700 * UM, 6 * MM + 250 * UM),
+        Point::new(x * MM + 920 * UM, 14 * MM + 380 * UM),
+    ]
+    .map(|p| inside(fill, p))
+}
+
+/// The reported case: Polygon Connect Style for `InComponent('J2')` changed nothing in the poured copper.
+#[test]
+fn a_connect_rule_for_one_component_reaches_its_pads_only() {
+    let (mut b, poly, of_j2) = component_rule_board();
+    let pour = |b: &Board| {
+        let g = from_model(b);
+        pour_polygon(&g, b, poly, &ModelClearance::new(b)).unwrap()
+    };
+    let fill = pour(b.board());
+    assert_eq!(ring_filled(&fill, 8), [true; 2], "J2 connects directly");
+    assert_eq!(ring_filled(&fill, 20), [false; 2], "R1 keeps the relief");
+    assert!(
+        !inside(&fill, Point::new(14 * MM + 480 * UM, 10 * MM + 200 * UM)),
+        "the via too"
+    );
+    // each kind of pad of the component has its own style, and a component scope written second is the same rule
+    let r = b.rule_mut(of_j2).unwrap();
+    (r.scope1, r.scope2) = (Scope::All, Scope::Component("J2".into()));
+    r.kind = RuleKind::PolygonConnectFull {
+        th_pad: ConnectStyle::NoConnect,
+        smd_pad: ConnectStyle::Direct,
+        via: ConnectStyle::Direct,
+        th_pad_angle: 90.0,
+        smd_pad_angle: 90.0,
+        via_angle: 90.0,
+        th_pad_auto: None,
+        smd_pad_auto: None,
+        via_auto: None,
+    };
+    let fill = pour(b.board());
+    assert_eq!(ring_filled(&fill, 8), [true, false]);
+    assert_eq!(ring_filled(&fill, 20), [false; 2]);
+    // the polygon's own style stands above every rule
+    b.polygon_mut(poly).unwrap().settings.connect = Some(ConnectStyle::Direct);
+    assert_eq!(ring_filled(&pour(b.board()), 8), [true; 2]);
+}
+
+/// The kept pours of the editor follow: a renamed part gets the rule, or loses it, without pouring everything anew.
+#[test]
+fn a_renamed_component_changes_its_connection_in_the_kept_pour() {
+    let (mut b, poly, _) = component_rule_board();
+    let _ = b.take_changes();
+    let rule = ModelClearance::new(b.board());
+    let mut g = from_model(b.board());
+    let mut cache = tr_geom::model::PourCache::new(5 * MM);
+    cache.pour_all(&mut g, &mut b, &rule);
+    let _ = b.take_changes();
+    let id = |b: &BoardBuilder, name: &str| {
+        let all = b.board().components();
+        all.iter().find(|c| c.designator == name).unwrap().id
+    };
+    let (j2, r1) = (id(&b, "J2"), id(&b, "R1"));
+    // a move of the part alone pours nothing again
+    b.component_mut(j2).unwrap().position = Point::new(8 * MM, 11 * MM);
+    assert!(cache.apply(&mut g, &mut b, &rule).repoured.is_empty());
+    b.component_mut(j2).unwrap().designator = "J9".into();
+    b.component_mut(r1).unwrap().designator = "J2".into();
+    assert_eq!(cache.apply(&mut g, &mut b, &rule).repoured, [poly]);
+    let fill = b.board().polygon(poly).unwrap().fill.clone().unwrap();
+    assert_eq!(ring_filled(&fill, 8), [false; 2]);
+    assert_eq!(ring_filled(&fill, 20), [true; 2]);
 }

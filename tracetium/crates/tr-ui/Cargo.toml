@@ -20,10 +20,20 @@ tr-conn = { path = "../tr-conn" }
 tr-export = { path = "../tr-export" }
 tr-libgen = { path = "../tr-libgen" }
 tr-check = { path = "../tr-check" }
+tr-pdn = { path = "../tr-pdn" }
+tr-pdn-ac = { path = "../tr-pdn-ac" }
+tr-pdn-ac-extract = { path = "../tr-pdn-ac-extract" }
+tr-pdn-extract = { path = "../tr-pdn-extract" }
+tr-pdn-report = { path = "../tr-pdn-report" }
+tr-pdn-tree = { path = "../tr-pdn-tree" }
 # LRT lane router (path dependency, like tr-out / tr-geom)
 tr-route = { path = "../tr-route" }
+# Route › Fanout and Un-Route (Q-507)
+tr-fanout = { path = "../tr-fanout" }
 # L3D lane STEP export (path dependency)
 tr-3d = { path = "../tr-3d" }
+# the component models a KiCad board file names
+tr-mcad = { path = "../tr-mcad" }
 # geometry / DRC from the LGEO lane (crates/tr-geom)
 tr-geom = { path = "../tr-geom" }
 tr-out = { path = "../tr-out" }
@@ -53,4 +63,5 @@ cfb = "0.15.0"
 egui_kittest = "0.36"
 # headless wgpu device for the GPU 3D view tests
 pollster = "1"
+tr-pdn-cases = { path = "../tr-pdn-cases" }
 tr-io-refeda = { path = "../tr-io-refeda" }

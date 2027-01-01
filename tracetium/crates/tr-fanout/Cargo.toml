@@ -1,0 +1,20 @@
+[package]
+name = "tr-fanout"
+description = "Tracetium routing commands on whole parts: fanout of SMD pads and removing routing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tr-model = { workspace = true }
+tr-geom = { path = "../tr-geom" }
+# the fast first look at the copper around a pad
+tr-route = { path = "../tr-route" }
+# the final word: the design rule check itself (`tr_check::fit`)
+tr-check = { path = "../tr-check" }

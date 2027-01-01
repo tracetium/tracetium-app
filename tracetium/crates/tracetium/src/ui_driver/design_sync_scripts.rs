@@ -2,6 +2,22 @@
 //! updates in both directions; a module of its own (G22 module split).
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "backsync" | "showdiff" | "complinks" => backsync(name, arg),
+        "syncopts" => syncopts(arg),
+        "ecosync" | "ecolong" => ecosync(name, arg),
+        "ecoremove" => ecoremove(arg),
+        "ecoclasses" => ecoclasses(arg),
+        "ecoparams" => ecoparams(arg),
+        "ecoparamsback" => ecoparamsback(arg),
+        "compnets" => compnets(arg),
+        "ecorooms" => ecorooms(arg),
+        _ => None,
+    }
+}
+
 pub(super) fn backsync(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     // QUEUE Q-050 (P-sch-pcb-0002, -0004, -0096, -0111, -0117) on the sample project.

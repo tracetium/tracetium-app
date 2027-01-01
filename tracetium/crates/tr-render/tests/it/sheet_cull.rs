@@ -152,3 +152,48 @@ fn zooming_in_never_drops_sheet_entries_or_texts() {
         missing.join("\n")
     );
 }
+
+/// A directive without a name was culled by a box of 100 mil around its location, but its circle or zig-zags reach up
+/// to 220 mil: it vanished at the window's edge. Every look in every orientation is drawn as long as only its far end
+/// is in view.
+#[test]
+fn a_directive_without_a_name_stays_while_its_far_end_is_in_view() {
+    use tr_model::sch::{SchId, SchKind, SchObject};
+    use tr_model::units::{mil, Point};
+    let mut sheet = synthetic();
+    sheet.objects.truncate(1);
+    let mut set = SchObject::new(SchId(1), SchKind::ParameterSet);
+    set.location = Point::mil(3000.0, 2000.0);
+    let mut pair = SchObject::new(SchId(2), SchKind::Parameter);
+    pair.owner = Some(SchId(1));
+    pair.name = "DifferentialPair".into();
+    pair.hidden = true;
+    sheet.objects.extend([set, pair]);
+    // Style, differential pair, mils from the location to the far end
+    for (style, is_pair, far) in [(0, "False", 180.0), (1, "False", 60.0), (0, "True", 210.0)] {
+        for orientation in 0..4u8 {
+            sheet.objects[1].style = style;
+            sheet.objects[1].orientation = orientation;
+            sheet.objects[2].text = is_pair.into();
+            // a window of 400 x 400 mil that begins 10 mil before the far end
+            let away = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][orientation as usize];
+            let c = far - 10.0 + 200.0;
+            let centre = sheet.objects[1].location + Point::mil(away.0 * c, away.1 * c);
+            let half = Point::new(mil(200.0), mil(200.0));
+            let ctx = Context::default();
+            let mut drawn = 0;
+            let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let painter = ui.ctx().layer_painter(LayerId::background());
+                let mut v = View::new(Rect::from_min_max(Pos2::ZERO, Pos2::new(1000.0, 1000.0)));
+                v.fit(WRect::new(centre - half, centre + half), 0.0);
+                let (_, stats) = sheet_shapes(&painter, &v, &sheet);
+                drawn = stats.directive_styles.iter().sum();
+            });
+            full.textures_delta.clear();
+            assert_eq!(
+                drawn, 1,
+                "style {style} pair {is_pair} turned {orientation}"
+            );
+        }
+    }
+}

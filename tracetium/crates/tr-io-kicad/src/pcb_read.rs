@@ -15,13 +15,15 @@
 //! are read in a simplified form are counted in [`BoardFile::approximated`].
 
 use crate::num::{decimal, mm_to_coord};
+use crate::pcb_stack::{read_stackup, BoardThickness};
+use crate::range::{reach, MAX_REACH};
 use crate::sexpr::{Doc, Node, ParseError};
 use std::collections::{BTreeMap, HashMap};
 use tr_model::units::{Coord, Point, UNITS_PER_MM};
 use tr_model::{
     Board, BoardBuilder, ComponentId, ComponentKind, ConnectStyle, Contour, Expansion, Hole,
-    HoleKind, Layer, NetId, ObjectId, PadShape, PadShapeKind, PourSettings, RegionKind, Shape,
-    Side, TextRole, Vertex,
+    HoleKind, KeepoutGeom, Layer, LayerSet, NetId, ObjectId, PadShape, PadShapeKind, PourSettings,
+    RegionKind, Shape, Side, TextRole, Vertex,
 };
 
 /// Where a model object lives in the file: index into the root list's items, and for a footprint's child the
@@ -59,6 +61,9 @@ pub struct BoardFile {
     pub kept: Vec<(String, usize)>,
     /// What was read in a simplified form (what → count), for the open report and the tests.
     pub approximated: Vec<(String, usize)>,
+    /// What of the layer stack-up is not in the file or could not be used, and what the model has instead: one
+    /// sentence each, for the user. Empty when the whole stack-up came from the file.
+    pub stack_notes: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -68,12 +73,15 @@ pub enum ReadError {
     NotBoard(String),
     /// Written by a release older than 6.0 (version token found).
     TooOld(u32),
+    /// A position or size beyond [`crate::range::MAX_COORD`] (the sentence which one).
+    OutOfRange(String),
 }
 
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ReadError::Parse(e) => write!(f, "{e}"),
+            ReadError::OutOfRange(e) => write!(f, "the file is damaged – {e}"),
             ReadError::NotBoard(r) => {
                 write!(f, "not a KiCad board (the file starts with \"{r}\")")
             }
@@ -251,8 +259,8 @@ impl Frame {
         let (s, c) = self.sc;
         let (lx, ly) = (x as f64, -y as f64);
         Point::new(
-            self.at.x + (lx * c - ly * s).round() as Coord,
-            self.at.y + (lx * s + ly * c).round() as Coord,
+            self.at.x + reach(lx * c - ly * s),
+            self.at.y + reach(lx * s + ly * c),
         )
     }
 }
@@ -298,13 +306,13 @@ pub fn arc_three(s: Point, m: Point, e: Point) -> Option<(Point, Coord, bool)> {
     let ux = (cy * b2 - by * c2) / d;
     let uy = (bx * c2 - cx * b2) / d;
     let r = (ux * ux + uy * uy).sqrt();
+    // so flat that it is a straight line at any size a board can have
+    if r > MAX_REACH as f64 {
+        return None;
+    }
     // cross of (m − s) and (e − m): positive = counter-clockwise turn
     let ccw = bx * (cy - by) - by * (cx - bx) > 0.0;
-    Some((
-        Point::new(s.x + ux.round() as Coord, s.y + uy.round() as Coord),
-        r.round() as Coord,
-        ccw,
-    ))
+    Some((Point::new(s.x + reach(ux), s.y + reach(uy)), reach(r), ccw))
 }
 
 fn angle_of(c: Point, p: Point) -> f64 {
@@ -478,7 +486,7 @@ impl<'a> Reader<'a> {
             },
             "circle" => {
                 if let (Some(c), Some(e)) = (p("center"), p("end")) {
-                    let r = (((e.x - c.x) as f64).hypot((e.y - c.y) as f64)).round() as Coord;
+                    let r = reach(((e.x - c.x) as f64).hypot((e.y - c.y) as f64));
                     if self.filled(n, false) {
                         let id = self.b.add_region(
                             layer,
@@ -645,8 +653,8 @@ impl<'a> Reader<'a> {
         let (s, c) = angle.to_radians().sin_cos();
         let anchor = fr.pt(x, y);
         let pos = Point::new(
-            anchor.x + (dx * c - dy * s).round() as Coord,
-            anchor.y + (dx * s + dy * c).round() as Coord,
+            anchor.x + reach(dx * c - dy * s),
+            anchor.y + reach(dx * s + dy * c),
         );
         self.note("text anchor estimated from the character count");
         let id = self.b.add_text(layer, pos, h, value);
@@ -960,21 +968,44 @@ impl<'a> Reader<'a> {
                         self.text(c, &v, &fr, Some(cid), role, hidden, link);
                     }
                 }
+                "zone" => self.note("zone or rule area inside a footprint not read"),
                 _ => {}
             }
         }
     }
 
-    fn zone(&mut self, n: &Node, ri: u32) {
+    /// A rule area on the board: one keep-out on all its copper layers.
+    fn rule_area(&mut self, n: &Node, ko: &Node, ri: u32) {
         let src = self.src;
-        if n.child(src, "keepout").is_some() {
-            self.note("rule area (keep-out zone) not shown");
-            return;
+        let layers = self.zone_layers(n);
+        let copper: Vec<Layer> = layers
+            .into_iter()
+            .map(|(_, l)| l)
+            .filter(|l| l.is_copper())
+            .collect();
+        let restrict = crate::rule_area::restrict(ko, src);
+        if restrict.components {
+            self.note("rule area forbids footprints: not checked");
         }
-        let net = self.net(n).or_else(|| {
-            let name = n.child(src, "net_name")?.arg(src, 0)?;
-            (!name.is_empty()).then(|| self.b.net(&name))
-        });
+        let Some(shape) = crate::rule_area::area(n, src) else {
+            self.note("rule area without a usable outline: not checked");
+            return;
+        };
+        let set = match copper.as_slice() {
+            [] => {
+                self.note("rule area without a copper layer: not checked");
+                return;
+            }
+            [one] => LayerSet::One(*one),
+            _ => LayerSet::List(copper),
+        };
+        let id = self.b.add_keepout(set, KeepoutGeom::Area(shape), restrict);
+        self.links.push((id.into(), Link::Root(ri)));
+    }
+
+    /// The layers of a zone that the model has, with their names in the file.
+    fn zone_layers(&self, n: &Node) -> Vec<(String, Layer)> {
+        let src = self.src;
         let mut layers: Vec<(String, Layer)> = Vec::new();
         for key in ["layer", "layers"] {
             if let Some(l) = n.child(src, key) {
@@ -992,6 +1023,20 @@ impl<'a> Reader<'a> {
                 }
             }
         }
+        layers
+    }
+
+    fn zone(&mut self, n: &Node, ri: u32) {
+        let src = self.src;
+        if let Some(ko) = n.child(src, "keepout") {
+            self.rule_area(n, ko, ri);
+            return;
+        }
+        let net = self.net(n).or_else(|| {
+            let name = n.child(src, "net_name")?.arg(src, 0)?;
+            (!name.is_empty()).then(|| self.b.net(&name))
+        });
+        let layers = self.zone_layers(n);
         let outline: Vec<Point> = n
             .child(src, "polygon")
             .map(|p| self.pts(p, &Frame::ROOT))
@@ -1169,11 +1214,10 @@ pub fn read_pcb_bytes(name: &str, bytes: Vec<u8>) -> Result<BoardFile, ReadError
     if version < MIN_PCB_VERSION {
         return Err(ReadError::TooOld(version));
     }
+    crate::range::check(root, src).map_err(ReadError::OutOfRange)?;
     let layers = Layers::read(root, src);
-    let thickness = root
-        .child(src, "general")
-        .and_then(|g| mm_child(g, src, "thickness"))
-        .unwrap_or(16 * UNITS_PER_MM / 10);
+    let total = BoardThickness::read(root, src, layers.copper);
+    let thickness = total.divided;
     let mut b = BoardBuilder::new(layers.copper, thickness);
     b.name(name);
     // the stack: copper layers under the file's own names; the other layers the model shows as mechanical
@@ -1193,6 +1237,16 @@ pub fn read_pcb_bytes(name: &str, bytes: Vec<u8>) -> Result<BoardFile, ReadError
             }
         }
     }
+    let stack_notes = read_stackup(
+        root,
+        src,
+        |name| match layers.get(name) {
+            Some(Layer::Copper(i)) => Some(i),
+            _ => None,
+        },
+        &total,
+        &mut stack,
+    );
     stack.mechanical = layers
         .rows
         .iter()
@@ -1337,6 +1391,7 @@ pub fn read_pcb_bytes(name: &str, bytes: Vec<u8>) -> Result<BoardFile, ReadError
         layers: layers.rows,
         kept,
         approximated: approx.into_iter().collect(),
+        stack_notes,
         doc,
     })
 }

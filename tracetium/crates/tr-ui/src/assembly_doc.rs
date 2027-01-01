@@ -34,6 +34,7 @@
 //! box, View › System Nets) is a view of the model – it follows every edit and every reading of the boards.
 
 use crate::assembly_canvas::ViewMode;
+use crate::assembly_cmds::AsmCmd;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -45,7 +46,10 @@ pub const NONE_FOCUSED: &str = "Click the tab of the assembly first";
 use tr_edit::assembly::AssemblyEditor;
 use tr_model::assembly::{pin_order, Assembly, ConnectionKind, ConnectorRef};
 use tr_model::assembly_check as check;
-use tr_model::assembly_link::{self as link, BoardComponent, CandidateRule};
+use tr_model::assembly_connector;
+use tr_model::assembly_link::{self as link, BoardComponent};
+
+pub use crate::assembly_import::{import_dialog, ImportDialog, ImportGroup, ImportRow};
 use tr_model::our_id::{IdSource, OurId};
 use tr_model::sch::DocKind;
 
@@ -97,11 +101,27 @@ fn net_text(read: &BoardRead, designator: &str, pin: &str) -> String {
 
 /// The file of the board document `board` (as the project lists it) of the board project `project_file`.
 pub fn board_file(project_file: &Path, board: &str) -> PathBuf {
+    // a document outside the project folder may be listed with its full path (Add Existing), as in `OpenProject::resolve`
+    if Path::new(board).is_absolute() {
+        return PathBuf::from(board);
+    }
     let dir = project_file
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
     board.split(['\\', '/']).fold(dir, |p, s| p.join(s))
+}
+
+/// The board project stored as `stored` in an assembly of the folder `dir`.
+pub(crate) fn stored_path(dir: &Path, stored: &str) -> PathBuf {
+    stored.split('/').fold(dir.to_path_buf(), |p, s| p.join(s))
+}
+
+/// Board entries in designator order (digit runs as numbers: MB2 before MB10).
+pub(crate) fn board_rows(asm: &Assembly) -> Vec<OurId> {
+    let mut v: Vec<_> = asm.boards().map(|b| (&b.designator, b.id())).collect();
+    v.sort_by(|a, b| tr_model::assembly::pin_order(a.0, b.0));
+    v.into_iter().map(|(_, id)| id).collect()
 }
 
 /// Reads the board document `board` (as the project lists it) of the board project `project_file` – only reads.
@@ -156,7 +176,7 @@ pub struct PinRow {
     pub a_known: bool,
 }
 
-fn pins_text(n: usize) -> String {
+pub(crate) fn pins_text(n: usize) -> String {
     if n == 1 {
         "1 pin".into()
     } else {
@@ -179,13 +199,21 @@ pub struct NameEdit {
 pub struct AssemblyDoc {
     pub path: PathBuf,
     pub ed: AssemblyEditor,
-    /// Selected board entry (Delete removes it; Enter / F2 edits its designator).
+    /// Selected board entry or mechanical part (Delete removes it; Enter / F2 edits its designator).
     pub selected: Option<OurId>,
     pub rename: Option<NameEdit>,
     /// Selected connector references, in the order they were clicked (Connect Direct joins two).
     pub sel_connectors: Vec<OurId>,
     /// Selected connection (its pin map is shown under the Connections table).
     pub sel_connection: Option<OurId>,
+    /// Selected harness entry, and the wire of it a finding points at ([`crate::assembly_harness`]).
+    pub sel_harness: Option<crate::assembly_harness::Selected>,
+    /// Why a point of a cable was not taken, and the revision it was about ([`crate::assembly_route`]).
+    pub(crate) route_refused: Option<(u64, String)>,
+    /// The Add Harness File window of this tab.
+    pub(crate) add_harness: Option<crate::assembly_harness::AddDialog>,
+    /// What the tab knows about its mechanical parts ([`crate::assembly_parts`]).
+    pub(crate) parts: crate::assembly_parts::State,
     /// The board entry whose removal waits for the answer of the prompt (it has connectors).
     pub confirm_remove: Option<OurId>,
     /// The pair of a pin map a check finding points at (connection, pin of A, pin of B) – shown marked in the pin
@@ -193,6 +221,12 @@ pub struct AssemblyDoc {
     pub sel_pair: Option<(OurId, String, String)>,
     /// A text typed into Properties › Placement that was not taken (Q-215 ph5 b, [`crate::assembly_props`]).
     pub placement_refused: Option<crate::assembly_props::Refused>,
+    /// What the last Put on … said ([`crate::assembly_mate`]).
+    pub(crate) mate_note: Option<crate::assembly_mate::Note>,
+    /// A board that is placed stops in front of the others (a choice of the window, not kept in the file).
+    pub stop_at_collisions: bool,
+    /// Why the last placement is not the one asked for.
+    pub placement_note: Option<crate::assembly_props::Note>,
     /// The System Nets list is shown in the tab (View › System Nets).
     pub show_system_nets: bool,
     /// Selected system net (its name).
@@ -205,14 +239,24 @@ pub struct AssemblyDoc {
     pub canvas: crate::assembly_canvas::CanvasState,
     /// Camera and scenes of the 3D view (Q-215 ph5 c).
     pub view3d: crate::assembly_3d::Assembly3d,
+    /// The running Export STEP of this assembly.
+    pub export_job: Option<crate::assembly_job::ExportJob>,
+    /// What the box Update on Save shows; the choice itself is the app's ([`crate::step_live`]).
+    pub(crate) step_live: bool,
     /// The selected row still has to be scrolled into view (a Messages row took the user to it).
-    reveal: bool,
+    pub(crate) reveal: bool,
     status: BTreeMap<OurId, BoardStatus>,
     /// What was read from the board document of each board entry (`Err` = why it was not read).
-    read: BTreeMap<OurId, Result<BoardRead, String>>,
+    pub(crate) read: BTreeMap<OurId, Result<BoardRead, String>>,
+    /// Per harness entry: its harness file as read last ([`crate::assembly_harness`]).
+    pub(crate) harness_read: check::Harnesses,
+    /// The harness files as they are on the disk, as far as this tab knows ([`crate::assembly_harness_edit`]).
+    pub(crate) harness_disk: BTreeMap<String, tr_model::harness::Harness>,
+    /// Lines for Messages from places that draw nothing.
+    pub(crate) said: Vec<String>,
     connector_status: BTreeMap<OurId, ConnectorStatus>,
     /// Counts the readings of the boards (with the editor's revision: the state a check result belongs to).
-    read_generation: u64,
+    pub(crate) read_generation: u64,
     /// Counts the times every board was read again (opening, Reload Boards): what was built from a board file
     /// before is old then.
     reloads: u64,
@@ -375,18 +419,30 @@ impl AssemblyDoc {
             rename: None,
             sel_connectors: Vec::new(),
             sel_connection: None,
+            sel_harness: None,
+            route_refused: None,
+            add_harness: None,
+            parts: Default::default(),
             confirm_remove: None,
             sel_pair: None,
             placement_refused: None,
+            mate_note: None,
+            stop_at_collisions: true,
+            placement_note: None,
             show_system_nets: false,
             sel_system_net: None,
             last_check: None,
             view_mode: Default::default(),
             canvas: Default::default(),
             view3d: Default::default(),
+            export_job: None,
+            step_live: false,
             reveal: false,
             status: BTreeMap::new(),
             read: BTreeMap::new(),
+            harness_read: BTreeMap::new(),
+            harness_disk: BTreeMap::new(),
+            said: Vec::new(),
             connector_status: BTreeMap::new(),
             read_generation: 0,
             reloads: 0,
@@ -427,7 +483,7 @@ impl AssemblyDoc {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.ed.is_dirty()
+        self.ed.is_dirty() || self.typing_in_harness()
     }
 
     pub fn undo_label(&self) -> Option<&str> {
@@ -438,15 +494,9 @@ impl AssemblyDoc {
         self.ed.redo_label()
     }
 
-    /// Board entries in designator order (digit runs as numbers: MB2 before MB10).
+    /// Board entries in designator order.
     pub fn rows(&self) -> Vec<OurId> {
-        let mut v: Vec<(String, OurId)> = self
-            .assembly()
-            .boards()
-            .map(|b| (b.designator.clone(), b.id()))
-            .collect();
-        v.sort_by(|a, b| tr_model::assembly::pin_order(&a.0, &b.0));
-        v.into_iter().map(|(_, id)| id).collect()
+        board_rows(self.assembly())
     }
 
     /// The board entry with designator `d`.
@@ -464,7 +514,7 @@ impl AssemblyDoc {
     /// Where the board project stored as `stored` (relative to the assembly folder, `/` between parts) is on disk:
     /// the assembly folder joined with every part as written (the Status columns read this file).
     pub fn project_path(&self, stored: &str) -> PathBuf {
-        stored.split('/').fold(self.dir(), |p, s| p.join(s))
+        stored_path(&self.dir(), stored)
     }
 
     /// The hover text of a board's Project cell (QUEUE Q-298): the full path of the board project (lexically
@@ -497,6 +547,7 @@ impl AssemblyDoc {
 
     /// Switches what the tab shows. `Both` keeps the view shown last on its right side.
     pub fn set_view_mode(&mut self, mode: ViewMode) {
+        self.stop_connector_pick();
         match mode {
             ViewMode::View3d => self.view3d.last = true,
             ViewMode::BlockView => self.view3d.last = false,
@@ -516,7 +567,7 @@ impl AssemblyDoc {
 
     /// Recomputes the Status columns. The board projects are listed again; a board document is read again only
     /// with `reread` (or when it was not read yet).
-    fn refresh(&mut self, reread: bool) {
+    pub fn refresh(&mut self, reread: bool) {
         let mut listed: BTreeMap<String, Result<Vec<String>, String>> = BTreeMap::new();
         let mut fresh: BTreeMap<(String, String), Result<BoardRead, String>> = BTreeMap::new();
         let mut old = std::mem::take(&mut self.read);
@@ -562,6 +613,8 @@ impl AssemblyDoc {
         }
         self.status = status;
         self.read = read;
+        changed |= self.refresh_harnesses(reread);
+        self.look_for_parts();
         if changed {
             self.read_generation += 1;
         }
@@ -598,12 +651,12 @@ impl AssemblyDoc {
                             let mut scratch = (*stored).clone();
                             match scratch.set_state(&x.state) {
                                 Ok(()) if scratch == **stored => ConnectorStatus::Ok,
-                                _ => ConnectorStatus::Changed(
-                                    x.notes
-                                        .first()
-                                        .cloned()
-                                        .unwrap_or_else(|| "its source key is known now".into()),
-                                ),
+                                // no note: the file has no source key yet, on the board nothing changed
+                                _ => x
+                                    .notes
+                                    .first()
+                                    .cloned()
+                                    .map_or(ConnectorStatus::Ok, ConnectorStatus::Changed),
                             }
                         };
                         out.insert(x.connector, st);
@@ -622,7 +675,7 @@ impl AssemblyDoc {
             .sel_connectors
             .iter()
             .copied()
-            .filter(|id| asm.connector(*id).is_some())
+            .filter(|id| asm.takes_plug(*id))
             .collect();
         let connection = self
             .sel_connection
@@ -656,6 +709,7 @@ impl AssemblyDoc {
                     b.side_up = tr_model::assembly::SideUp::Top;
                 }
             }
+            now.forget_routes();
             if stamp.content.as_ref() != Some(&now) {
                 stamp.number += 1;
                 stamp.content = Some(now);
@@ -675,7 +729,7 @@ impl AssemblyDoc {
             warnings: count(check::Severity::Warning),
             infos: count(check::Severity::Info),
             findings: report.findings.clone(),
-            marks: check::marks(self.ed.assembly(), &self.read, &report),
+            marks: check::marks(self.ed.assembly(), &self.read, &self.harness_read, &report),
             state: self.state(),
         });
         self.system_nets = Some((self.state(), report.system_nets.clone()));
@@ -685,7 +739,7 @@ impl AssemblyDoc {
     /// What [`Self::check`] would find now, with nothing kept: the tab's `Last check` line and the Messages stay as
     /// they are (the read-only MCP tool `assembly_check`).
     pub fn report(&self) -> check::Report {
-        check::check(self.ed.assembly(), &self.read)
+        check::check(self.ed.assembly(), &self.read, &self.harness_read)
     }
 
     /// The summary line of a check: `Check Assembly Sys.TrMbd: 3 errors, 4 info – 2 boards, 2 connections, 2 system
@@ -726,7 +780,7 @@ impl AssemblyDoc {
     pub fn system_nets(&mut self) -> &[check::SystemNet] {
         let state = self.state();
         if self.system_nets.as_ref().map(|(s, _)| *s) != Some(state) {
-            let nets = check::system_nets(self.ed.assembly(), &self.read);
+            let nets = check::system_nets(self.ed.assembly(), &self.read, &self.harness_read);
             self.system_nets = Some((state, nets));
         }
         self.system_nets
@@ -740,7 +794,8 @@ impl AssemblyDoc {
     pub fn system_net_reach(&mut self) -> Option<(String, check::Reach)> {
         let name = self.sel_system_net.clone()?;
         let net = self.system_nets().iter().find(|n| n.name == name)?.clone();
-        let reach = check::system_net_reach(self.ed.assembly(), &self.read, &net);
+        let reach =
+            check::system_net_reach(self.ed.assembly(), &self.read, &self.harness_read, &net);
         Some((name, reach))
     }
 
@@ -750,10 +805,7 @@ impl AssemblyDoc {
         if !self.system_nets().iter().any(|n| n.name == name) {
             return false;
         }
-        self.selected = None;
-        self.sel_connectors.clear();
-        self.sel_connection = None;
-        self.sel_pair = None;
+        self.clear_selection();
         self.show_system_nets = true;
         self.sel_system_net = Some(name.to_string());
         true
@@ -776,6 +828,16 @@ impl AssemblyDoc {
                 self.select_connection(*connection);
                 self.sel_pair = Some((*connection, a.clone(), b.clone()));
             }
+            check::Target::Harness(id) if asm.harness(*id).is_some() => self.select_harness(*id),
+            check::Target::Wire { harness, wire } if asm.harness(*harness).is_some() => {
+                // a wire taken out of the harness file since the check: its harness is shown
+                let read = self.harness_read(*harness);
+                if read.is_ok_and(|h| h.wires.iter().any(|w| w.id == *wire)) {
+                    self.select_wire(*harness, *wire)
+                } else {
+                    self.select_harness(*harness)
+                }
+            }
             check::Target::SystemNet(name) => {
                 if !self.select_system_net(name) {
                     return false;
@@ -793,7 +855,7 @@ impl AssemblyDoc {
     /// connector that is not on its board any more is kept as it is (Status says so); a board that could not be
     /// read changes nothing.
     pub fn reload_and_resolve(&mut self) -> Vec<String> {
-        self.refresh(true);
+        self.reload_boards();
         let mut notes = Vec::new();
         for id in self.rows() {
             let Some(name) = self.ed.assembly().board(id).map(|b| b.designator.clone()) else {
@@ -812,6 +874,11 @@ impl AssemblyDoc {
         }
         self.refresh_connectors();
         notes
+    }
+
+    /// What was read from the board documents, by board entry.
+    pub(crate) fn readings(&self) -> &BTreeMap<OurId, Result<BoardRead, String>> {
+        &self.read
     }
 
     /// What was read from the board document of board entry `id` (`Err` = why not).
@@ -876,20 +943,16 @@ impl AssemblyDoc {
 
     /// Selects board entry `id` (the only selected row of the tab).
     pub fn select_board(&mut self, id: OurId) {
+        self.clear_selection();
         self.selected = Some(id);
-        self.sel_connectors.clear();
-        self.sel_connection = None;
-        self.sel_pair = None;
-        self.sel_system_net = None;
     }
 
     /// A click on a connector row: it becomes the only selected row; with `add` (Ctrl / Shift held) it is added
     /// to – or, when already selected, taken out of – the selected connectors.
     pub fn select_connector(&mut self, id: OurId, add: bool) {
-        self.selected = None;
-        self.sel_connection = None;
-        self.sel_pair = None;
-        self.sel_system_net = None;
+        let before = std::mem::take(&mut self.sel_connectors);
+        self.clear_selection();
+        self.sel_connectors = before;
         if !add {
             self.sel_connectors = vec![id];
         } else if let Some(i) = self.sel_connectors.iter().position(|x| *x == id) {
@@ -901,15 +964,14 @@ impl AssemblyDoc {
 
     /// Selects connection `id` (its pin map is shown).
     pub fn select_connection(&mut self, id: OurId) {
-        self.selected = None;
-        self.sel_connectors.clear();
-        self.sel_pair = None;
-        self.sel_system_net = None;
+        self.clear_selection();
         self.sel_connection = Some(id);
     }
 
     /// Nothing is selected (a click on empty space of the block view).
     pub fn clear_selection(&mut self) {
+        self.leave_harness();
+        self.stop_connector_pick();
         self.selected = None;
         self.sel_connectors.clear();
         self.sel_connection = None;
@@ -973,30 +1035,40 @@ impl AssemblyDoc {
                     rule: None,
                     error: None,
                     rows: Vec::new(),
+                    others: Vec::new(),
                 };
                 match self.board_read(id) {
                     Ok(r) => {
                         let c = link::connector_candidates(&r.components);
                         let refs = self.connectors_of(id);
                         g.rule = Some(c.rule);
-                        g.rows = c
-                            .list
-                            .iter()
-                            .map(|component| {
-                                let known = refs.iter().any(|x| {
-                                    link::is_referenced_by(
-                                        component,
-                                        &x.designator,
-                                        x.source_key.as_deref(),
-                                    )
-                                });
-                                ImportRow {
-                                    component: (*component).clone(),
-                                    ticked: !known && c.rule == CandidateRule::System,
-                                    known,
-                                }
-                            })
-                            .collect();
+                        let offered =
+                            |x: &BoardComponent| c.list.iter().any(|o| std::ptr::eq(*o, x));
+                        let row = |component: &BoardComponent| {
+                            let known = refs.iter().any(|x| {
+                                link::is_referenced_by(
+                                    component,
+                                    &x.designator,
+                                    x.source_key.as_deref(),
+                                )
+                            });
+                            let reason = assembly_connector::reason(component);
+                            ImportRow {
+                                component: component.clone(),
+                                // once a board has connectors here, the ones left out were left out on purpose
+                                ticked: !known
+                                    && offered(component)
+                                    && (component.system_connector
+                                        || refs.is_empty() && reason.likely()),
+                                known,
+                                reason,
+                            }
+                        };
+                        let (rows, others): (Vec<_>, Vec<_>) =
+                            r.components.iter().partition(|x| offered(x));
+                        g.rows = rows.into_iter().map(row).collect();
+                        let with_pins = others.into_iter().filter(|x| !x.pins.is_empty());
+                        g.others = with_pins.map(row).collect();
                     }
                     Err(e) => g.error = Some(e),
                 }
@@ -1006,6 +1078,8 @@ impl AssemblyDoc {
         ImportDialog {
             key: key.to_string(),
             groups,
+            show_all: false,
+            find: String::new(),
         }
     }
 
@@ -1028,8 +1102,7 @@ impl AssemblyDoc {
             }
         }
         if !added.is_empty() {
-            self.selected = None;
-            self.sel_connection = None;
+            self.clear_selection();
             self.sel_connectors = added.clone();
         }
         self.refresh_connectors();
@@ -1042,7 +1115,12 @@ impl AssemblyDoc {
     /// The two connectors Connect Direct would join, or why it cannot.
     pub fn connect_pair(&self) -> Result<(OurId, OurId), String> {
         match self.sel_connectors.as_slice() {
-            [a, b] => Ok((*a, *b)),
+            v @ [a, b] => match v.iter().find(|c| self.assembly().connector(**c).is_none()) {
+                None => Ok((*a, *b)),
+                Some(_) => {
+                    Err("A cable goes to a mechanical part: use Connect with Harness".into())
+                }
+            },
             _ => Err("Select two connectors first (Ctrl+click adds the second)".into()),
         }
     }
@@ -1082,7 +1160,12 @@ impl AssemblyDoc {
         let mut n = 0;
         let mut refused = None;
         for id in ids {
-            match self.ed.remove_connector(id) {
+            let gone = if self.assembly().part_connector(id).is_some() {
+                self.ed.remove_part_connector(id)
+            } else {
+                self.ed.remove_connector(id)
+            };
+            match gone {
                 Ok(()) => n += 1,
                 Err(e) => {
                     refused = Some(format!("Remove Connector refused: {e}"));
@@ -1228,7 +1311,7 @@ impl AssemblyDoc {
             "{name} has {} and {}. They are removed with it (Undo brings them back).",
             count(refs.len(), "connector", "connectors"),
             count(connections, "connection", "connections")
-        )
+        ) + &self.unplugged_question(id)
     }
 
     /// Add Board Project…: references `board` of the board project `project_file` (`None` = its only board
@@ -1357,7 +1440,7 @@ impl AssemblyDoc {
     fn after_history(&mut self) {
         if self
             .selected
-            .is_some_and(|id| self.assembly().board(id).is_none())
+            .is_some_and(|id| self.assembly().placed(id).is_none())
         {
             self.selected = None;
         }
@@ -1370,10 +1453,12 @@ impl AssemblyDoc {
         if self.rename.is_some() {
             self.commit_rename()?;
         }
+        self.take_typed_cell()?;
         let text = self
             .assembly()
             .to_text()
             .map_err(|e| format!("{} not saved: {e}", self.path.display()))?;
+        self.save_harness_files()?;
         std::fs::write(&self.path, text)
             .map_err(|e| crate::open_input::readable_io_error(&e, &self.path))?;
         self.ed.mark_saved();
@@ -1401,12 +1486,24 @@ pub enum MenuCmd {
     ImportConnectors,
     /// Assembly › Reload Boards
     ReloadBoards,
+    /// Assembly › Export STEP
+    ExportStep,
+    /// Assembly › Assembly BOM
+    ExportBom,
+    /// The box beside it: the file is written again after a save ([`crate::step_live`]).
+    StepLive(bool),
     /// Assembly › Board Placement… / right-click a block › Placement…: the Properties panel comes to the front
     /// with the Placement section of the selected board entry (Q-215 ph5 b).
     Placement,
+    /// Assembly › Put on Connected Board ([`crate::assembly_mate`]).
+    PutOn,
     /// A click on a check mark: finding number n of the last check is shown in Messages (its row selected) and
     /// its row of the assembly is selected, as a double-click on that Messages row does.
     ShowFinding(usize),
+    /// Open Board Project on a board entry: its project becomes the open one, with that board in front.
+    OpenBoard(OurId),
+    /// Add Mechanical Part › Browse… ([`crate::assembly_parts`]).
+    BrowsePart,
 }
 
 /// Draws the document. `keys` = this document has the keyboard (its tab is the focused one).
@@ -1424,6 +1521,12 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             doc.cancel_rename();
         } else if enter {
             let _ = doc.commit_rename();
+        }
+    }
+    // keys 2 / 3 as on a board tab: block view / 3D view (never while the designator is typed)
+    if keys && doc.rename.is_none() {
+        if let Some(m) = crate::assembly_cmds::view_from_keys(ui) {
+            doc.set_view_mode(m);
         }
     }
     ui.horizontal(|ui| {
@@ -1444,10 +1547,45 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
         {
             out.push(DocReply::Check);
         }
+        for (export, menu) in [
+            (AsmCmd::ExportStep, MenuCmd::ExportStep),
+            (AsmCmd::ExportBom, MenuCmd::ExportBom),
+        ] {
+            if ui
+                .add_enabled(export.enabled(doc), egui::Button::new(export.label()))
+                .on_hover_text(export.hover())
+                .on_disabled_hover_text(export.needs())
+                .clicked()
+            {
+                out.push(DocReply::Menu(menu));
+            }
+            // beside the STEP export it belongs to
+            let live = export == AsmCmd::ExportStep && doc.export_job.is_none();
+            if live
+                && ui
+                    .add_enabled(export.enabled(doc), egui::Checkbox::new(&mut doc.step_live, "Update on Save"))
+                    .on_hover_text(crate::step_live::HINT)
+                    .on_disabled_hover_text(export.needs())
+                    .changed()
+            {
+                out.push(DocReply::Menu(MenuCmd::StepLive(doc.step_live)));
+            }
+        }
+        if let Some(job) = &doc.export_job {
+            ui.spinner();
+            ui.label(job.progress());
+            if ui
+                .button("Cancel Export")
+                .on_hover_text("Stop the export; no file is written")
+                .clicked()
+            {
+                job.cancel();
+            }
+        }
         if ui
             .checkbox(&mut doc.show_system_nets, "System Nets")
             .on_hover_text(
-                "List the board nets that the direct connections join into one system net; a selected system net is highlighted in the block view",
+                "List the board nets that the connections and harnesses join into one system net; a selected system net is highlighted in the block view",
             )
             .changed()
             && doc.show_system_nets
@@ -1497,27 +1635,35 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
     let mut acts: Vec<Act> = Vec::new();
     // Q-215 ph4b: tables, block view, or the tables left and the block view right
     let full = ui.available_rect_before_wrap();
+    // the wires of a selected harness are wider than the pane of the tables: they take the whole width below
+    let mut panes = full;
+    let below = (doc.view_mode == ViewMode::Both && doc.sel_harness.is_some()).then(|| {
+        let mut s = full;
+        s.min.y = s.max.y - (full.height() * 0.4).clamp(120.0, 320.0);
+        panes.max.y = s.top() - 6.0;
+        s
+    });
     let (left, right) = match doc.view_mode {
-        ViewMode::Tables => (Some(full), None),
-        ViewMode::BlockView | ViewMode::View3d => (None, Some(full)),
+        ViewMode::Tables => (Some(panes), None),
+        ViewMode::BlockView | ViewMode::View3d => (None, Some(panes)),
         ViewMode::Both => {
-            let x = full.left()
-                + (full.width() * 0.45)
+            let x = panes.left()
+                + (panes.width() * 0.45)
                     .clamp(300.0, 640.0)
-                    .min(full.width() * 0.6);
+                    .min(panes.width() * 0.6);
             ui.painter().vline(
                 x + 4.0,
-                full.y_range(),
+                panes.y_range(),
                 ui.visuals().widgets.noninteractive.bg_stroke,
             );
             (
                 Some(egui::Rect::from_min_max(
-                    full.min,
-                    egui::pos2(x, full.bottom()),
+                    panes.min,
+                    egui::pos2(x, panes.bottom()),
                 )),
                 Some(egui::Rect::from_min_max(
-                    egui::pos2(x + 8.0, full.top()),
-                    full.max,
+                    egui::pos2(x + 8.0, panes.top()),
+                    panes.max,
                 )),
             )
         }
@@ -1597,17 +1743,26 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                                         out.push(DocReply::Menu(MenuCmd::Placement));
                                         ui.close();
                                     }
+                                    let c = crate::assembly_cmds::AsmCmd::OpenBoard;
+                                    if ui.button(c.label()).on_hover_text(c.hover()).clicked() {
+                                        out.push(DocReply::Menu(MenuCmd::OpenBoard(*id)));
+                                        ui.close();
+                                    }
                                 });
                             }
                             // the project file name; the full path and the stored text in the hover (Q-298)
                             let st = doc.status(*id);
                             let name = project_file(&b.project);
-                            let cell = if st.is_ok() {
-                                ui.label(name)
+                            let hover = doc.project_hover(*id);
+                            if st.is_ok() {
+                                let hover = format!("{hover}\nClick to open this project");
+                                if ui.link(name).on_hover_text(hover).clicked() {
+                                    out.push(DocReply::Menu(MenuCmd::OpenBoard(*id)));
+                                }
                             } else {
                                 ui.colored_label(ui.visuals().error_fg_color, name)
-                            };
-                            cell.on_hover_text(doc.project_hover(*id));
+                                    .on_hover_text(hover);
+                            }
                             ui.label(&b.board);
                             if st.is_ok() {
                                 ui.label(st.text());
@@ -1618,6 +1773,8 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                         }
                     });
                 connector_tables(ui, doc, &mut acts);
+                out.extend(crate::assembly_harness::tables(ui, doc));
+                out.extend(crate::assembly_parts::table(ui, doc));
                 if let Some(nets) = &nets {
                     system_nets_table(ui, doc, nets, &mut acts);
                 }
@@ -1627,8 +1784,11 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
         ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| tables(ui, doc));
     }
     if let Some(mut r) = right {
-        // without the tables the pin map of the selected connection is shown under the view
-        let strip = (left.is_none() && doc.sel_connection.is_some()).then(|| {
+        // without the tables the pin map or the wires of the selected connection are shown under the view
+        // in the 3D view a click on a cable must not change the size of the view under the pointer
+        let detail = doc.sel_connection.is_some()
+            || (doc.sel_harness.is_some() && doc.view_mode != ViewMode::View3d);
+        let strip = (left.is_none() && detail).then(|| {
             let h = (r.height() * 0.35).clamp(90.0, 220.0);
             let s = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - h), r.max);
             r.max.y = s.top() - 6.0;
@@ -1646,9 +1806,24 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                 egui::ScrollArea::both()
                     .id_salt("assembly_pin_map_scroll")
                     .auto_shrink(false)
-                    .show(ui, |ui| pin_map_table(ui, doc, &mut acts));
+                    .show(ui, |ui| {
+                        pin_map_table(ui, doc, &mut acts);
+                        out.extend(crate::assembly_harness_edit::detail(ui, doc));
+                    });
             });
         }
+    }
+    if let Some(s) = below {
+        let line = ui.visuals().widgets.noninteractive.bg_stroke;
+        ui.painter().hline(s.x_range(), s.top() - 3.0, line);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(s), |ui| {
+            egui::ScrollArea::both()
+                .id_salt("assembly_harness_scroll")
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    out.extend(crate::assembly_harness_edit::detail(ui, doc));
+                });
+        });
     }
     ui.advance_cursor_after_rect(full);
     doc.reveal = false;
@@ -1664,6 +1839,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
     }
     for act in acts {
         match act {
+            Act::Import => out.push(DocReply::Menu(MenuCmd::ImportConnectors)),
             Act::Connector(id, add) => doc.select_connector(id, add),
             Act::Connection(id) => doc.select_connection(id),
             Act::SystemNet(name) => {
@@ -1686,6 +1862,10 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             }
         }
     }
+    doc.take_hidden_cell();
+    out.extend(crate::assembly_harness::add_dialog(ui.ctx(), doc));
+    out.extend(crate::assembly_parts::add_dialog(ui.ctx(), doc));
+    out.extend(doc.said.drain(..).map(DocReply::Message));
     // Remove Board of a board entry with connectors asks once (spec §7b.7)
     if let Some(id) = doc.confirm_remove {
         let ctx = ui.ctx().clone();
@@ -1723,7 +1903,13 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
             let d = i.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
             (e, d)
         });
-        if let Some(id) = doc.selected {
+        if doc.selected_part().is_some() {
+            if enter {
+                out.push(DocReply::Menu(MenuCmd::Placement));
+            } else if del {
+                out.extend(doc.remove_selected_part().err().map(DocReply::Message));
+            }
+        } else if let Some(id) = doc.selected {
             if enter {
                 doc.begin_rename(id);
             } else if del {
@@ -1732,8 +1918,10 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
                 }
             }
         } else if del {
-            // Delete on the selected connection / connectors
-            let r = if doc.sel_connection.is_some() {
+            // Delete on the selected harness, connection or connectors
+            let r = if doc.sel_harness.is_some() {
+                doc.delete_in_harness()
+            } else if doc.sel_connection.is_some() {
                 doc.disconnect_selected()
             } else if !doc.sel_connectors.is_empty() {
                 doc.remove_selected_connectors().map(|_| ())
@@ -1750,6 +1938,8 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut AssemblyDoc, keys: bool) -> Vec<DocReply>
 
 /// What a click in the Connectors / Connections / pin map tables asks for.
 enum Act {
+    /// The + Import Connectors… button of the empty Connectors table.
+    Import,
     /// A connector row (`true` = Ctrl / Shift held: add to / take out of the selection).
     Connector(OurId, bool),
     Connection(OurId),
@@ -1770,10 +1960,20 @@ enum Act {
 fn connector_tables(ui: &mut egui::Ui, doc: &AssemblyDoc, acts: &mut Vec<Act>) {
     let asm = doc.assembly();
     ui.add_space(10.0);
-    let rows = doc.connector_rows();
+    let rows = doc.plug_rows();
     ui.strong(format!("Connectors ({})", rows.len()));
     if rows.is_empty() {
         ui.label("No connectors yet – Assembly › Import Connectors… reads them from the boards.");
+        let import = ui
+            .add_enabled(
+                asm.boards().next().is_some(),
+                egui::Button::new("+ Import Connectors…"),
+            )
+            .on_hover_text("Choose the connectors of the boards; the likely ones are ticked")
+            .on_disabled_hover_text("Add a board first");
+        if import.clicked() {
+            acts.push(Act::Import);
+        }
     } else {
         egui::Grid::new("assembly_connectors")
             .striped(true)
@@ -1784,9 +1984,6 @@ fn connector_tables(ui: &mut egui::Ui, doc: &AssemblyDoc, acts: &mut Vec<Act>) {
                 }
                 ui.end_row();
                 for id in &rows {
-                    let Some(c) = asm.connector(*id) else {
-                        continue;
-                    };
                     let sel = doc.sel_connectors.contains(id);
                     let r = ui.selectable_label(sel, doc.ed.end_name(*id));
                     if sel && doc.reveal {
@@ -1798,7 +1995,12 @@ fn connector_tables(ui: &mut egui::Ui, doc: &AssemblyDoc, acts: &mut Vec<Act>) {
                         });
                         acts.push(Act::Connector(*id, add));
                     }
-                    ui.label(c.pins().len().to_string());
+                    ui.label(asm.plug_pins(*id).len().to_string());
+                    if asm.part_connector(*id).is_some() {
+                        ui.label("on a mechanical part");
+                        ui.end_row();
+                        continue;
+                    }
                     let st = doc.connector_status(*id);
                     match st {
                         ConnectorStatus::Ok => ui.label(st.text()),
@@ -1819,7 +2021,8 @@ fn connector_tables(ui: &mut egui::Ui, doc: &AssemblyDoc, acts: &mut Vec<Act>) {
     ui.strong(format!("Connections ({})", rows.len()));
     if rows.is_empty() {
         ui.label(
-            "No connections yet – select two connectors (Ctrl+click adds the second), then Assembly › Connect Direct.",
+            "No connections yet – drag one connector onto another in the block view, or select two connectors here (Ctrl+click \
+             adds the second), then Assembly › Connect Direct.",
         );
         return;
     }
@@ -1956,7 +2159,7 @@ fn system_nets_table(
     ui.strong(format!("System Nets ({})", nets.len()));
     if nets.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.label("No system nets yet – a direct connection between pins that have nets makes one.");
+            ui.label("No system nets yet – a connection or a harness between pins that have nets makes one.");
             if ui
                 .add_enabled(
                     doc.connect_pair().is_ok(),
@@ -1999,142 +2202,6 @@ fn system_nets_table(
                 ui.end_row();
             }
         });
-}
-
-/// One candidate of the Import Connectors window.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportRow {
-    pub component: BoardComponent,
-    pub ticked: bool,
-    /// Already a connector of the assembly (shown greyed, never imported twice).
-    pub known: bool,
-}
-
-/// The candidates of one board entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportGroup {
-    pub board: OurId,
-    pub designator: String,
-    /// Why these components are offered (`None` when the board was not read).
-    pub rule: Option<CandidateRule>,
-    /// Why the board was not read.
-    pub error: Option<String>,
-    pub rows: Vec<ImportRow>,
-}
-
-/// Assembly › Import Connectors… (spec §5.3, §7c.2): per board entry the components its board marks as connectors
-/// (parameter System = Connector; all ticked) or – when it marks none – the components whose designator starts
-/// with J, P, X or CN and a digit (none ticked).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportDialog {
-    /// The assembly the connectors are imported into (key of its tab).
-    pub key: String,
-    pub groups: Vec<ImportGroup>,
-}
-
-impl ImportDialog {
-    /// The ticked components per board entry (boards without a ticked one left out).
-    pub fn picks(&self) -> Vec<(OurId, Vec<BoardComponent>)> {
-        self.groups
-            .iter()
-            .filter_map(|g| {
-                let v: Vec<BoardComponent> = g
-                    .rows
-                    .iter()
-                    .filter(|r| r.ticked && !r.known)
-                    .map(|r| r.component.clone())
-                    .collect();
-                (!v.is_empty()).then_some((g.board, v))
-            })
-            .collect()
-    }
-
-    /// Ticks (or unticks) the candidate `designator` of the board entry shown as `board`; false when it is not
-    /// offered or already a connector.
-    pub fn tick(&mut self, board: &str, designator: &str, on: bool) -> bool {
-        self.groups
-            .iter_mut()
-            .filter(|g| g.designator == board)
-            .flat_map(|g| g.rows.iter_mut())
-            .find(|r| r.component.designator == designator && !r.known)
-            .map(|r| r.ticked = on)
-            .is_some()
-    }
-}
-
-/// Draws the Import Connectors window; the ticked components when Import was pressed. `open` turns false on
-/// Cancel / × / Esc.
-pub fn import_dialog(
-    ctx: &egui::Context,
-    d: &mut ImportDialog,
-    open: &mut bool,
-) -> Option<Vec<(OurId, Vec<BoardComponent>)>> {
-    let mut go = false;
-    let mut cancel = false;
-    let dlg = crate::dialog_window(ctx, "Import Connectors")
-        .open(open)
-        .collapsible(false)
-        .resizable(false)
-        .show(ctx, |ui| {
-            if d.groups.is_empty() {
-                ui.label("The assembly has no boards yet – add one with Add Board Project….");
-            }
-            egui::ScrollArea::vertical()
-                .id_salt("assembly_import_list")
-                .max_height(360.0)
-                .show(ui, |ui| {
-                    for g in &mut d.groups {
-                        let why = match g.rule {
-                            Some(CandidateRule::System) => {
-                                "components marked System = Connector".to_string()
-                            }
-                            Some(CandidateRule::Prefix) => {
-                                "no component is marked as a connector; designators J, P, X, CN offered"
-                                    .to_string()
-                            }
-                            None => "board not read".to_string(),
-                        };
-                        ui.strong(format!("{} – {why}", g.designator));
-                        if let Some(e) = &g.error {
-                            ui.colored_label(ui.visuals().error_fg_color, e);
-                        } else if g.rows.is_empty() {
-                            ui.weak("(no connector candidates)");
-                        }
-                        for r in &mut g.rows {
-                            let mut text = format!(
-                                "{}:{} – {}",
-                                g.designator,
-                                r.component.designator,
-                                pins_text(r.component.pins.len())
-                            );
-                            if r.known {
-                                text.push_str(" (already a connector)");
-                                let mut off = false;
-                                ui.add_enabled(false, egui::Checkbox::new(&mut off, text));
-                            } else {
-                                ui.checkbox(&mut r.ticked, text);
-                            }
-                        }
-                        ui.add_space(6.0);
-                    }
-                });
-            let any = !d.picks().is_empty();
-            ui.horizontal(|ui| {
-                go = ui
-                    .add_enabled(any, egui::Button::new("Import"))
-                    .on_disabled_hover_text("Tick a connector first")
-                    .clicked();
-                cancel = ui.button("Cancel").clicked();
-            });
-        });
-    crate::esc_closes(ctx, &dlg, open);
-    if cancel {
-        *open = false;
-    }
-    if !go || !*open {
-        return None;
-    }
-    Some(d.picks())
 }
 
 /// Whether the file name ends like a board project we read (`.PrjPcb` / `.kicad_pro`, any case).
@@ -2557,67 +2624,6 @@ pub fn projects_row(designator: &str, project: &str, board: &str) -> String {
         project_file(project),
         project_file(board)
     )
-}
-
-/// The Projects panel nodes of the open assemblies (spec §7b.8): one node `<name>.TrMbd` per assembly (`*` while
-/// modified) with its board entries below (read-only rows, red when the board project or document is missing).
-pub fn projects_nodes(
-    ui: &mut egui::Ui,
-    docs: &BTreeMap<String, AssemblyDoc>,
-) -> Option<ProjectsClick> {
-    let mut click = None;
-    for (key, d) in docs {
-        let name = d.file_name();
-        let shown = if d.is_dirty() {
-            format!("{name} *")
-        } else {
-            name.clone()
-        };
-        let r = ui.selectable_label(false, egui::RichText::new(shown).strong());
-        // "<file> assembly": told apart from the document tab of the same name
-        let acc = format!("{name} assembly");
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &acc));
-        if r.on_hover_text(d.path.display().to_string()).clicked() {
-            click = Some(ProjectsClick {
-                key: key.clone(),
-                board: None,
-            });
-        }
-        ui.indent(("assembly_boards_of", key), |ui| {
-            let rows = d.rows();
-            if rows.is_empty() {
-                ui.weak("(no boards)");
-            }
-            for id in rows {
-                let Some(b) = d.assembly().board(id) else {
-                    continue;
-                };
-                let st = d.status(id);
-                let mut text =
-                    egui::RichText::new(projects_row(&b.designator, &b.project, &b.board));
-                if !st.is_ok() {
-                    text = text.color(ui.visuals().error_fg_color);
-                }
-                let full = clean_path(&d.project_path(&b.project));
-                let hover = if st.is_ok() {
-                    format!("{} › {} (read only)", full.display(), b.board)
-                } else {
-                    format!("{}\n{}", st.text(), full.display())
-                };
-                if ui
-                    .selectable_label(d.selected == Some(id), text)
-                    .on_hover_text(hover)
-                    .clicked()
-                {
-                    click = Some(ProjectsClick {
-                        key: key.clone(),
-                        board: Some(id),
-                    });
-                }
-            }
-        });
-    }
-    click
 }
 
 /// Q-294: File › Open Multi-board Assembly… – a path field with Browse… (the system dialog filtered to .TrMbd) for

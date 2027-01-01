@@ -356,7 +356,12 @@ fn class_reason(net: &str, design: Design<'_>, options: &Options) -> Option<Reas
         .net_classes
         .iter()
         // classes the compiler made from a bus or from a component's pins are nobody's statement about power
-        .filter(|c| !matches!(c.origin, ClassOrigin::Bus | ClassOrigin::ComponentNets))
+        .filter(|c| {
+            !matches!(
+                c.origin,
+                ClassOrigin::Bus | ClassOrigin::Harness | ClassOrigin::ComponentNets
+            )
+        })
         .map(|c| (&c.name, &c.members));
     let given = design.net_classes.iter().map(|(name, nets)| (name, nets));
     let mut found: Vec<(bool, &String)> = drawn
@@ -556,8 +561,9 @@ fn power_word(word: &str) -> bool {
         || voltage_word(word)
 }
 
-/// `5V`, `3V3`, `12V0`, `3P3V`.
+/// `5V`, `3V3`, `12V0`, `3P3V`, with the sign as a letter `P3V3`, `N5V`.
 fn voltage_word(word: &str) -> bool {
+    let word = word.strip_prefix(['P', 'N']).unwrap_or(word);
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let Some((whole, decimals)) = word.split_once('V') else {
         return false;

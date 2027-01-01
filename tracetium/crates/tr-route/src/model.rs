@@ -19,7 +19,7 @@ use tr_model::{
 use crate::geom::{Coord, Pt, PtExt};
 use crate::item::{
     is_wall_net, model_net, net_of, ClearanceProvider, Item, ItemId, LayerId, NetId, Shape,
-    FIXED_NET, KEEPOUT_TRACKS, KEEPOUT_VIAS, NO_NET,
+    FIXED_NET, KEEPOUT_PRIM_TRACKS, KEEPOUT_PRIM_VIAS, KEEPOUT_TRACKS, KEEPOUT_VIAS, NO_NET,
 };
 use crate::router::{RouteMode, RouteSettings, Transaction};
 use crate::world::World;
@@ -267,8 +267,9 @@ pub fn import(board: &Board) -> World {
 /// keep-outs – it creates no `Keepout` objects, see tr-model the model notes R3 finding 1): a
 /// track / arc / fill / region on the Keep-Out layer restricts every copper layer, a copper
 /// primitive with the keep-out flag its own layer. `None` = not a keep-out. Keep-out primitives
-/// are imported as locked net-less obstacles (the clearance rules apply to them like tr-geom's
-/// `keepout_gap_for`: no net, the primitive's own object kind) and are never moved or exported.
+/// are imported as locked net-less obstacles for the copper they forbid ([`keepout_net`]; the
+/// clearance rules apply to them like tr-geom's `keepout_gap_for`: no net, the primitive's own
+/// object kind) and are never moved or exported.
 pub fn keepout_layers(
     layer: Layer,
     flags: &tr_model::PrimFlags,
@@ -278,6 +279,21 @@ pub fn keepout_layers(
         Layer::KeepOut => Some(0..n),
         Layer::Copper(l) if flags.keepout => Some(l..l + 1),
         _ => None,
+    }
+}
+
+/// Router net of a keep-out primitive with `flags`: which of the router's copper it forbids. `None` =
+/// neither tracks nor vias, no obstacle at all. Measured in the reference tool: interactive routing goes around a
+/// keep-out only when it restricts tracks (arcs count as tracks), a via is reported only against one that restricts
+/// vias.
+fn keepout_net(flags: &tr_model::PrimFlags) -> Option<NetId> {
+    use tr_model::PrimFlags as F;
+    let mask = flags.keepout_restrictions();
+    match (mask & F::KEEPOUT_TRACK != 0, mask & F::KEEPOUT_VIA != 0) {
+        (true, true) => Some(NO_NET),
+        (true, false) => Some(KEEPOUT_PRIM_TRACKS),
+        (false, true) => Some(KEEPOUT_PRIM_VIAS),
+        (false, false) => None,
     }
 }
 
@@ -297,7 +313,7 @@ pub fn is_keepout_obj(board: &Board, o: tr_model::ObjectId) -> bool {
             .is_some_and(|t| ko(t.layer, &t.flags)),
         Some(tr_model::ObjKind::Region) => board
             .region(tr_model::RegionId(o.0))
-            .is_some_and(|t| t.kind == tr_model::RegionKind::Copper && ko(t.layer, &t.flags)),
+            .is_some_and(|t| t.kind.rules_as_copper() && ko(t.layer, &t.flags)),
         _ => false,
     }
 }
@@ -318,10 +334,13 @@ fn import_track(w: &mut World, board: &Board, t: &tr_model::Track) {
     let n = board.copper_count();
     let tol = arc_tolerance();
     if let Some(ls) = keepout_layers(t.layer, &t.flags, n) {
+        let Some(net) = keepout_net(&t.flags) else {
+            return;
+        };
         for l in ls {
             let it = Item {
                 id: 0,
-                net: NO_NET,
+                net,
                 shape: Shape::Track {
                     a: t.start,
                     b: t.end,
@@ -388,11 +407,14 @@ fn import_arc(w: &mut World, board: &Board, a: &tr_model::Arc) {
     pts.push(e);
     if ko.is_some() {
         // keep-out arc (run 68): locked net-less chords on every layer it restricts
+        let Some(net) = keepout_net(&a.flags) else {
+            return;
+        };
         for l in layers {
             for c in pts.windows(2) {
                 let it = Item {
                     id: 0,
-                    net: NO_NET,
+                    net,
                     shape: Shape::Track {
                         a: c[0],
                         b: c[1],
@@ -511,8 +533,11 @@ fn import_fill(w: &mut World, board: &Board, f: &tr_model::Fill) {
     let n = board.copper_count();
     let tol = arc_tolerance();
     let ko = keepout_layers(f.layer, &f.flags, n);
-    let (layers, net): (Vec<LayerId>, NetId) = match (&ko, f.layer) {
-        (Some(ls), _) => (ls.clone().collect(), NO_NET),
+    let (layers, net): (Vec<LayerId>, NetId) = match (ko, f.layer) {
+        (Some(ls), _) => match keepout_net(&f.flags) {
+            Some(net) => (ls.collect(), net),
+            None => return,
+        },
         (None, Layer::Copper(l)) => (vec![l], net_of(f.net)),
         _ => return,
     };
@@ -626,12 +651,15 @@ fn import_keepout(w: &mut World, board: &Board, k: &tr_model::Keepout) {
 fn import_region(w: &mut World, board: &Board, r: &tr_model::Region) {
     let n = board.copper_count();
     let tol = arc_tolerance();
-    if r.kind != tr_model::RegionKind::Copper {
+    let ko = keepout_layers(r.layer, &r.flags, n);
+    if !r.kind.rules_as_copper() {
         return;
     }
-    let ko = keepout_layers(r.layer, &r.flags, n);
-    let (layers, net): (Vec<LayerId>, NetId) = match (&ko, r.layer) {
-        (Some(ls), _) => (ls.clone().collect(), NO_NET),
+    let (layers, net): (Vec<LayerId>, NetId) = match (ko, r.layer) {
+        (Some(ls), _) => match keepout_net(&r.flags) {
+            Some(net) => (ls.collect(), net),
+            None => return,
+        },
         (None, Layer::Copper(l)) => (vec![l], net_of(r.net)),
         _ => return,
     };
@@ -771,32 +799,40 @@ pub fn eps_eff(board: &Board, layer: LayerId, width: Coord) -> f64 {
     use tr_model::StackEntry;
     let st = board.stackup();
     let n = board.copper_count();
-    // dielectrics directly above / below copper `layer` in stack order
-    let mut seen = 0u8;
-    // (εr, thickness) of the dielectric above / below the layer
+    // Dielectric above / below the layer up to the next copper: (εr, thickness). Several plies between two copper
+    // layers act in series: Σd / Σ(d/ε), with one ply exactly its own εr. Readers store εr 1 when the file has none.
     type Diel = Option<(f64, Coord)>;
-    let (mut above, mut below): (Diel, Diel) = (None, None);
-    let mut last_diel: Diel = None;
+    let ply = |gap: Diel, dk: f64, d: Coord| {
+        let dk = if dk > 1.0 { dk } else { 4.5 };
+        match gap {
+            Some((e, h)) if h > 0 && d > 0 => {
+                let sum = h as f64 + d as f64;
+                Some((sum / (h as f64 / e + d as f64 / dk), h.saturating_add(d)))
+            }
+            Some((_, h)) if h > 0 => gap,
+            _ => Some((dk, d)),
+        }
+    };
+    let mut seen = 0u8;
+    let (mut above, mut gap): (Diel, Diel) = (None, None);
     let mut after = false;
     for e in &st.entries {
         match e {
-            StackEntry::Dielectric { dk, thickness, .. } => {
-                if after && below.is_none() {
-                    below = Some((*dk, *thickness));
-                }
-                last_diel = Some((*dk, *thickness));
-            }
+            StackEntry::Dielectric { dk, thickness, .. } => gap = ply(gap, *dk, *thickness),
             StackEntry::Copper { .. } => {
-                if seen == layer {
-                    above = last_diel;
-                    after = true;
-                } else if after {
+                if after {
                     break;
                 }
+                if seen == layer {
+                    above = gap;
+                    after = true;
+                }
+                gap = None;
                 seen += 1;
             }
         }
     }
+    let below = if after { gap } else { None };
     let outer = layer == 0 || layer + 1 == n;
     let er = |x: Diel| x.map(|v| v.0);
     if !outer {
@@ -849,7 +885,7 @@ pub fn routed_length(board: &Board, net: NetId) -> f64 {
 
 /// Depth of the middle of every copper layer below the board's top surface, by stack index
 /// (copper + dielectric thicknesses of the stack-up, top → bottom).
-fn copper_depths(board: &Board) -> BTreeMap<u8, f64> {
+pub(crate) fn copper_depths(board: &Board) -> BTreeMap<u8, f64> {
     let mut z = 0.0;
     let mut out = BTreeMap::new();
     for e in &board.stackup().entries {

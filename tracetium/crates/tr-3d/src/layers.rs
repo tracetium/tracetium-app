@@ -7,6 +7,10 @@
 //! closed prism and the prisms of one layer are concatenated into one mesh.
 //! Overlapping prisms of the same colour render identically to their union;
 //! the mesh volume is the sum of the primitive volumes (tests use that).
+//! A prism has only its own hole cut there, so copper of another primitive
+//! can cover a drill. With a solder mask ([`layer_shapes_on`], the 3D view
+//! and the exports) the copper is merged and every drill and board cut-out
+//! goes through all of it.
 //!
 //! Frame: board bottom at z = 0, top at z = thickness (as [`crate::view`]).
 //! Top copper sits on the top face (`thickness … thickness + cu`), bottom
@@ -300,6 +304,16 @@ fn contains(outer: &Profile, inner: &Profile, tol: f64) -> bool {
     })
 }
 
+/// `inner` lies in `outer`, its edge may touch or coincide (within the
+/// margin of [`contains`]): a hole as large as its land leaves no copper.
+fn covered(outer: &Profile, inner: &Profile, tol: f64) -> bool {
+    let o = pts_of(outer, tol);
+    let margin = tol.max(1e-4);
+    pts_of(inner, tol).iter().all(|&q| {
+        point_in(&o, q) || (0..o.len()).any(|i| seg_dist(q, o[i], o[(i + 1) % o.len()]) <= margin)
+    })
+}
+
 /// Hole of a pad in the board frame.
 fn pad_hole(pad: &tr_model::Pad) -> Option<Profile> {
     let h = pad.hole?;
@@ -552,11 +566,50 @@ fn mask_open(e: Expansion) -> bool {
     e != Expansion::None
 }
 
+/// Drills through the copper of outer layer `index` that are not among the
+/// board's own `loops`: blind vias (never drilled through the board) and the
+/// drills [`crate::from_model::board_spec`] leaves out of the board because
+/// they cross its edge or another drill. A drill of the board is recognised
+/// by its centre, so the same hole is never cut twice with other vertices.
+fn drills_beside(b: &Board, index: u8, loops: &[Profile]) -> Vec<Profile> {
+    // 1 µm cells, looked up with their neighbours
+    let centre = |p: &Profile| {
+        let n = p.len().max(1) as f64;
+        let (x, y) = p
+            .iter()
+            .fold((0.0, 0.0), |a, s| (a.0 + s.start()[0], a.1 + s.start()[1]));
+        ((x / n * 1e3).round() as i64, (y / n * 1e3).round() as i64)
+    };
+    let mut known: crate::mask::FastMap<(i64, i64), ()> = Default::default();
+    for l in loops {
+        known.insert(centre(l), ());
+    }
+    let pads = b
+        .pads()
+        .iter()
+        .filter(|p| p.shape_on(index, b.copper_count()).is_some())
+        .filter_map(pad_hole);
+    let vias = b
+        .vias()
+        .iter()
+        .filter(|v| v.hole > 0 && v.diameter_on(index).is_some())
+        .map(|v| circle(mm2(v.position), to_mm(v.hole) / 2.0));
+    pads.chain(vias)
+        .filter(|h| {
+            let (x, y) = centre(h);
+            !(-1..=1).any(|i| (-1..=1).any(|j| known.contains_key(&(x + i, y + j))))
+        })
+        .collect()
+}
+
 /// Copper of outer layer `index` (0 = top, n−1 = bottom) between `z0` and `z1`.
+/// `own_holes`: cut each land with its own hole; without it the lands stay
+/// full, for a caller that cuts all drills through the merged copper.
 fn copper_layer(
     b: &Board,
     index: u8,
     side: Side,
+    own_holes: bool,
     o: &LayerArtOptions,
     rep: &mut LayerArtReport,
 ) -> Acc {
@@ -627,8 +680,10 @@ fn copper_layer(
             .collect();
         if let Some(h) = pad_hole(pad) {
             if contains(&loops[0], &h, o.tol) {
-                loops.push(reverse(&h));
-            } else if contains(&h, &loops[0], o.tol) {
+                if own_holes {
+                    loops.push(reverse(&h));
+                }
+            } else if covered(&h, &loops[0], o.tol) {
                 rep.pad_no_land += 1;
                 continue;
             } else {
@@ -654,10 +709,11 @@ fn copper_layer(
         }
         let c = mm2(v.position);
         let mut loops = vec![circle(c, d / 2.0)];
-        if h > 0.0 && h < d - 2e-4 {
+        if h >= d - 2e-4 {
+            continue; // the drill leaves no ring
+        }
+        if h > 0.0 && own_holes {
             loops.push(reverse(&circle(c, h / 2.0)));
-        } else if h >= d {
-            continue;
         }
         let tented = match side {
             Side::Top => v.tented_top,
@@ -738,6 +794,16 @@ pub fn layer_shapes(
     thickness: f64,
     o: &LayerArtOptions,
 ) -> (Vec<LayerShapes>, LayerArtReport) {
+    layer_shapes_with(b, thickness, true, o)
+}
+
+/// [`layer_shapes`]; `own_holes` as in [`copper_layer`].
+fn layer_shapes_with(
+    b: &Board,
+    thickness: f64,
+    own_holes: bool,
+    o: &LayerArtOptions,
+) -> (Vec<LayerShapes>, LayerArtReport) {
     let mut rep = LayerArtReport::default();
     let mut out = vec![];
     let n = b.copper_count();
@@ -764,7 +830,7 @@ pub fn layer_shapes(
             Side::Top => (thickness, thickness + cu),
             Side::Bottom => (-cu, 0.0),
         };
-        let acc = copper_layer(b, index, side, o, &mut rep);
+        let acc = copper_layer(b, index, side, own_holes, o, &mut rep);
         if !acc.items.is_empty() {
             out.push(LayerShapes {
                 name: st.layer_name(Layer::Copper(index)),
@@ -853,10 +919,13 @@ fn mask_openings(
     let mut out: Vec<Vec<Profile>> = vec![];
     let mut grown = vec![];
     for pad in b.pads().iter() {
-        let Some(shape) = pad.shape_on(index, n) else {
+        if pad.shape_on(index, n).is_none() {
+            continue;
+        }
+        let Some((pad, e)) = b.pad_mask_opening(pad, side) else {
             continue;
         };
-        let Some(e) = b.mask_expansion_on(pad, side) else {
+        let Some(shape) = pad.shape_on(index, n) else {
             continue;
         };
         if let Some(g) = grown_land(shape, to_mm(e)) {
@@ -878,11 +947,11 @@ fn mask_openings(
         }
     }
     for v in b.vias().iter() {
-        let Some(d) = v.diameter_on(index) else {
+        // tr-model 0.6: tented / Expansion::None → None; rules resolved per side (IsVia, net, layer scopes)
+        let Some((v, e)) = b.via_mask_opening(v, side) else {
             continue;
         };
-        // tr-model 0.6: tented / Expansion::None → None; rules resolved per side (IsVia, net, layer scopes)
-        let Some(e) = b.via_mask_expansion_on(v, side) else {
+        let Some(d) = v.diameter_on(index) else {
             continue;
         };
         let r = to_mm(d) / 2.0 + to_mm(e);
@@ -927,7 +996,8 @@ fn mask_openings(
 /// region comes from `board_loops` (outline first, then cut-outs / holes /
 /// slots – [`crate::assembly::BoardSpec::loops`]).
 ///
-/// Per side: copper merged (finish colour), mask on bare laminate
+/// Per side: copper merged (finish colour) with every drill and board cut-out
+/// taken out of it, whichever primitive covers it, mask on bare laminate
 /// (`<mask layer name>`, `th … th + t` / `−t … 0`), mask on copper
 /// (`<mask layer name> (over copper)`, on the copper level), silkscreen on
 /// top of the mask.
@@ -937,8 +1007,10 @@ pub fn layer_shapes_on(
     thickness: f64,
     o: &LayerArtOptions,
 ) -> (Vec<LayerShapes>, LayerArtReport) {
-    let (mut out, mut rep) = layer_shapes(b, thickness, o);
-    let Some(mo) = &o.mask else { return (out, rep) };
+    let Some(mo) = &o.mask else {
+        return layer_shapes(b, thickness, o);
+    };
+    let (mut out, mut rep) = layer_shapes_with(b, thickness, false, o);
     let n = b.copper_count();
     let st = b.stackup();
     let sides: Vec<(Side, u8)> = if n == 0 {
@@ -970,7 +1042,8 @@ pub fn layer_shapes_on(
                     ),
                     None if st.copper_kind(index) == Some(tr_model::CopperKind::Plane) => vec![],
                     None => {
-                        let acc = copper_layer(b, index, side, o, &mut LayerArtReport::default());
+                        let acc =
+                            copper_layer(b, index, side, false, o, &mut LayerArtReport::default());
                         crate::mask::shapes_of_rec(
                             acc.items.iter().map(|(l, _)| l.as_slice()),
                             o.tol,
@@ -979,7 +1052,17 @@ pub fn layer_shapes_on(
                     }
                 };
             let open = mask_openings(b, index, side, o, &mut r, &mut idx);
-            let m = crate::mask::side_mask(board, &copper, &open);
+            // the vertices of the board's own loops are in `board_idx` already
+            let through = board_loops.get(1..).unwrap_or_default();
+            let mut drills =
+                crate::mask::shapes_of(through.iter().map(std::slice::from_ref), o.tol);
+            let beside = drills_beside(b, index, through);
+            drills.extend(crate::mask::shapes_of_rec(
+                beside.iter().map(std::slice::from_ref),
+                o.tol,
+                &mut idx,
+            ));
+            let m = crate::mask::side_mask(board, &copper, &drills, &open);
             let back = |s: &tr_geom::boolean::Shapes| crate::mask::regions_of_arcs(s, &idx, o.tol);
             ([back(&m.copper), back(&m.bare), back(&m.over)], r)
         };
@@ -1247,7 +1330,7 @@ pub fn land_area(pad: &tr_model::Pad, index: u8, copper_count: u8, tol: f64) -> 
         let outer = place(&land[0], pad.rotation, mm2(pad.position));
         if contains(&outer, &h, tol) {
             a -= signed_area(&h).abs();
-        } else if contains(&h, &outer, tol) {
+        } else if covered(&h, &outer, tol) {
             return 0.0;
         }
     }

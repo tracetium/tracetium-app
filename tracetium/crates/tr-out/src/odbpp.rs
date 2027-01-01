@@ -1,4 +1,4 @@
-//! ODB++ (v8.1 structure) writer (DESIGN §4).
+//! ODB++ (v8.1 structure) writer.
 //!
 //! Produces the job tree as a list of `(path, bytes)` files – `matrix/matrix`, `misc/info`, `steps/pcb/stephdr`,
 //! `steps/pcb/profile`, `steps/pcb/eda/data` (nets with pin / feature references, packages),
@@ -37,6 +37,8 @@ pub enum OdbSource {
     Components(Side),
     /// Dielectric of the stack-up: index into `Stackup::entries` (empty feature file, matrix row only).
     Dielectric(usize),
+    /// The milling lines of a board with cut-outs ([`crate::odbpp_rout`]).
+    Rout,
 }
 
 /// Copper layer name: `top`, `l2` … `bottom` (IPC-2581 layer names; ODB++ uses [`odb_copper_name`]).
@@ -50,7 +52,7 @@ pub fn copper_name(i: u8, n: u8) -> String {
     }
 }
 
-/// ODB++ layer (directory) name like RefEDA's own export (oracle R20261103T2107): the layer's display name in lower
+/// ODB++ layer (directory) name like RefEDA's own export (measured): the layer's display name in lower
 /// case, every character other than `a-z 0-9 _ + - .` → `_` (`Top Layer 1` → `top_layer_1`, `Top Overlay` →
 /// `top_overlay`); the matrix carries it in upper case.
 pub fn odb_layer_name(display: &str) -> String {
@@ -202,6 +204,13 @@ pub fn odb_layers(board: &Board) -> Vec<OdbLayer> {
             source: OdbSource::Components(Side::Bottom),
         });
     }
+    if !crate::regions::board_profile(board).cutouts.is_empty() {
+        v.push(OdbLayer {
+            name: crate::odbpp_rout::NAME.into(),
+            kind: "ROUT",
+            source: OdbSource::Rout,
+        });
+    }
     // layer names must be unique (two stack entries may share a display name)
     let mut used = std::collections::HashSet::new();
     for l in &mut v {
@@ -237,7 +246,7 @@ fn cw_deg(mdeg_ccw: i32) -> String {
     String::from_utf8(b).unwrap()
 }
 
-/// Pin name like RefEDA writes it (oracle R20261103T2107): the k-th pin without a name of a package /
+/// Pin name like RefEDA writes it (measured): the k-th pin without a name of a package /
 /// component is `empty-k` (k from 1, in pin order); any other name as [`odb_token`].
 fn pin_token(name: &str, unnamed: &mut usize) -> String {
     if name.trim().is_empty() {
@@ -248,7 +257,7 @@ fn pin_token(name: &str, unnamed: &mut usize) -> String {
     }
 }
 
-/// ODB++ `PRP` property name the way RefEDA's export writes a component parameter name (oracle R20261103T2107, 2568
+/// ODB++ `PRP` property name the way RefEDA's export writes a component parameter name (measured, 2568
 /// spaces / 50 commas / 33 percent signs → `_`; `()-./@°` kept). Other replacements (`;`, `'`, `=`) UNPROVEN – kept
 /// safe for the line format.
 pub fn prp_name(s: &str) -> String {
@@ -291,7 +300,7 @@ pub fn cp1252_bytes(s: &str) -> Vec<u8> {
         .collect()
 }
 
-/// RefEDA's package order in ODB++ `eda/data` (oracle R20261103T2107, 41 packages): case-insensitive, `-` and `'`
+/// RefEDA's package order in ODB++ `eda/data` (measured, 41 packages): case-insensitive, `-` and `'`
 /// skipped (`SOD323_Nexperia` < `SOD-323-2_by_Nexperia`, `PTC_2920` < `P-TC2030`), other symbols before digits before
 /// letters, digits one by one (`1881448…` < `26-01…`); ties by the plain name.
 pub fn refeda_pkg_cmp(a: &str, b: &str) -> std::cmp::Ordering {
@@ -364,6 +373,15 @@ pub fn odb_token(s: &str) -> String {
         "_".into()
     } else {
         t
+    }
+}
+
+/// The part name of a `CMP` record: the comment, `empty_part_name` when there is none (measured in RefEDA 26).
+fn part_name(comment: &str) -> String {
+    if comment.is_empty() {
+        "empty_part_name".into()
+    } else {
+        odb_token(comment)
     }
 }
 
@@ -561,7 +579,7 @@ fn write_header(out: &mut Vec<u8>, syms: &Symbols) {
     out.extend_from_slice(b"#\n#Layer features\n#\n");
 }
 
-/// Copper surfaces of one copper layer written like RefEDA's own ODB++ export (oracle R20261103T2107): the poured
+/// Copper surfaces of one copper layer written like RefEDA's own ODB++ export (measured): the poured
 /// polygons and copper regions of a net form ONE surface per net + layer – their union, all islands first, then all
 /// holes (straight edges, arcs flattened at [`crate::pads::ARC_TOL`]) – 141 `SNT PLN` on the oracle board (fills stay
 /// one feature each). The layer image holds one region per fill island / region piece (Gerber needs single
@@ -578,7 +596,7 @@ pub(crate) struct PourSurfaces {
     /// (first vertex, vertex count) → [(region vertices, surface number)]
     pub(crate) by_region: RegionIndex<usize>,
     /// Every connected piece of every net surface: (surface number, net, outer contour, its holes) – the Gerber
-    /// writer uses the same per-net union (RefEDA's copper files, R20261105T0508).
+    /// writer uses the same per-net union (RefEDA's copper files).
     pub(crate) shapes: Vec<(usize, tr_model::NetId, Ring, Vec<Ring>)>,
     /// surface number → (islands, holes)
     surfaces: Vec<(Vec<Ring>, Vec<Ring>)>,
@@ -688,7 +706,7 @@ impl PourSurfaces {
 
     /// Only the fill flashes of a layer (index of its 0 / 90 / 180 / 270° fills) – also used for the paste and
     /// solder-mask layers: RefEDA's own ODB++ export flashes a fill on a paste layer as `rect<w>x<h>` at its centre
-    /// like on copper (oracle R20261103T2107: the paste windows of one footprint).
+    /// like on copper (measured: the paste windows of one footprint).
     fn fills_on(board: &Board, layer: tr_model::Layer) -> PourSurfaces {
         let mut ps = PourSurfaces::default();
         for fl in board
@@ -742,7 +760,7 @@ impl PourSurfaces {
 }
 
 /// A copper flash the Gerber image leaves out but RefEDA's ODB++ export writes: the pad of an unplated hole whose
-/// copper the hole swallows (oracle R20261103T2107: 12 mounting-hole pads on top, in toeprint subnets of `$NONE$`).
+/// copper the hole swallows (measured: 12 mounting-hole pads on top, in toeprint subnets of `$NONE$`).
 pub(crate) struct ExtraFlash {
     entry: StdEntry,
     rot: i32,
@@ -792,7 +810,13 @@ fn npth_flashes(board: &Board, i: u8) -> (Vec<ExtraFlash>, usize) {
 /// (a reference board top paste: 465 pads incl. one `shape…` pad at the custom pad, 13 surfaces; its Gerber X2 paste:
 /// 464 flashes + the same 13 regions). A pad with a manual paste expansion already has its eroded shape in the image
 /// (a reference board) and is left alone. The regions carry the pad, so [`layer_features`] flashes them as user symbols.
-fn custom_pad_paste(img: &mut LayerImage, board: &Board, s: Side) {
+/// Pads of the parts in `omit` (not fitted) get none.
+fn custom_pad_paste(
+    img: &mut LayerImage,
+    board: &Board,
+    s: Side,
+    omit: &std::collections::HashSet<tr_model::ComponentId>,
+) {
     let n = board.copper_count();
     let li = match s {
         Side::Top => 0,
@@ -811,6 +835,7 @@ fn custom_pad_paste(img: &mut LayerImage, board: &Board, s: Side) {
         };
         if p.shape_on(li, n).is_none()
             || p.hole.is_some()
+            || p.component.is_some_and(|c| omit.contains(&c))
             || matches!(p.paste_mask, tr_model::Expansion::Manual(_))
         {
             continue;
@@ -853,7 +878,7 @@ fn custom_pad_paste(img: &mut LayerImage, board: &Board, s: Side) {
     }
 }
 
-/// Feature class of a copper layer in RefEDA's export order (oracle R20261103T2107, top + bottom layer): all lines
+/// Feature class of a copper layer in RefEDA's export order (measured, top + bottom layer): all lines
 /// (and arcs – none on the oracle's copper, position UNPROVEN), then pads + fill flashes, then surfaces, then vias.
 const CLS_LINE: u8 = 0;
 const CLS_PAD: u8 = 1;
@@ -1405,11 +1430,14 @@ pub struct OdbOptions {
     pub job_name: Option<String>,
     /// `yyyymmdd.hhmmss`; `None` writes a fixed epoch (deterministic tests).
     pub date: Option<String>,
-    /// Library footprints (run 12, [`crate::footprint`]): `PKG` outline fallback.
+    /// Library footprints ([`crate::footprint`]): `PKG` outline fallback.
     pub footprints: Option<std::sync::Arc<crate::footprint::FootprintLib>>,
     /// Clip the silkscreen layers at the solder-mask openings like the Gerber set does with
-    /// [`crate::FabOptions::silk_clip`] (run 23); `None` = silk as drawn.
+    /// [`crate::FabOptions::silk_clip`]; `None` = silk as drawn.
     pub silk_clip: Option<crate::silk_clip::ClipOptions>,
+    /// The paste layers leave out the parts this variant does not fit, as in the Gerber files, and the
+    /// component layers mark them. Everything else lists every part.
+    pub variant: crate::assembly::Variant,
 }
 
 /// Result: files (paths relative to the job's parent, `<job>/…`) and everything not represented.
@@ -1466,6 +1494,7 @@ pub(crate) fn odbpp_cached(
         .clone()
         .unwrap_or_else(|| "19700101.000000".into());
     let layers = odb_layers(board);
+    let omit = opts.variant.not_fitted_ids(board);
     let drills = drill_sets(board);
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut skipped: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -1492,6 +1521,10 @@ pub(crate) fn odbpp_cached(
                     odb_copper_name(board, b - 1).to_uppercase(),
                 )
             }
+            OdbSource::Rout => (
+                odb_copper_name(board, 0).to_uppercase(),
+                odb_copper_name(board, n.saturating_sub(1)).to_uppercase(),
+            ),
             _ => (String::new(), String::new()),
         };
         // dielectric rows like RefEDA's: DIELECTRIC_TYPE (PREPREG / CORE) + DIELECTRIC_NAME (the material)
@@ -1512,7 +1545,11 @@ pub(crate) fn odbpp_cached(
         m.push_str(&format!(
             "LAYER {{\n   ROW={row}\n   CONTEXT=BOARD\n   TYPE={}\n   ID={row}\n   NAME={}\n   POLARITY=POSITIVE\n   START_NAME={start}\n   END_NAME={end}\n   OLD_NAME=\n{diel}}}\n\n",
             l.kind,
-            l.name.to_uppercase(),
+            if l.source == OdbSource::Rout {
+                l.name.clone()
+            } else {
+                l.name.to_uppercase()
+            },
             row = i + 1,
         ));
     }
@@ -1559,7 +1596,7 @@ pub(crate) fn odbpp_cached(
     let mut copper_info: Vec<Vec<FeatInfo>> = (0..n).map(|_| Vec::new()).collect();
     let mut drill_lyr: Vec<String> = Vec::new();
     // paste / solder-mask layers: (name, feature info) – their pad openings join the pad's TOP subnet like RefEDA's
-    // own export (oracle R20261103T2107: TOP subnets reference copper, paste, mask and drill features)
+    // own export (measured: TOP subnets reference copper, paste, mask and drill features)
     let mut mp_info: Vec<(String, Vec<FeatInfo>)> = Vec::new();
     // every other matrix layer except the component layers (overlays, dielectrics, …): listed in LYR after the
     // others like RefEDA's export, which names every layer of the matrix there (no FID references them)
@@ -1575,10 +1612,11 @@ pub(crate) fn odbpp_cached(
                     &crate::FabOptions {
                         silk_clip: opts.silk_clip,
                     },
+                    &omit,
                     cache,
                 );
                 if let OutLayer::Paste(sd) = ol {
-                    custom_pad_paste(&mut img, board, sd);
+                    custom_pad_paste(&mut img, board, sd, &omit);
                 }
                 for (k, v) in &img.skipped {
                     *skipped.entry(k).or_default() += v;
@@ -1663,6 +1701,14 @@ pub(crate) fn odbpp_cached(
                 }
                 files.push((path, drill_features(set, o)));
             }
+            OdbSource::Rout => {
+                other_lyr.push(l.name.clone());
+                files.push((
+                    format!("{step}/layers/{}/tools", l.name),
+                    crate::odbpp_rout::tools(),
+                ));
+                files.push((path, crate::odbpp_rout::features(&profile, o)));
+            }
             OdbSource::Components(_) | OdbSource::Dielectric(_) => {
                 if matches!(l.source, OdbSource::Dielectric(_)) {
                     other_lyr.push(l.name.clone());
@@ -1678,7 +1724,7 @@ pub(crate) fn odbpp_cached(
     let mut dict = Dict::default();
     let (packages, mut comp_pkg) =
         build_packages(board, &mut dict, opts.footprints.as_deref(), false);
-    // RefEDA's package list (oracle R20261103T2107): only packages of components with pads (the pad-less ones are left
+    // RefEDA's package list (measured): only packages of components with pads (the pad-less ones are left
     // out like their components), sorted by name (`refeda_pkg_cmp`); CMP package numbers index that list
     let packages = {
         let used: std::collections::HashSet<usize> = comp_pkg
@@ -1716,7 +1762,7 @@ pub(crate) fn odbpp_cached(
         }
         side_count[si] += 1;
     }
-    // Nets like RefEDA's own export (oracle R20261103T2107, 91 nets): $NONE$ (unconnected pins) first, then the board
+    // Nets like RefEDA's own export (measured, 91 nets): $NONE$ (unconnected pins) first, then the board
     // nets sorted by name – case-insensitive, digit runs by value (`NetC8_2` < `NetC19_1`, `+5` < `3V3/2`).
     let mut nets: Vec<(Option<tr_model::NetId>, String)> = board
         .nets()
@@ -1891,7 +1937,7 @@ pub(crate) fn odbpp_cached(
             continue;
         }
         eda.extend_from_slice(format!("NET {name}\n").as_bytes());
-        // subnet order like RefEDA's export (oracle R20261103T2107): one PLN per surface, the pins (TOP), one TRC
+        // subnet order like RefEDA's export (measured): one PLN per surface, the pins (TOP), one TRC
         // per track / arc feature, the vias
         for (li, fi) in &pln_feats[ni] {
             eda.extend_from_slice(format!("SNT PLN S C 0.00\nFID C {li} {fi}\n").as_bytes());
@@ -2023,7 +2069,7 @@ pub(crate) fn odbpp_cached(
             );
             mm(&mut eda, q.at.x);
             mm(&mut eda, q.at.y);
-            // electrical / mount type: RefEDA writes U U (undefined) on every pin (oracle R20261103T2107, 199 pins)
+            // electrical / mount type: RefEDA writes U U (undefined) on every pin (measured, 199 pins)
             eda.extend_from_slice(b" 0 U U\n");
             let (w, h) = entry_extent(&dict.std[q.std], q.rot);
             rc(&mut eda, q.at, w, h);
@@ -2042,7 +2088,7 @@ pub(crate) fn odbpp_cached(
             continue;
         }
         let sn = if side == Side::Top { "top" } else { "bot" };
-        // attribute sets like RefEDA's own ODB++ export (oracle R20261103T2107): the same six system attribute names
+        // attribute sets like RefEDA's own ODB++ export (measured): the same six system attribute names
         // in the same order, one text string = the copper layer the side's parts sit on (`.placement_layer`, our
         // own layer name); every CMP carries `0` (.comp_mount_type: 1 SMT, 2 through-hole), `1` (.comp_height,
         // mm, 4 decimals, 0 when unknown) and `5` (.placement_layer = &0)
@@ -2062,12 +2108,12 @@ pub(crate) fn odbpp_cached(
         )
         .into_bytes();
         let mut k = 0;
-        // RefEDA (oracle R20261103T2107) leaves out components without pads (mechanical parts with a body only)
+        // RefEDA (measured) leaves out components without pads (mechanical parts with a body only)
         for (c, pk, pins) in comp_pkg
             .iter()
             .filter(|(c, _, pins)| c.side == side && !pins.is_empty())
         {
-            // RefEDA's form (oracle R20261103T2107): the mirror field is `N` on both layers – comp_+_bot itself
+            // RefEDA's form (measured): the mirror field is `N` on both layers – comp_+_bot itself
             // implies the mirror (rotate clockwise, then mirror X)
             let mirror = "N";
             b.extend_from_slice(format!("# CMP {k}\nCMP {pk}").as_bytes());
@@ -2078,15 +2124,15 @@ pub(crate) fn odbpp_cached(
                 format!(
                     " {} {mirror} {} {}",
                     // packages are library footprints; bottom rotation (clockwise) = θ + 180° like RefEDA
-                    // (oracle R20261103T2107, 21 bottom parts), top = −θ
+                    // (measured, 21 bottom parts), top = −θ
                     cw_deg(mdeg(if side == Side::Bottom {
                         180.0 - c.rotation
                     } else {
                         c.rotation
                     })),
                     odb_token(&c.designator),
-                    // part name = the Comment like RefEDA's own export (oracle R20261103T2107, 206 components)
-                    odb_token(&c.comment)
+                    // part name = the Comment like RefEDA's own export (measured, 206 components)
+                    part_name(&c.comment)
                 )
                 .as_bytes(),
             );
@@ -2109,6 +2155,10 @@ pub(crate) fn odbpp_cached(
             });
             b.extend_from_slice(if thru { b";0=2,1=" } else { b";0=1,1=" });
             crate::fmt::push_mm_fixed(&mut b, h.max(0), 4);
+            // `.no_pop` and `.comp_ignore`, both without a value: a part the variant leaves out (measured in RefEDA 26)
+            if omit.contains(&c.id) {
+                b.extend_from_slice(b",2,3");
+            }
             b.extend_from_slice(b",5=0\n");
             match &c.user_parameters {
                 // the file's own parameter list (RefEDA PcbDoc): RefEDA writes exactly these, in file order
@@ -2352,7 +2402,7 @@ mod t {
             (1000.0, 1000.0, 15, 50.0, "118"), // its mask: 900 base + 50 µm
             (4650.0, 4150.0, 50, 0.0, "1037"), // 408 464.5 u → 408 464 (tie to even, not away)
             (4750.0, 4250.0, 50, 50.0, "1087"), // its mask: 4650x4150 base + 50 µm
-            // R20261107T0508 (oracle refout two reference boards): min / 2 is truncated first – 137 795 u / 2 = 68 897 → 34 448.5
+            // measured on two reference boards: min / 2 is truncated first – 137 795 u / 2 = 68 897 → 34 448.5
             // → 34 448 u = 87.498 µm
             (350.0, 500.0, 50, 0.0, "87"),
             (450.0, 600.0, 50, 50.0, "137"), // its solder opening: 350x500 base + 50 µm

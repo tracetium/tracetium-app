@@ -46,13 +46,15 @@ pub enum Target {
         key: String,
         row: tr_model::assembly_check::Target,
     },
+    /// A place in the open fabrication files `key` (Q-357).
+    Fabrication { key: String, at: Point, bbox: Rect },
 }
 
 impl Target {
     pub fn doc(&self) -> &str {
         match self {
             Target::Board { doc, .. } | Target::Sheet { doc, .. } => doc,
-            Target::Assembly { key, .. } => key,
+            Target::Assembly { key, .. } | Target::Fabrication { key, .. } => key,
         }
     }
 }
@@ -116,6 +118,11 @@ impl Targets {
     pub fn insert(&mut self, i: usize, text: String, target: Target) {
         self.0.insert(i, (text, target));
     }
+    /// The files of the fabrication tab `key` are read again: a place of the former ones is no place of the new ones.
+    pub(crate) fn forget_fabrication(&mut self, key: &str) {
+        self.0
+            .retain(|_, (_, t)| !matches!(t, Target::Fabrication { key: k, .. } if k == key));
+    }
     /// The lines `gone` were removed: the targets behind them move up with their lines.
     fn remove_lines(&mut self, gone: &std::ops::Range<usize>) {
         self.0 = std::mem::take(&mut self.0)
@@ -123,6 +130,9 @@ impl Targets {
             .filter(|(i, _)| !gone.contains(i))
             .map(|(i, t)| (if i >= gone.end { i - gone.len() } else { i }, t))
             .collect();
+    }
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Target> {
+        self.0.values_mut().map(|(_, t)| t)
     }
     pub fn len(&self) -> usize {
         self.0.len()
@@ -304,10 +314,11 @@ const DOC_EXT: [&str; 11] = [
 ];
 
 /// Summary-line prefixes → source column (longest first where one prefix starts another).
-const SOURCES: [(&str, &str); 17] = [
+const SOURCES: [(&str, &str); 20] = [
     ("Design Rule Check ", "DRC"),
     ("Check Assembly ", "Assembly"),
     ("DFM Check ", "DFM"),
+    ("Power Analysis ", "Power"),
     ("Validate ", "ERC"),
     ("Netlist ", "Netlist"),
     ("Repour Selected ", "Pour"),
@@ -320,7 +331,9 @@ const SOURCES: [(&str, &str); 17] = [
     ("Bill of Materials ", "Output"),
     ("Pick and Place ", "Output"),
     ("Jump ", "Find"),
+    ("Cross Probe", "Find"),
     ("Find Text ", "Find"),
+    ("Replace Text ", "Find"),
     ("Net ", "Find"),
 ];
 
@@ -837,6 +850,7 @@ pub fn panel(ui: &mut egui::Ui, lines: &[String], targets: &Targets) -> Option<P
 impl crate::TracetiumApp {
     /// Replace the Messages lines with `msgs`, keeping their targets for the jump.
     pub fn set_messages(&mut self, msgs: Vec<Message>) {
+        self.follow_moved_ids(); // the new rows name objects of the present boards
         self.messages = self.message_targets.replace(msgs);
     }
 
@@ -867,6 +881,7 @@ impl crate::TracetiumApp {
     /// view zooms so the finding fills a third of it and the rest is dimmed. Returns false when the line has no
     /// target or its document does not load (nothing changes then).
     pub fn message_jump(&mut self, line: usize) -> bool {
+        self.follow_moved_ids();
         let Some(target) = self.message_target(line).cloned() else {
             return false;
         };
@@ -887,6 +902,17 @@ impl crate::TracetiumApp {
         // Q-215 ph4: a row of an assembly – a document of its own, open with or without a project
         if let Target::Assembly { key, row } = &target {
             if !self.assembly_show_finding(key, row) {
+                return false;
+            }
+            if let (Some(ctx), Some(line)) = (&self.egui_ctx, line) {
+                let mut st = state(ctx);
+                st.selected = Some(line);
+                set_state(ctx, st);
+            }
+            return true;
+        }
+        if let Target::Fabrication { key, at, bbox } = &target {
+            if !self.fab_show_place(key, *at, *bbox) {
                 return false;
             }
             if let (Some(ctx), Some(line)) = (&self.egui_ctx, line) {
@@ -987,7 +1013,7 @@ impl crate::TracetiumApp {
                 p.selection.insert(doc.clone(), ids);
                 (doc, shown, zoom, at)
             }
-            Target::Assembly { .. } => return false, // handled above
+            Target::Assembly { .. } | Target::Fabrication { .. } => return false, // handled above
         };
         if let Some(ctx) = &self.egui_ctx {
             ctx.memory_mut(|mem| {

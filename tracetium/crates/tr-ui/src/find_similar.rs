@@ -635,21 +635,20 @@ pub fn masked_sheet(
             return sh;
         }
     }
+    let sh = std::sync::Arc::new(only(sheet, |id| r.ids.contains(&u64::from(id.0))));
+    ctx.memory_mut(|m| m.data.insert_temp(id, (key, sh.clone())));
+    sh
+}
+
+/// `sheet` with only the objects `keep` names and their children – what is drawn again over a dimmed sheet.
+pub(crate) fn only(sheet: &Sheet, keep: impl Fn(tr_model::sch::SchId) -> bool) -> Sheet {
     let mut sh = sheet.clone();
     for k in 0..sh.objects.len() {
-        let keep = {
-            let o = &sh.objects[k];
-            o.id.0 == 0
-                || r.ids.contains(&(o.id.0 as u64))
-                || r.ids
-                    .contains(&(tr_render::pick::top_level(&sh, o).0 as u64))
-        };
-        if !keep {
+        let o = &sh.objects[k];
+        if o.id.0 != 0 && !keep(o.id) && !keep(tr_render::pick::top_level(&sh, o)) {
             sh.objects[k].deleted = true;
         }
     }
-    let sh = std::sync::Arc::new(sh);
-    ctx.memory_mut(|m| m.data.insert_temp(id, (key, sh.clone())));
     sh
 }
 
@@ -658,12 +657,11 @@ pub fn masked_sheet(
 pub fn masked_scene(
     ctx: &egui::Context,
     doc: &str,
-    revision: u64,
-    board: &Board,
+    lb: &crate::project::LoadedBoard,
     r: &ResultFilter,
 ) -> std::sync::Arc<tr_render::board::BoardScene> {
     let key = (
-        revision,
+        lb.ed.revision,
         r.ids.len(),
         r.ids
             .iter()
@@ -679,7 +677,11 @@ pub fn masked_scene(
             return sc;
         }
     }
-    let sc = std::sync::Arc::new(tr_render::board::build_id_scene(board, &r.ids));
+    let sc = std::sync::Arc::new(tr_render::board_part::id_scene(
+        lb.board(),
+        lb.whole_scene(),
+        &r.ids,
+    ));
     ctx.memory_mut(|m| m.data.insert_temp(id, (key, sc.clone())));
     sc
 }
@@ -1121,7 +1123,7 @@ fn graphic(k: SchKind) -> bool {
 
 /// Attributes of a schematic object (name, value) – the rows of the window, Object Kind first.
 pub fn sheet_attrs(sheet: &Sheet, o: &SchObject) -> Vec<(String, String)> {
-    let mut v = vec![(KIND.to_string(), crate::kind_name(o.kind))];
+    let mut v = vec![(KIND.to_string(), crate::sheet_props::object_kind_name(o))];
     let mut push = |n: &str, s: String| v.push((n.to_string(), s));
     match o.kind {
         SchKind::Component => {
@@ -1207,6 +1209,7 @@ pub fn board_attrs(board: &Board, id: ObjectId) -> Vec<(String, String)> {
         ObjKind::Polygon => "Polygon",
         ObjKind::Fill => "Fill",
         ObjKind::Text => "Text",
+        ObjKind::Body => "3D Body",
         _ => "Other",
     };
     push(KIND, kind.to_string());
@@ -1309,6 +1312,11 @@ pub fn board_attrs(board: &Board, id: ObjectId) -> Vec<(String, String)> {
                 push("Layer", layer(t.layer));
                 push("Text", t.text.clone());
                 push("Text Height", mm(t.height));
+            }
+        }
+        ObjKind::Body => {
+            if let Some(b) = board.bodies().get(tr_model::BodyId(id.0)) {
+                push("Layer", layer(b.layer));
             }
         }
         _ => {}

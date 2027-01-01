@@ -29,8 +29,9 @@ impl TracetiumApp {
             Ok((file, note)) => {
                 let loc = np.location.clone();
                 self.new_project = None;
-                // QUEUE Q-014: the new project replaces the open one – modified documents are asked about first
-                if self.dirty_documents().is_empty() {
+                // QUEUE Q-014: the new project replaces the open one – modified documents and windows with
+                // unapplied changes are asked about first
+                if !self.asks_before_leaving() {
                     self.open_project(&file)?;
                     if let Some(p) = self.project.as_mut() {
                         p.description = desc;

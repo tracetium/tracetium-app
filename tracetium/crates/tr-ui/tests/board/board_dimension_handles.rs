@@ -480,3 +480,33 @@ fn q131_text_handle_turning_and_cut_delete_questions() {
         b.dimensions()[k].text.as_ref().map(|t| t.position)
     );
 }
+
+/// QUEUE Q-479: Cut With Reference takes the point first and asks about the dimensions then; the cut copy keeps the
+/// point. Cancel leaves the board and the clipboard alone.
+#[test]
+fn cut_with_reference_asks_after_the_click_and_keeps_the_point() {
+    let (mut h, _dir) = harness("q479");
+    let d0 = depth(&mut h);
+    for answer in ["Cancel", "No"] {
+        click(&mut h, 300.0, 600.0);
+        h.get_by_label("Edit").click();
+        h.run();
+        h.get_by_label("Cut With Reference").click();
+        h.run();
+        assert!(h.state().dim_delete_ask.is_none(), "the click comes first");
+        click(&mut h, 500.0, 500.0);
+        h.run();
+        h.get_by_label_contains("1 dimension(s) reference the object(s) being deleted");
+        assert!(board(&h).pads().iter().any(|q| q.name == "A1"));
+        h.get_by_label(answer).click();
+        h.run();
+        h.run();
+        let cut = answer == "No";
+        assert_eq!(board(&h).pads().iter().all(|q| q.name != "A1"), cut);
+        assert_eq!(h.state().board_clipboard.is_empty(), !cut);
+    }
+    assert_eq!(depth(&mut h), d0 + 1, "one undo step");
+    let clip = &h.state().board_clipboard;
+    let off = clip.anchor.unwrap() - p(500.0, 500.0);
+    assert!(clip.picked && off.x.abs() <= mil(4.0) && off.y.abs() <= mil(4.0));
+}

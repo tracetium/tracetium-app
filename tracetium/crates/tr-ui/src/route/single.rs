@@ -23,7 +23,8 @@ pub struct RouteSession {
     pub width: Option<tr_model::Coord>,
     /// Via diameter / hole typed in the Inspector (None = the via-style rule's preferred values).
     pub via: (Option<tr_model::Coord>, Option<tr_model::Coord>),
-    /// Length of the copper committed in this session (Inspector LENGTH = this + the head preview).
+    /// Length of the copper placed by the clicks of the route in progress, after its end of the last one (Inspector
+    /// LENGTH = this + the head preview).
     pub routed: tr_model::Coord,
     /// Shoved copper of the preview (new geometry of moved tracks: start, end, width, copper layer).
     pub moved: Vec<(tr_model::Point, tr_model::Point, tr_model::Coord, u8)>,
@@ -61,6 +62,19 @@ pub struct RouteSession {
     pub blocked_by: Option<String>,
     /// Where locked copper stopped a push (lock mark, Q-095).
     pub locked_at: Option<tr_model::Point>,
+}
+
+/// The sizes chosen for Interactive Routing on a board: what was typed in the panel and where keys `3` and `4` stand.
+/// The board keeps them when the command ends, so the next one starts with them; Use rule values clears them. Min and
+/// Max are kept as such: their numbers are those of the net being routed ([`RouteSession::settings`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RouteSizes {
+    width: Option<tr_model::Coord>,
+    via: (Option<tr_model::Coord>, Option<tr_model::Coord>),
+    width_pick: Option<super::RulePick>,
+    user_width: Option<tr_model::Coord>,
+    via_pick: Option<super::RulePick>,
+    user_via: (Option<tr_model::Coord>, Option<tr_model::Coord>),
 }
 
 /// Follow mode of a route in progress.
@@ -316,6 +330,25 @@ impl RouteSession {
         }
     }
 
+    /// The sizes chosen in this session.
+    pub fn sizes(&self) -> RouteSizes {
+        RouteSizes {
+            width: self.width,
+            via: self.via,
+            width_pick: self.width_pick,
+            user_width: self.user_width,
+            via_pick: self.via_pick,
+            user_via: self.user_via,
+        }
+    }
+
+    /// Go on with the sizes of an earlier session.
+    pub fn take_sizes(&mut self, s: RouteSizes) {
+        (self.width, self.via) = (s.width, s.via);
+        (self.width_pick, self.user_width) = (s.width_pick, s.user_width);
+        (self.via_pick, self.user_via) = (s.via_pick, s.user_via);
+    }
+
     /// The panel's Width field was typed: the User step of key `3`.
     pub fn type_width(&mut self, v: tr_model::Coord) {
         self.width = Some(v);
@@ -401,14 +434,22 @@ impl RouteSession {
     ) -> tr_route::router::RouteSettings {
         let mut s =
             tr_route::router::RouteSettings::from_rules(board, net, layer, self.mode.router());
-        if let Some(w) = self.width {
+        // Min and Max are the ones of the rule for this net and layer; only a typed size is a fixed number
+        use super::RulePick::{Max, Min};
+        if let Some(p @ (Min | Max)) = self.width_pick {
+            s.width = p.of(board.width_rule(net, tr_model::Layer::Copper(layer)), None);
+        } else if let Some(w) = self.width {
             s.width = w;
         }
-        if let Some(d) = self.via.0 {
-            s.via_diameter = d;
-        }
-        if let Some(h) = self.via.1 {
-            s.via_hole = h;
+        if let Some(p @ (Min | Max)) = self.via_pick {
+            let (d, h) = board.via_style(net);
+            (s.via_diameter, s.via_hole) = (p.of(d, None), p.of(h, None));
+        } else {
+            // (a typed diameter leaves the hole to the rule, and the other way round)
+            let typed = self.via_pick == Some(super::RulePick::User);
+            let (d, h) = if typed { self.user_via } else { self.via };
+            s.via_diameter = d.unwrap_or(s.via_diameter);
+            s.via_hole = h.unwrap_or(s.via_hole);
         }
         match self.corner {
             RouteCorner::C45 => {}
@@ -455,7 +496,9 @@ pub(crate) fn frame(
     let mut out = Outcome::default();
     // paused by Tab (Q-010): Properties shows the tool, clicks do nothing
     if slot.as_ref().is_none_or(|r| r.doc != doc) {
-        *slot = Some(RouteSession::new(doc, lb.board(), lb.ed.revision));
+        let mut rs = RouteSession::new(doc, lb.board(), lb.ed.revision);
+        rs.take_sizes(lb.route_sizes);
+        *slot = Some(rs);
     }
     if let Some(rs) = slot.as_mut().filter(|r| r.rev != lb.ed.revision) {
         // another edit, undo or redo: the clicks of this route are no longer the editor's last steps
@@ -559,6 +602,7 @@ pub(crate) fn frame(
             ));
         }
     }
+    lb.route_sizes = rs.sizes();
     if let (true, Some(start), Some(c)) = (rs.follow.is_some(), rs.start, cursor) {
         follow_frame(rs, lb, f, start, c, &mut out);
     } else if let (Some((s0, sl, sn)), Some(c)) = (rs.start, cursor) {
@@ -898,6 +942,7 @@ pub(crate) fn frame(
             let n = tr_render::board_pick::net_at(lb.board(), at, tol, Some(layer));
             rs.start = Some((at, li, n));
             rs.origin = rs.start;
+            rs.routed = 0;
             rs.own.clear();
             rs.covered.clear();
             rs.follow = None;
@@ -1067,6 +1112,7 @@ fn remove_loop(
         },
     );
     let at = |p: tr_model::Point| {
+        let p = crate::board_origin::shown(lb.board(), p);
         format!(
             "({:.3}, {:.3}) mm",
             tr_model::units::to_mm(p.x),
@@ -1156,7 +1202,8 @@ fn follow_target(
         .query_bbox(&bb)
         .into_iter()
         .filter_map(|id| world.get(id))
-        .filter(|it| it.on_layer(layer) && (it.net != net || net == tr_route::item::NO_NET))
+        .filter(|it| it.on_layer(layer) && !it.ignores_tracks())
+        .filter(|it| it.net != net || net == tr_route::item::NO_NET)
         .map(|it| (it.core_dist_point(p) - it.half_width() as f64, it.id))
         .filter(|(d, _)| *d <= tol as f64)
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))

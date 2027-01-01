@@ -10,7 +10,7 @@
 use crate::facts::BoardFacts;
 use std::collections::BTreeMap;
 use tr_model::query::{self, Expr, QueryError};
-use tr_model::{Board, Layer, Rule, RuleId, RuleType, Scope};
+use tr_model::{Board, Layer, NetId, Rule, RuleId, RuleType, Scope};
 
 /// Matches / unknown bits of one scope over the object rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -322,6 +322,45 @@ impl RuleSet {
     }
     pub fn rule(&self, id: RuleId) -> Option<&CompiledRule> {
         self.rules.iter().find(|r| r.id == id)
+    }
+
+    /// The rule of type `ty` for the net `net` as a whole: the first enabled rule in priority order whose first scope
+    /// selects the net itself ([`BoardFacts::with_net_facts`]) – `InNet`, `InNetClass`, never `IsPad` or
+    /// `InComponent`. For a rule type the reference tool looks up by net.
+    pub fn rule_for_net(
+        &self,
+        ty: &RuleType,
+        facts: &BoardFacts,
+        net: NetId,
+    ) -> Option<&CompiledRule> {
+        facts.with_net_facts(net, |f| {
+            self.of_type(ty).iter().find(|r| {
+                let selects = |e: &Expr| is_all(e) || e.matches(f) == Some(true);
+                r.enabled && r.scope1.expr.as_ref().is_ok_and(selects)
+            })
+        })
+    }
+
+    /// The enabled rules of type `ty` whose first scope selects none of the board's nets as a whole. A scope
+    /// that is already one of the [`RuleSet::issues`] is not among them.
+    pub fn without_a_net<'a>(
+        &'a self,
+        ty: &RuleType,
+        facts: &'a BoardFacts,
+    ) -> impl Iterator<Item = &'a CompiledRule> {
+        self.of_type(ty).iter().filter(move |r| {
+            let said = self.issues.iter().any(|i| i.rule == r.id && i.scope == 1);
+            let Some(e) = r.scope1.expr.as_ref().ok().filter(|_| !said) else {
+                return false;
+            };
+            r.enabled
+                && !is_all(e)
+                && !facts
+                    .board()
+                    .nets()
+                    .iter()
+                    .any(|n| facts.with_net_facts(n.id, |f| e.matches(f) == Some(true)))
+        })
     }
 
     /// The rule of type `ty` that applies to object row `a` (unary rule types): the first enabled rule in priority

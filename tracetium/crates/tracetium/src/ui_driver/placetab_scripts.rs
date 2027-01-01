@@ -2,6 +2,22 @@
 //! module split).
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "placetabp" => placetabp(arg),
+        "placetabd" => placetabd(arg),
+        "placetabj" => placetabj(arg),
+        "placetabl" => placetabl(arg),
+        "placetabw" => placetabw(arg),
+        "placetabb" => placetabb(arg),
+        "placetabs" => placetabs(arg),
+        "placetab" => placetab(arg),
+        "placetabsch" => placetabsch(arg),
+        _ => None,
+    }
+}
+
 pub(super) fn placetabp(arg: &str) -> Option<Vec<(String, Step)>> {
     let k = |path: &str, s: Step| (c(path), s);
     // RUNBOOK §4g gap 17 [UX-BASE placement Tab] slice 4: Child.SchDoc – Place › Part… › RES › OK, Tab pauses
@@ -46,8 +62,8 @@ pub(super) fn placetabp(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitLabel(paused.clone(), 1),
         ),
         k(
-            "Properties shows the comment state",
-            Step::WaitLabel(c("— (none in the library part)"), 1),
+            "Properties › Comment holds the part\'s name (RES has none in the library)",
+            Step::WaitLabel(c("RES"), 1),
         ),
         k(
             "click while paused (places nothing)",
@@ -547,8 +563,8 @@ pub(super) fn placetabj(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitLabel(c("From Rule"), 2),
         ),
         k(
-            "the button is gone",
-            Step::WaitGone(c("Width / Gap From Rule")),
+            "the button is off",
+            Step::WaitEnabled(c("Width / Gap From Rule"), false),
         ),
         k(
             "Properties › Resume placement",
@@ -821,9 +837,16 @@ pub(super) fn placetabl(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         k("settle", Step::Frames(3)),
     ]);
-    v.extend(retype("3", "P5"));
+    // the designator is typed without Enter: the click on Resume placement ends the typing and resumes
+    // (a click of the pointer: an accessible one leaves the field focused)
+    let mut typed = retype("3", "P5");
+    typed.truncate(typed.len() - 2);
+    v.extend(typed);
     v.extend([
-        key("Tab resumes", egui::Key::Tab),
+        k(
+            "Properties › Resume placement",
+            Step::ClickMods(c("Resume placement"), egui::Modifiers::NONE),
+        ),
         k("resumed", Step::WaitGone(paused.clone())),
         k(
             "footprint: click places pad P5",
@@ -953,10 +976,7 @@ pub(super) fn placetabw(arg: &str) -> Option<Vec<(String, Step)>> {
         k("settle", Step::Frames(3)),
         key("Tab pauses the bus placement", egui::Key::Tab),
         k("paused", Step::WaitLabel(paused.clone(), 1)),
-        k(
-            "Properties › Width combo (Medium)",
-            Step::Click(c("Medium")),
-        ),
+        k("Properties › Width combo (Small)", Step::Click(c("Small"))),
         k("settle (list open)", Step::Frames(5)),
         k("Width list › Smallest", Step::Click(c("Smallest"))),
         k("settle", Step::Frames(5)),

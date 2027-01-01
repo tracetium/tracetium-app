@@ -6,6 +6,7 @@
 
 mod blank;
 mod board;
+mod field_edits;
 mod fields;
 mod generated_io;
 mod import_arcs_vias_pads;
@@ -16,7 +17,9 @@ mod paste;
 mod place;
 mod placements;
 mod project_rule_values_round_trip;
+mod range;
 mod roundtrip;
+mod rule_areas;
 mod rules;
 mod rules_kinds;
 mod rules_write;
@@ -24,5 +27,6 @@ mod save;
 mod save_board;
 mod save_board_gfx;
 mod sheet_pins;
+mod stackup;
 mod sym_file;
 mod turn;

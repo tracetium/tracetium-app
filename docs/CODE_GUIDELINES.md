@@ -66,8 +66,9 @@ Untrusted input = any file opened by the user, clipboard, drag & drop, network, 
 - **G21** Crate boundaries follow ARCHITECTURE.md §2. UI-side crates are `tr-ui`, `tr-render`, `tr-mcp` and the binary `tracetium`;
   every other crate is an engine crate and never depends on them or on `egui`. `tr-model` depends on no other `tr-*` crate.
   Why: engine logic stays testable headless and reusable by MCP / CLI. Check: `auto: tests/code_guidelines.rs` (dependency test over the manifests).
-- **G22** A new window, dialog or panel goes into its own module `tracetium/crates/tr-ui/src/<name>.rs`, not into `lib.rs`; new
-  ui-driver scripts go into a module under `tracetium/crates/tracetium/src/ui_driver/`, `ui_driver.rs` gets only the line that calls it.
+- **G22** A new window, dialog or panel goes into its own module `tracetium/crates/tr-ui/src/<name>.rs`, not into `lib.rs`; a new
+  ui-script goes into the `script` function of its module under `tracetium/crates/tracetium/src/ui_driver/`, not into `ui_driver.rs`;
+  a new module goes into `ui_driver/scripts/` and gets its two lines in `ui_driver/scripts.rs`.
   Why: the two largest files are the main merge-conflict source. Check: `review`.
 - **G23** No new source file over 3 000 lines; an existing larger file stays under its ceiling in `tests/code_guidelines.rs` (measured
   size rounded up to the next 100; `ui_driver.rs` and tr-ui `lib.rs` have headroom for the G22 appends). A ceiling may only be lowered;

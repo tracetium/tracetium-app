@@ -291,7 +291,7 @@ fn rotation_and_mirror_are_rigid() {
     }
 }
 
-/// tr-model 0.9.0 `Text::barcode` (MODEL_REQUESTS #25): margins, full width / height and inversion through the
+/// tr-model 0.9.0 `Text::barcode`: margins, full width / height and inversion through the
 /// layer image, the Gerber writer and gerbonara.
 #[test]
 fn barcode_params_through_gerbonara() {

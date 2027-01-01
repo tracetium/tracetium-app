@@ -1,8 +1,8 @@
-//! Wall-clock budgets of the timing tests (Q-196, N-066, owner D-094 point 4).
+//! Wall-clock budgets of the timing tests.
 //!
 //! The timing tests keep their limits everywhere. Only a machine that names a factor in the environment variable
 //! `TR_PERF_SLACK` gets them multiplied by it: the self-hosted Windows build machine of the desktop workflow, which
-//! compiles and tests other runners' work at the same time, sets `2` (desktop run 44568745802: board mesh with 2000
+//! compiles and tests other runners' work at the same time, sets `2` (board mesh with 2000
 //! holes 163.0 ms against the 150 ms budget; 113.7 ms in the 2-core Linux container of the main runner). The factor is
 //! limited to 1–4 so that a typo cannot switch a budget off; anything unreadable counts as 1.
 

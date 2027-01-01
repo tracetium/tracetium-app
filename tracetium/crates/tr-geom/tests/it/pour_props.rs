@@ -234,7 +234,7 @@ fn rand_case(r: &mut Rng) -> (GeomBoard, Coord, Zone, PourOpts) {
         connect: rand_connect(r),
         smd_connect: rand_connect(r),
         via_connect: rand_connect(r),
-        relief_angle: r.range(0, 89) as f64,
+        relief_angles: tr_geom::pour::ReliefAngles::all(r.range(0, 89) as f64),
         pour_over_same_net: r.chance(0.7),
         min_width: if r.chance(0.3) {
             r.range(50, 190) * UM

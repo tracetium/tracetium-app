@@ -8,16 +8,27 @@
 mod common;
 
 mod batch;
+mod board_edge_regions;
+mod clearance_matrix;
 mod copper_options;
+mod damaged_values;
 mod dfm_sliver_raster;
 mod drc_correctness;
 mod fab_robust;
+mod fab_view_data;
+mod mask_from_hole;
 mod more;
+mod notch_reference;
 mod online;
+mod pad_copper_shift;
 mod pad_options;
 mod padexit;
+mod past_outline;
+mod pour_connect_rules;
 mod report;
 mod rule_limit_rounding;
+mod rule_limit_saved;
 mod ruleset;
+mod shared_geometry;
 mod surface;
 mod violation_message_precision;
