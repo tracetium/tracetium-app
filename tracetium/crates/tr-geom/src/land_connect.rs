@@ -1,12 +1,13 @@
 //! The pour connection of a pad or via from the board model (Q-438).
 use crate::index::LayerId;
-use crate::model::{resolve_pair, DEFAULT_ANGLE, DEFAULT_RELIEF};
+use crate::model::{DEFAULT_ANGLE, DEFAULT_RELIEF};
 use crate::pour::{ComponentLands, LandStyle, PadConnect};
 use crate::range::{bounded_gap, bounded_width};
 use crate::spokes::spoke_angle;
 use std::collections::BTreeMap;
-use tr_model::rules::{ObjCtx, RuleKind, Scope};
-use tr_model::{Board, ConnectStyle};
+use tr_model::query::Facts;
+use tr_model::rules::{scope_matches, ObjCtx, RuleKind, Scope};
+use tr_model::{Board, ConnectStyle, Layer, Rule};
 
 /// tr-model connect style → pour connection mode, spokes at `angle_deg`
 /// (from `RuleKind::PolygonConnectFull`; a pad or via override has its own
@@ -56,6 +57,42 @@ fn is_connect(k: &RuleKind) -> bool {
     )
 }
 
+/// Match a connection pair with the board facts that the smaller `ObjCtx` cannot carry.
+fn connect_rule<'b>(
+    b: &'b Board,
+    wanted: fn(&RuleKind) -> bool,
+    land: &Facts,
+    pour: &Facts,
+) -> Option<&'b Rule> {
+    let matches = |s: &Scope, f: &Facts| match s {
+        Scope::Query(q) => tr_model::query::parse(q).ok()?.matches(f),
+        _ => scope_matches(
+            s,
+            &ObjCtx {
+                net: f.net,
+                classes: f.net_classes,
+                layer: f.layer,
+                component: f.component,
+                diff_pair: f.diff_pair,
+            },
+        ),
+    };
+    let mut rules: Vec<_> = b
+        .rules()
+        .iter()
+        .filter(|r| r.enabled && wanted(&r.kind))
+        .collect();
+    rules.sort_by_key(|r| (r.priority, r.id));
+    rules.into_iter().find(|r| {
+        let pair = |a, z| {
+            matches(&r.scope1, a)
+                .zip(matches(&r.scope2, z))
+                .is_some_and(|(x, y)| x && y)
+        };
+        pair(land, pour) || pair(pour, land)
+    })
+}
+
 /// The connection of the pour's through-hole pads, SMD pads and vias, for lands of the component `designator`.
 ///
 /// Connect rules are binary (object, polygon): each land kind is resolved as the pair (pour-net land of that kind, the
@@ -70,22 +107,34 @@ pub(crate) fn land_styles(
         .net
         .map(|x| b.classes_of(x).map(|c| c.name.as_str()).collect())
         .unwrap_or_default();
-    let pour = ObjCtx {
+    let pour_layer = b.stackup().layer_name(p.layer);
+    let multi_layer = b.stackup().layer_name(Layer::MultiLayer);
+    let pour = Facts {
         net: b.net_name(p.net),
-        classes: &classes,
+        net_classes: &classes,
         layer: Some(p.layer),
-        component: None,
-        diff_pair: None,
-    };
-    let land = ObjCtx {
-        component: designator,
-        ..pour
-    };
-    let rule = |kind: &str, wanted: fn(&RuleKind) -> bool| {
-        resolve_pair(b, wanted, (&land, Some(kind)), (&pour, Some("Polygon")))
+        diff_pair: p
+            .net
+            .and_then(|n| b.diff_pair_of(n))
+            .map(|d| d.name.as_str()),
+        kind: Some("Polygon"),
+        copper_count: Some(b.copper_count()),
+        layer_name: Some(&pour_layer),
+        polygon: Some(Some(&p.name)),
+        ..Default::default()
     };
     ["Pad", "SMDPad", "Via"].map(|kind| {
-        let full = rule(kind, |k| matches!(k, RuleKind::PolygonConnectFull { .. }));
+        let smd = kind == "SMDPad";
+        let land = Facts {
+            component: designator,
+            kind: Some(kind),
+            layer: Some(if smd { p.layer } else { Layer::MultiLayer }),
+            layer_name: Some(if smd { &pour_layer } else { &multi_layer }),
+            polygon: Some(None),
+            ..pour
+        };
+        let rule = |wanted| connect_rule(b, wanted, &land, &pour);
+        let full = rule(|k| matches!(k, RuleKind::PolygonConnectFull { .. }));
         let (style, angle, auto) = match full.map(|r| &r.kind) {
             Some(RuleKind::PolygonConnectFull {
                 th_pad,
@@ -107,7 +156,7 @@ pub(crate) fn land_styles(
                 (Some(st), a, auto)
             }
             _ => {
-                let plain = rule(kind, |k| matches!(k, RuleKind::PolygonConnect { .. }));
+                let plain = rule(|k| matches!(k, RuleKind::PolygonConnect { .. }));
                 let style = match plain.map(|r| &r.kind) {
                     Some(RuleKind::PolygonConnect { style }) => Some(*style),
                     _ => None,
@@ -137,7 +186,7 @@ fn names_components(b: &Board) -> bool {
         Scope::Component(_) => true,
         Scope::Query(q) => {
             let q = q.to_ascii_lowercase();
-            q.contains("component") || q.contains("footprint")
+            q.contains("component") || q.contains("footprint") || q.contains("isfree")
         }
         _ => false,
     };

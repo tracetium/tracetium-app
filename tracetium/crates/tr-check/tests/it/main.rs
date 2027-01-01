@@ -24,6 +24,7 @@ mod pad_copper_shift;
 mod pad_options;
 mod padexit;
 mod past_outline;
+mod pour_connect_rules;
 mod report;
 mod rule_limit_rounding;
 mod rule_limit_saved;
