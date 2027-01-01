@@ -7130,7 +7130,11 @@ impl TracetiumApp {
             }
         }
         let (top, children) = p.hierarchy();
-        let mut bookmarks = smart_pdf::sheet_bookmarks(&sheet_pages, &top, &children);
+        let (mut bookmarks, depth_warning) =
+            smart_pdf::sheet_bookmarks(&sheet_pages, &top, &children);
+        if let Some(warning) = depth_warning {
+            msgs.push(format!("[Warning] {warning}"));
+        }
         let mut board_pages = 0;
         if let Some((b, _)) = docs.iter().find(|(_, k)| *k == DocKind::Pcb) {
             let params = p.parameters();

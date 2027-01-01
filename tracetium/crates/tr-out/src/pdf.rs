@@ -764,7 +764,11 @@ pub fn write_pdf_bookmarks(
         .collect();
     let outline_obj = 5 + 2 * pages.len() + 3 + FONT_OBJS * fonts.len() + 2 * images.len();
     let outline = crate::pdf_outline::objects(bookmarks, outline_obj, |page| {
-        (page < pages.len()).then_some(5 + 2 * page)
+        if page < pages.len() {
+            page.checked_mul(2)?.checked_add(5)
+        } else {
+            None
+        }
     });
     objs.push(if outline.is_empty() {
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()

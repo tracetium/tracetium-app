@@ -231,3 +231,29 @@ fn many_and_deep_bookmarks_are_all_there() {
     let pdf = write_pdf_bookmarks(&pages(1), "t", &[], &[], &[deep]);
     assert_eq!(File::read(&pdf).outline().0, 501);
 }
+
+#[test]
+fn out_of_range_extreme_page_indices_emit_targetless_headings() {
+    let pdf = write_pdf_bookmarks(
+        &pages(1),
+        "t",
+        &[],
+        &[],
+        &[
+            Bookmark::page("max", usize::MAX),
+            Bookmark::page("half", usize::MAX / 2),
+            Bookmark::page("valid", 0),
+        ],
+    );
+    assert_eq!(
+        File::read(&pdf).outline(),
+        (
+            3,
+            vec![
+                "0 (max) - 0".into(),
+                "0 (half) - 0".into(),
+                "0 (valid) 0/Fit 0".into(),
+            ],
+        )
+    );
+}
