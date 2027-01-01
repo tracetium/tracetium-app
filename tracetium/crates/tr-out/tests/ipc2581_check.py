@@ -140,9 +140,10 @@ def ipc_stats(lf):
     return s
 
 def is_fill(o):
-    # a copper fill is a flash in the Gerber file (function Conductor / NonConductor, no pad or via) and a contour here
+    # a copper fill is a solid rectangle flash (Conductor / NonConductor, no pad or via) and a contour here
+    if not image_compare.is_solid_rect_flash(o): return False
     f = dict(o.aperture.attrs or {}).get(".AperFunction")
-    return type(o).__name__ == "Flash" and bool(f) and f[0] in ("Conductor", "NonConductor")
+    return bool(f) and f[0] in ("Conductor", "NonConductor")
 
 def ipc_objects(lf):
     out = []
