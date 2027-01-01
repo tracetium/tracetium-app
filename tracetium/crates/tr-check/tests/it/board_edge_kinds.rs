@@ -484,3 +484,101 @@ fn pours_disable_outline_clipping_and_keep_the_larger_cutout_clearance() {
         );
     }
 }
+
+/// A board cut-out has no net, so same-net rules cannot change its clearance from a polygon.
+#[test]
+fn same_net_rules_do_not_override_polygon_cutout_clearance() {
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (record, cell, gap) in [
+        (1, None, 12.235),
+        (1, Some(17), 17.333),
+        (2, None, 12.235),
+        (0, None, 10.195),
+    ] {
+        for same_gap in [0, 50] {
+            for netted in [false, true] {
+                for reversed in [false, true] {
+                    let mut b = board("0mil", "");
+                    let raw = [
+                        ("RULEKIND", "Clearance".to_string()),
+                        ("NAME", "Same net".to_string()),
+                        ("ENABLED", "TRUE".to_string()),
+                        ("PRIORITY", "1".to_string()),
+                        ("NETSCOPE", "SameNet".to_string()),
+                        ("SCOPE1EXPRESSION", "All".to_string()),
+                        ("SCOPE2EXPRESSION", "All".to_string()),
+                        ("GENERICCLEARANCE", format!("{same_gap}mil")),
+                        ("GAP", format!("{same_gap}mil")),
+                    ];
+                    b.add_rule_record(
+                        None,
+                        raw.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+                    );
+                    assert!(b.board().rules().iter().any(|r| {
+                        r.name == "Same net" && r.net_scope == tr_model::NetScope::SameNet
+                    }));
+                    let (a, c) = ("IsPolygon And OnLayer('Top Layer')", "IsRegion");
+                    let (a, c) = if reversed { (c, a) } else { (a, c) };
+                    if record == 1 {
+                        let raw = [
+                            ("RULEKIND", "Clearance".to_string()),
+                            ("NAME", "Different nets".to_string()),
+                            ("ENABLED", "TRUE".to_string()),
+                            ("PRIORITY", "2".to_string()),
+                            ("NETSCOPE", "DifferentNets".to_string()),
+                            ("SCOPE1EXPRESSION", a.to_string()),
+                            ("SCOPE2EXPRESSION", c.to_string()),
+                            ("GENERICCLEARANCE", "12mil".to_string()),
+                            ("GAP", "900mil".to_string()),
+                            (
+                                "OBJECTCLEARANCES",
+                                cell.map(|v| {
+                                    format!("ClearanceObj_Poly-ClearanceObj_Region:{}", v * 10000)
+                                })
+                                .unwrap_or_default(),
+                            ),
+                        ];
+                        b.add_rule_record(
+                            None,
+                            raw.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+                        );
+                    } else if record == 2 {
+                        b.add_rule(
+                            "Different nets",
+                            2,
+                            Scope::Query(a.into()),
+                            Scope::Query(c.into()),
+                            RuleKind::Clearance { gap: mil(12.0) },
+                        );
+                    }
+                    let id = polygon(&mut b, rect(-100.0, -100.0, 2100.0, 2100.0));
+                    if netted {
+                        let net = b.net("GND");
+                        b.polygon_mut(id).unwrap().net = Some(net);
+                    }
+                    let p = b.board().polygon(id).unwrap();
+                    let zone = tr_geom::model::zone_of(b.board(), p, mil(0.5));
+                    let fill = tr_geom::model::to_model_shapes(&zone.shapes);
+                    let hole_x = fill
+                        .iter()
+                        .flat_map(|s| &s.holes)
+                        .flat_map(|c| &c.vertices)
+                        .map(|v| v.p.x)
+                        .min()
+                        .unwrap();
+                    actual.push(1000.0 - hole_x as f64 / mil(1.0) as f64);
+                    // Recorded 10/12/17 mil offsets, independent of the production rule resolver.
+                    expected.push(gap);
+                }
+            }
+        }
+    }
+    assert!(
+        actual
+            .iter()
+            .zip(&expected)
+            .all(|(a, e)| (a - e).abs() < 0.01),
+        "actual {actual:?}, expected {expected:?}"
+    );
+}

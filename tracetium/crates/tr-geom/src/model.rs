@@ -1945,26 +1945,36 @@ fn pour_cutout_clearance(b: &Board, p: &tr_model::Polygon) -> Coord {
             .map(|d| d.name.as_str()),
     };
     let rc = ObjCtx {
-        net: None,
-        classes: &[],
         layer: Some(p.layer),
-        component: None,
-        diff_pair: None,
+        ..ObjCtx::default()
     };
-    if let Some(r) = resolve_pair(
-        b,
-        |k| matches!(k, RuleKind::Clearance { .. }),
-        (&pc, Some("Polygon")),
-        (&rc, Some("Region")),
-    ) {
-        if r.raw
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("GENERICCLEARANCE"))
-        {
-            return tr_model::rule_fields::clearance_cell(&r.raw, "Poly", "Region").max(0);
-        }
+    let matches = |s1, s2| {
+        b.scope_holds(s1, &pc, Some("Polygon")) == Some(true)
+            && b.scope_holds(s2, &rc, Some("Region")) == Some(true)
+    };
+    // A cut-out has no net and cannot match a rule restricted to the polygon's own net.
+    let rules = b.rules().iter();
+    let Some((r, gap)) = rules
+        .filter(|r| r.enabled && r.net_scope != NetScope::SameNet)
+        .filter_map(|r| match r.kind {
+            RuleKind::Clearance { gap }
+                if matches(&r.scope1, &r.scope2) || matches(&r.scope2, &r.scope1) =>
+            {
+                Some((r, gap))
+            }
+            _ => None,
+        })
+        .min_by_key(|(r, _)| (r.priority, r.id))
+    else {
+        return b.defaults().clearance.max(0);
+    };
+    if r.param("GENERICCLEARANCE").is_some() {
+        tr_model::rule_fields::clearance_cell(&r.raw, "Poly", "Region").max(0)
+    } else {
+        kind_table(b, r, gap)
+            .map_or(gap, |t| t[POUR as usize * NK + 7])
+            .max(0)
     }
-    keepout_gap(b, p, "Region", None).max(0)
 }
 
 /// [`zone_of`] with the outline-slit choice given (`slits`, see
