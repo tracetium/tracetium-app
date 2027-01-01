@@ -165,10 +165,72 @@ fn shown<'a>(project: &[(String, Sheet)], page: &'a SheetPage, drawn: &str) -> &
         .unwrap_or_else(|| panic!("nothing is drawn as {drawn}"))
 }
 
-/// The cells of the measured table, for all three channels; the two that differ are named below.
+/// Measurement-faithful Project E shape: `Repeat(IN,1,3)` of CHAN, `Repeat(SIG)` / `Repeat(SIG2)` wired via bus
+/// entries into `STACK[1..3]` and `SENSE[1..3]`, shared `COM` / `BUS_COM`, and single sheet `ONE`.
+fn measured_project() -> Vec<(String, Sheet)> {
+    let mut top = Draw::default();
+    top.symbol(
+        "Repeat(IN,1,3)",
+        "CHAN.SchDoc",
+        7000.0,
+        &["Repeat(SIG)", "Repeat(SIG2)", "COM"],
+    );
+    let bus_wire =
+        |top: &mut Draw, y: f64, bus_y: (f64, f64), entry_y: f64, wire_lbl: &str, bus_lbl: &str| {
+            top.label(4500.0, y, wire_lbl);
+            top.wire(&[(4100.0, y), (4500.0, y)]);
+            let entry = top.add(SchKind::BusEntry, None, 4000.0, entry_y, "");
+            top.0[entry.0 as usize].corner = Some(Point::mil(4100.0, y));
+            let bus = top.add(SchKind::Bus, None, 0.0, 0.0, "");
+            top.0[bus.0 as usize].points =
+                vec![Point::mil(4000.0, bus_y.0), Point::mil(4000.0, bus_y.1)];
+            top.label(4000.0, (bus_y.0 + bus_y.1) / 2.0, bus_lbl);
+        };
+    bus_wire(
+        &mut top,
+        6900.0,
+        (7000.0, 7500.0),
+        7000.0,
+        "STACK",
+        "STACK[1..3]",
+    );
+    bus_wire(
+        &mut top,
+        6800.0,
+        (6700.0, 6200.0),
+        6700.0,
+        "SENSE",
+        "SENSE[1..3]",
+    );
+    top.label(4600.0, 6700.0, "BUS_COM");
+    top.symbol("ONE", "SINGLE.SchDoc", 3000.0, &["PIN_A", "PIN_B"]);
+    top.label(4600.0, 2900.0, "I2C_SCL");
+    top.part("J6", 4500.0, 2800.0);
+
+    let mut chan = Draw::default();
+    chan.port_to_part("SIG", "R1", 5000.0, None);
+    chan.port_to_part("SIG2", "R11", 4500.0, Some("LOC2"));
+    chan.port_to_part("COM", "R3", 4000.0, None);
+    chan.part("R5", 3000.0, 3500.0);
+    chan.wire(&[(2000.0, 3500.0), (3000.0, 3500.0)]);
+    chan.label(2500.0, 3500.0, "ID_SENS");
+    chan.part("R7", 3000.0, 3000.0);
+    chan.add(SchKind::PowerPort, None, 3000.0, 3000.0, "GND");
+
+    let mut single = Draw::default();
+    single.port_to_part("PIN_A", "Q1", 5000.0, None);
+    single.port_to_part("PIN_B", "Q2", 4500.0, None);
+    vec![
+        top.sheet("TOP.SchDoc"),
+        chan.sheet("CHAN.SchDoc"),
+        single.sheet("SINGLE.SchDoc"),
+    ]
+}
+
+/// The cells of the measured table, for all three channels.
 #[test]
 fn names_on_the_pages_follow_the_two_options() {
-    let p = project();
+    let p = measured_project();
     let chan = ["R1", "ID_SENS", "LOC2", "SIG", "SIG2", "COM"];
     let single = ["PIN_A", "PIN_B"];
     let texts = |page: &SheetPage, drawn: &[&str]| -> Vec<String> {
@@ -207,14 +269,12 @@ fn names_on_the_pages_follow_the_two_options() {
     let nets = run(&p, CHANNELS_AND_NETS);
     assert_eq!(titles(&nets), titles(&on));
     for n in 1..=3 {
-        // measured: SENSE1, the element of a bus above the channel, in place of LOC2_IN1. Why it names that net is not
-        // known (other labels go by the alphabet, as here), so the compiler is left as it is and the page follows it.
         let want = [
             format!("R1_IN{n}"),
             format!("ID_SENS_IN{n}"),
-            format!("LOC2_IN{n}"),
+            format!("SENSE{n}"),
             format!("STACK{n}"),
-            format!("LOC2_IN{n}"),
+            format!("SENSE{n}"),
             "BUS_COM".to_string(),
         ];
         assert_eq!(texts(&nets.pages[n], &chan), want);
@@ -227,9 +287,22 @@ fn names_on_the_pages_follow_the_two_options() {
         .collect();
     let nl = tr_conn::compile(&sheets, &Options::default());
     assert_eq!(nl.net_of("J6", "1").unwrap().name, "NetJ6_1");
-    // the label of the bus itself stays
+    // the labels of the buses themselves stay as drawn
     assert_eq!(shown(&p, &nets.pages[0], "STACK[1..3]"), "STACK[1..3]");
+    assert_eq!(shown(&p, &nets.pages[0], "SENSE[1..3]"), "SENSE[1..3]");
     assert_eq!(nets.notes, Vec::<String>::new());
+}
+
+/// Plain labels outside a channel (not bus elements of `Repeat(...)`) still compete alphabetically.
+#[test]
+fn plain_labels_without_a_bus_still_follow_the_alphabet() {
+    let p = project();
+    let nets = run(&p, CHANNELS_AND_NETS);
+    for n in 1..=3 {
+        let want = format!("LOC2_IN{n}");
+        assert_eq!(shown(&p, &nets.pages[n], "LOC2"), want);
+        assert_eq!(shown(&p, &nets.pages[n], "SIG2"), want);
+    }
 }
 
 /// Bookmarks are for the last channel only, by its name and not by its place on the sheet.
@@ -303,23 +376,122 @@ fn channels_inside_channels_are_pages() {
     let got: Vec<_> = on
         .pages
         .iter()
-        .map(|p| (p.title.as_str(), p.parent, p.bookmarked))
+        .map(|p| {
+            (
+                p.title.as_str(),
+                p.channel.as_deref(),
+                p.parent,
+                p.bookmarked,
+            )
+        })
         .collect();
     assert_eq!(
         got,
         [
-            ("T.SchDoc(T)", None, true),
-            ("OU.SchDoc(OU1)", Some(0), false),
-            ("OU.SchDoc(OU2)", Some(0), true),
-            ("INN.SchDoc(INN11)", Some(1), false),
-            ("INN.SchDoc(INN21)", Some(1), false),
-            ("INN.SchDoc(INN12)", Some(2), false),
-            ("INN.SchDoc(INN22)", Some(2), true),
+            ("T.SchDoc(T)", None, None, true),
+            ("OU.SchDoc(OU1)", Some("OU1"), Some(0), false),
+            ("OU.SchDoc(OU2)", Some("OU2"), Some(0), true),
+            ("INN.SchDoc(INN1)", Some("INN11"), Some(1), false),
+            ("INN.SchDoc(INN2)", Some("INN21"), Some(1), false),
+            ("INN.SchDoc(INN1)", Some("INN12"), Some(2), false),
+            ("INN.SchDoc(INN2)", Some("INN22"), Some(2), true),
         ]
     );
     let q1: Vec<&str> = on.pages[3..].iter().map(|x| shown(&p, x, "Q1")).collect();
     assert_eq!(q1, ["Q1_INN11", "Q1_INN21", "Q1_INN12", "Q1_INN22"]);
     assert_eq!(on.notes, Vec::<String>::new());
+}
+
+/// Measured in Q-418 addendum and R22: nested bookmark titles use the symbol's local name in its parent while
+/// designators, local labels and `channel` use the globally numbered room.
+#[test]
+fn nested_repeat_bookmark_uses_local_name_and_global_room() {
+    let nested = |inner_sym: &str| {
+        let mut top = Draw::default();
+        top.symbol("Repeat(OU,1,2)", "OUT.SchDoc", 7000.0, &["P"]);
+        let mut outer = Draw::default();
+        outer.symbol(inner_sym, "LC.SchDoc", 7000.0, &["P"]);
+        outer.add(SchKind::Port, None, 4500.0, 6900.0, "P");
+        let mut inner = Draw::default();
+        inner.port_to_part("P", "Q1", 5000.0, None);
+        inner.part("R5", 3000.0, 3500.0);
+        inner.wire(&[(2000.0, 3500.0), (3000.0, 3500.0)]);
+        inner.label(2500.0, 3500.0, "LOC");
+        vec![
+            top.sheet("TOP.SchDoc"),
+            outer.sheet("OUT.SchDoc"),
+            inner.sheet("LC.SchDoc"),
+        ]
+    };
+
+    // Case 1 (Q-418 addendum): Repeat(OU,1,2) -> Repeat(INN,1,2)
+    let p = nested("Repeat(INN,1,2)");
+    let on = run(&p, CHANNELS_AND_NETS);
+    let lc: Vec<_> = on.pages.iter().filter(|x| x.sheet == 2).collect();
+    assert_eq!(lc.len(), 4);
+    let summary: Vec<_> = lc
+        .iter()
+        .map(|x| {
+            (
+                x.title.as_str(),
+                x.channel.as_deref(),
+                x.parent,
+                x.bookmarked,
+                shown(&p, x, "Q1"),
+                shown(&p, x, "LOC"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                "LC.SchDoc(INN1)",
+                Some("INN1"),
+                Some(1),
+                false,
+                "Q1_INN1",
+                "LOC_INN1"
+            ),
+            (
+                "LC.SchDoc(INN2)",
+                Some("INN2"),
+                Some(1),
+                false,
+                "Q1_INN2",
+                "LOC_INN2"
+            ),
+            (
+                "LC.SchDoc(INN1)",
+                Some("INN3"),
+                Some(2),
+                false,
+                "Q1_INN3",
+                "LOC_INN3"
+            ),
+            (
+                "LC.SchDoc(INN2)",
+                Some("INN4"),
+                Some(2),
+                true,
+                "Q1_INN4",
+                "LOC_INN4"
+            ),
+        ]
+    );
+
+    // Case 2 (R22): Repeat(OU,1,2) -> plain INN
+    let p2 = nested("INN");
+    let on2 = run(&p2, CHANNELS_AND_NETS);
+    let last2 = on2
+        .pages
+        .iter()
+        .find(|x| x.sheet == 2 && x.bookmarked)
+        .unwrap();
+    assert_eq!(last2.title, "LC.SchDoc(INN)");
+    assert_eq!(last2.channel.as_deref(), Some("INN2"));
+    assert_eq!(shown(&p2, last2, "Q1"), "Q1_INN2");
+    assert_eq!(shown(&p2, last2, "LOC"), "LOC_INN2");
 }
 
 /// `Repeat(IN,1,3)` is a page per channel. What the pages cannot show is said and no sheet is lost.

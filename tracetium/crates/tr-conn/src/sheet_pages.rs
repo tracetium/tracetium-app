@@ -27,9 +27,10 @@ pub struct PageOptions {
 pub struct SheetPage {
     /// Place of the sheet in the list given to [`pages`].
     pub sheet: usize,
-    /// The sheet symbol that places this channel; `None` for a sheet with one page.
+    /// The globally numbered channel room name of this placement; `None` for a sheet with one page.
     pub channel: Option<String>,
-    /// Title of the page in a list of pages: `CHAN.SchDoc`, with `physical` also the place: `CHAN.SchDoc(IN3)`.
+    /// Title of the page in a list of pages: `CHAN.SchDoc`, with `physical` also its own symbol name in the parent:
+    /// `CHAN.SchDoc(IN3)`.
     pub title: String,
     /// The page with the sheet symbol of this one.
     pub parent: Option<usize>,
@@ -51,8 +52,10 @@ pub struct SheetPages {
 #[derive(Debug)]
 pub(crate) struct Placed {
     sheet: usize,
-    /// The sheet symbols from the top sheet down to this placement.
+    /// The sheet symbols from the top sheet down to this placement (globally numbered rooms).
     names: Vec<String>,
+    /// The symbol's own name in its parent sheet (not numbered through the design); `None` for a root sheet.
+    local_name: Option<String>,
     /// The placement with the sheet symbol.
     pub(crate) parent: Option<usize>,
     /// Designator object → designator in this placement.
@@ -62,10 +65,11 @@ pub(crate) struct Placed {
 }
 
 impl Placed {
-    pub(crate) fn new(sheet: usize, names: &[String]) -> Placed {
+    pub(crate) fn new(sheet: usize, names: &[String], local_name: Option<&str>) -> Placed {
         Placed {
             sheet,
             names: names.to_vec(),
+            local_name: local_name.map(str::to_string),
             parent: None,
             designators: HashMap::new(),
             nets: HashMap::new(),
@@ -149,7 +153,8 @@ fn physical(
         let mut twice = false;
         for i in list {
             let p = &placed[*i];
-            let place = p.names.last().map_or_else(|| stem(file), String::as_str);
+            let room = p.names.last().map_or_else(|| stem(file), String::as_str);
+            let place = p.local_name.as_deref().unwrap_or_else(|| stem(file));
             let mut texts = drawn.clone();
             for (id, text) in &mut texts {
                 let name = p.designators.get(id).or_else(|| {
@@ -166,7 +171,7 @@ fn physical(
             page_of.insert(*i, out.pages.len());
             out.pages.push(SheetPage {
                 sheet,
-                channel: (list.len() > 1).then(|| place.to_string()),
+                channel: (list.len() > 1).then(|| room.to_string()),
                 title: format!("{file}({place})"),
                 parent: p.parent,
                 bookmarked: list.last() == Some(i),

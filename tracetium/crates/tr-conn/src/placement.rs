@@ -163,6 +163,9 @@ pub(crate) struct Inst {
     /// top sheet) and their names (Q-044).
     pub link: String,
     pub names: Vec<String>,
+    /// The symbol's own name in its parent sheet (e.g. `INN2` in `Repeat(INN,1,2)` or `INN` for a plain symbol), not
+    /// numbered through the design; `None` for a root sheet.
+    pub local_name: Option<String>,
     /// Parent placement and the symbol in it.
     parent: Option<(usize, usize)>,
     /// Places among the channels of each level from the top sheet down.
@@ -263,6 +266,10 @@ pub(crate) fn unfold(
             path: format!("{}/{}", parent.path, symbol.unique_id),
             link: format!("{}\\{place}{}", parent.link, symbol.unique_id),
             names: Vec::new(),
+            local_name: Some(match &symbol.repeat {
+                Some(r) if repeats => r.room(k + 1),
+                _ => symbol.name.clone(),
+            }),
             parent: Some((at, i)),
             turn,
         };

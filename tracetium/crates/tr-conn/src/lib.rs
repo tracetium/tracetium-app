@@ -697,11 +697,11 @@ fn compile_unmasked(
     let mut nl = Netlist::default();
     let mut d = Dsu(Vec::new());
     let mut pins: Vec<(usize, PinRef)> = Vec::new();
-    // (node, rank – the lowest names the net, name): net label 1, power port 0 or 2, port and connector 3, entry 4
+    // (node, rank – the lowest names the net, name): bus element 1, label 2, power 0 or 3, port/connector 4, entry 5
     let mut names: Vec<(usize, u8, String)> = Vec::new();
     // with `Options::higher_level_first`: (first node of a placed sheet, how many sheets are above it)
     let mut levels: Vec<(usize, usize)> = Vec::new();
-    let power_rank = if opts.power_names_first { 0 } else { 2 };
+    let power_rank = if opts.power_names_first { 0 } else { 3 };
     // the same for `Options::kicad_names`: (node, priority, name with its sheet path)
     let mut knames: Vec<(usize, (u8, usize), String)> = Vec::new();
     // (designator, pin) → the reference as KiCad shows it in a net name: `U1A` for a unit of a multi-unit symbol
@@ -1145,7 +1145,7 @@ fn compile_unmasked(
             // Q-400: names the net after its labels, like a port
             let n = d.add();
             attach(&mut d, n, o.location, true);
-            names.push((n, 3, local(&o.text)));
+            names.push((n, 4, local(&o.text)));
             knames.push((n, (3, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
             idents.push((n, off_sheet::KIND, o.text.clone()));
             net_objects.push((n, si, o.id));
@@ -1156,7 +1156,7 @@ fn compile_unmasked(
             attach(&mut d, n, o.location, true);
             label_nodes.push((n, o.id, o.text.clone()));
             label_or_port.push((ii, o.id, n));
-            ident(&mut join, &mut names, ii, n, 1, &local(&o.text));
+            ident(&mut join, &mut names, ii, n, 2, &local(&o.text));
             knames.push((n, (2, kdepth), format!("{kpath}{}", kicad_escape(&o.text))));
             idents.push((n, "Net Label", o.text.clone()));
             net_objects.push((n, si, o.id));
@@ -1173,7 +1173,7 @@ fn compile_unmasked(
             for p in port_points(o) {
                 attach(&mut d, n, p, true);
             }
-            ident(&mut join, &mut names, ii, n, 3, &local(&o.name));
+            ident(&mut join, &mut names, ii, n, 4, &local(&o.name));
             knames.push((n, (3, kdepth), format!("{kpath}{}", kicad_escape(&o.name))));
             idents.push((n, "Port", o.name.clone()));
             label_or_port.push((ii, o.id, n));
@@ -1209,7 +1209,7 @@ fn compile_unmasked(
                 };
                 let n = d.add();
                 attach(&mut d, n, p, false);
-                names.push((n, 4, e.name.clone()));
+                names.push((n, 5, e.name.clone()));
                 knames.push((n, (4, kdepth), format!("{kpath}{}", kicad_escape(&e.name))));
                 idents.push((n, "Sheet Entry", e.name.clone()));
                 if !scope.is_hierarchical() {
@@ -1253,7 +1253,9 @@ fn compile_unmasked(
                 for label in &labels {
                     let element = format!("{label}{number}");
                     let node = d.add();
-                    ident(&mut join, &mut names, ii, node, 1, &local(&element));
+                    // MEASURED (Q-418): a bus element of Repeat(...) names its net ahead of a channel label (SENSE1).
+                    let prio = if members.contains(&element) { 1 } else { 2 };
+                    ident(&mut join, &mut names, ii, node, prio, &local(&element));
                     idents.push((node, "Net Label", element.clone()));
                     labels_at
                         .entry((ii, element.clone()))
@@ -1595,7 +1597,7 @@ fn compile_unmasked(
     let mut nets_of_name: HashMap<&str, std::collections::BTreeSet<usize>> = HashMap::new();
     if scope.is_hierarchical() {
         for (n, prio, _) in &names {
-            if *prio >= 3 {
+            if *prio >= 4 {
                 if let Some(t) = raw.get(n) {
                     nets_of_name
                         .entry(t.as_str())
@@ -1608,7 +1610,7 @@ fn compile_unmasked(
     let shared: std::collections::HashSet<usize> = names
         .iter()
         .filter(|(n, prio, _)| {
-            *prio >= 3
+            *prio >= 4
                 && !ports.contains(n)
                 && raw
                     .get(n)
@@ -1936,7 +1938,8 @@ fn compile_unmasked(
             .collect();
         out.extend(insts.iter().map(|inst| {
             let sh = sheets[inst.sheet].sheet;
-            let mut p = sheet_pages::Placed::new(inst.sheet, &inst.names);
+            let mut p =
+                sheet_pages::Placed::new(inst.sheet, &inst.names, inst.local_name.as_deref());
             for c in sh.of_kind(SchKind::Component) {
                 let des = inst_des(inst, sh, c);
                 let shown = on_board.get(des.as_str()).map_or(des.as_str(), |b| *b);
