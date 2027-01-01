@@ -64,10 +64,18 @@ pub const CUTOUT_LINE: Coord = 5_080_000; // 2 mil
 pub const PLACEHOLDER_KEEPOUT: &str = "keepout";
 /// A polygon pour that carries no copper: never poured, its fill taken away by an edit, or poured to nothing.
 pub const PLACEHOLDER_POUR: &str = "polygon pour without copper";
+/// A polygon pour that has no copper because it has no net ([`dead_without_net`]).
+pub const PLACEHOLDER_NO_NET: &str = "polygon pour without net and copper";
+
+/// This pour has no copper as it is set up: without a net all its copper is dead copper, which it removes.
+pub fn dead_without_net(p: &tr_model::Polygon) -> bool {
+    let empty = p.fill.as_ref().is_none_or(|f| f.is_empty());
+    p.net.is_none() && p.settings.remove_dead_copper && empty && !p.shelved
+}
 
 /// The visible stand-in of a board object the 2D view has no look for (QUEUE Q-227, D-112: never dropped silently,
-/// never an invented shape): a small square on the object's anchor and the text `unsupported: <what>` beside it, in
-/// the ink of the sheet placeholder ([`crate::sheet::UNSUPPORTED_INK`]). It follows the visibility of `layer`.
+/// never an invented shape): a small square on the object's anchor and a text beside it ([`BoardPlaceholder::label`]),
+/// in the ink of the sheet placeholder ([`crate::sheet::UNSUPPORTED_INK`]). It follows the visibility of `layer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardPlaceholder {
     /// Raw id of the object it stands for.
@@ -75,14 +83,17 @@ pub struct BoardPlaceholder {
     pub layer: Layer,
     /// The anchor: the first vertex of the object's outline (a keepout track: its start, a keepout arc: its centre).
     pub at: Point,
-    /// [`PLACEHOLDER_KEEPOUT`] / [`PLACEHOLDER_POUR`].
+    /// [`PLACEHOLDER_KEEPOUT`] / [`PLACEHOLDER_POUR`] / [`PLACEHOLDER_NO_NET`].
     pub what: &'static str,
 }
 
 impl BoardPlaceholder {
-    /// The text drawn beside the square.
+    /// The text drawn beside the square. A pour without copper is a state of the board, not something unsupported.
     pub fn label(&self) -> String {
-        format!("unsupported: {}", self.what)
+        match self.what {
+            PLACEHOLDER_POUR | PLACEHOLDER_NO_NET => self.what.to_string(),
+            what => format!("unsupported: {what}"),
+        }
     }
 }
 
@@ -113,8 +124,8 @@ pub struct BoardScene {
 impl BoardScene {
     /// The layers of the layer tabs, in RefEDA's layer-tab order: copper top → bottom, overlays, mechanical,
     /// keep-out, multi-layer. Every copper layer of the stack-up is there even while it is empty (QUEUE Q-099: on a
-    /// board made from nothing the Bottom Layer must be reachable to draw on it); the other layers when they carry
-    /// something.
+    /// board made from nothing the Bottom Layer must be reachable to draw on it), and so are the two overlays (the
+    /// outline of a new footprint is drawn there); the other layers when they carry something.
     pub fn present_layers(&self) -> Vec<Layer> {
         // one entry per layer (a layer has one mesh per object kind since Q-146)
         let mut v: Vec<Layer> = Vec::new();
@@ -127,6 +138,11 @@ impl BoardScene {
         for i in 0..self.copper_count {
             if !v.contains(&Layer::Copper(i)) {
                 v.push(Layer::Copper(i));
+            }
+        }
+        for side in [Side::Top, Side::Bottom] {
+            if !v.contains(&Layer::Overlay(side)) {
+                v.push(Layer::Overlay(side));
             }
         }
         for t in &self.texts {
@@ -287,6 +303,30 @@ impl<'a> Tess<'a> {
             })
             .collect();
         self.convex(&pts);
+    }
+    /// The hole of a pad: round, square or a slot, turned with the pad.
+    fn hole(&mut self, p: &tr_model::Pad, h: &tr_model::Hole) {
+        let c = (p.position + h.offset).rotated(p.position, p.rotation);
+        let turned = |v: Coord, deg: f64| {
+            let (s, k) = deg.to_radians().sin_cos();
+            Point::new(
+                (v as f64 * k).round() as Coord,
+                (v as f64 * s).round() as Coord,
+            )
+        };
+        match h.kind {
+            tr_model::HoleKind::Round => self.circle(c, h.diameter as f64 / 2.0),
+            tr_model::HoleKind::Square => {
+                let x = turned(h.diameter / 2, p.rotation);
+                let y = turned(h.diameter / 2, p.rotation + 90.0);
+                let at = |q: Point| [q.x as f64, q.y as f64];
+                self.convex(&[at(c - x - y), at(c + x - y), at(c + x + y), at(c - x + y)]);
+            }
+            tr_model::HoleKind::Slot { length, rotation } => {
+                let half = turned((length - h.diameter).max(0) / 2, p.rotation + rotation);
+                self.stadium(c - half, c + half, h.diameter);
+            }
+        }
     }
     /// Line with round ends.
     fn stadium(&mut self, a: Point, b: Point, w: Coord) {
@@ -786,7 +826,11 @@ pub(crate) fn scene_of(
                         id: p.id.0,
                         layer: l,
                         at: *at,
-                        what: PLACEHOLDER_POUR,
+                        what: if dead_without_net(p) {
+                            PLACEHOLDER_NO_NET
+                        } else {
+                            PLACEHOLDER_POUR
+                        },
                     });
                 }
             }
@@ -833,7 +877,7 @@ pub(crate) fn scene_of(
         if let Some(h) = p.hole {
             if h.diameter > 0 {
                 let b0 = t.idx.len();
-                t.circle(p.position, h.diameter as f64 / 2.0);
+                t.hole(p, &h);
                 drew!(t, b0, p.id.0);
             }
         }
@@ -904,7 +948,7 @@ pub(crate) fn scene_of(
         }
         outline.push(pts);
     }
-    // Q-227 phase 5c: a keepout object has no look in the 2D view (no reader makes one today; its look in the
+    // Q-227 phase 5c: a keepout object has no look in the 2D view (a rule area of a KiCad board; its look in the
     // reference tool is not measured) – the placeholder on its first layer
     for k in board.keepouts().iter() {
         use tr_model::layer::LayerSet;

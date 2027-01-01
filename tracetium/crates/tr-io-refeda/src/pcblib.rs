@@ -7,11 +7,16 @@
 //! two readers cannot disagree. An IntLib stores its PcbLib(s) as `PCBLib/<n>.pcblib` streams: one marker byte (2)
 //! followed by a zlib stream.
 use crate::library_name::is_taken;
+use crate::pcblib_model::{stated_height, StatedHeight};
 use crate::records::parse_props;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use tr_model::units::Coord;
 use tr_model::Board;
+
+#[path = "pcblib_make.rs"]
+mod make;
+pub use make::{make_pcblib, make_pcblib_of, MadeLibrary};
 
 /// One footprint of a library: name, description / height from its parameters, primitives as a board (no
 /// component – everything free, footprint origin = board origin).
@@ -693,9 +698,12 @@ pub fn write_pcblib_footprint(
 /// The end of a note about sound records that the footprint view has no layer for.
 const NOT_SHOWN: &str = "on inner copper layers not shown (kept when the library is saved)";
 
+/// A note about a height in a unit or form the reader does not know.
+const HEIGHT_UNKNOWN: &str = "its height is not read and stays as it is, only mil and mm are known";
+
 /// `note` names a limit of the reader, not damage of the file.
 pub fn is_limit(note: &str) -> bool {
-    note.ends_with(NOT_SHOWN)
+    note.ends_with(NOT_SHOWN) || note.contains(HEIGHT_UNKNOWN)
 }
 
 /// Is `id` a signal layer between the outer ones, or an internal plane?
@@ -777,9 +785,18 @@ pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, V
             ));
         }
         let (name, bytes, skipped) = footprint_pcbdoc(&lib, &data, &models)?;
-        let params = stream_noted(&mut c, &format!("/{s}/Parameters"), &mut notes)
-            .map(|p| parse_props(p.get(4..).unwrap_or(&[])))
-            .unwrap_or_default();
+        let params = stream_noted(&mut c, &format!("/{s}/Parameters"), &mut notes);
+        let params = params.as_deref().and_then(|p| p.get(4..)).unwrap_or(&[]);
+        let height = match stated_height(params) {
+            StatedHeight::None => 0,
+            StatedHeight::Length(c) => c,
+            StatedHeight::Unknown(t) => {
+                let t: String = t.chars().take(40).collect();
+                notes.push(format!("/{s}: {HEIGHT_UNKNOWN} ({t})"));
+                0
+            }
+        };
+        let params = parse_props(params);
         let (board, stats, map) = crate::pcbdoc::read_pcbdoc_mapped(&name, &bytes)?;
         // limits of the model that a sound library meets too, not lost records
         let limits = [
@@ -798,7 +815,7 @@ pub fn read_pcblib_reported(bytes: &[u8]) -> crate::Result<(Vec<LibFootprint>, V
         let unplaceable = unplaceable_bodies(&bytes, &board, &map)?;
         out.push(LibFootprint {
             description: params.get("DESCRIPTION").unwrap_or("").to_string(),
-            height: crate::pcbdoc::length(params.get("HEIGHT").unwrap_or("0mil")),
+            height,
             name: params.get("PATTERN").map(String::from).unwrap_or(name),
             board,
             skipped,
@@ -1171,10 +1188,11 @@ fn wizard_form_pad(p: &tr_model::Pad) -> bool {
     )
 }
 
-/// Q-301: a new library pad the wizard form does not cover – a through-hole pad with a round hole, a bottom-side SMD
-/// pad, an octagonal SMD pad – as the PcbDoc writer's fresh `Pads6` record (`pcbwrite::fresh_pad_record_on`; same
-/// record type and reader in a PcbLib footprint), no net; file copper ids 1 = top, 32 = bottom of the library stack.
-/// Anything that form cannot hold (slot / square hole, hole offset, per-layer stack, rotation, mask / clearance
+/// Q-301: a new library pad the wizard form does not cover – a through-hole pad with a round hole or a slot, a
+/// bottom-side SMD pad, an octagonal SMD pad – as the PcbDoc writer's fresh `Pads6` record
+/// (`pcbwrite::fresh_pad_record_on`; same record type and reader in a PcbLib footprint), no net; file copper ids
+/// 1 = top, 32 = bottom of the library stack.
+/// Anything that form cannot hold (square hole, hole offset, per-layer stack, rotation, paste / clearance
 /// overrides, custom shapes) is [`crate::Error::NotWritable`]. RefEDA-opens UNVERIFIED (no oracle lane), as for the
 /// fresh PcbDoc pad.
 fn new_free_other_pad(p: &tr_model::Pad, copper_count: u8) -> crate::Result<Vec<u8>> {
@@ -1247,6 +1265,30 @@ fn close_shape(a: &tr_model::pcb::PadShape, b: &tr_model::pcb::PadShape) -> bool
     }
 }
 
+/// The same kind of hole. The file rounds the length of a slot to its unit and keeps the angle as it is, so the lengths
+/// are the same number of file units and the angles are equal or a half turn apart.
+fn same_hole_kind(a: tr_model::HoleKind, b: tr_model::HoleKind) -> bool {
+    use tr_model::units::to_refeda;
+    use tr_model::HoleKind::Slot;
+    match (a, b) {
+        (
+            Slot {
+                length: la,
+                rotation: ra,
+            },
+            Slot {
+                length: lb,
+                rotation: rb,
+            },
+        ) => {
+            // the subtraction itself rounds in the last digits
+            let half_turn = ((ra - rb).abs() - 180.0).abs() < 1e-9;
+            to_refeda(la) == to_refeda(lb) && (ra == rb || half_turn)
+        }
+        _ => a == b,
+    }
+}
+
 /// Read-back check of a new library pad: same side / layer, shapes (kind, sizes within one file unit) and hole.
 fn same_pad_stack(a: &tr_model::Pad, b: &tr_model::Pad) -> bool {
     use tr_model::pcb::PadStack;
@@ -1280,7 +1322,7 @@ fn same_pad_stack(a: &tr_model::Pad, b: &tr_model::Pad) -> bool {
                 && close_shape(ba, bb)
                 && match (&a.hole, &b.hole) {
                     (Some(h), Some(g)) => {
-                        h.kind == g.kind
+                        same_hole_kind(h.kind, g.kind)
                             && h.plated == g.plated
                             && (h.diameter - g.diameter).abs() <= 254
                     }
@@ -1839,5 +1881,50 @@ mod unpack_tests {
         assert_eq!(left, 400);
         let e = super::unpack("/PCBLib/1.pcblib", &z, &mut left).unwrap_err();
         assert!(e.to_string().contains("/PCBLib/1.pcblib: "), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod slot_read_back_tests {
+    use tr_model::pcb::{Hole, HoleKind, PadShape, PadShapeKind};
+    use tr_model::{mm, Coord, Pad, Point};
+
+    fn pad(length: Coord, rotation: f64) -> Pad {
+        let mut hole = Hole::round(mm(0.635), true);
+        hole.kind = HoleKind::Slot { length, rotation };
+        let shape = PadShape::Simple {
+            kind: PadShapeKind::Round,
+            size_x: mm(2.54),
+            size_y: mm(2.54),
+            offset: Point::ORIGIN,
+        };
+        let mut b = tr_model::BoardBuilder::new(2, 0);
+        b.add_th_pad(None, "1", Point::ORIGIN, shape, hole, None);
+        let pad = b.build().pads().iter().next().unwrap().clone();
+        pad
+    }
+
+    /// One file unit is 254 of ours: 600000 of them are a slot of 1.524 mm.
+    #[test]
+    fn a_slot_of_another_length_or_angle_is_not_the_pad_asked_for() {
+        let same = |read: Pad, asked: &Pad| super::same_pad_stack(&read, asked);
+        let asked = pad(600_000 * 254, 33.3);
+        assert!(same(pad(600_000 * 254, 33.3), &asked));
+        for units in [599_998, 599_999, 600_001, 600_002] {
+            assert!(!same(pad(units * 254, 33.3), &asked), "{units}");
+        }
+        for angle in [33.3005, 33.2995, 34.3, 123.3, -33.3] {
+            assert!(!same(pad(600_000 * 254, angle), &asked), "{angle}");
+        }
+        // a half turn is the same slot
+        for angle in [33.3 + 180.0, 33.3 - 180.0] {
+            assert!(same(pad(600_000 * 254, angle), &asked), "{angle}");
+        }
+        // 1.6 mm = 629921.26 file units: only the nearest one is right
+        let metric = pad(160_000_000, 90.0);
+        assert!(same(pad(629_921 * 254, 90.0), &metric));
+        for units in [629_920, 629_922] {
+            assert!(!same(pad(units * 254, 90.0), &metric), "{units}");
+        }
     }
 }

@@ -1818,7 +1818,7 @@ impl Footprint {
         }
         b.translate(c, Point::new(-comp.position.x, -comp.position.y));
         let nb = b.build();
-        let mut parts = nb.component_parts(c);
+        let mut parts = nb.own_component_parts(c);
         // turned back from an angle that is no multiple of 90°, coordinates fall between the units a board file
         // stores: rounded, as a file writer rounds a turned component
         // (a footprint with its own strings comes from a format with another grid – it stays as it was read)
@@ -2238,6 +2238,7 @@ pub(crate) fn swap_footprint(
             }
         }
     }
+    b.retent_component_by_rule(id);
     if fp.own_texts {
         // the new footprint's own strings say what the old ones said; the old ones go with the old footprint
         set_own_texts(b, id, &old.designator, &old.comment);
@@ -2314,7 +2315,7 @@ fn run(
     });
     // a board knows a net by its name only: pins of several sheet nets of one name would be joined there. No pin goes to
     // such a net, and a pin that should go there keeps the net it has; so does one for a name the board does not get.
-    let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(&design.nets)
+    let several: HashMap<&str, String> = crate::same_name::nets_of_one_name(design)
         .into_iter()
         .map(|(name, nets)| (name, crate::same_name::text(name, &nets)))
         .collect();
@@ -2407,6 +2408,7 @@ fn run(
                     in_range(&fp, &d.footprint)?;
                     let at = cursor.next(fp.bbox(), &d.doc, pl);
                     let id = place(b, &fp, d, at, pl);
+                    b.retent_component_by_rule(id);
                     added.insert(d.designator.clone(), id);
                     Ok(())
                 }

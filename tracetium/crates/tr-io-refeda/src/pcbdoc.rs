@@ -6,10 +6,11 @@
 //! lengths with unit suffix ("12.5mil"). Binary streams: u8 record type + u32 length + body; the common primitive head is
 //! `layer u8 | flags u16 | net u16 | polygon u16 | component u16 | 4 bytes`, coordinates i32 in 1/10000 mil.
 
+use crate::hole_masks;
 pub use crate::pcbdoc_follow::{
     detach_dimension_refs, dims_referencing, follow_associative, follow_edit, FollowedDimension,
 };
-use crate::records::{parse_props, PropsView};
+use crate::records::parse_props;
 use std::collections::HashMap;
 use tr_model::layer::{CopperKind, DielectricKind, Layer, Side, StackEntry, Stackup};
 use tr_model::pcb::*;
@@ -27,6 +28,7 @@ mod source;
 
 pub use crate::dimension_words::dimension_affix;
 use crate::dimension_words::value_format;
+use crate::unicode_keys::{text_records, text_views};
 use board_regions::{board_region_ring, wider_than};
 pub(crate) use pad_sides::flip_copper_shift;
 use pad_sides::{copper_shift, mask_sides, through_hole_paste};
@@ -107,31 +109,6 @@ fn pour_settings(p: &Props) -> PourSettings {
         // corpus: the key is `TRUE` or absent (Q-099 spec §2)
         neck_from_rule: p.flag("NECKWIDTHFROMRULE"),
     }
-}
-
-fn text_records(data: &[u8]) -> Vec<Props> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 4 <= data.len() {
-        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
-        let end = (i + 4 + n).min(data.len());
-        out.push(crate::unicode_keys::props(&data[i + 4..end]));
-        i = end;
-    }
-    out
-}
-
-/// [`text_records`] borrowed from `data`, for streams whose records are only looked up.
-fn text_views(data: &[u8]) -> Vec<PropsView<'_>> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 4 <= data.len() {
-        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
-        let end = (i + 4).saturating_add(n).min(data.len());
-        out.push(crate::unicode_keys::view(&data[i + 4..end]));
-        i = end;
-    }
-    out
 }
 
 /// The outer ring of a `ShapeBasedRegions6` record body (`head 18 | u32 pl | props | u32 n | (n + 1) × 37 B`):
@@ -829,6 +806,47 @@ fn flags(h: &Head) -> PrimFlags {
         keepout: h.flags & 0x0200 != 0,
         polygon_fill: h.polygon != 0xffff,
         pour_outline: false,
+        keepout_allows: 0,
+    }
+}
+
+/// Byte of a track / arc / fill record with the kinds a keep-out forbids (measured; `KEEPOUTRESTRICTIONS` of a region).
+pub(crate) const TRACK_KEEPOUT_MASK: usize = 45;
+pub(crate) const ARC_KEEPOUT_MASK: usize = 56;
+pub(crate) const FILL_KEEPOUT_MASK: usize = 46;
+
+/// [`flags`] of a track, arc or fill with the restrictions of a keep-out from byte `at`. A record without the
+/// keep-out flag or too short for the byte has none: it forbids everything where its layer makes it a keep-out.
+fn flags_with_mask(
+    h: &Head,
+    r: &[u8],
+    at: usize,
+    kind: &str,
+    skipped: &mut Vec<String>,
+) -> PrimFlags {
+    let mut f = flags(h);
+    if let (true, Some(mask)) = (f.keepout, r.get(at)) {
+        set_keepout_mask(&mut f, Some(i64::from(*mask)), kind, skipped);
+    }
+    f
+}
+
+/// Sets the restrictions of a keep-out from the mask its record stores (`None` = a value that is no number). The
+/// five boxes of the reference tool are the bits `0..=31`; any other value (unknown bits, UNVERIFIED) would switch
+/// the keep-out off for some kinds, so the keep-out forbids every kind and the read reports the record.
+fn set_keepout_mask(f: &mut PrimFlags, mask: Option<i64>, kind: &str, skipped: &mut Vec<String>) {
+    match mask
+        .and_then(|m| u8::try_from(m).ok())
+        .filter(|m| *m <= PrimFlags::KEEPOUT_ALL)
+    {
+        Some(m) => f.set_keepout_restrictions(m),
+        None => {
+            f.set_keepout_restrictions(PrimFlags::KEEPOUT_ALL);
+            let value = mask.map_or_else(|| "not a number".to_string(), |m| m.to_string());
+            skipped.push(format!(
+                "{kind} keep-out with restrictions {value} outside 0..31 (forbids every kind)"
+            ));
+        }
     }
 }
 
@@ -1191,7 +1209,7 @@ pub fn read_pcbdoc_mapped(
         );
         if let Some(x) = b.track_mut(id) {
             x.component = compo(h.component);
-            x.flags = flags(&h);
+            x.flags = flags_with_mask(&h, r, TRACK_KEEPOUT_MASK, "track", &mut st.skipped);
             // Q-121 (N-051, measured): head flag 0x0002 of a pour's track = it runs along the pour's border
             x.flags.pour_outline = h.polygon != 0xffff && h.flags & POUR_OUTLINE_FLAG != 0;
             x.union_index =
@@ -1225,7 +1243,7 @@ pub fn read_pcbdoc_mapped(
         );
         if let Some(x) = b.arc_mut(id) {
             x.component = compo(h.component);
-            x.flags = flags(&h);
+            x.flags = flags_with_mask(&h, r, ARC_KEEPOUT_MASK, "arc", &mut st.skipped);
             x.union_index =
                 crate::smartunion::union_index_at(r, crate::smartunion::ARC_UNION_OFFSET);
         }
@@ -1271,6 +1289,9 @@ pub fn read_pcbdoc_mapped(
                 } else {
                     tr_model::Expansion::Manual(from_refeda(v as i64))
                 };
+                if r.get(hole_masks::VIA_FROM_HOLE) == Some(&1) {
+                    x.solder_mask = hole_masks::from_hole(x.solder_mask);
+                }
                 x.tented_top = h.flags & VIA_TENTED_TOP != 0;
                 x.tented_bottom = h.flags & VIA_TENTED_BOTTOM != 0;
             }
@@ -1302,7 +1323,7 @@ pub fn read_pcbdoc_mapped(
         );
         if let Some(x) = b.fill_mut(id) {
             x.component = compo(h.component);
-            x.flags = flags(&h);
+            x.flags = flags_with_mask(&h, r, FILL_KEEPOUT_MASK, "fill", &mut st.skipped);
         }
         map.put(id, Rec::Fills, rec_ix);
         st.fills += 1;
@@ -1426,6 +1447,9 @@ pub fn read_pcbdoc_mapped(
                     pad_expansion(i32_at(g, 86), g[101])
                 };
                 p.solder_mask = pad_expansion(i32_at(g, 90), g[102]);
+                if g.get(hole_masks::PAD_FROM_HOLE) == Some(&1) {
+                    p.solder_mask = hole_masks::from_hole(p.solder_mask);
+                }
             } else if g.len() >= 94 {
                 if i32_at(g, 86) <= PAD_NO_OPENING {
                     p.paste_mask = tr_model::Expansion::None;
@@ -1679,6 +1703,10 @@ pub fn read_pcbdoc_mapped(
             }
             x.component = compo(h.component);
             x.flags = flags(&h);
+            if x.flags.keepout && props.get("KEEPOUTRESTRICTIONS").is_some() {
+                let mask = props.get_i64("KEEPOUTRESTRICTIONS");
+                set_keepout_mask(&mut x.flags, mask, "region", &mut st.skipped);
+            }
             // custom pad shape (R20261104T1510): PADINDEX = the pad record (1-based; corpus: 0-based hits a neighbour pad
             // and leaves the anchor flash) this region is the shape of
             x.pad = props
@@ -1883,6 +1911,7 @@ pub fn read_pcbdoc_mapped(
             b.mark_rule_tented_pad(id);
         }
     }
+    hole_masks::unmeasured(b.board(), &mut st.skipped);
     for (pi, shapes) in poly_fill {
         if let Some(pid) = polys.get(pi as usize) {
             if let Some(p) = b.polygon_mut(*pid) {
@@ -1899,7 +1928,10 @@ pub fn read_pcbdoc_mapped(
         let names = stream(&mut comp, "/UnionNames/Data")
             .map(|n| crate::smartunion::union_names(&n))
             .unwrap_or_default();
-        b.set_smart_unions(crate::smartunion::parse_unions(&d, &names));
+        let unions = crate::smartunion::parse_unions(&d, &names);
+        st.skipped
+            .extend(crate::smartunion::tuning_problems(&unions));
+        b.set_smart_unions(unions);
     }
     // dimension objects: RefEDA rebuilds their lines from the parameters (no Tracks6 records) – generated here
     if let Some(d) = stream(&mut comp, "/Dimensions6/Data") {

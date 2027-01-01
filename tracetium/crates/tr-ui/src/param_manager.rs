@@ -11,7 +11,11 @@
 //! lock itself is only read). A column command leaves locked parameters as they are and says how many. The Comment is
 //! a column whose name is fixed. A sheet placed several times (channels) is one document with one set of parameters,
 //! so its parts are listed once. Parts of a package on the sheets (`U1A`, `U1B`) keep their own parameters and rows.
-//! In a KiCad project only the values of existing fields can be edited: the sheet writer saves nothing else of them.
+//! The Footprint of the parts is a column of its own beside the Comment: the name of the PCB model a part goes to the
+//! board with, as Properties › Footprint shows it. It is neither renamed nor removed and never left empty; a parameter
+//! that happens to have the name keeps its own column, "Footprint (parameter)".
+//! In a KiCad project the footprint is one of the parts' fields, and only the values of existing fields can be edited:
+//! the sheet writer saves nothing else of them.
 
 mod table;
 
@@ -30,6 +34,8 @@ const KICAD_FIELDS: &str =
     "In a KiCad sheet only the values of existing fields can be saved yet, not new, renamed or removed fields.";
 /// The parameter whose name the program itself uses: its column is neither renamed nor removed.
 const COMMENT: &str = "Comment";
+/// The column of the parts' PCB models.
+const FOOTPRINT: &str = "Footprint";
 
 /// One parameter of a part as the sheet holds it.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +71,8 @@ pub struct Column {
     pub removed: bool,
     /// No sheet has the name any more (an undo elsewhere): not shown.
     gone: bool,
+    /// The parts' PCB models instead of a parameter.
+    footprint: bool,
     width: f32,
 }
 
@@ -75,6 +83,7 @@ impl Column {
             name: name.to_string(),
             removed: false,
             gone: false,
+            footprint: false,
             width: table::PARAM_WIDTH,
         }
     }
@@ -90,7 +99,11 @@ impl Column {
                     .as_ref()
                     .is_some_and(|n| n.eq_ignore_ascii_case(name)))
     }
+    /// The column is neither renamed nor removed.
     fn fixed(&self) -> bool {
+        self.footprint || self.is_comment()
+    }
+    fn is_comment(&self) -> bool {
         self.in_sheets
             .as_ref()
             .is_some_and(|n| n.eq_ignore_ascii_case(COMMENT))
@@ -146,6 +159,8 @@ struct ColumnForm {
 pub struct Applied {
     /// Parameters added, changed, renamed or removed.
     pub parameters: usize,
+    /// Parts that got another footprint.
+    pub footprints: usize,
     /// Changed sheets.
     pub sheets: Vec<String>,
     /// Locked parameters a column command left as they are.
@@ -199,6 +214,12 @@ impl ParamManager {
             head_widths: table::HEAD_WIDTHS,
             ..Default::default()
         };
+        if !m.kicad {
+            m.columns.push(Column {
+                footprint: true,
+                ..Column::new(FOOTPRINT, true)
+            });
+        }
         m.refresh(p);
         m
     }
@@ -239,7 +260,12 @@ impl ParamManager {
         self.rows.clear();
         self.view = None;
         let mut index: HashMap<String, usize> = HashMap::new();
-        for (i, c) in self.columns.iter().enumerate() {
+        for (i, c) in self
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.footprint)
+        {
             let n = c.in_sheets.as_ref().unwrap_or(&c.name);
             index.insert(n.to_ascii_lowercase(), i);
         }
@@ -286,7 +312,22 @@ impl ParamManager {
                 locked: o.lock_closed(),
             });
         }
+        let footprint = self.columns.iter().position(|c| c.footprint);
         for r in &mut self.rows[first..] {
+            let model = place::current_footprint(sheet, r.part);
+            if let (Some(col), Some((id, text))) = (footprint, model) {
+                let name = FOOTPRINT.to_string();
+                let locked = false;
+                r.cells.insert(
+                    col,
+                    vec![Param {
+                        id,
+                        name,
+                        text,
+                        locked,
+                    }],
+                );
+            }
             if r.designator.is_empty() {
                 r.designator = "(no designator)".into();
             }
@@ -303,7 +344,9 @@ impl ParamManager {
         }
         let mut lost = 0;
         for (c, used) in self.columns.iter_mut().zip(used) {
-            if used {
+            if c.footprint {
+                // stays, also while no part has one
+            } else if used {
                 // a name added in the window that a sheet has now
                 c.in_sheets.get_or_insert_with(|| c.name.clone());
                 c.gone = false;
@@ -360,7 +403,8 @@ impl ParamManager {
         &self.rows
     }
 
-    /// The shown columns with their index: the Comment, then the others by name, the ones added in the window last.
+    /// The shown columns with their index: the Footprint, the Comment, then the others by name, the ones added in the
+    /// window last.
     pub fn columns(&self) -> Vec<(usize, &Column)> {
         let mut v: Vec<(usize, &Column)> = self
             .columns
@@ -369,8 +413,10 @@ impl ParamManager {
             .filter(|(_, c)| !c.gone)
             .collect();
         v.sort_by_key(|(i, c)| match &c.in_sheets {
-            Some(n) => (u8::from(!c.fixed()), n.to_lowercase(), *i),
-            None => (2, String::new(), *i),
+            Some(_) if c.footprint => (0, String::new(), *i),
+            Some(_) if c.is_comment() => (1, String::new(), *i),
+            Some(n) => (2, n.to_lowercase(), *i),
+            None => (3, String::new(), *i),
         });
         v
     }
@@ -378,6 +424,17 @@ impl ParamManager {
     /// Index of the shown column `name`.
     pub fn column(&self, name: &str) -> Option<usize> {
         self.columns.iter().position(|c| c.is(name))
+    }
+
+    /// The head of a column. A parameter named like the column of the footprints says that it is one.
+    fn title(&self, col: usize) -> String {
+        let c = &self.columns[col];
+        let double = !c.footprint && !self.kicad && c.name.eq_ignore_ascii_case(FOOTPRINT);
+        if double {
+            format!("{} (parameter)", c.name)
+        } else {
+            c.name.clone()
+        }
     }
 
     /// The document of a row.
@@ -398,7 +455,7 @@ impl ParamManager {
                 Some("The column is being removed – Restore Column in its menu keeps it")
             } else if first.is_some_and(|p| p.locked) {
                 Some("Locked – unlock the parameter in Properties to edit the value")
-            } else if first.is_none() && self.columns[col].fixed() {
+            } else if first.is_none() && self.columns[col].is_comment() {
                 Some("This part has no Comment")
             } else if first.is_none() && self.kicad {
                 Some(KICAD_FIELDS)
@@ -462,6 +519,21 @@ impl ParamManager {
         text_reason(text, TextLimits::VALUE)
             .map(|_| ())
             .map_err(|why| format!("{col} \"{text}\" refused – {why}"))
+    }
+
+    /// `text` as the cell can take it, else the refusal. A footprint is a name: not empty (a part that has none may
+    /// stay without), no spaces around it.
+    fn cell_text(&self, row: usize, col: usize, text: &str) -> Result<String, String> {
+        if !self.columns[col].footprint {
+            let ok = self.storable(&self.columns[col].name, text);
+            return ok.map(|_| text.to_string());
+        }
+        let limits = TextLimits {
+            empty: !self.rows[row].cells.contains_key(&col),
+            ..TextLimits::NAME
+        };
+        text_reason(text.trim(), limits)
+            .map_err(|why| format!("{FOOTPRINT} \"{text}\" refused – {why}"))
     }
 
     /// Add Column: a parameter `name`, with a `value` on every part. An empty value leaves the cells empty.
@@ -531,10 +603,18 @@ impl ParamManager {
             for r in self.rows.iter().filter(|r| r.doc == d) {
                 self.row_changes(r, &ed.sheet, &mut changed, &mut added, &mut out.locked);
             }
+            out.parameters += changed.len() + added.len();
+            for r in self.rows.iter().filter(|r| r.doc == d) {
+                let next = (ed.sheet.objects.len() + added.len()) as u32;
+                if let Some((model, new)) = self.new_footprint(r, &ed.sheet, next) {
+                    out.footprints += usize::from(model.is_some() || !new.is_empty());
+                    changed.extend(model);
+                    added.extend(new);
+                }
+            }
             if changed.is_empty() && added.is_empty() {
                 continue;
             }
-            out.parameters += changed.len() + added.len();
             out.sheets.push(crate::tab_name(&self.docs[d]).to_string());
             ed.change_and_add(changed, added, LABEL);
         }
@@ -550,7 +630,19 @@ impl ParamManager {
         out
     }
 
-    /// The changed and the new objects of one part.
+    /// What gives the part the footprint typed for it ([`place::footprint_change`]); None = none was typed.
+    fn new_footprint(
+        &self,
+        r: &Row,
+        sheet: &Sheet,
+        next: u32,
+    ) -> Option<(Option<SchObject>, Vec<SchObject>)> {
+        let col = self.columns.iter().position(|c| c.footprint)?;
+        let name = self.values.get(&(r.doc, r.part, col))?;
+        Some(place::footprint_change(sheet, r.part, name, next))
+    }
+
+    /// The changed and the new parameters of one part.
     fn row_changes(
         &self,
         r: &Row,
@@ -559,7 +651,12 @@ impl ParamManager {
         added: &mut Vec<SchObject>,
         locked: &mut usize,
     ) {
-        for (col, c) in self.columns.iter().enumerate().filter(|(_, c)| !c.gone) {
+        for (col, c) in self
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.gone && !c.footprint)
+        {
             let params = r.cells.get(&col).map(Vec::as_slice).unwrap_or_default();
             let typed = self.values.get(&(r.doc, r.part, col));
             for (k, prm) in params.iter().enumerate() {
@@ -636,10 +733,13 @@ impl ParamManager {
         let Some(e) = self.editing.take() else {
             return;
         };
-        self.refused = self.storable(&self.columns[e.col].name, &e.text).err();
+        self.refused = None;
         self.refusal_shown = false;
-        if self.refused.is_none() {
-            self.set_value(e.row, e.col, &e.text);
+        match self.cell_text(e.row, e.col, &e.text) {
+            Ok(t) => {
+                self.set_value(e.row, e.col, &t);
+            }
+            Err(why) => self.refused = Some(why),
         }
     }
 
@@ -715,7 +815,9 @@ impl crate::TracetiumApp {
         let on = !self.schematic_docs().is_empty();
         let b = ui
             .add_enabled(on, egui::Button::new("Parameter Manager…"))
-            .on_hover_text("Every part of the project with its parameters in one table.")
+            .on_hover_text(
+                "Every part of the project with its footprint and parameters in one table.",
+            )
             .on_disabled_hover_text(NO_SHEET);
         if b.clicked() {
             self.open_param_manager();
@@ -747,9 +849,17 @@ impl crate::TracetiumApp {
         let mut line = if done.sheets.is_empty() {
             "nothing to change".to_string()
         } else {
+            let what: Vec<String> = [
+                (done.parameters, "parameter"),
+                (done.footprints, "footprint"),
+            ]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, one)| plural(n, one))
+            .collect();
             format!(
                 "{} changed on {} ({})",
-                plural(done.parameters, "parameter"),
+                what.join(" and "),
                 plural(done.sheets.len(), "sheet"),
                 done.sheets.join(", ")
             )

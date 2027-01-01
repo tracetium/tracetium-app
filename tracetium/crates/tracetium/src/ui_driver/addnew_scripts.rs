@@ -73,8 +73,9 @@ fn save_new_library(doc: &str, item: &str) -> Vec<(String, Step)> {
 /// QUEUE Q-354 step 4 (D1, P-env-0102): PrjPcb project › Project › Add New to Project lists Schematic Library and PCB
 /// Library enabled; Schematic Library → Schlib1.SchLib notice tab (not saved, listed under Other Documents), Save… →
 /// Save As → saved and added; File › New › PCB Library → PcbLib1.PcbLib the same way; Add with the
-/// typed name TESTPOINT, Edit Footprint, Place › Pad puts its first pad down, Ctrl+S; Close Project and open again →
-/// both listed, no longer new (install_test checks the two files and Demo.PrjPcb)
+/// typed name TESTPOINT, Edit Footprint, Place › Pad puts its first pad down, Place › Line a line on Top Overlay,
+/// Ctrl+S; Close Project and open again → both listed, no longer new (install_test checks the two files and
+/// Demo.PrjPcb)
 pub(super) fn add_new_lib(arg: &str) -> Option<Vec<(String, Step)>> {
     let path = std::path::absolute(arg)
         .unwrap_or_else(|_| std::path::PathBuf::from(arg))
@@ -152,6 +153,25 @@ pub(super) fn add_new_lib(arg: &str) -> Option<Vec<(String, Step)>> {
         k("settle", Step::Frames(3)),
         k(
             "Esc ends the tool",
+            Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
+        ),
+        // its outline: the overlay has a layer tab although nothing is on it yet
+        k("Top Overlay tab", Step::Click(c("Top Overlay"))),
+        k(
+            "the current layer is the overlay",
+            Step::WaitCurrentLayer(fp.clone(), c("Overlay(Top)")),
+        ),
+        k("Place", Step::Click(c("Place"))),
+        k("Place › Line", Step::Click(c("Line  P, L"))),
+        k("Place › Line runs", Step::WaitTool(c("BoardTrack"))),
+        k("line start", Step::ClickWorld(fp.clone(), -50.0, 50.0)),
+        k("line end", Step::ClickWorld(fp.clone(), 50.0, 50.0)),
+        k(
+            "right-click ends the line",
+            Step::RightClickWorld(fp.clone(), 50.0, 50.0),
+        ),
+        k(
+            "Esc leaves Place › Line",
             Step::Key(egui::Key::Escape, egui::Modifiers::NONE),
         ),
         k("Ctrl+S", Step::Key(egui::Key::S, egui::Modifiers::COMMAND)),

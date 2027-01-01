@@ -186,11 +186,11 @@ impl OpenProject {
                 "{name} is modified in the window – save or close it first"
             ));
         }
-        let had = match self.load_fplib(doc) {
+        let (had, height) = match self.load_fplib(doc) {
             Ok(l) => l
                 .iter()
                 .find(|f| f.name == name)
-                .map(|f| f.board.bodies().len())
+                .map(|f| (f.board.bodies().len(), f.height))
                 .ok_or_else(|| format!("{doc} has no footprint {name}"))?,
             Err(e) => return Err(e.clone()),
         };
@@ -230,9 +230,19 @@ impl OpenProject {
             .map_err(|e| format!("Not changed – {}: {e}", path.display()))?;
         self.fplibs.remove(doc);
         self.boards.remove(&key);
+        let now = self.load_fplib(doc).as_ref().ok();
+        let now = now.and_then(|l| l.iter().find(|f| f.name == name));
+        let taller = match now {
+            Some(f) if f.height != height => {
+                format!(", height of the footprint {:.3} mm", to_mm(f.height))
+            }
+            _ => String::new(),
+        };
+        // the model may be larger than what the preview was fitted to
+        self.views.remove(&format!("{doc}#{name}"));
         Ok(match model {
             Some((m, place)) => format!(
-                "{name} in {}: 3D model {} ({}) attached{} (saved)",
+                "{name} in {}: 3D model {} ({}) attached{}{taller} (saved)",
                 path.display(),
                 m.file_name,
                 m.size_text(&place),

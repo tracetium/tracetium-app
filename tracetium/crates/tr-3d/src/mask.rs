@@ -672,7 +672,7 @@ pub fn area(s: &Shapes) -> f64 {
 /// Solder-mask regions of one side.
 #[derive(Clone, Debug, Default)]
 pub struct SideMask {
-    /// Merged copper of the side's outer layer.
+    /// Merged copper of the side's outer layer, without the drills.
     pub copper: Shapes,
     /// Union of all mask openings.
     pub openings: Shapes,
@@ -682,10 +682,11 @@ pub struct SideMask {
     pub over: Shapes,
 }
 
-/// Mask regions from the board region, the side's copper regions and the
-/// opening regions.
-pub fn side_mask(board: &Shapes, copper: &Shapes, openings: &Shapes) -> SideMask {
-    let cu = union(copper);
+/// Mask regions from the board region, the side's copper regions, the drills
+/// and cut-outs through that copper and the opening regions.
+pub fn side_mask(board: &Shapes, copper: &Shapes, drills: &Shapes, openings: &Shapes) -> SideMask {
+    // one pass: overlapping copper and overlapping drills are merged by it
+    let cu = difference(copper, drills);
     let open = union(openings);
     let free = difference(board, &open);
     let bare = difference(&free, &cu);
@@ -820,7 +821,7 @@ mod tests {
             tol,
         );
         let open = offset(&shapes_of([&[rect(1.0, 1.0, 2.0, 2.0)][..]], tol), 0.1, tol);
-        let m = side_mask(&board, &cu, &open);
+        let m = side_mask(&board, &cu, &vec![], &open);
         let (acu, aop, abare, aover) = (
             area(&m.copper),
             area(&m.openings),

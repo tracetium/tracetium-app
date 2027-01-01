@@ -287,7 +287,7 @@ fn objects_without_a_shape_are_counted_silent() {
 /// object and for a pour without copper, and the inventory says `placeholder`.
 #[test]
 fn objects_without_a_look_are_shown_as_placeholders() {
-    use tr_render::board::{PLACEHOLDER_KEEPOUT, PLACEHOLDER_POUR};
+    use tr_render::board::{PLACEHOLDER_KEEPOUT, PLACEHOLDER_NO_NET};
     let z = zoo();
     let inv = inventory(&z.board);
     let v = |id| inv.verdict(BoardItem::Object(id));
@@ -306,7 +306,7 @@ fn objects_without_a_look_are_shown_as_placeholders() {
     assert_eq!(inv.placeholders(), 2);
     assert_eq!(
         inv.placeholder_kinds(),
-        vec![(PLACEHOLDER_POUR, 1), (PLACEHOLDER_KEEPOUT, 1)]
+        vec![(PLACEHOLDER_NO_NET, 1), (PLACEHOLDER_KEEPOUT, 1)]
     );
     assert_eq!(inv.first_placeholder(), Some(BoardItem::Object(z.unpoured)));
     // the scene the canvas paints holds exactly these two, each on its object's layer and first vertex
@@ -324,7 +324,7 @@ fn objects_without_a_look_are_shown_as_placeholders() {
                 z.unpoured,
                 top,
                 square(35.0, 20.0, 10.0).flatten(mm(0.005))[0],
-                "unsupported: polygon pour without copper".to_string()
+                "polygon pour without net and copper".to_string()
             ),
             (
                 z.keepout,
@@ -477,6 +477,22 @@ fn every_primitive_kind_lists_its_layer() {
         assert_eq!(inv.verdict(BoardItem::Object(id)), Some(Verdict::Drawn));
     }
     assert_eq!(inv.silent(), 0);
+}
+
+/// A board or footprint made from nothing: both overlays can be drawn on, the layers without an object stay away.
+#[test]
+fn an_empty_board_offers_its_copper_and_both_overlays() {
+    let board = BoardBuilder::new(2, mm(1.6)).build();
+    let scene = tr_render::board::build_scene(&board);
+    assert_eq!(
+        scene.present_layers(),
+        [
+            Layer::Copper(0),
+            Layer::Copper(1),
+            Layer::Overlay(Side::Top),
+            Layer::Overlay(Side::Bottom),
+        ]
+    );
 }
 
 /// What the user gets: the layers are offered (layer tabs, View Configuration) in the tab order, the ones that

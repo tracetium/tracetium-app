@@ -210,6 +210,19 @@ fn place_polygon_pour_from_the_menu_and_the_keyboard_then_save() {
     assert_eq!(ps2.len(), n0 + 2);
     let second = ps2.last().unwrap().clone();
     assert_eq!(second.net, None);
+    // without a net all its copper is dead copper: the board and Properties say so, and the area is no -0.000
+    let shown = tr_render::board::build_scene(&board(&h)).placeholders;
+    let texts: Vec<String> = shown.iter().map(|x| x.label()).collect();
+    assert_eq!(texts, ["polygon pour without net and copper"]);
+    h.state_mut()
+        .project
+        .as_mut()
+        .unwrap()
+        .board_selection
+        .insert(DOC.into(), vec![second.id.into()]);
+    h.run();
+    h.get_by_label("0.000 mm²");
+    h.get_by_label("A pour without a net has no copper while Remove Dead Copper is on. Choose a net or switch it off.");
     assert_ne!(second.name, new.name, "names stay unique");
     // Undo / Redo
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);

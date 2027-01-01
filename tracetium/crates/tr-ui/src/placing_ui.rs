@@ -659,7 +659,10 @@ pub fn placement_board_ui(
         d.track_width.is_some()
     };
     ui.add_space(4.0);
-    if overridden && ui.button("Use rule").clicked() {
+    // always there: a button that appeared when a typed value is taken would move the one below it away from the click
+    // that ends the typing
+    let from_rule = egui::Button::new("Use rule");
+    if ui.add_enabled(overridden, from_rule).clicked() {
         if via {
             d.via_diameter = None;
             d.via_hole = None;
@@ -750,18 +753,26 @@ pub fn placement_shape_ui(
     }
 }
 
-/// Properties of the footprint pad being placed while Place › Pad is paused by Tab (Q-010): Designator – `next` (the
-/// next free number) until a value is typed; a typed value ending in a number counts up after each pad.
+/// Properties of the pad being placed while Place › Pad is paused by Tab (Q-010): Designator – `next` (the next free
+/// number) until a value is typed; a typed value ending in a number counts up after each pad – and its layer, shape,
+/// size and hole. On a board and in an empty footprint these are kept as defaults; a footprint that has pads places one
+/// like its last, changed here for the next pad (the ones after it are like that one again).
 pub fn placement_pad_ui(
     ui: &mut egui::Ui,
     d: &mut BoardPlaceDefaults,
     next: u32,
     paused: &mut bool,
-    sized: bool,
+    (doc, board): (&str, &tr_model::Board),
 ) {
     ui.strong("Pad");
     inspector_section(ui, "PLACEMENT · PAUSED (Tab resumes)");
     let cur = d.pad_designator.clone().unwrap_or_else(|| next.to_string());
+    let footprint = project::footprint_key(doc).is_some();
+    let mut pad = if footprint {
+        pad_edit::next_footprint_pad(d, doc, board)
+    } else {
+        pad_edit::default_pad(d, board.copper_count())
+    };
     egui::Grid::new("place_pad_props")
         .num_columns(2)
         .show(ui, |ui| {
@@ -772,34 +783,19 @@ pub fn placement_pad_ui(
                 d.pad_designator = Some(t);
             }
             ui.end_row();
-            if sized {
-                // board pads (Q-071) and the first pad of an empty footprint: round through-hole, size and hole in any unit (mm default)
-                let mm_t = |c: tr_model::Coord| {
-                    let s = format!("{:.4}", tr_model::units::to_mm(c));
-                    format!("{}mm", s.trim_end_matches('0').trim_end_matches('.'))
-                };
-                let size = d.pad_size.unwrap_or(tr_model::units::mil(60.0));
-                let hole = d.pad_hole.unwrap_or(tr_model::units::mil(30.0));
-                ui.label("Size");
-                if let Some(v) = prop_value(ui, "pl_pad_size", &mm_t(size), "Size", |t| {
-                    propfield::length_reason(t, tr_model::units::UNITS_PER_MM)
-                        .and_then(propfield::above_zero)
-                }) {
-                    d.pad_size = Some(crate::route::file_len(v));
+            if let Some(edit) = pad_edit::rows(ui, board, 0, &[&pad]) {
+                if footprint && pad_edit::last_free_pad(board).is_some() {
+                    edit.apply(&mut pad);
+                    d.pad_next = Some((doc.to_string(), pad.clone()));
+                } else {
+                    pad_edit::keep_default(d, &pad, edit);
                 }
-                ui.end_row();
-                ui.label("Hole Size");
-                if let Some(v) = prop_value(ui, "pl_pad_hole", &mm_t(hole), "Hole Size", |t| {
-                    propfield::length_reason(t, tr_model::units::UNITS_PER_MM)
-                        .and_then(propfield::above_zero)
-                }) {
-                    d.pad_hole = Some(crate::route::file_len(v));
-                }
-                ui.end_row();
             }
         });
     ui.add_space(4.0);
-    if d.pad_designator.is_some() && ui.button("Use next free number").clicked() {
+    // (always there: see `placement_board_ui`)
+    let next_free = egui::Button::new("Use next free number");
+    if (ui.add_enabled(d.pad_designator.is_some(), next_free)).clicked() {
         d.pad_designator = None;
     }
     ui.add_space(6.0);

@@ -24,6 +24,8 @@ pub struct LoadedBoard {
     pub ghost_meshes: Vec<tr_render::board::LayerMesh>,
     /// The data at the pointer (Q-495).
     pub cursor_info: crate::cursor_info::CursorInfo,
+    /// The track and via sizes chosen for Interactive Routing, kept while the board is open.
+    pub route_sizes: crate::route::RouteSizes,
 }
 
 impl LoadedBoard {
@@ -152,6 +154,8 @@ pub struct OpenProject {
     pub cross: crate::cross_map::CrossCache,
     /// What Cross Select Mode has carried over ([`crate::cross_select`]). Session state.
     pub(crate) cross_seen: Option<crate::cross_select::Seen>,
+    /// Boards read again after a save, for what the application itself keeps by id ([`crate::new_ids`]).
+    pub(crate) moved_ids: Vec<(String, std::sync::Arc<crate::new_ids::NewIds>)>,
     /// The colours of nets set with View › Set Net Colors ([`crate::net_colours`]). Session state, never in a file.
     pub net_colours: crate::net_colours::NetColours,
     /// The net highlighted on the sheets ([`crate::net_highlight`]).
@@ -388,6 +392,7 @@ impl OpenProject {
             conn_ui: Default::default(),
             conn_defaults: Default::default(),
             loads: 0,
+            moved_ids: Vec::new(),
             cross: Default::default(),
             cross_seen: None,
             net_colours: Default::default(),
@@ -529,13 +534,9 @@ impl OpenProject {
             let (board, rs) =
                 tr_io_refeda::pcbdoc::read_pcbdoc_bytes(lb.ed.board.name(), &bytes)
                     .map_err(|e| format!("re-read after save – {}: {e}", path.display()))?;
-            let rev = lb.ed.revision + 1;
-            lb.ed = tr_edit::BoardEditor::new(board);
-            lb.ed.revision = rev;
+            let ids = crate::new_ids::read_again(lb, board);
             lb.stats = rs;
-            if let Some(sel) = self.board_selection.get_mut(doc) {
-                sel.clear();
-            }
+            self.follow_new_ids(doc, ids);
             return Ok(format!(
                 "Saved {} ({} objects changed, {} added, {} deleted; undo history starts again after adding / deleting){}",
                 path.display(),
@@ -632,6 +633,7 @@ impl OpenProject {
                             ghost: Vec::new(),
                             ghost_meshes: Vec::new(),
                             cursor_info: Default::default(),
+                            route_sizes: Default::default(),
                             stats: Default::default(),
                         })
                         .ok_or_else(|| format!("{lib}: no footprint {name}")),
@@ -669,16 +671,25 @@ impl OpenProject {
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),
+                        route_sizes: Default::default(),
                     }
                 });
                 self.boards.insert(doc.to_string(), r);
                 return &self.boards[doc];
             }
-            let r = tr_io_refeda::pcbdoc::read_pcbdoc(&path)
-                .map(|(board, stats)| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let r = std::fs::read(&path)
+                .map_err(Into::into)
+                .and_then(|file| {
+                    let (board, stats) = tr_io_refeda::pcbdoc::read_pcbdoc_bytes(&name, &file)?;
+                    Ok((board, stats, tr_io_refeda::pcbwrite::removal_refusal(&file)))
+                })
+                .map(|(board, stats, pads_stay)| {
                     let scene = tr_render::board::build_scene(&board);
+                    let mut ed = tr_edit::BoardEditor::new(board);
+                    ed.pads_stay = pads_stay;
                     LoadedBoard {
-                        ed: tr_edit::BoardEditor::new(board),
+                        ed,
                         scene,
                         scene_rev: 0,
                         modified_pours: Default::default(),
@@ -686,10 +697,11 @@ impl OpenProject {
                         ghost: Vec::new(),
                         ghost_meshes: Vec::new(),
                         cursor_info: Default::default(),
+                        route_sizes: Default::default(),
                         stats,
                     }
                 })
-                .map_err(|e| format!("{}: {e}", path.display()));
+                .map_err(|e: tr_io_refeda::Error| format!("{}: {e}", path.display()));
             self.boards.insert(doc.to_string(), r);
         }
         &self.boards[doc]

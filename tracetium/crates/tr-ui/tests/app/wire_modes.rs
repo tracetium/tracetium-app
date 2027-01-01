@@ -91,8 +91,10 @@ fn ctrl_w_shift_space_45_degree_end_and_backspace_segment() {
     click(&mut h, pa, PointerButton::Primary);
     // 45 End: diagonal 200 × 200 first, then 300 horizontal
     let pb = at(&h, 6500.0, 6200.0);
+    let pk = at(&h, 6200.0, 6200.0);
+    click(&mut h, pk, PointerButton::Primary);
     click(&mut h, pb, PointerButton::Primary);
-    // one more click (adds a corner + end), then Backspace drops both
+    // one more click (adds the first of the two shown segments), then Backspace drops it
     let pc = at(&h, 7000.0, 7000.0);
     click(&mut h, pc, PointerButton::Primary);
     key(&mut h, Modifiers::NONE, Key::Backspace);

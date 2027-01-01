@@ -100,6 +100,24 @@ pub fn parse_unions(data: &[u8], names: &HashMap<u32, String>) -> Vec<SmartUnion
     out
 }
 
+/// What the length tuning patterns among `unions` hold that is not read – at most one sentence per pattern, for the
+/// Messages of the board. The records themselves are kept as they are.
+pub fn tuning_problems(unions: &[SmartUnion]) -> Vec<String> {
+    let patterns = unions.iter().filter_map(SmartUnion::tuning);
+    patterns
+        .filter_map(|p| {
+            let first = p.problems.first()?;
+            let more = match p.problems.len() - 1 {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            Some(format!(
+                "length tuning pattern read in part ({first}{more})"
+            ))
+        })
+        .collect()
+}
+
 /// What the writer does with one union.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnionFix {

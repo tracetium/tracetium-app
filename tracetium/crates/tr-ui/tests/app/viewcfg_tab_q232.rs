@@ -172,3 +172,28 @@ fn the_tab_works_on_the_board_drawn_last() {
     h.run();
     assert!(hidden(&h, "Demo.PcbDoc"), "now the other board loses it");
 }
+
+/// Two layers of a pair on one line can be wider than the panel: they scroll sideways, the fields below stay in view.
+#[test]
+fn a_wide_pair_of_layers_leaves_the_colour_fields_in_the_panel() {
+    let prj = tr_io_refeda::sample::write_sample_project(&dir("wide")).unwrap();
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document("Demo.PcbDoc");
+    let mut h = harness(app);
+    panels_entry(&mut h);
+    let pair = h.get_by_label("Component Layer Pairs").rect();
+    h.get_by_label("System Colours").click();
+    h.run();
+    h.run();
+    let label = h.get_by_label("Board Area Background").rect();
+    let fields: Vec<egui::Rect> = h
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .map(|n| n.rect())
+        .filter(|r| r.left() > pair.left() && r.top() >= label.top() - 4.0)
+        .collect();
+    assert!(!fields.is_empty(), "the colour fields are shown");
+    for r in fields {
+        assert!(r.right() <= 1280.0, "a field leaves the window: {r:?}");
+    }
+}

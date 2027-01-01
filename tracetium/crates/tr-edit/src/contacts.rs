@@ -4,8 +4,9 @@
 //!
 //! Licence: MIT OR Apache-2.0.
 
-use crate::{on_segment, SheetEditor, Txn};
+use crate::{SheetEditor, Txn};
 use std::collections::{BTreeMap, BTreeSet};
+use tr_model::line_dots::on_segment;
 use tr_model::sch::{SchKind, SchObject, Sheet};
 use tr_model::units::Point;
 

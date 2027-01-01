@@ -132,6 +132,9 @@ pub fn sanitize(s: &mut Stored) {
         &mut b.via_hole,
         &mut b.arc_width,
         &mut b.slice_width,
+        &mut b.pad_size,
+        &mut b.pad_size_y,
+        &mut b.pad_hole,
     ] {
         if !len_ok(slot) {
             *slot = None;
@@ -140,6 +143,18 @@ pub fn sanitize(s: &mut Stored) {
     if let (Some(dia), Some(h)) = (b.via_diameter, b.via_hole) {
         if h >= dia {
             b.via_hole = None;
+        }
+    }
+    if match b.pad_shape {
+        Some(tr_model::PadShapeKind::RoundedRect { radius_pct }) => radius_pct > 100,
+        Some(tr_model::PadShapeKind::Chamfered { .. }) => true,
+        _ => false,
+    } {
+        b.pad_shape = None;
+    }
+    if let Some(tr_model::HoleKind::Slot { length, rotation }) = b.pad_hole_kind {
+        if !len_ok(&Some(length)) || !rotation.is_finite() {
+            b.pad_hole_kind = None;
         }
     }
     if b.pad_designator.as_deref().is_some_and(|t| !name_ok(t)) {

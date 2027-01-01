@@ -1199,6 +1199,19 @@ fpupdate_ok = fpupdate_saved and ufpu.get("ok") is True and ufpu.get("steps_done
 sheets_ok = sheets_ok and fpupdate_ok
 note_sheets("install_test.sh fpupdate_ok")
 print("fpupdate", fpupdate_saved, ufpu.get("steps_done"), "/", ufpu.get("steps_total"), file=sys.stderr)
+# padprops – Properties of a pad: the saved Sample.PcbLib has the rectangular surface pad 0.6 x 1.2 mm without a hole and
+# the through-hole pad 1.6 x 1.2 mm with a slot of 0.7 x 1.1 mm at 90 degrees (sizes of the three layers, hole, shapes in the pad
+# record; kind, length and angle of the slot)
+upad = json.load(open(os.path.join(sys.argv[6], "ui_script_padprops.json")))
+_pad_lib = open(os.path.join(sys.argv[6], "sample_padprops", "Sample.PcbLib"), "rb").read()
+def _pad_bytes(x, y, hole, shape):
+    return b"".join(v.to_bytes(4, "little") for v in (x, y, x, y, x, y, hole)) + bytes([shape] * 3)
+_pad_slot = bytes([2]) + (433071).to_bytes(4, "little") + bytes([0, 0, 0, 0, 0, 0x80, 0x56, 0x40])
+padprops_saved = [_pad_bytes(236220, 472441, 0, 2) in _pad_lib, _pad_bytes(629921, 472441, 275591, 1) in _pad_lib, _pad_slot in _pad_lib]
+padprops_ok = padprops_saved == [True] * 3 and upad.get("ok") is True and upad.get("steps_done") == upad.get("steps_total")
+sheets_ok = sheets_ok and padprops_ok
+note_sheets("install_test.sh padprops_ok")
+print("padprops", padprops_saved, upad.get("steps_done"), "/", upad.get("steps_total"), file=sys.stderr)
 # QUEUE Q-456: pouredge – the GND pour dragged over the right board edge (40 mm): its copper beyond 40.5 mm is in the
 # Gerber file of the bottom layer, and the script has seen the warning at the output and in Order PCB
 uo456 = json.load(open(os.path.join(sys.argv[6], "ui_script_pouredge.json")))
@@ -1391,6 +1404,14 @@ entrysync_ok = entrysync_saved == [True] * 2 and ues399.get("ok") is True and ue
 sheets_ok = sheets_ok and entrysync_ok
 note_sheets("install_test.sh Q-399 entrysync_ok")
 print("Q-399 entrysync", entrysync_saved, ues399.get("steps_done"), "/", ues399.get("steps_total"), file=sys.stderr)
+# QUEUE Q-493: makepcblib – Make PCB Library: Demo.PcbLib with the two footprints of the board, in the project once
+umf493 = json.load(open(os.path.join(sys.argv[6], "ui_script_makepcblib.json")))
+_mf493 = [open(os.path.join(sys.argv[6], "sample_makepcblib", f), "rb").read() for f in ("Demo.PcbLib", "Demo.PrjPcb")]
+makepcblib_saved = [_mf493[0].count(b"|PATTERN=R0603|"), _mf493[0].count(b"|PATTERN=MH|"), _mf493[1].count(b"DocumentPath=Demo.PcbLib")]
+makepcblib_ok = makepcblib_saved == [1, 1, 1] and umf493.get("ok") is True and umf493.get("steps_done") == umf493.get("steps_total")
+sheets_ok = sheets_ok and makepcblib_ok
+note_sheets("install_test.sh Q-493 makepcblib_ok")
+print("Q-493 makepcblib", makepcblib_saved, umf493.get("steps_done"), "/", umf493.get("steps_total"), file=sys.stderr)
 # QUEUE Q-382: sheetfrom – a sheet symbol made from Child.SchDoc and the sheet Power.SchDoc made from a sheet symbol
 usf382 = json.load(open(os.path.join(sys.argv[6], "ui_script_sheetfrom.json")))
 def _sf382(doc, rec):
@@ -1427,6 +1448,17 @@ wiremode_ok = wiremode_saved == [True] * 3 and uwm17.get("ok") is True and uwm17
 sheets_ok = sheets_ok and wiremode_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and wiremode_ok")
 print("Q-017 wiremode", wiremode_saved, _wm17_auto, file=sys.stderr)
+# QUEUE Q-477: wireend on Child.SchDoc (file units of 10 mil) – the wires ended by a pin end, by another wire and by Esc,
+# two wires joined at their ends
+uwe477 = json.load(open(os.path.join(sys.argv[6], "ui_script_wireend.json")))
+_we477 = open(os.path.join(sys.argv[6], "sample_wireend", "Child.SchDoc"), "rb").read()
+_we477_wires = [_wm17_pts(r.split(b"\x00")[0] + b"|") for r in _we477.split(b"|RECORD=")[1:] if r.startswith(b"27|")]
+_we477_ends = [(w[0], w[-1]) for w in _we477_wires if w]
+wireend_saved = [e in _we477_ends for e in [((400, 300), (300, 340)), ((400, 150), (400, 200)), ((600, 100), (650, 100)), ((600, 150), (700, 150))]] + [len(_we477_wires) == 6]
+wireend_ok = wireend_saved == [True] * 5 and uwe477.get("ok") is True and uwe477.get("steps_done") == uwe477.get("steps_total")
+sheets_ok = sheets_ok and wireend_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and wireend_ok")
+print("Q-477 wireend", wireend_saved, _we477_ends, file=sys.stderr)
 # QUEUE Q-018: auto-junctions with Break Wires At Autojunctions on Top.SchDoc (file units of 10 mil) – stub B's junction
 # (no Locked key) cut the SIG wire, stub A was deleted with its junction and the halves joined again
 uaj18 = json.load(open(os.path.join(sys.argv[6], "ui_script_autojunc.json")))
@@ -1755,6 +1787,14 @@ pastespec_ok = pastespec_saved == [True] * 5 and ups22.get("ok") is True and ups
 sheets_ok = sheets_ok and pastespec_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and pastespec_ok")
 print("Q-022 pastespec", pastespec_saved, file=sys.stderr)
+# QUEUE Q-506: Paste Array - three copies of R1 in a line and four in a circle are in the saved board, each one once
+upa506 = json.load(open(os.path.join(sys.argv[6], "ui_script_pastearray.json")))
+_pa506 = open(os.path.join(sys.argv[6], "sample_pastearray", "Demo.PcbDoc"), "rb").read()
+pastearray_saved = [_pa506.count(b"PATTERN=R0603") == 8] + [_pa506.count(b"SOURCEDESIGNATOR=R%d|" % n) == 1 for n in range(1, 9)]
+pastearray_ok = pastearray_saved == [True] * 9 and upa506.get("ok") is True and upa506.get("steps_done") == upa506.get("steps_total")
+sheets_ok = sheets_ok and pastearray_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and pastearray_ok")
+print("Q-506 pastearray", pastearray_saved, file=sys.stderr)
 # QUEUE Q-059: Paste Special › Add to component class put R1's copy R2 into the sample's class Passives (members
 # M0=R1, M1=R2); the track with net SIG pasted into a new board with Keep net name created the net SIG there
 upc = json.load(open(os.path.join(sys.argv[6], "ui_script_pasteclass.json")))
@@ -1964,6 +2004,22 @@ q052_ok = drcmore_report == [True] * 11 and uq52.get("ok") is True and uq52.get(
 sheets_ok = sheets_ok and q052_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q052_ok")
 print("Q-052 drcmore", uq52.get("ok"), uq52.get("steps_done"), "/", uq52.get("steps_total"), drcmore_report, file=sys.stderr)
+# QUEUE Q-518 deletepad: 6 of the 7 pads are saved, each with its GUID (the via has one, too) and its unique id
+udp = json.load(open(os.path.join(sys.argv[6], "ui_script_deletepad.json")))
+_dpf = os.path.join(sys.argv[6], "sample_deletepad", "PadLists", "PadLists.PcbDoc")
+deletepad_saved = [int.from_bytes(_cfb_stream(_dpf, f"{s}/Header")[:4], "little") for s in ("Pads6", "PrimitiveGuids", "UniqueIDPrimitiveInformation")] if os.path.isfile(_dpf) else []
+deletepad_ok = udp.get("ok") is True and udp.get("steps_done") == udp.get("steps_total") and deletepad_saved == [6, 7, 6]
+print("Q-518 deletepad", udp.get("ok"), f'{udp.get("steps_done")}/{udp.get("steps_total")}', "saved pads, guids, ids", deletepad_saved, file=sys.stderr)
+sheets_ok = sheets_ok and deletepad_ok
+note_sheets("deletepad: the ui-script or the number of saved pads and entries")
+# deletepart: R1 goes with its two pads, 1 of 2 components and 5 of 7 pads are saved
+udt = json.load(open(os.path.join(sys.argv[6], "ui_script_deletepart.json")))
+_dtf = os.path.join(sys.argv[6], "sample_deletepart", "PadLists", "PadLists.PcbDoc")
+deletepart_saved = [int.from_bytes(_cfb_stream(_dtf, f"{s}/Header")[:4], "little") for s in ("Components6", "Pads6", "PrimitiveGuids", "UniqueIDPrimitiveInformation")] if os.path.isfile(_dtf) else []
+deletepart_ok = udt.get("ok") is True and udt.get("steps_done") == udt.get("steps_total") and deletepart_saved == [1, 5, 6, 5]
+print("deletepart", udt.get("ok"), f'{udt.get("steps_done")}/{udt.get("steps_total")}', "saved components, pads, guids, ids", deletepart_saved, file=sys.stderr)
+sheets_ok = sheets_ok and deletepart_ok
+note_sheets("deletepart: the ui-script or the number of saved components, pads and entries")
 # QUEUE Q-431: angleneck – Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
 uq431 = json.load(open(os.path.join(sys.argv[6], "ui_script_angleneck.json")))
 _q431 = _cfb_stream(os.path.join(sys.argv[6], "sample_angleneck", "Demo.PcbDoc"), "Rules6/Data").decode("latin1")
@@ -2702,6 +2758,16 @@ q410_ok = parammgr_saved == [True] * 4 and uq410.get("ok") is True and uq410.get
 sheets_ok = sheets_ok and q410_ok
 note_sheets("install_test.sh Q-410 q410_ok")
 print("Q-410 parammgr", parammgr_saved, f'{uq410.get("steps_done")}/{uq410.get("steps_total")}', file=sys.stderr)
+# footprints – Properties of three selected parts gave them one footprint, a cell of the Parameter Manager changed the
+# one of R3: two models R0805 and one R0603, each still the current PCB model of its part
+ufps = json.load(open(os.path.join(sys.argv[6], "ui_script_footprints.json")))
+_fps = [m.group().decode("latin-1") + "|" for m in _re.finditer(rb"\|RECORD=45\|[^\x00]*", open(os.path.join(sys.argv[6], "sample_footprints", "Child.SchDoc"), "rb").read())]
+footprints_saved = [len(_fps) == 3, sum("|ModelName=R0805|" in x for x in _fps) == 2, sum("|ModelName=R0603|" in x for x in _fps) == 1,
+                    all("|ModelType=PCBLIB|" in x and "|IsCurrent=T|" in x for x in _fps)]
+fps_ok = footprints_saved == [True] * 4 and ufps.get("ok") is True and ufps.get("steps_done") == ufps.get("steps_total")
+sheets_ok = sheets_ok and fps_ok
+note_sheets("install_test.sh footprints fps_ok")
+print("footprints", footprints_saved, f'{ufps.get("steps_done")}/{ufps.get("steps_total")}', file=sys.stderr)
 # QUEUE Q-492: libupdate – Tools › Update From Libraries… gave R1 the body and the pins of the library component; the part
 # itself (place, unique ID, designator, Comment) is as it was
 uq492 = json.load(open(os.path.join(sys.argv[6], "ui_script_libupdate.json")))
@@ -3725,15 +3791,15 @@ print("Q-442 prjend", q442_ok, uq442.get("steps_done"), "/", uq442.get("steps_to
 sheets_ok = sheets_ok and q442_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and q442_ok")
 # QUEUE Q-390: netscope – the chosen Net Identifier Scope, Power Port Names and Higher Level Names Take
-# Priority and Append Sheet Numbers are one line each in [Design], Allow Ports to Name Nets is off there; every other line of the project file is as in the fresh sample
+# Priority and Append Sheet Numbers are one line each in [Design], Allow Ports to Name Nets is off and Allow Single Pin Nets on there; every other line of the project file is as in the fresh sample
 uq390 = json.load(open(os.path.join(sys.argv[6], "ui_script_netscope.json")))
 _q390 = open(os.path.join(sys.argv[6], "sample_netscope", "Demo.PrjPcb"), "rb").read()
 _q390_was = open(os.path.join(sys.argv[6], "sample_fresh", "Demo.PrjPcb"), "rb").read()
 _q390_design = _q390.split(b"[Design]\r\n", 1)[-1].split(b"\r\n[")[0].split(b"\r\n")
-_q390_saved = [all(x in _q390_design for x in (b"HierarchyMode=1", b"AllowPortNetNames=0", b"PowerPortNamesTakePriority=1", b"NameNetsHierarchically=1", b"AppendSheetNumberToLocalNets=1")),
+_q390_saved = [all(x in _q390_design for x in (b"HierarchyMode=1", b"AllowPortNetNames=0", b"PowerPortNamesTakePriority=1", b"NameNetsHierarchically=1", b"AppendSheetNumberToLocalNets=1", b"NetlistSinglePinNets=1")),
                _q390.replace(b"HierarchyMode=1\r\n", b"", 1).replace(b"PowerPortNamesTakePriority=1\r\n", b"", 1).replace(b"NameNetsHierarchically=1\r\n", b"", 1)
                .replace(b"AppendSheetNumberToLocalNets=1\r\n", b"", 1)
-               .replace(b"AllowPortNetNames=0", b"AllowPortNetNames=1", 1) == _q390_was]
+               .replace(b"AllowPortNetNames=0", b"AllowPortNetNames=1", 1).replace(b"NetlistSinglePinNets=1", b"NetlistSinglePinNets=0", 1) == _q390_was]
 q390_ok = uq390.get("ok") is True and uq390.get("steps_done") == uq390.get("steps_total") and _q390_saved == [True] * 2
 print("Q-390 netscope", q390_ok, uq390.get("steps_done"), "/", uq390.get("steps_total"), "saved", _q390_saved, file=sys.stderr)
 sheets_ok = sheets_ok and q390_ok
@@ -3907,6 +3973,12 @@ toolwin_ok = utw.get("ok") is True and utw.get("steps_done") == utw.get("steps_t
 print("Q-232 toolwin", toolwin_ok, utw.get("steps_done"), "/", utw.get("steps_total"), file=sys.stderr)
 sheets_ok = sheets_ok and toolwin_ok
 note_sheets("install_test.sh sheets_ok = sheets_ok and toolwin_ok")
+# toolwinsize – native tool windows keep their size and their buttons (Place Part after OK, Annotate and its change order)
+utws = json.load(open(os.path.join(sys.argv[6], "ui_script_toolwinsize.json")))
+toolwinsize_ok = utws.get("ok") is True and utws.get("steps_done") == utws.get("steps_total")
+print("toolwinsize", toolwinsize_ok, utws.get("steps_done"), "/", utws.get("steps_total"), file=sys.stderr)
+sheets_ok = sheets_ok and toolwinsize_ok
+note_sheets("install_test.sh sheets_ok = sheets_ok and toolwinsize_ok")
 # QUEUE Q-216 ph2: hlnew – a harness library made in the installed app by keyboard (File › New › Harness Library…,
 # four rows, Ctrl+S, Undo of a further row, Esc in a cell, Ctrl+F4, reopened): Syn.TrHlib in the sample folder equals the
 # expected text once its 9 IDs (library, 4 rows, the family in 3 rows, the contact in the housing) are masked (sha256)

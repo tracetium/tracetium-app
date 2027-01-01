@@ -2937,21 +2937,24 @@ fn delete_objects(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             .ok_or_else(|| failed("board not loaded"))?;
         let bids = board_ids(&ed.board, &ids)?;
         let del = ed.deletable(&bids);
+        if let Some(why) = ed.pads_kept(&bids).filter(|_| del.is_empty()) {
+            return Err(ToolError::new(
+                "invalid",
+                format!("Pads and components stay on this board: {why}"),
+            ));
+        }
         if del.is_empty() {
             return Err(ToolError::new(
                 "invalid",
                 "None of these objects can be deleted in the board editor (free tracks, arcs, vias, free pads, \
-                 fills, strings, copper regions and polygon pours can; components and their parts cannot)",
+                 fills, strings, copper regions, polygon pours and components can; a part of a component cannot)",
             ));
         }
         ed.delete(&bids, "Delete");
         undo = ed.undo_label().unwrap_or_default().to_string();
-        deleted = del.iter().map(|i| i.0).collect();
-        kept = ids
-            .iter()
-            .copied()
-            .filter(|i| !deleted.contains(i))
-            .collect();
+        // a part named beside its component is gone with it
+        (kept, deleted) =
+            (ids.iter().copied()).partition(|i| ed.board.kind_of(tr_model::ObjectId(*i)).is_some());
         p.board_selection.remove(&doc);
     }
     ok(
@@ -6525,6 +6528,7 @@ fn project_options_json(s: &tr_ui::projopts::Settings) -> Value {
         "power_port_names_take_priority": s.power_names_first,
         "higher_level_names_take_priority": s.higher_level_first,
         "append_sheet_numbers_to_local_nets": s.sheet_numbers,
+        "allow_single_pin_nets": s.single_pin_nets,
         "differential_pair_suffixes": suffixes,
         "built_in_differential_pair_suffixes": {"positive": "_P", "negative": "_N"},
         "connection_matrix": matrix_json(s),
@@ -6786,6 +6790,7 @@ fn set_project_options(app: &mut TracetiumApp, args: &Value) -> ToolResult {
             "append_sheet_numbers_to_local_nets",
             &mut w.now.sheet_numbers,
         ),
+        ("allow_single_pin_nets", &mut w.now.single_pin_nets),
     ] {
         if let Some(on) = args.get(key).and_then(Value::as_bool) {
             *slot = on;

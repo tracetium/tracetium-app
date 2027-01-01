@@ -630,16 +630,17 @@ fn a_part_is_added_without_a_library_while_the_last_component_goes() {
             .unique_id,
         "\\CHILDSHT\\UID___R9"
     );
-    // a part whose only footprint source on the board is a component the same list removes cannot be written:
-    // the save refuses by the name of the part and the file stays (a library with the footprint is needed)
-    let template = std::fs::read(&path).unwrap();
-    let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
+    // a part whose only footprint source on the board is a component that the same list removes: it is written from
+    // that component before the component goes
     let d3 = design(vec![part(
         "R6",
         "R0603",
         "6k",
         &[("1", Some("SIG")), ("2", Some("GND"))],
     )]);
+    let template = std::fs::read(&path).unwrap();
+    let (board, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
+    let pads = |b: &Board, d: &str| b.pads_of(b.component_by_designator(d).unwrap().id).count();
     let mut list = tr_conn::sync::diff(&d3, &board, &tr_conn::sync::SyncOptions::default());
     for c in &mut list.changes {
         c.enabled = true;
@@ -655,11 +656,27 @@ fn a_part_is_added_without_a_library_while_the_last_component_goes() {
         },
         &tr_conn::sync::Placement::default(),
     );
-    let e = tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &template, &path)
-        .unwrap_err()
-        .to_string();
-    assert!(e.contains("added component R6"), "{e}");
-    assert_eq!(std::fs::read(&path).unwrap(), template);
+    tr_io_refeda::pcbwrite::write_pcbdoc(&b.build(), &template, &path).unwrap();
+    let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
+    let left = tr_conn::sync::diff(&d3, &back, &tr_conn::sync::SyncOptions::default());
+    assert!(left.changes.is_empty(), "{:?}", left.changes);
+    let r6 = back.component_by_designator("R6").unwrap();
+    assert_eq!(
+        (r6.footprint.as_str(), r6.comment.as_str()),
+        ("R0603", "6k")
+    );
+    assert_eq!(
+        r6.source.as_ref().unwrap().unique_id,
+        "\\CHILDSHT\\UID___R6"
+    );
+    assert_eq!(pads(&back, "R6"), pads(&board, "R9"));
+    for gone in ["R1", "R5", "R9"] {
+        assert!(back.component_by_designator(gone).is_none(), "{gone}");
+    }
+    assert_eq!(
+        back.components().len(),
+        header(&path, "Components6") as usize
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

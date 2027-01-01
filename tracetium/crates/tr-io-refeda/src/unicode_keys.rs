@@ -17,14 +17,14 @@ const MARK: &str = "UNICODE";
 const PREFIX: &str = "UNICODE__";
 
 /// The text of a comma list of UTF-16 codes; `None` when it is not one or holds a NUL (which would end the record).
-fn decode(codes: &str) -> Option<String> {
+pub(crate) fn decode(codes: &str) -> Option<String> {
     let units: Vec<u16> = (codes.split(','))
         .map(|n| n.trim().parse::<u16>().ok().filter(|n| *n != 0))
         .collect::<Option<_>>()?;
     String::from_utf16(&units).ok()
 }
 
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     let codes: Vec<String> = text.encode_utf16().map(|u| u.to_string()).collect();
     codes.join(",")
 }
@@ -203,6 +203,32 @@ pub(crate) fn place_of_new_key(text: &[u8]) -> usize {
         return end - close.len();
     }
     end
+}
+
+/// The records of a stream of text records.
+pub(crate) fn text_records(data: &[u8]) -> Vec<Props> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= data.len() {
+        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        let end = (i + 4).saturating_add(n).min(data.len());
+        out.push(props(&data[i + 4..end]));
+        i = end;
+    }
+    out
+}
+
+/// [`text_records`] borrowed from `data`, for streams whose records are only looked up.
+pub(crate) fn text_views(data: &[u8]) -> Vec<PropsView<'_>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= data.len() {
+        let n = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+        let end = (i + 4).saturating_add(n).min(data.len());
+        out.push(view(&data[i + 4..end]));
+        i = end;
+    }
+    out
 }
 
 #[cfg(test)]

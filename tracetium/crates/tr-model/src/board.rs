@@ -981,7 +981,7 @@ impl Board {
     }
     fn expansion(&self, pad: &Pad, e: Expansion, mask: bool) -> Option<Coord> {
         match e {
-            Expansion::Manual(v) => return Some(v),
+            Expansion::Manual(v) | Expansion::FromHole(v) => return Some(v),
             Expansion::None => return None,
             Expansion::FromRules => {}
         }
@@ -1022,7 +1022,8 @@ impl Board {
     /// [`Board::mask_expansion`], but rules scoped to a layer (`OnLayer(..)`, `Scope::Layer`) are evaluated with that
     /// side – a rule matches when its layer is the side's solder-mask layer OR the side's outer copper layer (the
     /// reference tool accepts both spellings; which one its own rules use is UNVERIFIED). The caller decides whether
-    /// the pad has an opening on that side at all (an SMD pad on top has none on the bottom).
+    /// the pad has an opening on that side at all (an SMD pad on top has none on the bottom). What grows by the value
+    /// is the pad or its hole: draw and measure with [`Board::pad_mask_opening`].
     pub fn mask_expansion_on(&self, pad: &Pad, side: Side) -> Option<Coord> {
         let comp = pad
             .component
@@ -1072,7 +1073,7 @@ impl Board {
         kind: &str,
     ) -> Option<Coord> {
         match e {
-            Expansion::Manual(v) => return Some(v),
+            Expansion::Manual(v) | Expansion::FromHole(v) => return Some(v),
             Expansion::None => return None,
             Expansion::FromRules => {}
         }
@@ -2349,6 +2350,55 @@ impl BoardBuilder {
             self.b.footprint_records.0.insert(c, r);
         }
     }
+    /// Puts component `c` of `from` back with everything it owned there, under the same ids. This board was made from
+    /// `from`, so nothing else has these ids. A net that this board has no more becomes no net.
+    pub fn put_back_component(&mut self, from: &Board, c: ComponentId) {
+        let Some(comp) = from.components.get(c) else {
+            return;
+        };
+        if self.b.components.get(c).is_some() {
+            return;
+        }
+        let kinds = &mut self.b.kinds;
+        kinds.insert(c.0, ObjKind::Component);
+        self.journal
+            .push(Change::Added(c.into(), ObjKind::Component));
+        self.b.components.insert(comp.clone());
+        let pads: Vec<PadId> = (from.pads.iter())
+            .filter(|p| p.component == Some(c))
+            .map(|p| p.id)
+            .collect();
+        macro_rules! back {
+            ($s:ident, $kind:ident, $own:expr $(, $net:ident)?) => {
+                for o in from.$s.iter().filter($own) {
+                    #[allow(unused_mut)]
+                    let mut o = o.clone();
+                    $(o.$net = o.$net.filter(|n| self.b.nets.get(*n).is_some());)?
+                    self.b.kinds.insert(o.id.0, ObjKind::$kind);
+                    self.journal
+                        .push(Change::Added(o.id.into(), ObjKind::$kind));
+                    self.b.$s.insert(o);
+                }
+            };
+        }
+        back!(pads, Pad, |o| o.component == Some(c), net);
+        back!(tracks, Track, |o| o.component == Some(c), net);
+        back!(arcs, Arc, |o| o.component == Some(c), net);
+        back!(vias, Via, |o| o.component == Some(c), net);
+        back!(fills, Fill, |o| o.component == Some(c), net);
+        back!(
+            regions,
+            Region,
+            |o| o.component == Some(c) || o.pad.is_some_and(|p| pads.contains(&p)),
+            net
+        );
+        back!(texts, Text, |o| o.component == Some(c));
+        back!(keepouts, Keepout, |o| o.component == Some(c));
+        back!(bodies, Body, |o| o.component == Some(c));
+        let placed = from.hand_placed_strings.iter();
+        let placed = placed.filter(|t| from.texts.get(**t).and_then(|t| t.component) == Some(c));
+        self.b.hand_placed_strings.extend(placed.copied());
+    }
     /// Add a copy of component `comp` with copies of `parts` (UX baseline gap 7b – component paste): new IDs (the
     /// component first, then the parts kind by kind in the given order), every part owned by the new component, a
     /// region's custom-pad link (`Region::pad`) moved onto the copy of that pad (a link to a pad outside `parts` is
@@ -2775,7 +2825,16 @@ impl BoardBuilder {
                     self.remove(ObjectId(o));
                 }
             }
-            ObjKind::Pad => drop(b.pads.remove(PadId(raw))),
+            ObjKind::Pad => {
+                let p = PadId(raw);
+                b.pads.remove(p);
+                // the regions of its custom shape go with it (Q-518)
+                let shape = b.regions.iter().filter(|r| r.pad == Some(p));
+                let shape: Vec<RegionId> = shape.map(|r| r.id).collect();
+                for r in shape {
+                    self.remove(r);
+                }
+            }
             ObjKind::Track => drop(b.tracks.remove(TrackId(raw))),
             ObjKind::Arc => drop(b.arcs.remove(ArcId(raw))),
             ObjKind::Via => drop(b.vias.remove(ViaId(raw))),

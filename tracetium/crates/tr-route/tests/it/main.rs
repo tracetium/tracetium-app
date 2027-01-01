@@ -14,6 +14,7 @@ mod gloss_pair_stable;
 mod gloss_q102;
 mod gloss_q142;
 mod hug_rq129;
+mod keepout_kinds;
 mod keepout_prims;
 mod kind_tables;
 mod lookahead;

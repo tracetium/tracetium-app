@@ -10,10 +10,7 @@ use crate::region_segments::region_shape;
 use crate::{dim_edit, BoardRefPick, BoardStamp};
 use tr_edit::{BoardClip, BoardEditor};
 use tr_model::units::Point;
-use tr_model::{
-    Board, BoardBuilder, Component, ComponentParts, Contour, Layer, ObjKind, ObjectId, PrimFlags,
-    Side, Track, TrackId,
-};
+use tr_model::{Board, BoardBuilder, Component, ComponentParts, Contour, Layer, ObjectId, Side};
 
 impl BoardRefPick {
     /// The command as the user started it.
@@ -39,7 +36,7 @@ pub(crate) struct Can {
 }
 
 impl Can {
-    /// Free objects and free dimensions can be copied and cut, components only copied (as with plain Copy / Cut).
+    /// Free objects, free dimensions and components can be copied and cut (as with plain Copy / Cut).
     pub(crate) fn of(ed: &BoardEditor, sel: &[ObjectId], dims: &[usize]) -> Can {
         let b = &ed.board;
         let cut = !ed.cuttable(sel).is_empty()
@@ -47,28 +44,20 @@ impl Can {
                 !b.dimension_is_associative(k)
                     && (b.dimension_record(k).is_some() || b.dimension_file_record(k).is_some())
             });
-        let part = |id: &ObjectId| b.kind_of(*id) == Some(ObjKind::Component);
-        Can {
-            copy: cut || sel.iter().any(part),
-            cut,
-        }
+        Can { copy: cut, cut }
     }
 }
 
 /// The two menu items; `Some(cut)` when one was clicked.
 pub(crate) fn menu_items(ui: &mut egui::Ui, can: Can) -> Option<bool> {
     let mut picked = None;
-    let no_cut = if can.copy {
-        "Components are copied, not cut – use Copy With Reference"
-    } else {
-        "Select objects on the board first"
-    };
+    let none = "Select objects on the board first";
     for (label, cut, on, why, hover) in [
         (
             "Cut With Reference",
             true,
             can.cut,
-            no_cut,
+            none,
             "Click the point that sits exactly on the cursor when you paste; the objects are removed after the click",
         ),
         (
@@ -262,11 +251,7 @@ fn turn_part(
 fn turn_free(clip: &mut BoardClip, board: &Board, c: Point, t: Turn) {
     let parts = ComponentParts {
         pads: clip.pads.iter().map(|x| x.0.clone()).collect(),
-        tracks: clip
-            .tracks
-            .iter()
-            .map(|&(layer, start, end, width, _)| free_track(layer, start, end, width))
-            .collect(),
+        tracks: clip.tracks.iter().map(|x| x.0.clone()).collect(),
         arcs: clip.arcs.iter().map(|x| x.0.clone()).collect(),
         fills: clip.fills.iter().map(|x| x.0.clone()).collect(),
         regions: clip.regions.iter().map(|x| x.0.clone()).collect(),
@@ -283,8 +268,9 @@ fn turn_free(clip: &mut BoardClip, board: &Board, c: Point, t: Turn) {
         return;
     };
     let new = turn_part(&holder, &parts, board, c, t).1;
-    for (x, n) in clip.tracks.iter_mut().zip(new.tracks) {
-        (x.0, x.1, x.2) = (n.layer, n.start, n.end);
+    for (x, mut n) in clip.tracks.iter_mut().zip(new.tracks) {
+        n.component = None;
+        x.0 = n;
     }
     for (x, mut n) in clip.arcs.iter_mut().zip(new.arcs) {
         n.component = None;
@@ -315,21 +301,6 @@ fn turn_free(clip: &mut BoardClip, board: &Board, c: Point, t: Turn) {
         n.shape = region_shape(&n.shape.outer, &n.shape.holes).0;
         n.component = None;
         x.0 = n;
-    }
-}
-
-fn free_track(layer: Layer, start: Point, end: Point, width: i64) -> Track {
-    Track {
-        id: TrackId(0),
-        layer,
-        start,
-        end,
-        width,
-        net: None,
-        component: None,
-        flags: PrimFlags::default(),
-        union_index: 0,
-        pour: None,
     }
 }
 
@@ -399,7 +370,12 @@ mod tests {
     }
 
     fn assert_same(a: &BoardClip, b: &BoardClip) {
-        assert_eq!(a.tracks, b.tracks);
+        let track = |c: &BoardClip| {
+            let (t, net) = &c.tracks[0];
+            (t.layer, t.start, t.end, t.width, net.clone())
+        };
+        assert_eq!(a.tracks.len(), b.tracks.len());
+        assert_eq!(track(a), track(b));
         let fill = |c: &BoardClip| {
             let f = &c.fills[0].0;
             (f.corner1, f.corner2, f.rotation, f.layer)
@@ -450,10 +426,10 @@ mod tests {
         let p = Point::mil;
         assert_eq!(t.anchor, c.anchor);
         assert_eq!(
-            (t.tracks[0].1, t.tracks[0].2),
+            (t.tracks[0].0.start, t.tracks[0].0.end),
             (p(30.0, 110.0), p(-20.0, 310.0))
         );
-        assert_eq!(t.tracks[0].4.as_deref(), Some("GND"), "the net name stays");
+        assert_eq!(t.tracks[0].1.as_deref(), Some("GND"), "the net name stays");
         assert_eq!(t.arcs[0].0.center, p(-170.0, 10.0));
         assert_eq!(
             (t.arcs[0].0.start_angle, t.arcs[0].0.end_angle),
@@ -496,9 +472,9 @@ mod tests {
         let (ed, c) = clip();
         let t = turned(&c, &ed.board, Turn::Flip).unwrap();
         let (p, bottom) = (Point::mil, Layer::Copper(3));
-        assert_eq!(t.tracks[0].0, bottom);
+        assert_eq!(t.tracks[0].0.layer, bottom);
         assert_eq!(
-            (t.tracks[0].1, t.tracks[0].2),
+            (t.tracks[0].0.start, t.tracks[0].0.end),
             (p(-80.0, 0.0), p(-280.0, 50.0))
         );
         assert_eq!(
@@ -561,7 +537,7 @@ mod tests {
         let clip = BoardEditor::new(b.build()).copy(&ids);
         let two = BoardBuilder::new(2, mil(62.0)).build();
         let once = all(&clip, &two, &[Turn::Flip]);
-        let layers = |c: &BoardClip| (c.tracks[0].0, c.fills[0].0.layer);
+        let layers = |c: &BoardClip| (c.tracks[0].0.layer, c.fills[0].0.layer);
         assert_eq!(layers(&once), (Layer::Copper(0), Layer::Copper(0)));
         let twice = all(&clip, &two, &[Turn::Flip, Turn::Flip]);
         assert_eq!(layers(&twice), (Layer::Copper(1), Layer::Copper(1)));

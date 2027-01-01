@@ -216,6 +216,12 @@ impl BoardConnections {
         }
     }
 
+    /// The board was read again after a save: the highlighted nets have other ids.
+    pub(crate) fn follow_new_ids(&mut self, ids: &crate::new_ids::NewIds) {
+        self.highlight = self.highlight.iter().filter_map(|n| ids.net(*n)).collect();
+        self.hl_scene = None;
+    }
+
     fn rebuild(&mut self, ed: &tr_edit::BoardEditor) {
         let fresh = BoardConnections::new(ed);
         self.geom = fresh.geom;
@@ -888,7 +894,8 @@ pub fn copper_under(
         .or_else(|| pad(None))
         .or_else(|| {
             tr_render::board_pick::pick_board_where(board, at, tol, visible, &|id| {
-                has(id) && board.kind_of(id) != Some(ObjKind::Polygon)
+                // a string over the copper is not part of a connection
+                has(id) && !matches!(board.kind_of(id), Some(ObjKind::Polygon | ObjKind::Text))
             })
         })
 }

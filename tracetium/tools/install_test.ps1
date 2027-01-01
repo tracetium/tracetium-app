@@ -1646,6 +1646,25 @@ $fpuSaved = $fpuText.Contains('|MODEL.NAME=box.step|')
 $fpupdateOk = $fpuSaved -and ($ufpu.ok -eq $true) -and ($ufpu.steps_done -eq $ufpu.steps_total)
 $sheetsOk = $sheetsOk -and $fpupdateOk; Note-Sheets 'install_test.ps1 fpupdateOk'
 Write-Host "fpupdate saved=$fpuSaved $($ufpu.steps_done) / $($ufpu.steps_total)"
+# padprops - Properties of a pad: the saved Sample.PcbLib has the rectangular surface pad 0.6 x 1.2 mm without a hole and
+# the through-hole pad 1.6 x 1.2 mm with a slot of 0.7 x 1.1 mm at 90 degrees (sizes of the three layers, hole, shapes in the pad
+# record; kind, length and angle of the slot)
+$upad = Read-Json (Join-Path $Out "ui_script_padprops.json")
+$padLatin = [System.Text.Encoding]::GetEncoding(28591)
+$padLib = $padLatin.GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_padprops") "Sample.PcbLib")))
+function Get-PadText([int]$X, [int]$Y, [int]$Hole, [int]$Shape) {
+    $b = New-Object System.Collections.Generic.List[byte]
+    foreach ($v in @($X, $Y, $X, $Y, $X, $Y, $Hole)) { $b.AddRange([System.BitConverter]::GetBytes($v)) }
+    foreach ($i in 1..3) { $b.Add([byte]$Shape) }
+    $padLatin.GetString($b.ToArray())
+}
+$padSmd = $padLib.IndexOf((Get-PadText 236220 472441 0 2), [System.StringComparison]::Ordinal) -ge 0
+$padHole = $padLib.IndexOf((Get-PadText 629921 472441 275591 1), [System.StringComparison]::Ordinal) -ge 0
+$slotText = $padLatin.GetString([byte[]](@(2) + [System.BitConverter]::GetBytes([int]433071) + [System.BitConverter]::GetBytes([double]90)))
+$padSlot = $padLib.IndexOf($slotText, [System.StringComparison]::Ordinal) -ge 0
+$padpropsOk = $padSmd -and $padHole -and $padSlot -and ($upad.ok -eq $true) -and ($upad.steps_done -eq $upad.steps_total)
+$sheetsOk = $sheetsOk -and $padpropsOk; Note-Sheets 'install_test.ps1 padpropsOk'
+Write-Host "padprops smd=$padSmd hole=$padHole slot=$padSlot $($upad.steps_done) / $($upad.steps_total)"
 # QUEUE Q-456: pouredge - the GND pour dragged over the right board edge (40 mm): its copper beyond 40.5 mm is in the
 # Gerber file of the bottom layer, and the script has seen the warning at the output and in Order PCB
 $uo456 = Read-Json (Join-Path $Out "ui_script_pouredge.json")
@@ -1865,6 +1884,16 @@ $es399Saved = ((Get-Es399 "Child.SchDoc" "18|") -eq "IN_POS 1,LIN_TX 2,SIG 3") -
 $entrysyncOk = $es399Saved -and ($ues399.ok -eq $true) -and ($ues399.steps_done -eq $ues399.steps_total)
 $sheetsOk = $sheetsOk -and $entrysyncOk; Note-Sheets 'install_test.ps1 Q-399 entrysyncOk'
 Write-Host "Q-399 entrysync saved=$es399Saved $($ues399.steps_done) / $($ues399.steps_total)"
+# QUEUE Q-493: makepcblib - Make PCB Library: Demo.PcbLib with the two footprints of the board, in the project once
+$umf493 = Read-Json (Join-Path $Out "ui_script_makepcblib.json")
+function Get-Mf493([string]$file, [string]$text) {
+    $t = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_makepcblib") $file)))
+    return [regex]::Matches($t, [regex]::Escape($text)).Count
+}
+$mf493Saved = "$(Get-Mf493 'Demo.PcbLib' '|PATTERN=R0603|') $(Get-Mf493 'Demo.PcbLib' '|PATTERN=MH|') $(Get-Mf493 'Demo.PrjPcb' 'DocumentPath=Demo.PcbLib')"
+$makepcblibOk = ($mf493Saved -eq "1 1 1") -and ($umf493.ok -eq $true) -and ($umf493.steps_done -eq $umf493.steps_total)
+$sheetsOk = $sheetsOk -and $makepcblibOk; Note-Sheets 'install_test.ps1 Q-493 makepcblibOk'
+Write-Host "Q-493 makepcblib saved=$mf493Saved $($umf493.steps_done) / $($umf493.steps_total)"
 # QUEUE Q-382: sheetfrom - a sheet symbol made from Child.SchDoc and the sheet Power.SchDoc made from a sheet symbol
 $usf382 = Read-Json (Join-Path $Out "ui_script_sheetfrom.json")
 function Get-Sf382([string]$doc, [string]$rec) {
@@ -1935,6 +1964,29 @@ foreach ($wm17W in $wm17Wires) {
 $wiremodeOk = $wm17Diag -and $wm17Any -and $wm17Auto -and ($uwm17.ok -eq $true) -and ($uwm17.steps_done -eq $uwm17.steps_total)
 $sheetsOk = $sheetsOk -and $wiremodeOk; Note-Sheets 'install_test.ps1:1046 $sheetsOk = $sheetsOk -and $wiremodeOk'
 Write-Host "Q-017 wiremode $wm17Diag $wm17Any $wm17Auto"
+# QUEUE Q-477: wireend on Child.SchDoc (file units of 10 mil) - the wires ended by a pin end, by another wire and by Esc,
+# two wires joined at their ends
+$uwe477 = Read-Json (Join-Path $Out "ui_script_wireend.json")
+$we477Text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_wireend") "Child.SchDoc")))
+$we477Ends = @()
+foreach ($we477R in ($we477Text -split "\|RECORD=" | Select-Object -Skip 1)) {
+    $we477Rec = (($we477R -split [char]0)[0]) + "|"
+    if (-not $we477Rec.StartsWith("27|")) { continue }
+    $we477N = 0
+    if ($we477Rec -match "(?i)\|LocationCount=(\d+)\|") { $we477N = [int]$Matches[1] }
+    $we477P = @()
+    foreach ($we477I in 1, $we477N) {
+        $we477X = 0; $we477Y = 0
+        if ($we477Rec -match "(?i)\|X$we477I=(\d+)\|") { $we477X = [int]$Matches[1] }
+        if ($we477Rec -match "(?i)\|Y$we477I=(\d+)\|") { $we477Y = [int]$Matches[1] }
+        $we477P += "$we477X,$we477Y"
+    }
+    $we477Ends += ($we477P -join ";")
+}
+$we477Saved = ($we477Ends -contains "400,300;300,340") -and ($we477Ends -contains "400,150;400,200") -and ($we477Ends -contains "600,100;650,100") -and ($we477Ends -contains "600,150;700,150") -and ($we477Ends.Count -eq 6)
+$wireendOk = $we477Saved -and ($uwe477.ok -eq $true) -and ($uwe477.steps_done -eq $uwe477.steps_total)
+$sheetsOk = $sheetsOk -and $wireendOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $wireendOk'
+Write-Host "Q-477 wireend $we477Saved $($we477Ends -join ' | ')"
 # QUEUE Q-018: auto-junctions with Break Wires At Autojunctions on Top.SchDoc (file units of 10 mil) - stub B's junction
 # (no Locked key) cut the SIG wire, stub A was deleted with its junction and the halves joined again
 $uaj18F = Join-Path $Out "ui_script_autojunc.json"
@@ -2443,6 +2495,13 @@ $ps22Text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllByt
 $pastespecOk = (([regex]::Matches($ps22Text, "PATTERN=R0603")).Count -eq 5) -and (([regex]::Matches($ps22Text, "SOURCEDESIGNATOR=R1\|")).Count -eq 2) -and $ps22Text.Contains("SOURCEDESIGNATOR=R2|") -and $ps22Text.Contains("SOURCEDESIGNATOR=R3|") -and $ps22Text.Contains("SOURCEDESIGNATOR=R4|")
 $sheetsOk = $sheetsOk -and ($ups22.ok -eq $true) -and ($ups22.steps_done -eq $ups22.steps_total) -and $pastespecOk; Note-Sheets 'install_test.ps1:1503 $sheetsOk = $sheetsOk -and ($ups22.ok -eq $true) -and ($ups22.steps_done -eq $ups22.steps_total) -and $pastesp'
 Write-Host "Q-022 pastespec $pastespecOk"
+# QUEUE Q-506: Paste Array - three copies of R1 in a line and four in a circle are in the saved board, each one once
+$upa506 = Read-Json (Join-Path $Out "ui_script_pastearray.json")
+$pa506Text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_pastearray") "Demo.PcbDoc")))
+$pastearrayOk = ([regex]::Matches($pa506Text, "PATTERN=R0603")).Count -eq 8
+foreach ($n in 1..8) { $pastearrayOk = $pastearrayOk -and (([regex]::Matches($pa506Text, "SOURCEDESIGNATOR=R$n\|")).Count -eq 1) }
+$sheetsOk = $sheetsOk -and ($upa506.ok -eq $true) -and ($upa506.steps_done -eq $upa506.steps_total) -and $pastearrayOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and pastearray'
+Write-Host "Q-506 pastearray $pastearrayOk"
 # QUEUE Q-059: Paste Special › Add to component class put R1's copy R2 into the sample's class Passives (members
 # M0=R1, M1=R2); the track with net SIG pasted into a new board with Keep net name created the net SIG there
 $upc = Read-Json (Join-Path $Out "ui_script_pasteclass.json")
@@ -2717,6 +2776,22 @@ foreach ($q52n in @("SMDToCorner", "ComponentClearance", "SMDToPlane", "DiffPair
 $q052Ok = $drcmoreOk -and ($uq52.ok -eq $true) -and ($uq52.steps_done -eq $uq52.steps_total)
 $sheetsOk = $sheetsOk -and $q052Ok; Note-Sheets 'install_test.ps1:1648 $sheetsOk = $sheetsOk -and $q052Ok'
 Write-Host "Q-052 drcmore $($uq52.ok) $($uq52.steps_done) / $($uq52.steps_total) $drcmoreOk"
+# QUEUE Q-518 deletepad: 6 of the 7 pads are saved, each with its GUID (the via has one, too) and its unique id
+$udp = Read-Json (Join-Path $Out "ui_script_deletepad.json")
+$dpFile = Join-Path (Join-Path (Join-Path $Out "sample_deletepad") "PadLists") "PadLists.PcbDoc"
+$dpSaved = ""
+if (Test-Path $dpFile) { $dpSaved = (@("Pads6", "PrimitiveGuids", "UniqueIDPrimitiveInformation") | ForEach-Object { [BitConverter]::ToUInt32((Get-CfbStream $dpFile "$_/Header"), 0) }) -join "," }
+$deletepadOk = ($udp.ok -eq $true) -and ($udp.steps_done -eq $udp.steps_total) -and ($dpSaved -eq "6,7,6")
+Write-Host "Q-518 deletepad $($udp.ok) $($udp.steps_done)/$($udp.steps_total) saved pads, guids, ids $dpSaved"
+$sheetsOk = $sheetsOk -and $deletepadOk; Note-Sheets 'deletepad: the ui-script or the number of saved pads and entries'
+# deletepart: R1 goes with its two pads, 1 of 2 components and 5 of 7 pads are saved
+$udt = Read-Json (Join-Path $Out "ui_script_deletepart.json")
+$dtFile = Join-Path (Join-Path (Join-Path $Out "sample_deletepart") "PadLists") "PadLists.PcbDoc"
+$dtSaved = ""
+if (Test-Path $dtFile) { $dtSaved = (@("Components6", "Pads6", "PrimitiveGuids", "UniqueIDPrimitiveInformation") | ForEach-Object { [BitConverter]::ToUInt32((Get-CfbStream $dtFile "$_/Header"), 0) }) -join "," }
+$deletepartOk = ($udt.ok -eq $true) -and ($udt.steps_done -eq $udt.steps_total) -and ($dtSaved -eq "1,5,6,5")
+Write-Host "deletepart $($udt.ok) $($udt.steps_done)/$($udt.steps_total) saved components, pads, guids, ids $dtSaved"
+$sheetsOk = $sheetsOk -and $deletepartOk; Note-Sheets 'deletepart: the ui-script or the number of saved components, pads and entries'
 # QUEUE Q-431: angleneck - Acute Angle and SMD Neck-Down rules made, checked by the batch check and saved
 $uq431 = Read-Json (Join-Path $Out "ui_script_angleneck.json")
 $q431Text = [System.Text.Encoding]::ASCII.GetString((Get-CfbStream (Join-Path (Join-Path $Out "sample_angleneck") "Demo.PcbDoc") "Rules6/Data"))
@@ -3636,6 +3711,17 @@ $pmComment = @($pmAll | Where-Object { $_.Contains("|Name=Comment|") -and $_.Con
 $q410Ok = ($pmNew.Count -eq 1) -and ($pmGood -eq 1) -and ($pmLeft -eq 0) -and ($pmComment -eq 1) -and ($uq410.ok -eq $true) -and ($uq410.steps_done -eq $uq410.steps_total)
 $sheetsOk = $sheetsOk -and $q410Ok; Note-Sheets 'install_test.ps1 Q-410 q410Ok'
 Write-Host "Q-410 parammgr new=$($pmNew.Count) good=$pmGood left=$pmLeft comment=$pmComment $($uq410.steps_done)/$($uq410.steps_total)"
+# footprints - Properties of three selected parts gave them one footprint, a cell of the Parameter Manager changed the
+# one of R3: two models R0805 and one R0603, each still the current PCB model of its part
+$ufps = Read-Json (Join-Path $Out "ui_script_footprints.json")
+$fpsText = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes((Join-Path (Join-Path $Out "sample_footprints") "Child.SchDoc")))
+$fpsAll = @([regex]::Matches($fpsText, "\|RECORD=45\|[^\x00]*") | ForEach-Object { $_.Value + "|" })
+$fps0805 = @($fpsAll | Where-Object { $_.Contains("|ModelName=R0805|") }).Count
+$fps0603 = @($fpsAll | Where-Object { $_.Contains("|ModelName=R0603|") }).Count
+$fpsCur = @($fpsAll | Where-Object { $_.Contains("|ModelType=PCBLIB|") -and $_.Contains("|IsCurrent=T|") }).Count
+$fpsOk = ($fpsAll.Count -eq 3) -and ($fps0805 -eq 2) -and ($fps0603 -eq 1) -and ($fpsCur -eq 3) -and ($ufps.ok -eq $true) -and ($ufps.steps_done -eq $ufps.steps_total)
+$sheetsOk = $sheetsOk -and $fpsOk; Note-Sheets 'install_test.ps1 footprints fpsOk'
+Write-Host "footprints models=$($fpsAll.Count) r0805=$fps0805 r0603=$fps0603 current=$fpsCur $($ufps.steps_done)/$($ufps.steps_total)"
 # QUEUE Q-492: libupdate - Tools > Update From Libraries... gave R1 the body and the pins of the library component; the part
 # itself (place, unique ID, designator, Comment) is as it was
 $uq492 = Read-Json (Join-Path $Out "ui_script_libupdate.json")
@@ -4935,14 +5021,14 @@ $q442Ok = ($uq442.ok -eq $true) -and ($uq442.steps_done -eq $uq442.steps_total) 
 Write-Host "Q-442 prjend $q442Ok $($uq442.steps_done) / $($uq442.steps_total) saved $q442Saved"
 $sheetsOk = $sheetsOk -and $q442Ok; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $q442Ok'
 # QUEUE Q-390: netscope - the chosen Net Identifier Scope, Power Port Names and Higher Level Names Take Priority and Append Sheet Numbers are one line each in
-# [Design], Allow Ports to Name Nets is off there; every other line of the project file is as in the fresh sample
+# [Design], Allow Ports to Name Nets is off and Allow Single Pin Nets on there; every other line of the project file is as in the fresh sample
 $uq390 = Read-Json (Join-Path $Out "ui_script_netscope.json")
 $q390Text = { param($dir) $f = Join-Path (Join-Path $Out $dir) "Demo.PrjPcb"; if (Test-Path $f) { [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($f)) } else { "" } }
 $q390Now = & $q390Text "sample_netscope"; $q390Was = & $q390Text "sample_fresh"
 $q390Design = (($q390Now -split [regex]::Escape("[Design]`r`n"), 2)[-1] -split [regex]::Escape("`r`n["))[0]
 $q390Saved = @(
-  (@(@('HierarchyMode=1', 'AllowPortNetNames=0', 'PowerPortNamesTakePriority=1', 'NameNetsHierarchically=1', 'AppendSheetNumberToLocalNets=1') | Where-Object { @($q390Design -split "`r`n") -cnotcontains $_ }).Count -eq 0),
-  (($q390Was.Length -gt 0) -and ($q390Now.Replace("HierarchyMode=1`r`n", "").Replace("PowerPortNamesTakePriority=1`r`n", "").Replace("NameNetsHierarchically=1`r`n", "").Replace("AppendSheetNumberToLocalNets=1`r`n", "").Replace("AllowPortNetNames=0", "AllowPortNetNames=1") -ceq $q390Was))
+  (@(@('HierarchyMode=1', 'AllowPortNetNames=0', 'PowerPortNamesTakePriority=1', 'NameNetsHierarchically=1', 'AppendSheetNumberToLocalNets=1', 'NetlistSinglePinNets=1') | Where-Object { @($q390Design -split "`r`n") -cnotcontains $_ }).Count -eq 0),
+  (($q390Was.Length -gt 0) -and ($q390Now.Replace("HierarchyMode=1`r`n", "").Replace("PowerPortNamesTakePriority=1`r`n", "").Replace("NameNetsHierarchically=1`r`n", "").Replace("AppendSheetNumberToLocalNets=1`r`n", "").Replace("AllowPortNetNames=0", "AllowPortNetNames=1").Replace("NetlistSinglePinNets=1", "NetlistSinglePinNets=0") -ceq $q390Was))
 )
 $q390Ok = (@($q390Saved | Where-Object { $_ -ne $true }).Count -eq 0) -and ($q390Saved.Count -eq 2) -and ($uq390.ok -eq $true) -and ($uq390.steps_done -eq $uq390.steps_total)
 Write-Host "Q-390 netscope $q390Ok $($uq390.steps_done) / $($uq390.steps_total) saved $($q390Saved -join ',')"
@@ -5136,6 +5222,11 @@ $utw = Read-Json (Join-Path $Out "ui_script_toolwin.json")
 $toolwinOk = ($utw.ok -eq $true) -and ($utw.steps_done -eq $utw.steps_total)
 Write-Host "Q-232 toolwin $toolwinOk $($utw.steps_done) / $($utw.steps_total)"
 $sheetsOk = $sheetsOk -and $toolwinOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $toolwinOk'
+# toolwinsize - native tool windows keep their size and their buttons (Place Part after OK, Annotate and its change order)
+$utws = Read-Json (Join-Path $Out "ui_script_toolwinsize.json")
+$toolwinsizeOk = ($utws.ok -eq $true) -and ($utws.steps_done -eq $utws.steps_total)
+Write-Host "toolwinsize $toolwinsizeOk $($utws.steps_done) / $($utws.steps_total)"
+$sheetsOk = $sheetsOk -and $toolwinsizeOk; Note-Sheets 'install_test.ps1 $sheetsOk = $sheetsOk -and $toolwinsizeOk'
 # QUEUE Q-216 ph2: hlnew - a harness library made in the installed app by keyboard (File > New > Harness Library...,
 # four rows, Ctrl+S, Undo of a further row, Esc in a cell, Ctrl+F4, reopened): Syn.TrHlib in the sample folder equals the
 # expected text once its 9 IDs (library, 4 rows, the family in 3 rows, the contact in the housing) are masked (sha256)

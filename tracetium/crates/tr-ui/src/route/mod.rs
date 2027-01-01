@@ -26,7 +26,7 @@ pub use drag::{DragMode, DragPrefs, DragState, HuggingStyle, VertexAction};
 pub use gloss::{gloss_selected, retrace_selected, GlossPrefs, GlossReport, SetWidth};
 pub use matched::{matched_groups, MatchState, MatchedGroupRows, MatchedRow, MatchedWindow};
 pub use pair::{PairFollow, PairPrefs, PairState};
-pub use single::{FollowState, RouteCorner, RoutePrefs, RouteSession, RouteUiMode};
+pub use single::{FollowState, RouteCorner, RoutePrefs, RouteSession, RouteSizes, RouteUiMode};
 pub use tune::{
     target_from_rules, RuleTarget, TargetMode, TuneKind, TuneNumbers, TunePattern, TunePrefs,
     TuneState,
@@ -277,7 +277,7 @@ pub fn clearance_boundaries(
         let Some(it) = world.get(id) else {
             continue;
         };
-        if !it.on_layer(layer) {
+        if !it.shares_layer(&probe) {
             continue;
         }
         let clr = rules.clearance(&probe, it);
@@ -379,7 +379,7 @@ pub fn area_boundaries(
             continue;
         };
         let clr = rules.clearance(&probe, it);
-        if !it.on_layer(layer) || clr <= 0 {
+        if !it.shares_layer(&probe) || clr <= 0 {
             continue;
         }
         if let Shape::Poly { pts, r, .. } = &it.shape {

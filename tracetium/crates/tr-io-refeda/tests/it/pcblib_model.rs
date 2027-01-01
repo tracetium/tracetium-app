@@ -260,3 +260,266 @@ fn a_wrong_checksum_in_the_model_list_is_put_right() {
     let again = footprint_model_bytes(&wrong, "R0603B", Some(&model(&m))).unwrap();
     assert_eq!(model_list(&again), list);
 }
+
+/// The library with `HEIGHT` of the footprint `name` as given (`None`: without the key).
+fn with_height_key(lib: &[u8], name: &str, value: Option<&str>) -> Vec<u8> {
+    use std::io::Write;
+    let stream = format!("/{name}/Parameters");
+    let old = streams(lib)[&stream].clone();
+    let text = String::from_utf8(old[4..].to_vec()).unwrap();
+    assert_eq!(text.matches("|HEIGHT=20mil").count(), 1);
+    let key = value.map(|v| format!("|HEIGHT={v}")).unwrap_or_default();
+    let text = text.replace("|HEIGHT=20mil", &key);
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(lib.to_vec())).unwrap();
+    let mut s = c.create_stream(&stream).unwrap();
+    s.write_all(&(text.len() as u32).to_le_bytes()).unwrap();
+    s.write_all(text.as_bytes()).unwrap();
+    drop(s);
+    c.into_inner().into_inner()
+}
+
+/// The text of the `Parameters` stream; its length field must fit.
+fn parameters(lib: &[u8], name: &str) -> String {
+    let d = streams(lib).remove(&format!("/{name}/Parameters")).unwrap();
+    assert_eq!(d[..4], (d.len() as u32 - 4).to_le_bytes());
+    String::from_utf8(d[4..].to_vec()).unwrap()
+}
+
+#[test]
+fn a_footprint_without_a_height_gets_the_one_of_its_model() {
+    let near = |a: Coord, b: Coord| (a - b).abs() <= 127;
+    for none in [Some("0mil"), None] {
+        let lib = with_height_key(&sample(), "R0603B", none);
+        let before = parameters(&lib, "R0603B");
+        let one = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+        assert!(near(footprint(&one, "R0603B").height, mm(0.9)));
+        // only the value of the key is other than before: 0.9 mm = 35.4331 mil
+        let after = parameters(&one, "R0603B");
+        assert_eq!(after.matches("|HEIGHT=35.4331mil").count(), 1, "{after}");
+        let without = |t: &str| {
+            t.replace("|HEIGHT=35.4331mil", "")
+                .replace("|HEIGHT=0mil", "")
+        };
+        assert_eq!(without(&after), without(&before));
+        // another model with another height: the height came from the model, so it follows
+        let mut tall = model(SAMPLE_MODEL_STEP);
+        tall.height = mm(2.0);
+        let two = footprint_model_bytes(&one, "R0603B", Some(&tall)).unwrap();
+        assert!(near(footprint(&two, "R0603B").height, mm(2.0)));
+        // the part is as high as before when its model goes away, and the other footprints stay
+        let gone = footprint_model_bytes(&two, "R0603B", None).unwrap();
+        assert!(near(footprint(&gone, "R0603B").height, mm(2.0)));
+        assert_eq!(parameters(&gone, "C0603M"), parameters(&lib, "C0603M"));
+    }
+}
+
+#[test]
+fn a_height_from_elsewhere_stays() {
+    // 20 mil is neither 0 nor what a model of the footprint reaches
+    for name in ["R0603B", "C0603M"] {
+        let lib = footprint_model_bytes(&sample(), name, Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+        assert_eq!(parameters(&lib, name), parameters(&sample(), name));
+    }
+    // a model with nothing above the board says no height
+    let lib = with_height_key(&sample(), "R0603B", Some("0mil"));
+    let mut low = model(SAMPLE_MODEL_STEP);
+    low.height = 0;
+    let lib = footprint_model_bytes(&lib, "R0603B", Some(&low)).unwrap();
+    assert_eq!(footprint(&lib, "R0603B").height, 0);
+}
+
+#[test]
+fn damaged_parameters_are_an_error_not_a_loss() {
+    use std::io::Write;
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(sample())).unwrap();
+    let mut s = c.create_stream("/R0603B/Parameters").unwrap();
+    s.write_all(&u32::MAX.to_le_bytes()).unwrap();
+    s.write_all(b"|PATTERN=R0603B").unwrap();
+    drop(s);
+    let lib = c.into_inner().into_inner();
+    let e = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap_err();
+    assert!(e.to_string().contains("parameters"), "{e}");
+}
+
+const SUMMARY: &str = "/Library/ComponentParamsTOC/Data";
+
+/// The library with the summary the reference tool adds when it saves, `text` as its lines.
+fn with_summary(lib: &[u8], text: &str) -> Vec<u8> {
+    let mut data = (text.len() as u32 + 1).to_le_bytes().to_vec();
+    data.extend(text.as_bytes());
+    data.push(0);
+    with_summary_bytes(lib, &data)
+}
+
+fn with_summary_bytes(lib: &[u8], data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(lib.to_vec())).unwrap();
+    c.create_storage("/Library/ComponentParamsTOC").unwrap();
+    let mut s = c.create_stream(SUMMARY).unwrap();
+    s.write_all(data).unwrap();
+    drop(s);
+    let mut s = c
+        .create_stream("/Library/ComponentParamsTOC/Header")
+        .unwrap();
+    s.write_all(&1u32.to_le_bytes()).unwrap();
+    drop(s);
+    c.into_inner().into_inner()
+}
+
+#[test]
+fn the_summary_of_the_library_says_the_new_height_too() {
+    // the lines as the reference tool wrote them; a description may look like another field
+    let text = "Name=C0603M|Pad Count=2|Height=20|Description=Name=R0603B|Height=0\r\n\
+                Name=R0603B|Pad Count=2|Height=0|Description=a|Height=0\r\n\
+                Name=R0603B2|Pad Count=2|Height=0|Description=\r\n";
+    let lib = with_summary(&with_height_key(&sample(), "R0603B", Some("0mil")), text);
+    let out = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+    let new = "Name=C0603M|Pad Count=2|Height=20|Description=Name=R0603B|Height=0\r\n\
+               Name=R0603B|Pad Count=2|Height=35.4331|Description=a|Height=0\r\n\
+               Name=R0603B2|Pad Count=2|Height=0|Description=\r\n\0";
+    let d = &streams(&out)[SUMMARY];
+    assert_eq!(d[..4], (new.len() as u32).to_le_bytes());
+    assert_eq!(std::str::from_utf8(&d[4..]).unwrap(), new);
+    // a height that stays in the parameters stays here
+    let kept = footprint_model_bytes(&lib, "C0603M", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+    assert_eq!(streams(&kept)[SUMMARY], streams(&lib)[SUMMARY]);
+}
+
+#[test]
+fn a_summary_that_is_not_clear_stays_and_the_height_is_written() {
+    let zero = with_height_key(&sample(), "R0603B", Some("0mil"));
+    let line = "Name=R0603B|Pad Count=2|Height=0|Description=\r\n";
+    let mut long = u32::MAX.to_le_bytes().to_vec();
+    long.extend(line.as_bytes());
+    for lib in [
+        with_summary(&zero, &line.repeat(2)),
+        with_summary(&zero, "Name=OTHER|Pad Count=2|Height=0|Description=\r\n"),
+        with_summary(&zero, "Name=R0603B|Pad Count=2|Description=Height=0\r\n"),
+        with_summary(&zero, ""),
+        with_summary_bytes(&zero, &long),
+        with_summary_bytes(&zero, &[1, 0]),
+        with_summary_bytes(&zero, &[]),
+    ] {
+        let out = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+        assert_eq!(streams(&out)[SUMMARY], streams(&lib)[SUMMARY]);
+        assert!(parameters(&out, "R0603B").contains("|HEIGHT=35.4331mil"));
+    }
+}
+
+/// The sample with `keys` in the place of the height of R0603B.
+fn with_height_keys(keys: &str) -> Vec<u8> {
+    let lib = with_height_key(&sample(), "R0603B", Some("@"));
+    let text = parameters(&lib, "R0603B").replace("|HEIGHT=@", keys);
+    with_parameters(&lib, &text)
+}
+
+fn with_parameters(lib: &[u8], text: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut c = cfb::CompoundFile::open(std::io::Cursor::new(lib.to_vec())).unwrap();
+    let mut s = c.create_stream("/R0603B/Parameters").unwrap();
+    s.write_all(&(text.len() as u32).to_le_bytes()).unwrap();
+    s.write_all(text.as_bytes()).unwrap();
+    drop(s);
+    c.into_inner().into_inner()
+}
+
+#[test]
+fn a_height_the_reader_does_not_know_stays_and_is_reported() {
+    for value in ["20MIL", "1.5MM", "0.05in", "0,5mm", "high", "NaNmil"] {
+        let lib = with_height_keys(&format!("|HEIGHT={value}"));
+        let out = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+        assert_eq!(parameters(&out, "R0603B"), parameters(&lib, "R0603B"));
+        let (_, notes) = tr_io_refeda::pcblib::read_pcblib_reported(&out).unwrap();
+        let about: Vec<_> = notes.iter().filter(|n| n.contains("height")).collect();
+        assert_eq!(about.len(), 1, "{value}: {notes:?}");
+        assert!(about[0].starts_with("/R0603B: ") && about[0].ends_with(&format!("({value})")));
+        assert!(tr_io_refeda::pcblib::is_limit(about[0]));
+    }
+    // character codes that are none
+    let lib = with_height_keys("|UNICODE=EXISTS|HEIGHT=0mil|UNICODE__HEIGHT=x|UNICODE=EXISTS");
+    let out = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+    assert_eq!(parameters(&out, "R0603B"), parameters(&lib, "R0603B"));
+    let (_, notes) = tr_io_refeda::pcblib::read_pcblib_reported(&sample()).unwrap();
+    assert!(!notes.iter().any(|n| n.contains("height")), "{notes:?}");
+}
+
+#[test]
+fn a_zero_height_is_replaced_in_every_form_the_parameters_hold() {
+    // "0mil" and "35.4331mil" as character codes
+    let (zero, new) = ("48,109,105,108", "51,53,46,52,51,51,49,109,105,108");
+    let codes = |shown: &str, c: &str| {
+        format!("|UNICODE=EXISTS|HEIGHT={shown}|UNICODE__HEIGHT={c}|UNICODE=EXISTS")
+    };
+    let v = "35.4331mil";
+    for (keys, expected) in [
+        (
+            "|HEIGHT=0mil|%UTF8%HEIGHT=0mil".into(),
+            format!("|HEIGHT={v}|%UTF8%HEIGHT={v}"),
+        ),
+        ("|height=0mil".into(), format!("|height={v}")),
+        (
+            "|Height=0mil|%utf8%Height=0mil".into(),
+            format!("|Height={v}|%utf8%Height={v}"),
+        ),
+        ("|HEIGHT=0MIL".into(), format!("|HEIGHT={v}")),
+        ("|HEIGHT=0in".into(), format!("|HEIGHT={v}")),
+        ("|HEIGHT=".into(), format!("|HEIGHT={v}")),
+        (codes("0mil", zero), codes(v, new)),
+    ] {
+        let lib = with_height_keys(&keys);
+        let out = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP)))
+            .unwrap_or_else(|e| panic!("{keys}: {e}"));
+        let text = parameters(&lib, "R0603B").replace(&keys, &expected);
+        assert_eq!(parameters(&out, "R0603B"), text);
+        assert!((footprint(&out, "R0603B").height - mm(0.9)).abs() <= 127);
+    }
+}
+
+#[test]
+fn a_height_in_a_copy_of_the_key_is_read_and_stays() {
+    // "20mil" as character codes
+    for keys in [
+        "|UNICODE=EXISTS|HEIGHT=0mil|UNICODE__HEIGHT=50,48,109,105,108|UNICODE=EXISTS",
+        "|HEIGHT=0mil|%UTF8%HEIGHT=20mil",
+        "|HEIGHT=0mil|height=20mil",
+    ] {
+        let lib = with_height_keys(keys);
+        assert_eq!(footprint(&lib, "R0603B").height, mm(0.508), "{keys}");
+        let out = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+        assert_eq!(parameters(&out, "R0603B"), parameters(&lib, "R0603B"));
+    }
+}
+
+#[test]
+fn a_height_at_the_end_of_its_summary_line_keeps_the_line_end() {
+    let zero = with_height_key(&sample(), "R0603B", Some("0mil"));
+    let (next, line) = (
+        "Name=C0603M|Pad Count=2|Height=20",
+        "Name=R0603B|Pad Count=2|Height=",
+    );
+    for (text, new) in [
+        (
+            format!("{line}0\r\n{next}\r\n"),
+            format!("{line}35.4331\r\n{next}\r\n\0"),
+        ),
+        (
+            format!("{line}0\n{next}\n"),
+            format!("{line}35.4331\n{next}\n\0"),
+        ),
+        // the last line, closed by the NUL only
+        (
+            format!("{next}\r\n{line}0"),
+            format!("{next}\r\n{line}35.4331\0"),
+        ),
+        (
+            format!("{next}\r\n{line}"),
+            format!("{next}\r\n{line}35.4331\0"),
+        ),
+    ] {
+        let lib = with_summary(&zero, &text);
+        let out = footprint_model_bytes(&lib, "R0603B", Some(&model(SAMPLE_MODEL_STEP))).unwrap();
+        let d = &streams(&out)[SUMMARY];
+        assert_eq!(d[..4], (new.len() as u32).to_le_bytes());
+        assert_eq!(std::str::from_utf8(&d[4..]).unwrap(), new);
+    }
+}

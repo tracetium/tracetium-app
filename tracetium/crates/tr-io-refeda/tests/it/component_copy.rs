@@ -617,7 +617,7 @@ fn a_flipped_copy_with_rule_tented_pads_is_saved() {
         let raw = format!(
             "RULEKIND=SolderMaskExpansion|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|\
             SCOPE2EXPRESSION=All|NAME=Tent|ENABLED=TRUE|PRIORITY=0|EXPANSION=4mil|\
-            ISTENTINGTOP={}|ISTENTINGBOTTOM={}",
+            USESEPARATEEXPANSIONS=TRUE|EXPANSIONBOTTOM=4mil|ISTENTINGTOP={}|ISTENTINGBOTTOM={}",
             if top { "TRUE" } else { "FALSE" },
             if bottom { "TRUE" } else { "FALSE" }
         );

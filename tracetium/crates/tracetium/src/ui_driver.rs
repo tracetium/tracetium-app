@@ -374,6 +374,10 @@ pub enum Step {
     /// QUEUE Q-232 ph4: wait until exactly this many native tool windows are open (host-reported). `InWindow(title)`
     /// acts in a tool window when no extra window holds a tab of that title.
     WaitToolWindows(usize),
+    /// The first widget with this label is whole inside the acting window (a button below the edge cannot be clicked).
+    WaitInside(String),
+    /// Remember where the first widget with this label is; a later step with the same label fails when it moved.
+    SamePlace(String),
     /// QUEUE Q-232 ph4: close the acting native window as its × does (`ViewportCommand::Close`).
     CloseWindow,
     /// A file dropped onto the window (drag & drop from the system file manager) – path only. Injected into
@@ -497,6 +501,8 @@ pub struct DriverState {
     acting_missed: u32,
     /// Q-232 spec §8.5: the last ViewportInfo the platform reported per viewport (RawInput::viewports).
     vp_info: std::collections::HashMap<egui::ViewportId, egui::ViewportInfo>,
+    /// Step::SamePlace: where the widgets were.
+    places: HashMap<String, egui::Rect>,
     /// Step::DropFile: the file to inject into the next frame's `dropped_files` (drained by the driver plugin).
     pending_drop: Option<egui::DroppedFileHandle>,
 }
@@ -1503,6 +1509,31 @@ impl DriverState {
                     self.finish_step(false, d);
                 }
             }
+            Step::WaitInside(l) => {
+                let size = match self.acting {
+                    Some((_, v)) => self
+                        .vp_info
+                        .get(&v)
+                        .and_then(|i| i.inner_rect)
+                        .map(|r| (r.width(), r.height())),
+                    None => self.window_size,
+                };
+                let rect = self.find(&l, 0).map(|n| n.rect);
+                let inside = matches!((rect, size), (Some(r), Some((w, h)))
+                    if r.min.x >= 0.0 && r.min.y >= 0.0 && r.max.x <= w && r.max.y <= h);
+                if inside || timeout {
+                    self.finish_step(inside, format!("{l:?} at {rect:?}, window {size:?}"));
+                }
+            }
+            Step::SamePlace(l) => match self.find(&l, 0).map(|n| n.rect) {
+                Some(r) => {
+                    let was = *self.places.entry(l.clone()).or_insert(r);
+                    let same = was.min.distance(r.min) <= 0.5;
+                    self.finish_step(same, format!("{l:?} at {r:?}, was {was:?}"));
+                }
+                None if timeout => self.finish_step(false, format!("{l:?} not found")),
+                None => {}
+            },
             Step::CloseWindow => match (self.acting, self.ctx.clone()) {
                 (Some((id, v)), Some(ctx)) => {
                     ctx.send_viewport_cmd_to(v, egui::ViewportCommand::Close);
@@ -6109,22 +6140,22 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 "3D view drawn on the GPU (vertex buffers + depth buffer, gpu3d)",
                 Step::WaitContains(c("0 bodies · GPU")),
             ),
-            // QUEUE Q-226 (owner report 18e, striped cylinders): the 442 triangles of the sample board's round drill
+            // QUEUE Q-226 (owner report 18e, striped cylinders): the 458 triangles of the sample board's round drill
             // walls and of the arc walls of its copper / mask sheets carry vertex normals and are shaded smoothly (the
             // flat faces stay flat)
             k(
-                "3D view: curved surfaces smooth-shaded (442 of 1444 triangles, vertex normals)",
-                Step::WaitContains(c("1444 triangles · 0 bodies · GPU")),
+                "3D view: curved surfaces smooth-shaded (458 of 1436 triangles, vertex normals)",
+                Step::WaitContains(c("1436 triangles · 0 bodies · GPU")),
             ),
             k(
-                "3D view: 442 smooth-shaded triangles",
-                Step::WaitContains(c("° · 442 smooth-shaded")),
+                "3D view: 458 smooth-shaded triangles",
+                Step::WaitContains(c("° · 458 smooth-shaded")),
             ),
             // QUEUE Q-226 (owner report 18d, copper drawn bare): both sides' copper lies under the solder-mask sheet
             // (628 triangles: dark green on laminate, lighter over copper), copper shows only at the mask openings
             k(
                 "3D view: copper under solder mask (628 solder-mask triangles)",
-                Step::WaitContains(c("442 smooth-shaded · 628 solder-mask")),
+                Step::WaitContains(c("458 smooth-shaded · 628 solder-mask")),
             ),
             k(
                 "no Active Bar in 3D",
@@ -8096,6 +8127,11 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     "sheet: click the bus start",
                     Step::ClickWorld(top.clone(), 5000.0, 4000.0),
                 ),
+                k(
+                    "corner at (7000,4000) mil",
+                    Step::ClickWorld(top.clone(), 7000.0, 4000.0),
+                ),
+                k("settle", Step::Frames(3)),
                 k(
                     "sheet: click the bus end (corner inserted)",
                     Step::ClickWorld(top.clone(), 7000.0, 5000.0),
@@ -10113,12 +10149,11 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                             Step::ClickWorld(sheet.clone(), a, y),
                         ),
                         k("settle", Step::Frames(3)),
+                        // the pin ends the wire, the tool goes on (Q-477)
                         k(
                             &format!("click ends it on the next pin end ({b},{y}) mil"),
                             Step::ClickWorld(sheet.clone(), b, y),
                         ),
-                        k("settle", Step::Frames(3)),
-                        key("Esc finishes the wire", egui::Key::Escape),
                         k("settle", Step::Frames(3)),
                     ]);
                 }
@@ -11852,7 +11887,12 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 ),
                 k("settle", Step::Frames(3)),
                 k(
-                    "click (6500,6200): 45° first, then horizontal",
+                    "click (6200,6200): 45° first",
+                    Step::ClickWorld(top.clone(), 6200.0, 6200.0),
+                ),
+                k("settle", Step::Frames(3)),
+                k(
+                    "click (6500,6200): then horizontal",
                     Step::ClickWorld(top.clone(), 6500.0, 6200.0),
                 ),
                 k("settle", Step::Frames(3)),
@@ -12937,8 +12977,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitEnabled(c("Add to component class"), true),
                 ),
                 k(
-                    "Paste Special shows Paste Array… (disabled)",
-                    Step::WaitEnabled(c("Paste Array…"), false),
+                    "Paste Special shows Paste Array…",
+                    Step::WaitEnabled(c("Paste Array…"), true),
                 ),
                 k(
                     "Duplicate designator on",
@@ -17163,7 +17203,7 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     "Properties › Layer combo (Mechanical 1; the layer tab below the board is node 0)",
                     Step::ClickNth(c("Mechanical 1"), 1),
                 ),
-                k("Layer › Top Overlay", Step::Click(c("Top Overlay"))),
+                k("Layer › Top Overlay", Step::ClickNth(c("Top Overlay"), 1)),
                 k("Edit", Step::Click(c("Edit"))),
                 k(
                     "Edit shows Undo Change Dimension Layer",
@@ -19412,11 +19452,12 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // sample folder (pads A1 (300,600) / A2 (800,600) mil, an associative dimension A1 – A2 at y = 750 mil
             // reading 12.70mm). Pad A2 selected by a click, Ctrl+→ (one 0.1 mm step) and Ctrl+Shift+→ (ten): the
             // dimension follows in the move's own step – clicked, Properties › Value reads 13.80mm and its Rotation
-            // is a label (associative); Edit › Undo → 12.80mm, Redo → 13.80mm. Then P, D, L, numpad + twice (Bottom
-            // Layer, then Mechanical 1), Shift+Space (clockwise: vertical), clicks (100,100) (200,500) (150,300) mil, Esc, Esc;
-            // the new dimension clicked: Value 10.20mm, Rotation field 270.000 → 0 (Enter): Value 2.60mm, Edit shows
-            // Undo Change Dimension Rotation; File › Save (install_test checks the moved pad reference
-            // REFERENCE1POINTX ≈ 843.307 mil, still Pad, and the third record on MECHANICAL1 with ANGLE 0)
+            // is a label (associative); Edit › Undo → 12.80mm, Redo → 13.80mm. Then P, D, L, numpad + four times
+            // (Bottom Layer, both overlays, Mechanical 1), Shift+Space (clockwise: vertical), clicks (100,100)
+            // (200,500) (150,300) mil, Esc, Esc; the new dimension clicked: Value 10.20mm, Rotation field 270.000 → 0
+            // (Enter): Value 2.60mm, Edit shows Undo Change Dimension Rotation; File › Save (install_test checks the
+            // moved pad reference REFERENCE1POINTX ≈ 843.307 mil, still Pad, and the third record on MECHANICAL1 with
+            // ANGLE 0)
             let pcb = c("Dimensions.PcbDoc");
             let project = std::path::Path::new(arg)
                 .with_file_name("Dimensions")
@@ -19501,6 +19542,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                 key("L (P, D, L = Place Linear Dimension)", egui::Key::L),
                 // the layer tabs list every copper layer since Q-099: Top Layer → Bottom Layer → Mechanical 1
                 key("numpad + (next layer: Bottom Layer)", egui::Key::Plus),
+                key("numpad + (next layer: Top Overlay)", egui::Key::Plus),
+                key("numpad + (next layer: Bottom Overlay)", egui::Key::Plus),
                 key("numpad + (next layer: Mechanical 1)", egui::Key::Plus),
                 k(
                     "the current layer is Mechanical 1",
@@ -19566,7 +19609,9 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             // (245,315) (700,315) (700,700) (245,700) mil – the first one on the top pad P1, so the pour takes its net –
             // Esc closes the outline and pours it, Esc leaves; Edit › Undo Place Polygon Pour offered; P, G, corners
             // (900,400) (1100,400) (1100,600) (900,600), Esc, Esc; a click on a free spot inside the first pour selects
-            // it (Properties › Polygon Pour), Tools › Polygon Pours › Repour Selected, File › Save (install_test checks
+            // it (Properties › Polygon Pour), Tools › Polygon Pours › Repour Selected, File › Save.
+            // Before that, a sheet open in another tab leaves the schematic commands of Place off on the board, and the
+            // second pour (no net, so no copper) shows its placeholder and the area 0.000 mm² (install_test checks
             // three Polygons6 records incl. the two new names and their fill records in both region streams)
             let pcb = c("Demo.PcbDoc");
             let key = |name: &str, kk: egui::Key| k(name, Step::Key(kk, egui::Modifiers::NONE));
@@ -19584,12 +19629,21 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
                     Step::WaitLabel(c("Demo.PrjPcb"), 1),
                 ),
                 k(
+                    "Projects › double-click Top.SchDoc",
+                    Step::DoubleClick(c("Top.SchDoc"), false),
+                ),
+                k("Top.SchDoc tab open", Step::WaitTab(c("Top.SchDoc"))),
+                k(
                     "Projects › double-click Demo.PcbDoc",
                     Step::DoubleClick(c("Demo.PcbDoc"), false),
                 ),
                 k("Demo.PcbDoc tab open", Step::WaitTab(pcb.clone())),
                 k("settle (view fitted)", Step::Frames(10)),
                 k("Place", Step::Click(c("Place"))),
+                k(
+                    "Place › Wire is off on a board",
+                    Step::WaitEnabled(c("Wire  P, W"), false),
+                ),
                 k("Place › Polygon Pour", Step::Click(c("Polygon Pour  P, G"))),
             ];
             for (x, y) in [
@@ -19627,6 +19681,18 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             v.extend([
                 key("Esc closes the second outline", egui::Key::Escape),
                 key("Esc leaves the tool", egui::Key::Escape),
+                k(
+                    "the second pour (no net) shows its placeholder",
+                    Step::WaitUnsupported(pcb.clone(), 1),
+                ),
+                k(
+                    "click inside the second pour (1000,500) mil",
+                    Step::ClickWorld(pcb.clone(), 1000.0, 500.0),
+                ),
+                k(
+                    "Properties: no copper area",
+                    Step::WaitLabel(c("0.000 mm²"), 1),
+                ),
                 k("Edit", Step::Click(c("Edit"))),
                 k(
                     "Edit shows Undo Place Polygon Pour",
@@ -22000,8 +22066,8 @@ fn listed_here(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
             let pcb = c("Demo.PcbDoc");
             let gpu = || {
                 k(
-                    "3D view on the GPU: 1444 triangles, 0 bodies",
-                    Step::WaitContains(c("1444 triangles · 0 bodies · GPU")),
+                    "3D view on the GPU: 1436 triangles, 0 bodies",
+                    Step::WaitContains(c("1436 triangles · 0 bodies · GPU")),
                 )
             };
             v.extend([

@@ -46,6 +46,8 @@ pub mod harness_lookup;
 pub mod ids;
 pub mod layer;
 pub mod line_dots;
+mod mask_opening;
+mod mask_reach;
 pub mod our_id;
 pub mod our_json;
 pub mod outline;
@@ -63,6 +65,7 @@ pub mod sch;
 pub mod shape;
 pub mod simple_scope;
 pub mod store;
+pub mod tuning;
 pub mod units;
 
 pub use board::{

@@ -18,6 +18,9 @@ const MAX_REACH: Coord = MAX_REACH_MM * tr_model::units::UNITS_PER_MM;
 const LIST: &str = "/Library/Models/Data";
 const COUNT: &str = "/Library/Models/Header";
 const BODY: u8 = 12;
+/// What the reference tool repeats of every footprint when it saves a library: a length, then one line
+/// `Name=…|Pad Count=…|Height=…|Description=…` per footprint, the height in mil without the unit.
+const SUMMARY: &str = "/Library/ComponentParamsTOC/Data";
 
 /// Where the model stands on the footprint: turned about X, then Y, then Z (degrees), then moved.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -109,8 +112,181 @@ fn plain_name(name: &str) -> String {
         .collect()
 }
 
+/// What a `Parameters` text says about the height of its footprint.
+pub(crate) enum StatedHeight {
+    /// No key, an empty one or a zero.
+    None,
+    /// A length other than zero.
+    Length(Coord),
+    /// A text the reader does not know (`20MIL`, `0.05in`).
+    Unknown(String),
+}
+
+/// The height in the forms the text holds it in: `HEIGHT` in any case, its `%UTF8%` copy and its character codes. A
+/// form that is not known counts before the others: the height is there, and nothing here may write over it.
+pub(crate) fn stated_height(text: &[u8]) -> StatedHeight {
+    let height = |p: &tr_model::sch::Props| p.get("HEIGHT").map(length_text);
+    let stored: Vec<_> = height_fields(text)
+        .into_iter()
+        .map(|(form, at)| {
+            let value = String::from_utf8_lossy(&text[at]).into_owned();
+            match form {
+                Form::Text => length_text(&value),
+                Form::Codes => crate::unicode_keys::decode(&value)
+                    .map_or(StatedHeight::Unknown(value), |t| length_text(&t)),
+            }
+        })
+        .collect();
+    let mut length = None;
+    for form in stored {
+        match form {
+            StatedHeight::Unknown(t) => return StatedHeight::Unknown(t),
+            StatedHeight::Length(c) => length = length.or(Some(c)),
+            StatedHeight::None => {}
+        }
+    }
+    match (height(&crate::unicode_keys::props(text)), length) {
+        (Some(StatedHeight::Unknown(t)), _) => StatedHeight::Unknown(t),
+        (Some(StatedHeight::Length(c)), _) | (_, Some(c)) => StatedHeight::Length(c),
+        _ => StatedHeight::None,
+    }
+}
+
+fn length_text(text: &str) -> StatedHeight {
+    let t = text.trim();
+    let number = |t: &str| t.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    let bare = t.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '"' || c == ' ');
+    if t.is_empty() || number(bare) == Some(0.0) {
+        return StatedHeight::None;
+    }
+    let known = ["mil", "mm"].iter().find_map(|u| t.strip_suffix(u));
+    match number(known.unwrap_or(t)) {
+        Some(_) => StatedHeight::Length(crate::pcbdoc::length(t)),
+        None => StatedHeight::Unknown(text.to_string()),
+    }
+}
+
+/// How a key holds its value.
+#[derive(Clone, Copy)]
+enum Form {
+    Text,
+    /// Decimal UTF-16 codes with commas (`UNICODE__` keys).
+    Codes,
+}
+
+/// Where the values of the height stand in a `Parameters` text.
+fn height_fields(text: &[u8]) -> Vec<(Form, std::ops::Range<usize>)> {
+    let end = text.iter().position(|b| *b == 0).unwrap_or(text.len());
+    let mut out = Vec::new();
+    let mut at = 0;
+    for field in text[..end].split(|b| *b == b'|') {
+        if let Some(eq) = field.iter().position(|b| *b == b'=') {
+            let form = match &field[..eq] {
+                k if k.eq_ignore_ascii_case(b"HEIGHT") => Some(Form::Text),
+                k if k.eq_ignore_ascii_case(b"%UTF8%HEIGHT") => Some(Form::Text),
+                k if k.eq_ignore_ascii_case(b"UNICODE__HEIGHT") => Some(Form::Codes),
+                _ => None,
+            };
+            out.extend(form.map(|f| (f, at + eq + 1..at + field.len())));
+        }
+        at += field.len() + 1;
+    }
+    out
+}
+
+/// The height the footprint `fp` gets with the model: the one the model reaches, when the library says none yet or says
+/// what the replaced STEP model reached. A height from elsewhere (the footprint wizard, a data sheet) stays, also when
+/// it cannot be read or when the model goes away. OUR choice: the reference tool leaves the height alone (measured).
+fn new_height(fp: &LibFootprint, params: &[u8], model: Option<&StepModel>) -> Option<Coord> {
+    let m = model.filter(|m| m.height > 0)?;
+    let of_model = |b: &tr_model::pcb::ComponentBody| {
+        matches!(b.model, tr_model::BodyModel::Step { .. }) && same_length(b.overall, fp.height)
+    };
+    let ours = match stated_height(params.get(4..).unwrap_or(&[])) {
+        StatedHeight::None => true,
+        StatedHeight::Length(_) => fp.board.bodies().iter().any(of_model),
+        StatedHeight::Unknown(_) => false,
+    };
+    (ours && !same_length(fp.height, m.height)).then_some(m.height)
+}
+
+/// Equal on the length grid of the file.
+fn same_length(a: Coord, b: Coord) -> bool {
+    a.abs_diff(b) <= 254
+}
+
+/// The `Parameters` stream with another `HEIGHT` in every form it is there in, every other byte as it was.
+fn with_height(stream: &[u8], height: Coord) -> crate::Result<Vec<u8>> {
+    let mut text = u32_at(stream, 0)
+        .and_then(|n| stream.get(4..4usize.checked_add(n)?))
+        .ok_or_else(|| err("the parameters of the footprint are damaged"))?
+        .to_vec();
+    let rest = &stream[4 + text.len()..];
+    let value = crate::pcbwrite::mil_text(height);
+    let fields = height_fields(&text);
+    for (form, at) in fields.iter().rev() {
+        let new = match form {
+            Form::Text => value.clone(),
+            Form::Codes => crate::unicode_keys::encode(&value),
+        };
+        text.splice(at.clone(), new.into_bytes());
+    }
+    if !fields.iter().any(|(form, _)| matches!(form, Form::Text)) {
+        crate::pcbwrite::set_or_add_key(&mut text, "HEIGHT", &value);
+    }
+    let len = u32::try_from(text.len())
+        .map_err(|_| err("the parameters of the footprint are too long"))?;
+    let mut out = len.to_le_bytes().to_vec();
+    out.extend(text);
+    out.extend_from_slice(rest);
+    Ok(out)
+}
+
+/// The [`SUMMARY`] stream with another height in the line of the footprint `name`, every other byte as it was.
+///
+/// `None` when it does not hold exactly one such line: the stream stays, because the reference tool takes the height
+/// from `Parameters` and writes the summary anew when it saves (measured).
+fn summary_with_height(stream: &[u8], name: &str, height: Coord) -> Option<Vec<u8>> {
+    let end = 4usize.checked_add(u32_at(stream, 0)?)?;
+    let text = stream.get(4..end)?;
+    let first = format!("Name={name}");
+    let mut value = None;
+    let mut at = 4;
+    for line in text.split_inclusive(|b| *b == b'\n') {
+        let mut field_at = at;
+        // without the line end, which would go with the value of the last field
+        let row_end = line.iter().rposition(|b| !matches!(b, b'\r' | b'\n' | 0));
+        let row = &line[..row_end.map_or(0, |i| i + 1)];
+        let mut fields = row.split(|b| *b == b'|').map(|f| {
+            let start = field_at;
+            field_at += f.len() + 1;
+            (start, f)
+        });
+        if fields.next().is_some_and(|(_, f)| f == first.as_bytes()) {
+            // the description is the last field and may hold anything
+            let (start, f) = fields
+                .take_while(|(_, f)| !f.starts_with(b"Description="))
+                .find(|(_, f)| f.starts_with(b"Height="))?;
+            if value
+                .replace(start + b"Height=".len()..start + f.len())
+                .is_some()
+            {
+                return None;
+            }
+        }
+        at += line.len();
+    }
+    let mut out = stream.to_vec();
+    let mil = crate::pcbwrite::mil_text(height);
+    out.splice(value?, mil.trim_end_matches("mil").bytes());
+    let len = u32::try_from((end - 4 + out.len()).checked_sub(stream.len())?).ok()?;
+    out[..4].copy_from_slice(&len.to_le_bytes());
+    Some(out)
+}
+
 /// The library bytes `template` with `model` as the only 3D body of the footprint `name` (`None`: without a 3D body).
 ///
+/// A footprint without a height gets the one of the model ([`new_height`]).
 /// The bodies the footprint had go away, and with them their models unless another footprint uses them. The result is
 /// read back before it is returned: the footprint has the model where it should be, nothing else in it changed.
 pub fn footprint_model_bytes(
@@ -181,6 +357,18 @@ pub fn footprint_model_bytes(
     {
         h.copy_from_slice(&count.to_le_bytes());
     }
+    // a footprint without the stream says no height; the model does not make one
+    let params = format!("{}/Parameters", fp.storage);
+    let params = streams.iter().position(|(n, _)| *n == params);
+    let height = params.and_then(|at| new_height(fp, &streams[at].1, model));
+    if let (Some(at), Some(h)) = (params, height) {
+        streams[at].1 = with_height(&streams[at].1, h)?;
+        if let Some((_, d)) = streams.iter_mut().find(|(n, _)| n == SUMMARY) {
+            if let Some(new) = summary_with_height(d, name, h) {
+                *d = new;
+            }
+        }
+    }
     let mut used = Vec::new();
     for f in &before {
         let key = format!("{}/Data", f.storage);
@@ -209,7 +397,14 @@ pub fn footprint_model_bytes(
     }
     let out = crate::records::compound_like_bytes(Some(template), &streams)?;
     let after = read_pcblib_bytes(&out)?;
-    match read_back(&before, &after, fp, id.as_deref(), model) {
+    match read_back(
+        &before,
+        &after,
+        fp,
+        id.as_deref(),
+        model,
+        height.unwrap_or(fp.height),
+    ) {
         None => Ok(out),
         Some(what) => Err(err(format!(
             "the library did not read back as written ({what}) – not changed"
@@ -255,6 +450,7 @@ fn read_back(
     fp: &LibFootprint,
     id: Option<&str>,
     model: Option<&StepModel>,
+    height: Coord,
 ) -> Option<String> {
     if before.len() != after.len() {
         return Some("the number of footprints".into());
@@ -272,6 +468,15 @@ fn read_back(
         let (a_board, b_board) = (a_board.build(), b_board.build());
         if crate::pcbwrite::board_difference_by_value(&a_board, &b_board).is_some() {
             return Some(format!("footprint {}", a.name));
+        }
+        let expected = if a.storage == fp.storage {
+            height
+        } else {
+            a.height
+        };
+        let same = (&a.name, &a.description) == (&b.name, &b.description);
+        if !same || !same_length(b.height, expected) {
+            return Some(format!("parameters of footprint {}", a.name));
         }
     }
     let Some(now) = after.iter().find(|f| f.storage == fp.storage) else {

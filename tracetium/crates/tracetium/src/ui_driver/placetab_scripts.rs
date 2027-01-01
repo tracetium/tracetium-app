@@ -563,8 +563,8 @@ pub(super) fn placetabj(arg: &str) -> Option<Vec<(String, Step)>> {
             Step::WaitLabel(c("From Rule"), 2),
         ),
         k(
-            "the button is gone",
-            Step::WaitGone(c("Width / Gap From Rule")),
+            "the button is off",
+            Step::WaitEnabled(c("Width / Gap From Rule"), false),
         ),
         k(
             "Properties › Resume placement",
@@ -837,9 +837,16 @@ pub(super) fn placetabl(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         k("settle", Step::Frames(3)),
     ]);
-    v.extend(retype("3", "P5"));
+    // the designator is typed without Enter: the click on Resume placement ends the typing and resumes
+    // (a click of the pointer: an accessible one leaves the field focused)
+    let mut typed = retype("3", "P5");
+    typed.truncate(typed.len() - 2);
+    v.extend(typed);
     v.extend([
-        key("Tab resumes", egui::Key::Tab),
+        k(
+            "Properties › Resume placement",
+            Step::ClickMods(c("Resume placement"), egui::Modifiers::NONE),
+        ),
         k("resumed", Step::WaitGone(paused.clone())),
         k(
             "footprint: click places pad P5",
