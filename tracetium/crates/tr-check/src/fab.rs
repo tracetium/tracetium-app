@@ -24,7 +24,8 @@ use std::path::Path;
 
 use crate::dfm::{CheckState, DfmCheck, DfmResult, Profile};
 use crate::fab_view_data::{
-    load_fab_dir, read_fab_set, FabContent, FabFile, FabFunction, FabSet, FunctionSource, NEGATIVE,
+    load_fab_dir, read_fab_set, FabContent, FabFile, FabFunction, FabSet, FunctionSource,
+    MAX_COPPER, NEGATIVE,
 };
 use tr_geom::boolean::{self, Shapes, IP};
 use tr_io_gerber::{read_gerber, Aperture, DrillFile, DrillHit, GObj, GShape, Image, Template};
@@ -86,7 +87,7 @@ pub fn read_fab_dir(dir: &Path, default_thickness: Coord) -> Result<FabBoard, St
 }
 
 /// Read fabrication files (name, bytes) into a board. `default_thickness` is used when no Gerber job file states
-/// the board thickness. Fails when no copper layer is found.
+/// the board thickness. Fails when no copper layer is found or more than 64 copper layers are implied.
 pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result<FabBoard, String> {
     build_fab_board(&read_fab_set(files), default_thickness)
 }
@@ -95,6 +96,11 @@ pub fn read_fab(files: &[(String, Vec<u8>)], default_thickness: Coord) -> Result
 /// [`read_fab`].
 pub fn build_fab_board(set: &FabSet, default_thickness: Coord) -> Result<FabBoard, String> {
     let n = set.copper_count();
+    if n > MAX_COPPER {
+        return Err(format!(
+            "the files imply {n} copper layers, at most {MAX_COPPER} are supported"
+        ));
+    }
     let mut notes: Vec<String> = Vec::new();
     let mut layers: Vec<(FabFunction, &Image)> = Vec::new();
     let mut drills: Vec<(&FabFile, &DrillFile)> = Vec::new();

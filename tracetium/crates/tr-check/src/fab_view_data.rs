@@ -29,7 +29,7 @@ const TOL: Coord = units::UNITS_PER_UM;
 const REACH: Coord = 1_000 * units::UNITS_PER_MM;
 
 /// Most copper layers the geometry of a board knows (one bit each). A higher number marks a damaged file.
-const MAX_COPPER: u8 = 64;
+pub(crate) const MAX_COPPER: u8 = 64;
 
 /// Why a layer of negative polarity is not used.
 pub(crate) const NEGATIVE: &str = "negative layer";

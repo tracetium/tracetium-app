@@ -229,6 +229,62 @@ fn a_bottom_layer_by_extension_lies_below_the_inner_layers() {
     assert_eq!(built.board.copper_count(), 4);
 }
 
+/// Minimal plain Gerber containing one horizontal 0.2 mm copper track without X2 attributes.
+fn plain_track(name: &str, y_mm: usize) -> (String, Vec<u8>) {
+    let y = y_mm * 1_000_000;
+    let body = format!(
+        "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.2*%\nD10*\nX1000000Y{y}D02*\nX5000000Y{y}D01*\nM02*\n"
+    );
+    (name.into(), body.into_bytes())
+}
+
+/// PR 50 r2-1: a valid 64-layer plain set (`.GTL`, `.G1`..`.G62`, `.GBL`) builds normally, while
+/// a set implying 65 layers by name (`.G63` + `.GBL` or `copper_l64.gbr` + `.GBL`) reports an
+/// error instead of panicking on geometry bit masks. Manual assignment to Copper(63) stays 64.
+#[test]
+fn an_inferred_layer_count_above_64_is_reported_not_panicked() {
+    let mut valid = vec![plain_track("Probe.GTL", 1)];
+    for i in 1..63u8 {
+        valid.push(plain_track(&format!("Probe.G{i}"), usize::from(i) + 1));
+    }
+    valid.push(plain_track("Probe.GBL", 64));
+    let set64 = read_fab_set(&valid);
+    assert_eq!(set64.copper_count(), 64);
+    assert_eq!(set64.what(63), "copper L64");
+    let built64 = build_fab_board(&set64, MM).unwrap();
+    assert_eq!(built64.board.copper_count(), 64);
+    let mut layers: Vec<u8> = built64
+        .board
+        .tracks()
+        .iter()
+        .map(|t| match t.layer {
+            Layer::Copper(i) => i,
+            other => panic!("expected copper layer, got {other:?}"),
+        })
+        .collect();
+    layers.sort();
+    assert_eq!(layers, (0..64).collect::<Vec<_>>());
+
+    let over_ext = read_fab_set(&[plain_track("Probe.G63", 1), plain_track("Probe.GBL", 2)]);
+    assert_eq!(over_ext.copper_count(), 65);
+    let err = build_fab_board(&over_ext, MM).unwrap_err();
+    assert!(err.contains("65") && err.contains("64"), "{err}");
+
+    let over_stem = read_fab_set(&[
+        plain_track("copper_l64.gbr", 1),
+        plain_track("Probe.GBL", 2),
+    ]);
+    assert!(build_fab_board(&over_stem, MM).is_err());
+
+    let mut manual = over_ext.clone();
+    assert!(manual.set_function(0, FabFunction::Copper(63)));
+    assert_eq!(manual.copper_count(), 64);
+    assert_eq!(
+        build_fab_board(&manual, MM).unwrap().board.copper_count(),
+        64
+    );
+}
+
 #[test]
 fn plain_gerber_gives_the_same_layers_and_nets_from_touching_copper() {
     let b = board();
