@@ -6,8 +6,9 @@ IPC-2581 keeps the fill and the pour as contours and the circle as two arcs; ODB
 Counts of objects therefore say nothing about such objects. `compare` works in two steps:
 1. every object that has the same form on both sides must be there with the same numbers (nm), width and polarity;
 2. what is left must be of a kind that has two forms, and must cover the same area.
-The area is compared on horizontal lines 25 um apart: the painted stretches are calculated from the geometry (no
-pixels), dark and clear objects in drawing order. A stretch may differ by TOL, the chords of rounded text strokes.
+The area is compared on scan lines across every geometry event slab, contour/line center, and STEP subdivisions: the
+painted stretches are calculated from the geometry (no pixels), dark and clear objects in drawing order. A stretch may
+differ by TOL, the chords of rounded text strokes.
 
 Objects, in drawing order (numbers in nm):
   ("F", x, y, dark)                                 flash (the size is checked by the caller)
@@ -33,9 +34,19 @@ def flat_arc(p, q, c, cw, err=200):
     return [(c[0] + r * math.cos(a0 + sweep * k / n), c[1] + r * math.sin(a0 + sweep * k / n)) for k in range(1, n)] + [q]
 
 
+def is_solid_rect_flash(o):
+    """True only for a Gerber flash whose aperture is a positive-size standard rectangle with no hole."""
+    if type(o).__name__ != "Flash": return False
+    ap = getattr(o, "aperture", None)
+    return (type(ap).__name__ == "RectangleAperture"
+            and float(ap.w) > 0 and float(ap.h) > 0
+            and not (ap.hole_dia is not None and float(ap.hole_dia) != 0))
+
+
 def gerber_objects(path, is_fill, dx=0, dy=0, kept=lambda o: True):
-    """The objects gerbonara reads from a Gerber file, moved by (-dx, -dy); flashes for which `is_fill` holds become the
-    rectangle they paint, objects for which `kept` does not hold are left out."""
+    """The objects gerbonara reads from a Gerber file, moved by (-dx, -dy); flashes for which `is_fill` holds and that
+    are solid rectangle apertures become the rectangle they paint, objects for which `kept` does not hold are left
+    out."""
     from gerbonara import GerberFile
     from gerbonara.utils import MM
 
@@ -44,7 +55,7 @@ def gerber_objects(path, is_fill, dx=0, dy=0, kept=lambda o: True):
     for o in filter(kept, GerberFile.open(path).objects):
         t, dark = type(o).__name__, bool(o.polarity_dark)
         at = lambda x, y: (nm(x) - dx, nm(y) - dy)
-        if t == "Flash" and is_fill(o):
+        if t == "Flash" and is_fill(o) and is_solid_rect_flash(o):
             (x0, y0), (x1, y1) = o.bounding_box(MM)
             (x0, y0), (x1, y1) = at(x0, y0), at(x1, y1)
             out.append(("R", [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]], dark))
@@ -150,17 +161,86 @@ class Image:
     def __init__(self, objs):
         self.objs = objs
         self.rows = {}
-        for i, o in enumerate(objs):
-            lo, hi = y_range(o)
-            for k in range(int((lo - 2 * TOL) // STEP), int((hi + 2 * TOL) // STEP) + 1): self.rows.setdefault(k, []).append(i)
+        for o in objs:
+            if o[0] == "R":
+                by_k = {}
+                for c in o[1]:
+                    n = len(c)
+                    for j in range(n):
+                        x1, y1 = c[j]
+                        x2, y2 = c[(j + 1) % n]
+                        if y1 == y2: continue
+                        lo, hi = (y1, y2) if y1 < y2 else (y2, y1)
+                        slope = (x2 - x1) / (y2 - y1)
+                        edge = (x1, y1, y2, slope)
+                        for k in range(math.floor((lo - 2 * TOL) / STEP), math.floor((hi + 2 * TOL) / STEP) + 1):
+                            by_k.setdefault(k, []).append(edge)
+                dark = o[2]
+                for k, edges in by_k.items():
+                    self.rows.setdefault(k, []).append(("R", edges, dark))
+            else:
+                lo, hi = y_range(o)
+                for k in range(math.floor((lo - 2 * TOL) / STEP), math.floor((hi + 2 * TOL) / STEP) + 1):
+                    self.rows.setdefault(k, []).append(("L", o, o[-1]))
 
     def painted(self, k, y):
         s = []
-        for i in self.rows.get(k, []):
-            o = self.objs[i]
-            t = spans(o, y)
-            if t: s = union(s + t) if o[-1] else minus(s, t)
+        for kind, data, dark in self.rows.get(k, ()):
+            if kind == "R":
+                xs = [x1 + (y - y1) * slope for x1, y1, y2, slope in data if (y1 > y) != (y2 > y)]
+                if not xs: continue
+                xs.sort()
+                t = list(zip(xs[::2], xs[1::2]))
+            else:
+                t = spans(data, y)
+                if not t: continue
+            s = union(s + t) if dark else minus(s, t)
         return s
+
+
+def scan_ys(objs):
+    """Scan-line coordinates covering every active geometry slab, contour/line center, and STEP subdivisions."""
+    events = set()
+    delta = {}
+    ys = set()
+    for o in objs:
+        if o[0] == "R":
+            olo, ohi = math.inf, -math.inf
+            for c in o[1]:
+                if not c: continue
+                cys = [p[1] for p in c]
+                events.update(cys)
+                clo, chi = min(cys), max(cys)
+                if chi > clo:
+                    ys.add((clo + chi) / 2)
+                    if clo < olo: olo = clo
+                    if chi > ohi: ohi = chi
+            if ohi > olo:
+                delta[olo] = delta.get(olo, 0) + 1
+                delta[ohi] = delta.get(ohi, 0) - 1
+        else:
+            r = o[5] / 2
+            y1, y2 = o[2], o[4]
+            lo, hi = min(y1, y2) - r, max(y1, y2) + r
+            events.update((lo, y1 - r, y1, y1 + r, y2 - r, y2, y2 + r, hi))
+            if hi > lo:
+                ys.add((lo + hi) / 2)
+                delta[lo] = delta.get(lo, 0) + 1
+                delta[hi] = delta.get(hi, 0) - 1
+    ev = sorted(events)
+    active = 0
+    for y0, y1 in zip(ev, ev[1:]):
+        active += delta.get(y0, 0)
+        gap = y1 - y0
+        if active <= 0 or gap <= 1e-3: continue
+        if gap <= STEP:
+            ys.add(y0 + gap * 0.37)
+            ys.add(y0 + gap * 0.5)
+        else:
+            n = math.ceil(gap / STEP) | 1
+            for j in range(n):
+                ys.add(y0 + gap * (j + 0.5) / n)
+    return sorted(ys)
 
 
 def turned(o):
@@ -171,9 +251,9 @@ def turned(o):
 
 def one_way(a, b, axis):
     ia, ib = Image(a), Image(b)
-    rows = sorted(set(ia.rows) | set(ib.rows))
-    for k in rows:
-        y = k * STEP + STEP * 0.37
+    ys = scan_ys(a + b)
+    for y in ys:
+        k = math.floor(y / STEP)
         pa, pb = ia.painted(k, y), ib.painted(k, y)
         for what, s, t, other in (("document", pa, pb, ib), ("Gerber", pb, pa, ia)):
             rest = [v for v in minus(s, t) if v[1] - v[0] > 1]
@@ -182,8 +262,8 @@ def one_way(a, b, axis):
                 rest = [v for v in minus(rest, near) if v[1] - v[0] > 1]
             if rest:
                 p, q = rest[0]
-                return f"painted in the {what} only: {axis[0]} {p / 1e6:.4f} to {q / 1e6:.4f}, {axis[1]} {y / 1e6:.4f} mm", len(rows)
-    return None, len(rows)
+                return f"painted in the {what} only: {axis[0]} {p / 1e6:.4f} to {q / 1e6:.4f}, {axis[1]} {y / 1e6:.4f} mm", len(ys)
+    return None, len(ys)
 
 
 def area_difference(a, b):
