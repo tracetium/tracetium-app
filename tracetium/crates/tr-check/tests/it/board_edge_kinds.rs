@@ -283,3 +283,204 @@ fn a_plain_rule_does_not_ask_the_silkscreen() {
         assert_eq!(found(b).len(), n, "{layer:?}");
     }
 }
+
+/// A non-plated 20/20 pad is a THPad for this check (measured 2026-12-25), even without a copper land.
+#[test]
+fn non_plated_holes_keep_the_through_pad_edge_clearance() {
+    let cells = "ClearanceObj_THPad-ClearanceObj_OutlineEdge:140000;\
+                 ClearanceObj_THPad-ClearanceObj_CutoutEdge:240000";
+    for land in [20.0, 0.0] {
+        for (x, required, actual) in [
+            (15.0, 14.0, 5.0),
+            (985.0, 24.0, 5.0),
+            (-5.0, 14.0, 0.0),
+            (-40.0, 14.0, 0.0),
+            (1015.0, 24.0, 0.0),
+        ] {
+            let mut b = board("1mil", cells);
+            b.add_th_pad(
+                None,
+                "1",
+                at(x, 1000.0),
+                PadShape::round(mil(land)),
+                tr_model::Hole::round(mil(20.0), false),
+                None,
+            );
+            let v = found(b);
+            assert_eq!(v.len(), 2, "land {land}, x {x}: {v:?}");
+            assert_eq!(values(&v), vec![(required, actual)], "land {land}, x {x}");
+        }
+    }
+}
+
+fn edge_scope(b: &mut BoardBuilder, query: &str) {
+    let id = b.board().rules().iter().next().unwrap().id;
+    assert!(b.set_rule_param(id, "SCOPE1EXPRESSION", query));
+}
+
+fn polygon(b: &mut BoardBuilder, outline: Contour) -> tr_model::PolygonId {
+    b.add_polygon(
+        "P",
+        TOP,
+        outline,
+        None,
+        PourSettings {
+            remove_dead_copper: false,
+            ..PourSettings::default()
+        },
+    )
+}
+
+fn repour(b: &mut BoardBuilder) {
+    let rule = tr_geom::model::ModelClearance::new(b.board());
+    let mut g = tr_geom::model::from_model(b.board());
+    tr_geom::model::pour_all(&mut g, b, &rule);
+}
+
+#[test]
+fn poured_copper_matches_polygon_scopes_instead_of_region_scopes() {
+    let cells = "ClearanceObj_Poly-ClearanceObj_OutlineEdge:300000";
+    let mut b = board("10mil", cells);
+    edge_scope(&mut b, "IsPolygon");
+    b.add_rule(
+        "AllEdge",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::BoardOutlineClearance { gap: mil(10.0) },
+    );
+    let id = polygon(&mut b, rect(20.0, 500.0, 800.0, 1500.0));
+    b.polygon_mut(id).unwrap().fill = Some(vec![Shape::new(rect(20.0, 500.0, 800.0, 1500.0))]);
+    let v = found(b);
+    assert_eq!(values(&v), vec![(30.0, 20.0)]);
+    assert_eq!(v[0].rule_name, "Edge");
+
+    // A region-only rule must not reject freshly poured polygon copper.
+    let mut b = board("50mil", "");
+    edge_scope(&mut b, "IsRegion");
+    b.add_rule(
+        "AllEdge",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::BoardOutlineClearance { gap: mil(10.0) },
+    );
+    polygon(&mut b, rect(0.0, 500.0, 800.0, 1500.0));
+    repour(&mut b);
+    assert!(found(b).is_empty());
+}
+
+#[test]
+fn the_pour_view_preserves_scoped_rule_records_and_edge_cells() {
+    use tr_model::edge_clearance::EdgeGaps;
+    let cells = "ClearanceObj_Poly-ClearanceObj_OutlineEdge:250000;\
+                 ClearanceObj_Poly-ClearanceObj_CutoutEdge:400000";
+    let mut b = board("10mil", cells);
+    edge_scope(&mut b, "IsPoly");
+    let original = b.board().rules().iter().next().unwrap().clone();
+    let view = tr_check::pour_view(b.board());
+    assert_eq!(
+        tr_geom::model::edge_clearance_for(&view, None, TOP, Some("Polygon")),
+        EdgeGaps {
+            outline: Some(mil(25.0)),
+            cutout: Some(mil(40.0)),
+        }
+    );
+    let rule = view.rules().iter().next().unwrap();
+    assert_eq!(rule.raw, original.raw);
+    assert_eq!(rule.id, original.id);
+    assert_eq!(rule.scope1, original.scope1);
+    let mut b = BoardBuilder::from_board(view);
+    polygon(&mut b, rect(0.0, 0.0, 2000.0, 2000.0));
+    repour(&mut b);
+    assert!(found(b).is_empty());
+}
+
+#[test]
+fn unmatched_copper_has_no_active_edge_constraint() {
+    use tr_model::edge_clearance::EdgeGaps;
+    let mut b = board("10mil", "");
+    edge_scope(&mut b, "InNet('NET_A')");
+    let other = b.net("NET_B");
+    for layer in [TOP, SILK] {
+        b.add_track(
+            layer,
+            at(-100.0, 900.0),
+            at(-100.0, 1100.0),
+            mil(10.0),
+            Some(other),
+        );
+    }
+    b.add_text(TOP, at(-200.0, 1000.0), mil(60.0), "I");
+    assert_eq!(
+        tr_geom::model::edge_clearance_for(b.board(), Some(other), TOP, Some("Track")),
+        EdgeGaps {
+            outline: None,
+            cutout: None
+        }
+    );
+    assert!(found(b).is_empty());
+}
+
+/// Solid-pour edge offsets measured 2026-12-25: disabled outline, general/cell fallbacks and the cut-out maximum.
+#[test]
+fn pours_disable_outline_clipping_and_keep_the_larger_cutout_clearance() {
+    for (outline, cutout, generic, clearance, pair, outer_gap, hole_gap) in [
+        (Some(44), Some(0), 13, 12, None, Some(44.380), 12.235),
+        (Some(0), Some(46), 13, 12, None, None, 46.397),
+        (Some(44), Some(46), 13, 90, None, Some(44.380), 90.436),
+        (Some(44), Some(46), 13, 12, Some(90), Some(44.380), 90.436),
+        (Some(44), None, 13, 17, None, Some(44.380), 17.333),
+        (None, None, 0, 12, None, None, 12.235),
+        (Some(44), Some(0), 13, 0, None, Some(44.380), 0.0),
+        (None, None, 13, 0, None, Some(13.255), 13.255),
+    ] {
+        let mut cells = Vec::new();
+        for (edge, value) in [("Outline", outline), ("Cutout", cutout)] {
+            if let Some(value) = value {
+                cells.push(format!(
+                    "ClearanceObj_Poly-ClearanceObj_{edge}Edge:{}",
+                    value * 10000
+                ));
+            }
+        }
+        let mut b = board(&format!("{generic}mil"), &cells.join(";"));
+        let pair = pair.map(|v| format!("ClearanceObj_Poly-ClearanceObj_Region:{}", v * 10000));
+        let raw = [
+            ("RULEKIND", "Clearance".to_string()),
+            ("NAME", "Copper".to_string()),
+            ("ENABLED", "TRUE".to_string()),
+            ("SCOPE1EXPRESSION", "IsPolygon".to_string()),
+            ("SCOPE2EXPRESSION", "IsRegion".to_string()),
+            ("GENERICCLEARANCE", format!("{clearance}mil")),
+            ("GAP", "900mil".to_string()),
+            ("OBJECTCLEARANCES", pair.unwrap_or_default()),
+        ];
+        b.add_rule_record(
+            None,
+            raw.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        );
+        let id = polygon(&mut b, rect(-100.0, -100.0, 2100.0, 2100.0));
+        let p = b.board().polygon(id).unwrap();
+        let zone = tr_geom::model::zone_of(b.board(), p, mil(0.5));
+        let fill = tr_geom::model::to_model_shapes(&zone.shapes);
+        let least_x = |c: &Contour| c.vertices.iter().map(|v| v.p.x).min().unwrap();
+        let outer = fill.iter().map(|s| least_x(&s.outer)).min().unwrap();
+        let hole = fill
+            .iter()
+            .flat_map(|s| &s.holes)
+            .map(least_x)
+            .min()
+            .unwrap();
+        let outer = outer as f64 / mil(1.0) as f64;
+        let hole_gap_actual = 1000.0 - hole as f64 / mil(1.0) as f64;
+        assert!(
+            (outer - outer_gap.unwrap_or(-100.0)).abs() < 0.01,
+            "outline {outline:?}, cutout {cutout:?}, generic {generic}: outer {outer}"
+        );
+        assert!(
+            (hole_gap_actual - hole_gap).abs() < 0.01,
+            "outline {outline:?}, cutout {cutout:?}, clearance {clearance}: hole {hole_gap_actual}"
+        );
+    }
+}

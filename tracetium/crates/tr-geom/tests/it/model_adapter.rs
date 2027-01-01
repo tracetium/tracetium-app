@@ -292,6 +292,14 @@ impl QueryRuleCheck for BoardBuilder {
 fn polygon_pour_end_to_end() {
     let mut b = Board::builder(2, MM * 16 / 10);
     b.outline_rect(Rect::new(Point::new(0, 0), Point::new(40 * MM, 30 * MM)));
+    // Outline clipping requires an active edge rule; an unconstrained polygon may extend beyond the board.
+    b.add_rule(
+        "Edge",
+        1,
+        Scope::All,
+        Scope::All,
+        RuleKind::BoardOutlineClearance { gap: 250 * UM },
+    );
     let gnd = b.net("GND");
     let sig = b.net("SIG");
     // a board cut-out, a polygon cut-out on top, a keepout restricting pours
@@ -364,6 +372,7 @@ fn polygon_pour_end_to_end() {
     };
     assert!(inside(Point::new(MM, MM)));
     assert!(!inside(Point::new(-MM, MM)), "outside the board");
+    assert!(!inside(Point::new(100 * UM, MM)), "edge clearance margin");
     assert!(!inside(Point::new(32 * MM, 22 * MM)), "board cut-out");
     assert!(!inside(Point::new(5 * MM, 23 * MM)), "polygon cut-out");
     assert!(!inside(Point::new(20 * MM, 25 * MM)), "keepout");

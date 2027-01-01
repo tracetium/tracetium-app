@@ -1927,6 +1927,46 @@ pub fn zone_of(b: &Board, p: &tr_model::Polygon, tol: Coord) -> Zone {
     zone_of_slits(b, p, tol, OUTLINE_SLITS)
 }
 
+// Board cut-outs are region obstacles to the polygon. File rules use their Poly/Region cell or GENERICCLEARANCE
+// (not GAP), measured 2026-12-25; rules without such a record retain the ordinary clearance resolver.
+fn pour_cutout_clearance(b: &Board, p: &tr_model::Polygon) -> Coord {
+    let classes: Vec<&str> = p
+        .net
+        .map(|n| b.classes_of(n).map(|c| c.name.as_str()).collect())
+        .unwrap_or_default();
+    let pc = ObjCtx {
+        net: b.net_name(p.net),
+        classes: &classes,
+        layer: Some(p.layer),
+        component: None,
+        diff_pair: p
+            .net
+            .and_then(|n| b.diff_pair_of(n))
+            .map(|d| d.name.as_str()),
+    };
+    let rc = ObjCtx {
+        net: None,
+        classes: &[],
+        layer: Some(p.layer),
+        component: None,
+        diff_pair: None,
+    };
+    if let Some(r) = resolve_pair(
+        b,
+        |k| matches!(k, RuleKind::Clearance { .. }),
+        (&pc, Some("Polygon")),
+        (&rc, Some("Region")),
+    ) {
+        if r.raw
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("GENERICCLEARANCE"))
+        {
+            return tr_model::rule_fields::clearance_cell(&r.raw, "Poly", "Region").max(0);
+        }
+    }
+    keepout_gap(b, p, "Region", None).max(0)
+}
+
 /// [`zone_of`] with the outline-slit choice given (`slits`, see
 /// [`OUTLINE_SLITS`]); for the probe-P3 tests of both answers.
 pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) -> Zone {
@@ -1941,14 +1981,14 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             false,
         )
     };
-    // a polygon that is not checked against an edge ends at it
+    // A disabled outline gap leaves the polygon uncut; cut-outs always keep the larger of the two rules.
     let gaps = edge_clearance_for(b, p.net, p.layer, Some("Polygon"));
-    let (edge, cut_gap) = (gaps.outline.unwrap_or(0), gaps.cutout.unwrap_or(0));
+    let edge = gaps.outline.unwrap_or(0);
+    let cut_gap = gaps.cutout.unwrap_or(0).max(pour_cutout_clearance(b, p));
     let mut z = poly(&p.outline);
     // The board contours are flattened with chord tolerance `tol` (chords
     // up to `tol` off the true arcs), and the DRC measures against the true
-    // contours and reports copper that touches them (distance 0) even with no
-    // edge rule: keep `slack` (+ `tol` where the contour has arcs) on top of
+    // contours: keep `slack` (+ `tol` where the contour has arcs) on top of
     // the rule (found by tests/online_props.rs).
     let slack = boolean::OBSTACLE_SLACK + boolean::OFFSET_SLACK;
     let arc_extra = |c: &Contour| if c.has_arcs() { tol } else { 0 };
@@ -1956,13 +1996,9 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
     // circumscribed N-gon of the rule (`boolean::ngon_erode`), as RefEDA does
     // (main's R3 corpus comparison, run 15): straight edges then keep between
     // the rule and rule / cos(π/N) (≤ rule + tol) depending on direction.
-    if !b.outline().is_empty() {
+    if edge > 0 && !b.outline().is_empty() {
         let d = edge + slack + arc_extra(b.outline());
-        let o = if edge > 0 {
-            boolean::ngon_erode(&poly(b.outline()), d, tol)
-        } else {
-            boolean::offset(&poly(b.outline()), -d, boolean::Join::Miter(0.5))
-        };
+        let o = boolean::ngon_erode(&poly(b.outline()), d, tol);
         z = boolean::intersection(&z, &o);
     }
     let mut cut: Vec<Shapes> = b
@@ -1970,8 +2006,11 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
         .map(|(_, c)| {
             if cut_gap > 0 {
                 boolean::ngon_dilate(&poly(c), cut_gap + slack + arc_extra(c), tol)
-            } else {
+            } else if c.has_arcs() {
                 boolean::inflated_area(&poly(c), arc_extra(c).max(boolean::GRID), tol)
+            } else {
+                // Two disabled distances cut exactly at a straight cut-out edge (measured 2026-12-25).
+                poly(c)
             }
         })
         .collect();
@@ -1984,7 +2023,7 @@ pub fn zone_of_slits(b: &Board, p: &tr_model::Polygon, tol: Coord, slits: bool) 
             slack.max(boolean::GRID) + arc_extra(c)
         }
     };
-    if slits && !b.outline().is_empty() {
+    if slits && edge > 0 && !b.outline().is_empty() {
         cut.extend(boolean::lost_contour_edges(
             &ring_of(b.outline(), tol),
             true,
@@ -2645,10 +2684,13 @@ fn edge_clearance_in(
         diff_pair: net.and_then(|x| b.diff_pair_of(x)).map(|d| d.name.as_str()),
     };
     let of_type = |k: &RuleKind| matches!(k, RuleKind::BoardOutlineClearance { .. });
-    let cell = if pour { Some("Poly") } else { kind };
+    let kind = if pour { Some("Polygon") } else { kind };
     match resolve_unary(b, of_type, &ctx, kind) {
-        Some(rule) => edge_gaps(rule, cell),
-        None => EdgeGaps::both(0),
+        Some(rule) => edge_gaps(rule, kind),
+        None => EdgeGaps {
+            outline: None,
+            cutout: None,
+        },
     }
 }
 
@@ -2794,7 +2836,8 @@ impl EdgeChecker {
         }
         let kc = kind_code(o);
         let pour = o.kind == Kind::Region && o.id >= self.pour_from;
-        for part in o.parts.iter().filter(|p| !p.npth) {
+        // Non-plated holes also keep the THPad distance from board edges.
+        for part in &o.parts {
             for l in part.layers.iter().filter(|l| *l < n_layers) {
                 let key = (o.net, l, kc, o.comp, pour);
                 let need = *self.gaps.entry(key).or_insert_with(|| {
