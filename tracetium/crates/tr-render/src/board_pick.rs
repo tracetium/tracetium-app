@@ -772,8 +772,8 @@ pub fn net_at(
 }
 
 /// Net of a new through via at `p`: that of [`net_at`] exactly at `p` on any layer, else the net of the poured copper,
-/// fill or copper region there – on the layer `current` first, then on the others when they agree on one net – and
-/// where there is no such copper that of [`net_at`] within `tol`.
+/// fill or copper region there – on the layer `current` first, then on the others, when that copper is all on one
+/// net – and where there is no such copper that of [`net_at`] within `tol`.
 pub fn via_net(
     board: &Board,
     p: Point,
@@ -807,9 +807,14 @@ pub fn via_net(
     if nets.is_empty() {
         return net_at(board, p, tol, None);
     }
-    let here = nets.iter().find(|(l, _)| Some(*l) == current);
-    here.or(nets.first().filter(|a| nets.iter().all(|b| a.1 == b.1)))
-        .map(|(_, n)| *n)
+    let here: Vec<_> = nets
+        .iter()
+        .filter(|(l, _)| Some(*l) == current)
+        .copied()
+        .collect();
+    let from = if here.is_empty() { &nets } else { &here };
+    let n = from.first()?.1;
+    from.iter().all(|(_, m)| *m == n).then_some(n)
 }
 
 /// Selection overlay; `delta` shifts the boxes (ghost of a drag in progress).

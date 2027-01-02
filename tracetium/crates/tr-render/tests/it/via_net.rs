@@ -145,3 +145,27 @@ fn keepouts_and_shelved_pours_give_no_net() {
     assert_eq!(net(45.0), None, "a keep-out pour");
     assert_eq!(net(65.0), None, "a keep-out fill");
 }
+
+/// tracetium-app#443-r1-3: copper of two nets overlapping on the current layer gives no net, as on other layers.
+#[test]
+fn two_nets_on_the_current_layer_give_no_net() {
+    let top = Layer::Copper(0);
+    let mut b = Board::builder(2, mm(1.6));
+    let (gnd, vcc) = (b.net("GND"), b.net("VCC"));
+    b.add_region(
+        top,
+        Shape::new(square(0.0, 0.0, 10.0)),
+        tr_model::RegionKind::Copper,
+        Some(gnd),
+    );
+    b.add_fill(
+        top,
+        Point::mm(5.0, 0.0),
+        Point::mm(15.0, 10.0),
+        0.0,
+        Some(vcc),
+    );
+    let b = b.build();
+    assert_eq!(via_net(&b, Point::mm(7.0, 5.0), 0, Some(top)), None);
+    assert_eq!(via_net(&b, Point::mm(2.0, 5.0), 0, Some(top)), Some(gnd));
+}
