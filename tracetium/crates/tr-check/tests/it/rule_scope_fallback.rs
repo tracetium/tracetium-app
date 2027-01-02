@@ -266,6 +266,150 @@ fn blind_via_fallback_violation_names_applied_rule() {
     }
 }
 
+fn assert_fallback_rule(
+    board: &Board,
+    ty: RuleType,
+    detail: ViolationKind,
+    count: usize,
+    actual: i64,
+    rule: tr_model::RuleId,
+    name: &str,
+) {
+    let types = [ty].into_iter().collect();
+    let opts = BatchOptions {
+        types,
+        ..BatchOptions::default()
+    };
+    let batch = run_batch(board, &opts, &AtomicBool::new(false), &mut |_| {});
+    let online = OnlineState::new(board, &opts.types).violations();
+    for (mode, violations) in [("batch", &batch.violations), ("online", &online)] {
+        let rows: Vec<_> = violations.iter().filter(|v| v.detail == detail).collect();
+        assert_eq!(rows.len(), count, "{mode}: {detail:?}");
+        for v in rows {
+            assert_eq!(v.actual, Some(actual * UM), "{mode}");
+            assert_eq!(v.required, Some(500 * UM), "{mode}");
+            assert_eq!(v.rule_name, name, "{mode}");
+            assert_eq!(v.rule, Some(rule), "{mode}");
+        }
+    }
+}
+
+#[test]
+fn blind_via_board_edge_fallback_names_applied_rule() {
+    let mut b = Board::builder(4, 1600 * UM);
+    b.outline_rect(Rect::new(p(0, 0), p(50_000, 50_000)));
+    let net = b.net("A");
+    // Outline gap = 600 - 800/2 = 200 um on each of the four copper layers.
+    b.add_via_span(p(600, 10_000), 800 * UM, 400 * UM, 0, 3, Some(net));
+    b.add_via_span(p(40_000, 40_000), 1000 * UM, 200 * UM, 0, 1, Some(net));
+    b.add_rule(
+        "EdgeTop",
+        1,
+        Scope::Query("IsVia And ExistsOnLayer('Top Layer')".into()),
+        Scope::All,
+        RuleKind::BoardOutlineClearance { gap: 50 * UM },
+    );
+    let rule = b.add_rule(
+        "GeneralEdge",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::BoardOutlineClearance { gap: 500 * UM },
+    );
+    assert_fallback_rule(
+        &b.build(),
+        RuleType::BoardOutlineClearance,
+        ViolationKind::BoardEdge,
+        4,
+        200,
+        rule,
+        "GeneralEdge",
+    );
+}
+
+#[test]
+fn blind_via_hole_to_hole_fallback_names_applied_rule() {
+    let mut b = Board::builder(4, 1600 * UM);
+    b.outline_rect(Rect::new(p(0, 0), p(50_000, 50_000)));
+    let net = b.net("A");
+    // Drill gap = 700 - 400/2 - 400/2 = 300 um, reported on the first shared layer.
+    b.add_via_span(p(10_000, 10_000), 800 * UM, 400 * UM, 0, 3, Some(net));
+    b.add_via_span(p(10_700, 10_000), 800 * UM, 400 * UM, 0, 3, Some(net));
+    b.add_via_span(p(40_000, 40_000), 1000 * UM, 200 * UM, 0, 1, Some(net));
+    b.add_rule(
+        "HoleTop",
+        1,
+        Scope::Query("IsVia And ExistsOnLayer('Top Layer')".into()),
+        Scope::All,
+        RuleKind::HoleToHoleClearance { gap: 50 * UM },
+    );
+    let rule = b.add_rule(
+        "GeneralHole",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::HoleToHoleClearance { gap: 500 * UM },
+    );
+    assert_fallback_rule(
+        &b.build(),
+        RuleType::HoleToHoleClearance,
+        ViolationKind::HoleToHole,
+        1,
+        300,
+        rule,
+        "GeneralHole",
+    );
+}
+
+#[test]
+fn blind_via_keepout_fallback_names_applied_pair_rule() {
+    let mut b = Board::builder(4, 1600 * UM);
+    b.outline_rect(Rect::new(p(0, 0), p(50_000, 50_000)));
+    let net = b.net("A");
+    // Copper gap = 700 - 800/2 - 200/2 = 200 um on the keep-out track's layer.
+    b.add_via_span(p(10_000, 10_000), 800 * UM, 400 * UM, 0, 3, Some(net));
+    b.add_via_span(p(40_000, 40_000), 1000 * UM, 200 * UM, 0, 1, Some(net));
+    let keepout = b.add_track(
+        Layer::Copper(0),
+        p(10_700, 5_000),
+        p(10_700, 15_000),
+        200 * UM,
+        None,
+    );
+    b.track_mut(keepout).expect("keep-out track").flags.keepout = true;
+    b.add_rule(
+        "ViaTop",
+        1,
+        Scope::Query("IsVia And ExistsOnLayer('Top Layer')".into()),
+        Scope::All,
+        RuleKind::Clearance { gap: 50 * UM },
+    );
+    let same_net = b.add_rule(
+        "SameNet",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::Clearance { gap: 50 * UM },
+    );
+    b.rule_mut(same_net).expect("same-net rule").net_scope = NetScope::SameNet;
+    let rule = b.add_rule(
+        "ViaToTrack",
+        3,
+        Scope::Query("IsTrack".into()),
+        Scope::Query("IsVia".into()),
+        RuleKind::Clearance { gap: 500 * UM },
+    );
+    assert_fallback_rule(
+        &b.build(),
+        RuleType::Clearance,
+        ViolationKind::Keepout,
+        1,
+        200,
+        rule,
+        "ViaToTrack",
+    );
+}
+
 #[test]
 fn mask_expansion_exists_on_layer_evaluates_for_through_vias() {
     let mut b = Board::builder(4, 1600 * UM);

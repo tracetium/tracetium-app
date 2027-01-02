@@ -504,7 +504,11 @@ impl Ctx<'_> {
         let mut rule_name = found.map(|r| r.name.clone()).unwrap_or_default();
         if matches!(
             detail,
-            ViolationKind::Clearance | ViolationKind::AnnularRing
+            ViolationKind::Clearance
+                | ViolationKind::AnnularRing
+                | ViolationKind::BoardEdge
+                | ViolationKind::HoleToHole
+                | ViolationKind::Keepout
         ) && objects
             .iter()
             .any(|o| self.board.kind_of(*o) == Some(ObjKind::Via))
@@ -512,13 +516,26 @@ impl Ctx<'_> {
         {
             // These geometry checks skip ExistsOnLayer for every via when a blind/buried via exists.
             // BoardFacts knows each span, so its rule lookup can name a rule the check passed over.
-            let descs: Vec<_> = objects
+            let descs: Vec<_> = ids
                 .iter()
-                .map(|o| ObjDesc::of(self.board, *o))
+                .filter_map(|id| {
+                    // The online facts may omit the keep-out primitive; it still participates in pair scopes.
+                    let o = self.object(*id).or_else(|| {
+                        let o = ObjectId(*id);
+                        self.board.kind_of(o).map(|_| o)
+                    })?;
+                    Some(ObjDesc::of(self.board, o))
+                })
                 .collect();
             let applied = descs.first().and_then(|a| {
-                if detail == ViolationKind::AnnularRing {
-                    // The ring check uses the board's kind-aware unary resolver.
+                if matches!(
+                    detail,
+                    ViolationKind::AnnularRing
+                        | ViolationKind::BoardEdge
+                        | ViolationKind::HoleToHole
+                ) {
+                    // Match each geometry resolver's context: edge checks omit components/diff pairs,
+                    // and hole-to-hole checks have no layer context (their marker has a shared layer).
                     let net = self.board.net_name(a.net);
                     let classes: Vec<&str> = a
                         .net
@@ -531,23 +548,69 @@ impl Ctx<'_> {
                     let ctx = tr_model::rules::ObjCtx {
                         net,
                         classes: &classes,
-                        layer,
-                        component: a
-                            .component
-                            .and_then(|id| self.board.component(id))
-                            .map(|c| c.designator.as_str()),
-                        diff_pair,
+                        layer: if detail == ViolationKind::HoleToHole {
+                            None
+                        } else {
+                            layer
+                        },
+                        component: if detail == ViolationKind::BoardEdge {
+                            None
+                        } else {
+                            a.component
+                                .and_then(|id| self.board.component(id))
+                                .map(|c| c.designator.as_str())
+                        },
+                        diff_pair: if detail == ViolationKind::BoardEdge {
+                            None
+                        } else {
+                            diff_pair
+                        },
                     };
+                    if detail == ViolationKind::HoleToHole {
+                        let b = descs.get(1)?;
+                        let classes: Vec<&str> = b
+                            .net
+                            .map(|n| self.board.classes_of(n).map(|c| c.name.as_str()).collect())
+                            .unwrap_or_default();
+                        let other = tr_model::rules::ObjCtx {
+                            net: self.board.net_name(b.net),
+                            classes: &classes,
+                            layer: None,
+                            component: b
+                                .component
+                                .and_then(|id| self.board.component(id))
+                                .map(|c| c.designator.as_str()),
+                            diff_pair: b
+                                .net
+                                .and_then(|n| self.board.diff_pair_of(n))
+                                .map(|d| d.name.as_str()),
+                        };
+                        return self.board.rule_for_kind(
+                            |k| matches!(k, RuleKind::HoleToHoleClearance { .. }),
+                            (&ctx, Some(a.query_kind())),
+                            Some((&other, Some(b.query_kind()))),
+                        );
+                    }
                     self.board.rule_for_kind(
-                        |k| matches!(k, RuleKind::MinAnnularRing { .. }),
+                        |k| match detail {
+                            ViolationKind::BoardEdge => {
+                                matches!(k, RuleKind::BoardOutlineClearance { .. })
+                            }
+                            _ => matches!(k, RuleKind::MinAnnularRing { .. }),
+                        },
                         (&ctx, Some(a.query_kind())),
                         None,
                     )
                 } else {
+                    let mut other = descs.get(1).copied();
+                    if detail == ViolationKind::Keepout {
+                        // keepout_gap_for treats the primitive as netless and excludes SameNet rules.
+                        other.as_mut()?.net = None;
+                    }
                     self.board.rule_for_descs(
                         |k| matches!(k, RuleKind::Clearance { .. }),
                         a,
-                        descs.get(1),
+                        other.as_ref(),
                         layer,
                     )
                 }
