@@ -16,6 +16,7 @@ mod footprint;
 mod gbrjob;
 mod gerber_drill;
 mod gerbonara;
+mod image_compare;
 mod ipc2581;
 mod ipc2581_custom_pad_openings;
 mod ipc2581_keepout;

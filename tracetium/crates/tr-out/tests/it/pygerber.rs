@@ -14,7 +14,10 @@ use std::path::Path;
 use std::process::Command;
 
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/pygerber_check.py");
-const DPMM: &str = "20";
+/// 30 pixels per mm, tolerance 3 pixels = 0.1 mm. pygerber ends the straight edge of a rectangle flash up to 2.5 pixels
+/// early at any resolution, so 2 pixels at 20 per mm (the same 0.1 mm) are not enough since copper fills are flashed as
+/// rectangles, several millimetres long.
+const DPMM: &str = "30:3";
 
 fn have_readers() -> bool {
     Command::new("python3")
@@ -66,7 +69,7 @@ fn rows(stdout: &str) -> HashMap<String, Row> {
 }
 
 /// Allowed disagreement after registration (the script removes pygerber's constant ~1 px bias, the dilation
-/// absorbs 2 px of per-flash snapping): a few pixels plus a tiny relative share.
+/// absorbs 3 px of per-flash snapping): a few pixels plus a tiny relative share.
 fn limit(r: &Row) -> u64 {
     32 + r.pg_dark.max(r.gb_dark) / 20000
 }
@@ -107,7 +110,7 @@ fn pygerber_agrees_with_gerbonara() {
     }
 
     // The reader quirks the script works around are still there (if a reader gets fixed, drop its adapter).
-    assert_eq!(run(&["--quirk"]).trim(), "quirk 0 1 0 1");
+    assert_eq!(run(&["--quirk"]).trim(), "quirk 0 1 0 1 1");
 
     let (b, v) = tr_out::synth::synth_board_variant(8, 6, 3000);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pygerber");
