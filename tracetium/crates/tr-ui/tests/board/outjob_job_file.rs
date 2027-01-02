@@ -74,3 +74,47 @@ fn the_job_file_of_an_output_job_lists_the_files_beside_it() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A Gerber output with layers added to every plot or mirrored files: neither is applied yet, and both change what the
+/// files mean, so Generate Content says so. An output without them has no such line.
+#[test]
+fn settings_that_are_not_applied_are_named() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-outjob-gerber-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let job = dir.join("Demo.OutJob");
+    let plain = std::fs::read_to_string(&job).unwrap();
+    let run = |view: &str| {
+        let set =
+            |ids: &str| format!("SerializeLayerHash.Version~2,ClassName~TPlotLayerStateArray{ids}");
+        let view = view
+            .replace("{none}", &set(""))
+            .replace("{m1}", &set(",16908289~1,16908290~0"));
+        let view = view.replace("{top}", &set(",16777217~1,16842753~1,16842751~1"));
+        let config = format!(
+            "OutputDefault1=0\r\nConfiguration1_Name1=OutputConfigurationParameter1\r\nConfiguration1_Item1=Record=GerberView|{view}\r\n"
+        );
+        let text = plain.replace("OutputType1=Gerber X2", "OutputType1=Gerber");
+        std::fs::write(&job, text.replace("OutputDefault1=0\r\n", &config)).unwrap();
+        let mut app = TracetiumApp::new();
+        app.open_project(&prj).unwrap();
+        app.open_document(DOC);
+        app.generate_outjob("Demo.OutJob");
+        let of_gerber = |m: &&String| m.starts_with("[Warning] Gerber X2 Files:");
+        app.messages
+            .iter()
+            .filter(of_gerber)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run("AddToAllPlots.Set={none}|Mirror.Set={none}"), [""; 0]);
+    let said = run("AddToAllPlots.Set={m1}|Mirror.Set={top}");
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[0].contains("objects of Mechanical 1 belong in every plot"),
+        "{said:?}"
+    );
+    let mirrored = "Written unmirrored: Top Layer, Bottom Layer, Internal Plane 1.";
+    assert!(said[1].ends_with(mirrored), "{said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

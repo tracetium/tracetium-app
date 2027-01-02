@@ -146,6 +146,27 @@ pub fn parse_record(item: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The layer ids of a layer set (`…,<layer id>~1,…`) with the flag set.
+fn set_layers(set: &str) -> Vec<u32> {
+    set.split(',')
+        .filter_map(|e| e.split_once('~'))
+        .filter(|(_, f)| f.trim() == "1")
+        .filter_map(|(id, _)| id.trim().parse::<u32>().ok())
+        .collect()
+}
+
+/// The name of a layer id of a layer set, for messages.
+fn layer_set_name(id: u32) -> String {
+    match (id >> 16, id & 0xFFFF) {
+        (0x0100, 1) => "Top Layer".into(),
+        (0x0100, 0xFFFF) => "Bottom Layer".into(),
+        (0x0100, n @ 2..) => format!("Mid-Layer {}", n - 1),
+        (0x0101, n) => format!("Internal Plane {n}"),
+        (0x0102, n) => format!("Mechanical {n}"),
+        _ => format!("layer {id}"),
+    }
+}
+
 impl OutJobOutput {
     /// The configuration record whose `Record=` value is `view` (e.g. "PickPlaceView"), parsed.
     pub fn record(&self, view: &str) -> Option<Vec<(String, String)>> {
@@ -169,13 +190,7 @@ impl OutJobOutput {
             .iter()
             .find(|(k, _)| k == "PlotX2.Set")
             .map(|(_, v)| v.as_str())?;
-        Some(
-            set.split(',')
-                .filter_map(|e| e.split_once('~'))
-                .filter(|(_, f)| f.trim() == "1")
-                .filter_map(|(id, _)| id.trim().parse::<u32>().ok())
-                .collect(),
-        )
+        Some(set_layers(set))
     }
     /// Mechanical layer numbers among [`Self::gerber_plot_layers`] (reference layer id 0x0102_00nn = Mechanical n).
     pub fn gerber_plot_mechanical(&self) -> Vec<u16> {
@@ -185,6 +200,44 @@ impl OutJobOutput {
             .filter(|id| id >> 16 == 0x0102)
             .map(|id| (id & 0xFFFF) as u16)
             .collect()
+    }
+    /// The layers of the layer sets `name` of this output's records (`<name>.Set=…,<layer id>~1,…`), by name.
+    fn layers_in(&self, name: &str) -> Vec<String> {
+        let mut ids: Vec<u32> = Vec::new();
+        for (_, item) in &self.config {
+            for (_, set) in parse_record(item)
+                .iter()
+                .filter(|(k, _)| k.strip_suffix(".Set") == Some(name))
+            {
+                ids.extend(set_layers(set));
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter().map(layer_set_name).collect()
+    }
+    /// Settings of a Gerber output that change the content of its files and that this program does not apply yet, one
+    /// message each: layers added to all plots (`AddToAllPlots.Set`: in copper, masks, paste and overlay, not in the
+    /// outline; measured) and mirrored files (`Mirror.Set`: nothing in the file says so; measured).
+    pub fn gerber_settings_not_applied(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let added = self.layers_in("AddToAllPlots");
+        if !added.is_empty() {
+            out.push(format!(
+                "[Warning] {}: objects of {} belong in every plot (Add to All Plots), but this is not supported yet. They are missing in the copper, plane, solder mask, paste and overlay files.",
+                self.name,
+                added.join(", ")
+            ));
+        }
+        let mirrored = self.layers_in("Mirror");
+        if !mirrored.is_empty() {
+            out.push(format!(
+                "[Warning] {}: mirrored files are not supported yet. Written unmirrored: {}.",
+                self.name,
+                mirrored.join(", ")
+            ));
+        }
+        out
     }
     /// Does this output ask for the absolute origin (`OriginPosition=Absolute` in one of its records)? Without the key,
     /// and in a new output, coordinates count from the board origin (measured with RefEDA 26.10: NC Drill, Gerber,
