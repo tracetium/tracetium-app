@@ -147,21 +147,62 @@ fn html(c: &Comparison, picture: &str) -> String {
     )
 }
 
+/// Longest filename component (bytes) accepted by common filesystems; UTF-8 byte length also bounds UTF-16 code units.
+const MAX_COMPONENT_BYTES: usize = 255;
+
+/// Upper bound on numbered report candidates checked before giving up.
+const MAX_REPORT_CANDIDATES: usize = 10_000;
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn bounded_component(prefix: &str, name: &str, max_bytes: usize, trim_trailing: bool) -> String {
+    let budget = max_bytes.saturating_sub(prefix.len());
+    let shortened = if name.len() <= budget {
+        name.to_string()
+    } else if let Some((stem, ext)) = name.rsplit_once('.') {
+        let ext_len = ext.len() + 1;
+        if !stem.is_empty() && !ext.is_empty() && ext_len <= 16 && ext_len < budget {
+            format!("{}.{ext}", truncate_utf8(stem, budget - ext_len))
+        } else {
+            truncate_utf8(name, budget).to_string()
+        }
+    } else {
+        truncate_utf8(name, budget).to_string()
+    };
+    let shortened = if trim_trailing {
+        shortened.trim_end_matches([' ', '.'])
+    } else {
+        shortened.as_str()
+    };
+    format!("{prefix}{shortened}")
+}
+
 impl crate::TracetiumApp {
     /// Export Report…: `Project Outputs for <project>/Version Comparison - <document>.html`; without a project the
     /// page goes beside the new version. The page of another comparison is never written over
     /// ([`Self::compare_report_path`]).
     pub(super) fn compare_export(&mut self, ctx: &egui::Context, w: &CompareWindow) {
         let what = "Version Comparison";
-        let path = self.compare_report_path(w);
-        let written = w.report_html(ctx).and_then(|html| {
-            path.parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|_| std::fs::write(&path, html))
-                .map_err(|e| crate::open_input::readable_io_error(&e, &path))
+        let written = self.compare_report_path(w).and_then(|path| {
+            w.report_html(ctx).and_then(|html| {
+                path.parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|_| std::fs::write(&path, html))
+                    .map_err(|e| crate::open_input::readable_io_error(&e, &path))
+            })?;
+            Ok(path)
         });
         match written {
-            Ok(()) => {
+            Ok(path) => {
                 self.messages.push(format!("{what} → {}", path.display()));
                 self.toast = Some(crate::toast::files_written(what, &[path]));
             }
@@ -173,31 +214,52 @@ impl crate::TracetiumApp {
     }
 
     /// Where Export Report… writes: the same comparison into its own page again, another one (a document of the same
-    /// name in another folder, another old version) into `… (2).html` and so on.
-    pub fn compare_report_path(&self, w: &CompareWindow) -> PathBuf {
+    /// name in another folder, another old version) into `… (2).html` and so on. Long file names are shortened to fit
+    /// filesystem component limits, and persistent read errors are returned instead of looping.
+    pub fn compare_report_path(&self, w: &CompareWindow) -> Result<PathBuf, String> {
         let file = &w.comparison.new.path;
         let stem = |p: &std::path::Path| {
             p.file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default()
         };
-        let base = format!("Version Comparison - {}", super::file_name(file));
+        let max_suffix = format!(" ({MAX_REPORT_CANDIDATES}).html").len();
+        let max_base = MAX_COMPONENT_BYTES.saturating_sub(max_suffix);
+        let doc_name = super::file_name(file);
+        let base = bounded_component("Version Comparison - ", &doc_name, max_base, false);
         let place = |name: String| match &self.project {
             Some(p) => {
-                let outputs = format!("Project Outputs for {}", stem(&p.file));
+                let outputs = bounded_component(
+                    "Project Outputs for ",
+                    &stem(&p.file),
+                    MAX_COMPONENT_BYTES,
+                    true,
+                );
                 p.dir.join(outputs).join(name)
             }
             None => file.with_file_name(name),
         };
         let mark = mark(&w.comparison);
-        let free = |p: &PathBuf| match std::fs::read(p) {
-            Ok(page) => page.windows(mark.len()).any(|w| w == mark.as_bytes()),
-            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        };
-        let mut names = std::iter::once(format!("{base}.html"))
-            .chain((2..).map(|n| format!("{base} ({n}).html")))
-            .map(place);
-        // the numbers do not end, so there is always a free one
-        names.find(free).unwrap_or_default()
+        for n in 1..=MAX_REPORT_CANDIDATES {
+            let name = if n == 1 {
+                format!("{base}.html")
+            } else {
+                format!("{base} ({n}).html")
+            };
+            let candidate = place(name);
+            match std::fs::read(&candidate) {
+                Ok(page) => {
+                    if page.windows(mark.len()).any(|w| w == mark.as_bytes()) {
+                        return Ok(candidate);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+                Err(e) if e.kind() == std::io::ErrorKind::IsADirectory => continue,
+                Err(e) => return Err(crate::open_input::readable_io_error(&e, &candidate)),
+            }
+        }
+        Err(format!(
+            "No free report file name for {doc_name} after {MAX_REPORT_CANDIDATES} tries"
+        ))
     }
 }

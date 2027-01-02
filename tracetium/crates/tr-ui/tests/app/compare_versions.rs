@@ -214,7 +214,7 @@ fn the_report_holds_the_picture_and_a_row_for_each_difference() {
     h.run_steps(3);
     let app = h.state();
     let w = app.compare_versions.window.as_ref().unwrap();
-    let path = app.compare_report_path(w);
+    let path = app.compare_report_path(w).unwrap();
     assert!(path.ends_with("Project Outputs for Demo/Version Comparison - Demo.PcbDoc.html"));
     let html = std::fs::read_to_string(&path).unwrap();
     for part in [
@@ -269,7 +269,9 @@ fn compare_files(h: &mut Harness<'_, TracetiumApp>, old: &str, new: &str) {
 /// The page Export Report… writes for the window, and its text.
 fn report(h: &mut Harness<'_, TracetiumApp>) -> (std::path::PathBuf, String) {
     let app = h.state();
-    let path = app.compare_report_path(app.compare_versions.window.as_ref().unwrap());
+    let path = app
+        .compare_report_path(app.compare_versions.window.as_ref().unwrap())
+        .unwrap();
     h.get_by_label("Export Report…").click();
     h.run_steps(3);
     let html = std::fs::read_to_string(&path).unwrap();
@@ -473,7 +475,7 @@ fn another_comparison_never_writes_over_a_report() {
         compare_files(&mut h, old, new);
         let app = h.state();
         let w = app.compare_versions.window.as_ref().unwrap();
-        assert_eq!(&app.compare_report_path(w), path);
+        assert_eq!(&app.compare_report_path(w).unwrap(), path);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -599,6 +601,121 @@ fn a_sheet_whose_object_owns_itself_is_compared_and_drawn() {
         compare_files(&mut h, old, new);
         assert!(!rows(&h).is_empty());
         report(&mut h);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_long_document_name_exports_a_bounded_report_and_keeps_existing_pages() {
+    let (mut h, dir) = harness("long-name");
+    let long_a = format!("{}.PcbDoc", "a".repeat(233));
+    let long_b = format!("{}b.PcbDoc", "a".repeat(232));
+    std::fs::copy(dir.join(BOARD), dir.join(&long_a)).unwrap();
+    std::fs::copy(dir.join(BOARD), dir.join(&long_b)).unwrap();
+
+    compare_files(&mut h, BOARD, &long_a);
+    let p1 = {
+        let app = h.state();
+        let w = app.compare_versions.window.as_ref().unwrap();
+        app.compare_report_path(w).unwrap()
+    };
+    assert!(p1.file_name().unwrap().len() <= 255, "{p1:?}");
+    let (written_1, html_1) = report(&mut h);
+    assert_eq!(written_1, p1);
+    assert!(html_1.contains("data:image/png;base64,iVBOR"));
+
+    compare_files(&mut h, BOARD, &long_b);
+    let p2 = {
+        let app = h.state();
+        let w = app.compare_versions.window.as_ref().unwrap();
+        app.compare_report_path(w).unwrap()
+    };
+    assert_ne!(p2, p1);
+    assert!(p2.file_name().unwrap().len() <= 255, "{p2:?}");
+    let (written_2, _) = report(&mut h);
+    assert_eq!(written_2, p2);
+    assert_eq!(std::fs::read_to_string(&p1).unwrap(), html_1);
+
+    compare_files(&mut h, BOARD, &long_a);
+    let app = h.state();
+    let w = app.compare_versions.window.as_ref().unwrap();
+    assert_eq!(app.compare_report_path(w).unwrap(), p1);
+
+    h.state_mut().close_project_now();
+    h.run();
+    let abs_a = dir.join(&long_a).to_string_lossy().to_string();
+    let abs_b = dir.join(&long_b).to_string_lossy().to_string();
+    compare_files(&mut h, &abs_a, &abs_b);
+    let p3 = {
+        let app = h.state();
+        let w = app.compare_versions.window.as_ref().unwrap();
+        app.compare_report_path(w).unwrap()
+    };
+    assert!(p3.file_name().unwrap().len() <= 255, "{p3:?}");
+    assert_eq!(p3.parent(), Some(dir.as_path()));
+    h.get_by_label("Export Report…").click();
+    h.run_steps(3);
+    assert!(p3.is_file(), "{p3:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_unreadable_report_folder_reports_an_error_instead_of_hanging() {
+    let (mut h, dir) = harness("blocked-dir");
+    let out_dir = dir.join("Project Outputs for Demo");
+    std::fs::write(&out_dir, b"blocking file").unwrap();
+    compare_files(&mut h, BOARD, BOARD);
+    #[cfg(unix)]
+    {
+        let app = h.state();
+        let w = app.compare_versions.window.as_ref().unwrap();
+        assert!(app.compare_report_path(w).is_err());
+    }
+    let before = h.state().messages.len();
+    h.get_by_label("Export Report…").click();
+    h.run_steps(3);
+    assert!(
+        h.state().messages[before..]
+            .iter()
+            .any(|m| m.starts_with("[Error] Version Comparison:")),
+        "{:?}",
+        &h.state().messages[before..]
+    );
+    assert_eq!(std::fs::read(&out_dir).unwrap(), b"blocking file");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        struct RestoreMode(std::path::PathBuf);
+        impl Drop for RestoreMode {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        std::fs::remove_file(&out_dir).unwrap();
+        std::fs::create_dir(&out_dir).unwrap();
+        std::fs::set_permissions(&out_dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _restore = RestoreMode(out_dir.clone());
+        let is_denied = std::fs::read(out_dir.join("probe"))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        if is_denied {
+            let err = {
+                let app = h.state();
+                let w = app.compare_versions.window.as_ref().unwrap();
+                app.compare_report_path(w).unwrap_err()
+            };
+            assert!(err.contains("Access denied"), "{err}");
+            let before = h.state().messages.len();
+            h.get_by_label("Export Report…").click();
+            h.run_steps(3);
+            assert!(
+                h.state().messages[before..]
+                    .iter()
+                    .any(|m| m.starts_with("[Error] Version Comparison: Access denied")),
+                "{:?}",
+                &h.state().messages[before..]
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
