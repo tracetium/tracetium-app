@@ -354,9 +354,19 @@ fn gerbonara_ipc356() {
 
     let um = |c: tr_model::Coord| ((c as f64) / 100_000.0).round() as i64;
     let n = board.copper_count();
+    // a net of one pad or via is N/C
+    let mut points = std::collections::HashMap::new();
+    let pads = board.pads().iter().map(|p| p.net);
+    for id in pads.chain(board.vias().iter().map(|v| v.net)).flatten() {
+        *points.entry(id).or_insert(0) += 1;
+    }
+    let name = |id: Option<tr_model::NetId>| {
+        let joined = id.filter(|i| points[i] > 1);
+        joined.and_then(|_| board.net_name(id)).unwrap_or("N/C")
+    };
     let mut want: Vec<String> = Vec::new();
     for p in board.pads().iter() {
-        let net = board.net_name(p.net).unwrap_or("N/C");
+        let net = name(p.net);
         let des = p
             .component
             .and_then(|c| board.component(c))
@@ -397,7 +407,7 @@ fn gerbonara_ipc356() {
         ));
     }
     for v in board.vias().iter() {
-        let net = board.net_name(v.net).unwrap_or("N/C");
+        let net = name(v.net);
         let (a, b) = (v.from.min(v.to), v.from.max(v.to));
         let access = if v.is_through(n) {
             0
@@ -447,14 +457,14 @@ fn plane_rendered_by_gerbonara() {
         .unwrap();
     let path = dir.join(&f.name);
     std::fs::write(&path, &f.bytes).unwrap();
-    // (x, y, expected b/w): relief r_in 0.658 / r_out 0.912 mm with 0.254 mm spokes at 0/90/180/270°,
+    // (x, y, expected b/w): relief r_in 0.658 / r_out 0.912 mm with 0.254 mm spokes at 45/135/225/315°,
     // anti-pad r 0.658 mm, pull-back 0.508 mm.
     let probes = [
         (5.0, 5.0, 'b'),
-        (5.55, 5.55, 'w'),
-        (5.8, 5.0, 'b'),
-        (5.0, 4.2, 'b'),
-        (5.75, 5.35, 'w'),
+        (5.8, 5.0, 'w'),
+        (5.55, 5.55, 'b'),
+        (5.56, 4.44, 'b'),
+        (5.28, 5.78, 'w'),
         (6.5, 5.0, 'b'),
         (15.0, 5.0, 'w'),
         (15.4, 5.0, 'w'),

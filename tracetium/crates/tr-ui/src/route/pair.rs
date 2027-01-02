@@ -603,7 +603,7 @@ fn follow_frame(
                     .query_bbox(&bb)
                     .into_iter()
                     .filter_map(|id| world.get(id))
-                    .filter(|it| it.on_layer(sl))
+                    .filter(|it| it.on_layer(sl) && !it.ignores_tracks())
                     .map(|it| (it.core_dist_point(p) - it.half_width() as f64, it.id))
                     .filter(|(d, _)| *d <= f.tol as f64)
                     .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))

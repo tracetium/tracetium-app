@@ -1,0 +1,21 @@
+E | Pad 1 [S510] of S510 on F.Cu
+E | Pad 1 [S550] of S550 on F.Cu
+E | Pad 1 [S600] of S600 on F.Cu
+E | Pad 1 [S700] of S700 on F.Cu
+E | Track [E510] on F.Cu, length 2.9005 mm
+E | Track [E550] on F.Cu, length 2.9005 mm
+E | Track [E600] on F.Cu, length 2.9006 mm
+E | Track [E700] on F.Cu, length 2.9007 mm
+E | Via [V510] on F.Cu - B.Cu
+E | Via [V550] on F.Cu - B.Cu
+E | Via [V600] on F.Cu - B.Cu
+E | Via [V700] on F.Cu - B.Cu
+Round | Track [In0] on F.Cu, length 2.9200 mm
+Round | Track [In1] on F.Cu, length 2.9200 mm
+Round | Track [In2] on F.Cu, length 2.9200 mm
+Round | Track [In3] on F.Cu, length 2.9200 mm
+Round | Track [In4] on F.Cu, length 2.9200 mm
+Round | Track [In5] on F.Cu, length 2.9200 mm
+Round | Track [In6] on F.Cu, length 2.9200 mm
+Round | Track [In7] on F.Cu, length 2.9200 mm
+Stale | Zone [Z] on F.Cu

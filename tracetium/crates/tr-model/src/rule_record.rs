@@ -5,20 +5,27 @@
 use crate::layer::{Layer, Side, Stackup};
 use crate::pcb::ConnectStyle;
 use crate::rules::{NetScope, Range3, RuleKind, Scope};
-use crate::units::{from_refeda, mil, mm, to_refeda, Coord};
+use crate::units::{mil, mm, read_refeda, to_refeda, Coord, MAX_REFEDA};
 
-/// Length text of a record: `12.5mil`, `0.2mm`, or a bare number in 1/10000 mil. Unreadable text = 0.
-pub fn parse_length(s: &str) -> Coord {
+/// Length text of a record: `12.5mil`, `0.2mm`, or a bare number in 1/10000 mil. `None` = the text is no number, or a
+/// length no file can hold ([`MAX_REFEDA`]).
+pub fn read_length(s: &str) -> Option<Coord> {
     let t = s.trim();
-    if let Some(v) = t.strip_suffix("mil") {
-        mil(v.trim().parse().unwrap_or(0.0))
+    let number = |v: &str| v.trim().parse().ok().filter(|v: &f64| v.is_finite());
+    let c = if let Some(v) = t.strip_suffix("mil") {
+        mil(number(v)?)
     } else if let Some(v) = t.strip_suffix("mm") {
-        mm(v.trim().parse().unwrap_or(0.0))
+        mm(number(v)?)
     } else {
-        t.parse::<f64>()
-            .map(|v| from_refeda(v.round() as i64))
-            .unwrap_or(0)
-    }
+        number(t).and_then(read_refeda)?
+    };
+    // `unsigned_abs`: a number far too large ends at the limits of 64 bits
+    (c.unsigned_abs() <= MAX_REFEDA as u64).then_some(c)
+}
+
+/// [`read_length`] with 0 for a text that is no length of a record.
+pub fn parse_length(s: &str) -> Coord {
+    read_length(s).unwrap_or(0)
 }
 
 /// Length as the records write it: mils with up to four decimals, trailing zeros dropped (`5.9055mil`, `10mil`).
@@ -121,6 +128,11 @@ impl<'a> Rec<'a> {
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or_default()
     }
+    /// A number > 0 and at most `max`; `None` = the key is missing, unreadable or out of that range.
+    fn limit(&self, key: &str, max: f64) -> Option<f64> {
+        let v: f64 = self.get(key)?.trim().parse().ok()?;
+        (v > 0.0 && v <= max).then_some(v)
+    }
     fn r3(&self, min: &str, pref: &str, max: &str) -> Range3 {
         Range3 {
             min: self.len(min),
@@ -142,18 +154,24 @@ pub struct RuleView {
     pub unique_id: String,
     pub net_scope: NetScope,
     pub kind: RuleKind,
-    /// SolderMaskExpansion only: tenting (top, bottom) – ISTENTINGTOP; ISTENTINGBOTTOM when present, else the top
-    /// value (a rule with only ISTENTINGTOP=TRUE tents both sides, =FALSE neither – reference observation).
+    /// SolderMaskExpansion only: tenting (top, bottom) – ISTENTINGTOP; the bottom has a value of its own,
+    /// ISTENTINGBOTTOM, only with USESEPARATEEXPANSIONS=TRUE, else that of the top: measured in the reference tool
+    /// 26.10.1, which drops an ISTENTINGBOTTOM without it when it saves.
     pub tenting: Option<(bool, bool)>,
     /// Extra view kinds generated next to `kind` (see [`crate::Rule::derived_from`]).
     pub extras: Vec<RuleKind>,
 }
 
-/// Connect style of one object kind. `<prefix>.<key>` (the per-kind form of the corpus rules) wins; a rule written
-/// in the reference's simple form carries the keys WITHOUT a prefix (its own default PolygonConnect rule on a fresh
-/// board) – then every kind uses those.
+/// The value of a connect rule for one object kind. `<prefix>.<key>` (the per-kind form of the corpus rules) wins; a
+/// rule written in the reference's simple form carries the keys WITHOUT a prefix (its own default PolygonConnect rule
+/// on a fresh board) – then every kind uses those.
+fn per_kind<'a>(p: Rec<'a>, prefix: &str, key: &str) -> Option<&'a str> {
+    p.get(&format!("{prefix}.{key}")).or_else(|| p.get(key))
+}
+
+/// Connect style of one object kind (see [`per_kind`]).
 fn connect(p: Rec, prefix: &str, style_key: &str, gap_key: &str) -> ConnectStyle {
-    let get = |k: &str| p.get(&format!("{prefix}.{k}")).or_else(|| p.get(k));
+    let get = |k: &str| per_kind(p, prefix, k);
     let len = |k: &str| parse_length(get(k).unwrap_or("0"));
     match get(style_key)
         .unwrap_or("Relief")
@@ -173,19 +191,10 @@ fn connect(p: Rec, prefix: &str, style_key: &str, gap_key: &str) -> ConnectStyle
     }
 }
 
-/// `OBJECTCLEARANCES=ClearanceObj_<A>-ClearanceObj_<B>:<gap 1/10000 mil>;…` → pairs.
+/// `OBJECTCLEARANCES=ClearanceObj_<A>-ClearanceObj_<B>:<gap 1/10000 mil>;…` → pairs. A gap that no file can hold (a
+/// damaged value) gives no pair, so the general clearance of the rule holds for it.
 fn clearance_objects(p: Rec) -> Option<RuleKind> {
-    let v = p.get("OBJECTCLEARANCES")?;
-    let pairs: Vec<(String, String, Coord)> = v
-        .split(';')
-        .filter_map(|e| {
-            let (kinds, gap) = e.trim().rsplit_once(':')?;
-            let (a, b) = kinds.split_once('-')?;
-            let k = |s: &str| s.trim().strip_prefix("ClearanceObj_").map(str::to_string);
-            let g: f64 = gap.trim().parse().ok()?;
-            Some((k(a)?, k(b)?, mil(g / 10000.0)))
-        })
-        .collect();
+    let pairs = crate::rule_fields::clearance_cells(p.0);
     (!pairs.is_empty()).then_some(RuleKind::ClearanceObjects { pairs })
 }
 
@@ -407,6 +416,15 @@ pub fn kind_of(raw: &[(String, String)], layer_keys: &[(String, u8)]) -> RuleKin
             valid: p.get("VALID").and_then(|v| v.trim().parse().ok()),
             allow_multiple: p.flag("ALLOWMULTIPLE"),
         },
+        // keys measured in RefEDA (rules_zoo.PcbDoc DEF_21 / DEF_47, Q-299); a record whose limit cannot be read stays
+        // `Other` (kept, never checked against a made-up limit)
+        "AcuteAngle" if p.limit("MINIMUM", 180.0).is_some() => RuleKind::AcuteAngle {
+            min_angle_deg: p.limit("MINIMUM", 180.0).unwrap_or_default(),
+            tracks_only: p.flag("CHECKTRACKSONLY"),
+        },
+        "SMDNeckDown" if p.limit("PERCENT", f64::MAX).is_some() => RuleKind::SmdNeckDown {
+            percent: p.limit("PERCENT", f64::MAX).unwrap_or_default(),
+        },
         other => RuleKind::Other {
             kind: other.to_string(),
             params: raw
@@ -428,32 +446,70 @@ pub fn kind_of(raw: &[(String, String)], layer_keys: &[(String, u8)]) -> RuleKin
     }
 }
 
+fn is_true(v: &str) -> bool {
+    v.trim().eq_ignore_ascii_case("TRUE")
+}
+
+/// Options of a polygon connect rule the pour does not follow, as texts for the Messages line of the file. Min
+/// Distance belongs to Conductors Auto; what it does to a fixed number of conductors is not measured.
+pub fn ignored_connect_options(raw: &[(String, String)]) -> Vec<&'static str> {
+    let p = Rec(raw);
+    if p.get("RULEKIND") != Some("PolygonConnect") || p.get("ENABLED").is_some_and(|v| !is_true(v))
+    {
+        return Vec::new();
+    }
+    let on = |prefix: &str, key: &str| per_kind(p, prefix, key).is_some_and(is_true);
+    let ignored = ["THPAD", "SMDPAD", "VIA"]
+        .iter()
+        .any(|k| on(k, "ENABLEMINDISTANCE") && !on(k, "CONDUCTORBYPADEDGE"));
+    let text = "polygon connect rule: Min Distance without Conductors Auto is not followed";
+    ignored.then_some(text).into_iter().collect()
+}
+
 /// The extra view kinds of a record (see [`crate::Rule::derived_from`]).
 pub fn extras_of(raw: &[(String, String)]) -> Vec<RuleKind> {
     let p = Rec(raw);
     let mut out = Vec::new();
     match p.get("RULEKIND").unwrap_or("") {
         "PolygonConnect" => {
-            let angle = p
-                .get("THPAD.POLYGONRELIEFANGLE")
-                .or_else(|| p.get("POLYGONRELIEFANGLE"))
-                .and_then(|v| v.split_whitespace().next()?.parse().ok())
-                .unwrap_or(90.0);
+            let angle = |prefix: &str| {
+                per_kind(p, prefix, "POLYGONRELIEFANGLE")
+                    .and_then(|v| v.split_whitespace().next()?.parse().ok())
+                    .filter(|a: &f64| a.is_finite())
+                    .unwrap_or(90.0)
+            };
+            let on = |prefix: &str, key: &str| per_kind(p, prefix, key).is_some_and(is_true);
+            let auto = |prefix: &str| {
+                on(prefix, "CONDUCTORBYPADEDGE").then(|| {
+                    if on(prefix, "ENABLEMINDISTANCE") {
+                        per_kind(p, prefix, "MINDISTANCE").map_or(0, |v| parse_length(v).max(0))
+                    } else {
+                        0
+                    }
+                })
+            };
             out.push(RuleKind::PolygonConnectFull {
                 th_pad: connect(p, "THPAD", "CONNECTSTYLE", "AIRGAPWIDTH"),
                 smd_pad: connect(p, "SMDPAD", "CONNECTSTYLE", "AIRGAPWIDTH"),
                 via: connect(p, "VIA", "CONNECTSTYLE", "AIRGAPWIDTH"),
-                relief_angle: angle,
+                th_pad_angle: angle("THPAD"),
+                smd_pad_angle: angle("SMDPAD"),
+                via_angle: angle("VIA"),
+                th_pad_auto: auto("THPAD"),
+                smd_pad_auto: auto("SMDPAD"),
+                via_auto: auto("VIA"),
             });
         }
         "PlaneConnect" => {
             // no angle key exists in the corpus files → `None` unless a `PAD.RELIEFANGLE` key appears (UNVERIFIED)
-            let exp = |k: &str| p.get(k).map(parse_length).unwrap_or(mil(20.0));
+            let exp = |prefix: &str| {
+                per_kind(p, prefix, "RELIEFEXPANSION").map_or(mil(20.0), parse_length)
+            };
             out.push(RuleKind::PlaneConnectFull {
                 pad: connect(p, "PAD", "PLANECONNECTSTYLE", "RELIEFAIRGAP"),
                 via: connect(p, "VIA", "PLANECONNECTSTYLE", "RELIEFAIRGAP"),
-                pad_expansion: exp("PAD.RELIEFEXPANSION"),
-                via_expansion: exp("VIA.RELIEFEXPANSION"),
+                pad_expansion: exp("PAD"),
+                via_expansion: exp("VIA"),
                 relief_angle: p
                     .get("PAD.RELIEFANGLE")
                     .and_then(|v| v.split_whitespace().next()?.parse().ok()),
@@ -509,10 +565,12 @@ pub fn view(raw: &[(String, String)], stack: &Stackup, layer_keys: &[(String, u8
     let kind = kind_of(raw, layer_keys);
     let tenting = matches!(kind, RuleKind::SolderMaskExpansion { .. }).then(|| {
         let top = p.flag("ISTENTINGTOP");
+        // the bottom follows the top until the rule has separate sides
+        let own = p.flag("USESEPARATEEXPANSIONS");
+        let bottom = p.get("ISTENTINGBOTTOM").filter(|_| own);
         (
             top,
-            p.get("ISTENTINGBOTTOM")
-                .map_or(top, |v| v.trim().eq_ignore_ascii_case("TRUE")),
+            bottom.map_or(top, |v| v.trim().eq_ignore_ascii_case("TRUE")),
         )
     });
     RuleView {

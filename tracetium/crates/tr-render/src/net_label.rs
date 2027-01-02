@@ -1,4 +1,4 @@
-//! Negated net names on a net label (QUEUE Q-338): in `R\S\T\` every backslash negates the character before it. The
+//! Negated net names on a net label: in `R\S\T\` every backslash negates the character before it. The
 //! label shows the name without the backslashes and a bar over the negated characters; the stored text is not touched.
 //!
 //! Measured in the reference tool (vector output, Times New Roman 8–28, Arial 10 / 20, Times New Roman 20 bold; ±3 mil):

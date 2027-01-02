@@ -200,3 +200,58 @@ fn tab_pauses_line_placement_and_properties_set_the_width() {
     h.run();
     assert!(!h.state().project.as_ref().unwrap().is_dirty(DOC));
 }
+
+/// The reported sequence: Place › Pad, Tab, a typed designator, then a click on Resume placement straight away. The
+/// click ends the typing and resumes, the next pad has the typed designator. (A button that appeared between the press
+/// and the release took the click and cleared the designator.)
+#[test]
+fn a_designator_typed_while_paused_survives_the_click_on_resume() {
+    let mut h = harness();
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    h.state_mut().tool = Some(Tool::BoardPad);
+    h.run();
+    h.hover_at(view.to_screen(Point::new(mil(900.0), mil(500.0))));
+    h.run();
+    key(&mut h, egui::Key::Tab);
+    assert!(h.state().placement_paused);
+    let designator = h.get_by_label("Designator").rect();
+    let field = h
+        .query_all(by().role(Role::TextInput))
+        .find(|n| (n.rect().center().y - designator.center().y).abs() < 6.0)
+        .expect("the field beside Designator");
+    let old = field.value().unwrap_or_default();
+    field.focus();
+    h.run();
+    h.key_press(egui::Key::End);
+    for _ in 0..old.chars().count() {
+        h.key_press(egui::Key::Backspace);
+    }
+    h.run();
+    h.query_all(by().role(Role::TextInput))
+        .find(|n| n.is_focused())
+        .expect("focused field")
+        .type_text("MP7");
+    h.run();
+    let resume = h.get_by_label("Resume placement").rect().center();
+    h.hover_at(resume);
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: resume,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run();
+    }
+    assert!(!h.state().placement_paused, "one click resumes");
+    assert_eq!(
+        h.state().board_defaults.pad_designator.as_deref(),
+        Some("MP7")
+    );
+    let before = board(&h).pads().len();
+    click(&mut h, view.to_screen(Point::new(mil(900.0), mil(500.0))));
+    let b = board(&h);
+    assert_eq!(b.pads().len(), before + 1);
+    assert!(b.pads().iter().any(|p| p.name == "MP7"));
+}

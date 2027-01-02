@@ -17,7 +17,7 @@ fn sample_outjob_parses() {
     assert!(parse_outjob("").outputs.is_empty());
     // R20261103T0608: output settings + media
     let pnp = j.outputs[1].pnp_settings().expect("PickPlaceView record");
-    assert!(pnp.metric && pnp.csv && !pnp.text && pnp.show_units && !pnp.include_standard_no_bom);
+    assert!(pnp.metric && pnp.csv && pnp.text && pnp.show_units && !pnp.include_standard_no_bom);
     let cols: Vec<&str> = pnp
         .visible_columns()
         .iter()
@@ -140,4 +140,18 @@ OutputType2=ExportSTEP\r\nOutputName2=S\r\nOutputEnabled2=1\r\nOutputEnabled2_Ou
     assert_eq!(k.variant_of(&k.outputs[0]).as_deref(), Some("Other"));
     k.outputs[0].variant = "[No Variations]".into();
     assert_eq!(k.variant_of(&k.outputs[0]), None);
+}
+
+/// Q-494: the variant of a Latin-1 output job has the name the project file gives it.
+#[test]
+fn a_latin_1_job_names_the_variant_of_its_latin_1_project() {
+    let f = std::env::temp_dir().join(format!("tr_outjob_{}.OutJob", std::process::id()));
+    let job = b"[OutputGroup1]\r\nOutputType1=BOM\r\nOutputVariantName1=Gr\xf6\xdfe\r\n";
+    std::fs::write(&f, job).unwrap();
+    let project = b"[ProjectVariant1]\r\nDescription=Gr\xf6\xdfe\r\n".to_vec();
+    let project = tr_io_refeda::project::project_text(project);
+    let variants = tr_io_refeda::project::parse_variants(&project);
+    assert_eq!(read_outjob(&f).unwrap().outputs[0].variant, "Größe");
+    assert_eq!(variants[0].name, "Größe");
+    std::fs::remove_file(&f).unwrap();
 }

@@ -88,6 +88,8 @@ impl OpenProject {
             cutout_watch: Default::default(),
             ghost: Vec::new(),
             ghost_meshes: Vec::new(),
+            cursor_info: Default::default(),
+            route_sizes: Default::default(),
             stats: Default::default(),
         };
         let Some(k) = self.kicad.as_mut() else {
@@ -98,6 +100,7 @@ impl OpenProject {
         }
         k.boards.insert(name.clone(), file);
         self.boards.insert(name.clone(), Ok(board));
+        self.loads += 1;
         self.project.documents.push(ProjectDoc {
             path: name.clone(),
             kind: DocKind::Pcb,
@@ -212,6 +215,7 @@ impl OpenProject {
             .insert(name.clone(), (root_doc, added.uuid.clone()));
         k.placement_names.clear();
         self.sheets.insert(name.clone(), Ok(child));
+        self.loads += 1;
         self.project.documents.push(ProjectDoc {
             path: name.clone(),
             kind: DocKind::Schematic,

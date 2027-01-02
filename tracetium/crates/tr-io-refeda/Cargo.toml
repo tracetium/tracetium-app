@@ -17,7 +17,10 @@ cfb = "0.15.0"
 miniz_oxide = "0.8"
 # CLSIDs of compound-file storages (the cfb crate's id type; Apache-2.0 OR MIT)
 uuid = "1"
+tr-dim = { path = "../tr-dim" }
 tr-model = { workspace = true }
+# which lands of a net are not joined yet: the connection lines a save computes anew
+tr-geom = { path = "../tr-geom" }
 
 [dev-dependencies]
 tr-conn = { path = "../tr-conn" }

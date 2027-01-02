@@ -1,6 +1,8 @@
 //! Board painter (R1 v0). The board is tessellated ONCE into world-space triangles per layer ([`BoardScene`]); a frame
 //! only transforms vertices and hands one mesh per layer to the GPU (egui-wgpu).
 
+use crate::board_cull::{mesh_in, Pieces};
+use crate::board_cuts::Cuts;
 use crate::view::View;
 use crate::PaintStats;
 use egui::epaint::{Mesh, Vertex as EVertex};
@@ -20,6 +22,37 @@ pub struct LayerMesh {
     pub kind: Option<crate::viewcfg::ObjClass>,
     pub pos: Vec<[f64; 2]>,
     pub idx: Vec<u32>,
+    /// The shapes `pos` and `idx` are made of, so that a frame leaves out what is not near the window (Q-445).
+    pub(crate) pieces: Pieces,
+}
+
+impl LayerMesh {
+    /// A mesh without triangles: the layer is there, nothing is drawn.
+    pub fn empty(
+        layer: Layer,
+        color: Color32,
+        kind: Option<crate::viewcfg::ObjClass>,
+    ) -> LayerMesh {
+        LayerMesh {
+            layer,
+            color,
+            kind,
+            pos: Vec::new(),
+            idx: Vec::new(),
+            pieces: Pieces::default(),
+        }
+    }
+
+    /// The identity of the mesh's triangles: the same for clones, and gone ([`std::sync::Weak`]) with the last one.
+    /// A mesh is not changed after it was built.
+    pub fn token(&self) -> &std::sync::Arc<()> {
+        self.pieces.token()
+    }
+
+    /// The smallest and the largest corner of the box around all triangles.
+    pub fn bounds(&self) -> [[f64; 2]; 2] {
+        self.pieces.bounds()
+    }
 }
 
 /// Pre-tessellated board.
@@ -31,10 +64,18 @@ pub const CUTOUT_LINE: Coord = 5_080_000; // 2 mil
 pub const PLACEHOLDER_KEEPOUT: &str = "keepout";
 /// A polygon pour that carries no copper: never poured, its fill taken away by an edit, or poured to nothing.
 pub const PLACEHOLDER_POUR: &str = "polygon pour without copper";
+/// A polygon pour that has no copper because it has no net ([`dead_without_net`]).
+pub const PLACEHOLDER_NO_NET: &str = "polygon pour without net and copper";
+
+/// This pour has no copper as it is set up: without a net all its copper is dead copper, which it removes.
+pub fn dead_without_net(p: &tr_model::Polygon) -> bool {
+    let empty = p.fill.as_ref().is_none_or(|f| f.is_empty());
+    p.net.is_none() && p.settings.remove_dead_copper && empty && !p.shelved
+}
 
 /// The visible stand-in of a board object the 2D view has no look for (QUEUE Q-227, D-112: never dropped silently,
-/// never an invented shape): a small square on the object's anchor and the text `unsupported: <what>` beside it, in
-/// the ink of the sheet placeholder ([`crate::sheet::UNSUPPORTED_INK`]). It follows the visibility of `layer`.
+/// never an invented shape): a small square on the object's anchor and a text beside it ([`BoardPlaceholder::label`]),
+/// in the ink of the sheet placeholder ([`crate::sheet::UNSUPPORTED_INK`]). It follows the visibility of `layer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardPlaceholder {
     /// Raw id of the object it stands for.
@@ -42,14 +83,17 @@ pub struct BoardPlaceholder {
     pub layer: Layer,
     /// The anchor: the first vertex of the object's outline (a keepout track: its start, a keepout arc: its centre).
     pub at: Point,
-    /// [`PLACEHOLDER_KEEPOUT`] / [`PLACEHOLDER_POUR`].
+    /// [`PLACEHOLDER_KEEPOUT`] / [`PLACEHOLDER_POUR`] / [`PLACEHOLDER_NO_NET`].
     pub what: &'static str,
 }
 
 impl BoardPlaceholder {
-    /// The text drawn beside the square.
+    /// The text drawn beside the square. A pour without copper is a state of the board, not something unsupported.
     pub fn label(&self) -> String {
-        format!("unsupported: {}", self.what)
+        match self.what {
+            PLACEHOLDER_POUR | PLACEHOLDER_NO_NET => self.what.to_string(),
+            what => format!("unsupported: {what}"),
+        }
     }
 }
 
@@ -80,8 +124,8 @@ pub struct BoardScene {
 impl BoardScene {
     /// The layers of the layer tabs, in RefEDA's layer-tab order: copper top → bottom, overlays, mechanical,
     /// keep-out, multi-layer. Every copper layer of the stack-up is there even while it is empty (QUEUE Q-099: on a
-    /// board made from nothing the Bottom Layer must be reachable to draw on it); the other layers when they carry
-    /// something.
+    /// board made from nothing the Bottom Layer must be reachable to draw on it), and so are the two overlays (the
+    /// outline of a new footprint is drawn there); the other layers when they carry something.
     pub fn present_layers(&self) -> Vec<Layer> {
         // one entry per layer (a layer has one mesh per object kind since Q-146)
         let mut v: Vec<Layer> = Vec::new();
@@ -94,6 +138,11 @@ impl BoardScene {
         for i in 0..self.copper_count {
             if !v.contains(&Layer::Copper(i)) {
                 v.push(Layer::Copper(i));
+            }
+        }
+        for side in [Side::Top, Side::Bottom] {
+            if !v.contains(&Layer::Overlay(side)) {
+                v.push(Layer::Overlay(side));
             }
         }
         for t in &self.texts {
@@ -187,18 +236,23 @@ pub fn visible_by_default(l: Layer) -> bool {
     )
 }
 
-struct Tess {
-    pos: Vec<[f64; 2]>,
+pub(crate) struct Tess<'a> {
+    /// Areas that need no new cut.
+    cuts: &'a Cuts<'a>,
+    pub(crate) pos: Vec<[f64; 2]>,
     idx: Vec<u32>,
+    pieces: Pieces,
     ec: earcut::Earcut<f64>,
     tmp: Vec<u32>,
 }
 
-impl Tess {
-    fn new() -> Tess {
+impl<'a> Tess<'a> {
+    pub(crate) fn new(cuts: &'a Cuts<'a>) -> Tess<'a> {
         Tess {
+            cuts,
             pos: Vec::new(),
             idx: Vec::new(),
+            pieces: Pieces::default(),
             ec: earcut::Earcut::new(),
             tmp: Vec::new(),
         }
@@ -213,9 +267,10 @@ impl Tess {
         for k in 1..pts.len() as u32 - 1 {
             self.idx.extend_from_slice(&[b, b + k, b + k + 1]);
         }
+        self.pieces.close(&self.pos, &self.idx);
     }
-    /// Any polygon with holes (earcut).
-    fn polygon(&mut self, outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) {
+    /// Any polygon with holes.
+    pub(crate) fn polygon(&mut self, outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) {
         if outer.len() < 3 {
             return;
         }
@@ -227,10 +282,17 @@ impl Tess {
                 data.extend_from_slice(h);
             }
         }
-        self.ec.earcut(data.iter().copied(), &hi, &mut self.tmp);
         let b = self.pos.len() as u32;
+        if let Some((cut, first)) = self.cuts.find(&data, &hi) {
+            self.idx.extend(cut.iter().map(|i| i - first + b));
+        } else if let Some(cut) = crate::triangulate::many_holes(&data, &hi) {
+            self.idx.extend(cut.iter().map(|i| b + i));
+        } else {
+            self.ec.earcut(data.iter().copied(), &hi, &mut self.tmp);
+            self.idx.extend(self.tmp.iter().map(|i| b + i));
+        }
         self.pos.extend_from_slice(&data);
-        self.idx.extend(self.tmp.iter().map(|i| b + i));
+        self.pieces.close_with_holes(&self.pos, &self.idx, &hi);
     }
     fn circle(&mut self, c: Point, r: f64) {
         let n = 20;
@@ -241,6 +303,30 @@ impl Tess {
             })
             .collect();
         self.convex(&pts);
+    }
+    /// The hole of a pad: round, square or a slot, turned with the pad.
+    fn hole(&mut self, p: &tr_model::Pad, h: &tr_model::Hole) {
+        let c = (p.position + h.offset).rotated(p.position, p.rotation);
+        let turned = |v: Coord, deg: f64| {
+            let (s, k) = deg.to_radians().sin_cos();
+            Point::new(
+                (v as f64 * k).round() as Coord,
+                (v as f64 * s).round() as Coord,
+            )
+        };
+        match h.kind {
+            tr_model::HoleKind::Round => self.circle(c, h.diameter as f64 / 2.0),
+            tr_model::HoleKind::Square => {
+                let x = turned(h.diameter / 2, p.rotation);
+                let y = turned(h.diameter / 2, p.rotation + 90.0);
+                let at = |q: Point| [q.x as f64, q.y as f64];
+                self.convex(&[at(c - x - y), at(c + x - y), at(c + x + y), at(c - x + y)]);
+            }
+            tr_model::HoleKind::Slot { length, rotation } => {
+                let half = turned((length - h.diameter).max(0) / 2, p.rotation + rotation);
+                self.stadium(c - half, c + half, h.diameter);
+            }
+        }
     }
     /// Line with round ends.
     fn stadium(&mut self, a: Point, b: Point, w: Coord) {
@@ -259,24 +345,28 @@ impl Tess {
         }
         self.convex(&pts);
     }
-    fn take(&mut self) -> (Vec<[f64; 2]>, Vec<u32>) {
-        (std::mem::take(&mut self.pos), std::mem::take(&mut self.idx))
+    pub(crate) fn take(&mut self) -> (Vec<[f64; 2]>, Vec<u32>, Pieces) {
+        (
+            std::mem::take(&mut self.pos),
+            std::mem::take(&mut self.idx),
+            std::mem::take(&mut self.pieces),
+        )
     }
 }
 
-fn ring(c: &Contour) -> Vec<[f64; 2]> {
+pub(crate) fn ring(c: &Contour) -> Vec<[f64; 2]> {
     c.flatten(tr_model::units::um(5.0))
         .into_iter()
         .map(|p| [p.x as f64, p.y as f64])
         .collect()
 }
 
-fn shape_pts(s: &WShape) -> (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>) {
+pub(crate) fn shape_pts(s: &WShape) -> (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>) {
     (ring(&s.outer), s.holes.iter().map(ring).collect())
 }
 
 /// Pad copper outline (world), rotated + placed.
-fn pad_outline(shape: &PadShape, at: Point, rot: f64) -> Vec<[f64; 2]> {
+pub(crate) fn pad_outline(shape: &PadShape, at: Point, rot: f64) -> Vec<[f64; 2]> {
     let local: Vec<(f64, f64)> = match shape {
         PadShape::Custom { shape } => ring(&shape.outer)
             .into_iter()
@@ -342,7 +432,7 @@ fn pad_outline(shape: &PadShape, at: Point, rot: f64) -> Vec<[f64; 2]> {
 
 /// Tessellate the whole board.
 pub fn build_scene(board: &Board) -> BoardScene {
-    scene_of(board, None, &[], None)
+    scene_of(board, None, &[], &Cuts::default(), None)
 }
 
 /// Share of its colour a ghosted pour is drawn with ([`paint_ghosts`]).
@@ -354,19 +444,41 @@ pub fn build_scene_ghosted(
     board: &Board,
     ghost: &[tr_model::PolygonId],
 ) -> (BoardScene, Vec<LayerMesh>) {
-    let scene = scene_of(board, None, ghost, None);
+    with_cuts(board, ghost, &Cuts::default())
+}
+
+/// [`build_scene_ghosted`] after an edit: areas of copper that are the same in the scene before it (`shown`, and its
+/// ghosted pours `ghosts`) are not cut into triangles again. The result is the same as without them.
+pub fn rebuild_scene(
+    board: &Board,
+    ghost: &[tr_model::PolygonId],
+    shown: &BoardScene,
+    ghosts: &[LayerMesh],
+) -> (BoardScene, Vec<LayerMesh>) {
+    use crate::viewcfg::ObjClass::{Polygons, Regions};
+    let areas = |m: &&LayerMesh| matches!(m.kind, Some(Polygons | Regions));
+    let cuts = Cuts::of(shown.layers.iter().filter(areas).chain(ghosts));
+    with_cuts(board, ghost, &cuts)
+}
+
+fn with_cuts(
+    board: &Board,
+    ghost: &[tr_model::PolygonId],
+    cuts: &Cuts,
+) -> (BoardScene, Vec<LayerMesh>) {
+    let scene = scene_of(board, None, ghost, cuts, None);
     let n = board.copper_count();
     let mut meshes = Vec::new();
     for id in ghost {
         let Some(p) = board.polygon(*id) else {
             continue;
         };
-        let mut t = Tess::new();
+        let mut t = Tess::new(cuts);
         for s in p.fill.iter().flatten() {
             let (o, h) = shape_pts(s);
             t.polygon(&o, &h);
         }
-        let (pos, idx) = t.take();
+        let (pos, idx, pieces) = t.take();
         if !idx.is_empty() {
             meshes.push(LayerMesh {
                 layer: p.layer,
@@ -374,6 +486,7 @@ pub fn build_scene_ghosted(
                 kind: None,
                 pos,
                 idx,
+                pieces,
             });
         }
     }
@@ -390,7 +503,7 @@ pub fn paint_ghosts(
 ) {
     for lm in meshes.iter().filter(|m| visible(m.layer)) {
         let col = layer_color(lm.layer, copper_count).gamma_multiply(GHOST_ALPHA);
-        painter.add(Shape::mesh(mesh(view, lm, col)));
+        add_mesh(painter, view, lm, col);
     }
 }
 
@@ -400,14 +513,14 @@ pub fn build_net_scene(
     board: &Board,
     nets: &std::collections::BTreeSet<tr_model::NetId>,
 ) -> BoardScene {
-    scene_of(board, Some(Only::Nets(nets)), &[], None)
+    scene_of(board, Some(Only::Nets(nets)), &[], &Cuts::default(), None)
 }
 
 /// Tessellate only the objects in `ids` (raw object ids) and the primitives of the components in `ids` – the bright
 /// copy drawn over the dimmed board while a Find Similar Objects / Filter result is masked or dimmed (QUEUE Q-097).
 /// No outline, texts or dimensions.
 pub fn build_id_scene(board: &Board, ids: &std::collections::BTreeSet<u64>) -> BoardScene {
-    scene_of(board, Some(Only::Ids(ids)), &[], None)
+    scene_of(board, Some(Only::Ids(ids)), &[], &Cuts::default(), None)
 }
 
 /// What a partial scene keeps.
@@ -517,6 +630,7 @@ pub(crate) fn scene_of(
     board: &Board,
     only: Option<Only>,
     skip_fills: &[tr_model::PolygonId],
+    cuts: &Cuts,
     mut trace: Option<&mut SceneTrace>,
 ) -> BoardScene {
     // `drew!(before, id)`: the object `id` added triangles since the index count `before`
@@ -540,7 +654,7 @@ pub(crate) fn scene_of(
     let all = only.is_none();
     let n = board.copper_count();
     let order = draw_order(board);
-    let mut t = Tess::new();
+    let mut t = Tess::new(cuts);
     let mut layers = Vec::new();
     let mut placeholders: Vec<BoardPlaceholder> = Vec::new();
     let mut prims = 0usize;
@@ -549,7 +663,7 @@ pub(crate) fn scene_of(
         // one mesh per object kind on the layer, in the draw order below (Q-146: Object Visibility hides / fades a kind)
         macro_rules! flush {
             ($k:expr) => {{
-                let (pos, idx) = t.take();
+                let (pos, idx, pieces) = t.take();
                 if !idx.is_empty() {
                     layers.push(LayerMesh {
                         layer: l,
@@ -557,6 +671,7 @@ pub(crate) fn scene_of(
                         kind: Some($k),
                         pos,
                         idx,
+                        pieces,
                     });
                 }
             }};
@@ -582,6 +697,11 @@ pub(crate) fn scene_of(
             let b0 = t.idx.len();
             for ln in &dm.lines {
                 t.stadium(ln.start, ln.end, ln.width);
+            }
+            for a in &dm.arcs {
+                for w in a.points(10.0).windows(2) {
+                    t.stadium(w[0], w[1], a.width);
+                }
             }
             if let Some(tr) = trace.as_deref_mut() {
                 if t.idx.len() > b0 {
@@ -652,13 +772,15 @@ pub(crate) fn scene_of(
                 prims += 1;
             }
         }
-        // cavity regions (Q-109): no copper – a dashed outline on their layer
+        // cavity regions (Q-109) and named regions (Q-520): no copper – a dashed outline on their layer
         if all {
-            for r in board
-                .regions()
-                .iter()
-                .filter(|x| x.layer == l && x.kind == tr_model::RegionKind::Cavity)
-            {
+            for r in board.regions().iter().filter(|x| {
+                x.layer == l
+                    && matches!(
+                        x.kind,
+                        tr_model::RegionKind::Cavity | tr_model::RegionKind::Named
+                    )
+            }) {
                 let pts = r.shape.outer.flatten(tr_model::units::um(5.0));
                 let dash = tr_model::units::mm(0.4) as f64;
                 let b0 = t.idx.len();
@@ -704,7 +826,11 @@ pub(crate) fn scene_of(
                         id: p.id.0,
                         layer: l,
                         at: *at,
-                        what: PLACEHOLDER_POUR,
+                        what: if dead_without_net(p) {
+                            PLACEHOLDER_NO_NET
+                        } else {
+                            PLACEHOLDER_POUR
+                        },
                     });
                 }
             }
@@ -751,7 +877,7 @@ pub(crate) fn scene_of(
         if let Some(h) = p.hole {
             if h.diameter > 0 {
                 let b0 = t.idx.len();
-                t.circle(p.position, h.diameter as f64 / 2.0);
+                t.hole(p, &h);
                 drew!(t, b0, p.id.0);
             }
         }
@@ -775,13 +901,14 @@ pub(crate) fn scene_of(
         tr.ids.extend(bodies.iter().map(|b| b.id));
     }
     prims += bodies.len();
-    let (pos, idx) = t.take();
+    let (pos, idx, pieces) = t.take();
     let holes = LayerMesh {
         layer: Layer::DrillDrawing,
         color: HOLE_COLOR,
         kind: None,
         pos,
         idx,
+        pieces,
     };
     if !all {
         // a masked / dimmed result shows its free strings and the strings of its parts (Q-097)
@@ -821,7 +948,7 @@ pub(crate) fn scene_of(
         }
         outline.push(pts);
     }
-    // Q-227 phase 5c: a keepout object has no look in the 2D view (no reader makes one today; its look in the
+    // Q-227 phase 5c: a keepout object has no look in the 2D view (a rule area of a KiCad board; its look in the
     // reference tool is not measured) – the placeholder on its first layer
     for k in board.keepouts().iter() {
         use tr_model::layer::LayerSet;
@@ -858,16 +985,17 @@ pub(crate) fn scene_of(
             (t.layer, t.position, t.height, t.rotation, t.mirrored, s)
         })
         // dimension texts (generated by the reader from the dimension objects) draw like every board text
-        .chain(board.dimensions().iter().filter_map(|dm| {
-            let t = dm.text.as_ref()?;
-            Some((
-                dm.layer,
-                t.position,
-                t.height,
-                t.rotation,
-                false,
-                t.text.clone(),
-            ))
+        .chain(board.dimensions().iter().flat_map(|dm| {
+            dm.texts().map(|t| {
+                (
+                    dm.layer,
+                    t.position,
+                    t.height,
+                    t.rotation,
+                    false,
+                    t.text.clone(),
+                )
+            })
         }))
         .collect();
     BoardScene {
@@ -886,24 +1014,14 @@ pub(crate) fn scene_of(
 /// Default colour of pad and via holes (System Colours › Pad and Via Holes).
 pub const HOLE_COLOR: Color32 = Color32::from_rgb(30, 30, 30);
 
-fn mesh(view: &View, lm: &LayerMesh, color: Color32) -> Mesh {
-    let mut m = Mesh::default();
-    let c = view.screen.center();
-    let (cx, cy, s) = (view.center.0, view.center.1, view.scale);
-    m.vertices = lm
-        .pos
-        .iter()
-        .map(|p| EVertex {
-            pos: Pos2::new(
-                c.x + ((p[0] - cx) * s) as f32,
-                c.y - ((p[1] - cy) * s) as f32,
-            ),
-            uv: egui::epaint::WHITE_UV,
-            color,
-        })
-        .collect();
-    m.indices = lm.idx.clone();
-    m
+/// Add the triangles of `lm` near the window of `painter` in `color`; a large mesh may be drawn by the sink instead.
+pub(crate) fn add_mesh(painter: &Painter, view: &View, lm: &LayerMesh, color: Color32) {
+    if crate::board_sink::offer(painter, view, lm, color) {
+        return;
+    }
+    if let Some(m) = mesh_in(view, painter.clip_rect(), lm, color) {
+        painter.add(Shape::mesh(m));
+    }
 }
 
 /// Paint a pre-tessellated board; `visible` filters layers, `current` (the active layer tab) is drawn on top of the
@@ -1076,7 +1194,7 @@ pub fn paint_mono(
         if !visible(lm.layer) || lm.kind.is_some_and(|k| !style.shown(k)) {
             continue;
         }
-        painter.add(Shape::mesh(mesh(view, lm, grey)));
+        add_mesh(painter, view, lm, grey);
         if prev != Some(lm.layer) {
             st.shapes += 1;
             prev = Some(lm.layer);
@@ -1087,7 +1205,7 @@ pub fn paint_mono(
         bodies.paint(&scene.bodies, true, &mut st);
     }
     if !scene.holes.idx.is_empty() {
-        painter.add(Shape::mesh(mesh(view, &scene.holes, bg)));
+        add_mesh(painter, view, &scene.holes, bg);
     }
     for o in &scene.outline {
         if o.len() >= 2 {
@@ -1196,7 +1314,31 @@ pub fn paint_layers(
     bodies.paint(&scene.bodies, false, st);
     let mut active_bodies = true;
     let mut prev: Option<Layer> = None;
+    // Q-483: the copper of coloured nets, each layer right over its own meshes
+    let nets = crate::net_colours::board();
+    let coloured = |l: Layer| {
+        for (net, scene) in nets.iter().flat_map(|n| n.iter()) {
+            for lm in scene.layers.iter().filter(|m| m.layer == l) {
+                let alpha = lm.kind.map_or(1.0, |k| {
+                    if style.shown(k) {
+                        style.opacity(k)
+                    } else {
+                        0.0
+                    }
+                });
+                if alpha > 0.0 {
+                    let col = crate::net_colours::copper(*net, layer_color(l, scene.copper_count));
+                    add_mesh(painter, view, lm, col.gamma_multiply(alpha));
+                }
+            }
+        }
+    };
+    let mut under: Option<Layer> = None;
     for lm in order {
+        if let Some(l) = under.filter(|l| *l != lm.layer) {
+            coloured(l);
+        }
+        under = Some(lm.layer).filter(|l| visible(*l));
         if active_bodies && crate::board_body::over_active_body(lm, current) {
             bodies.paint(&scene.bodies, true, st);
             active_bodies = false;
@@ -1222,7 +1364,7 @@ pub fn paint_layers(
             col = col.gamma_multiply(alpha);
             st.see_through += 1;
         }
-        painter.add(Shape::mesh(mesh(view, lm, col)));
+        add_mesh(painter, view, lm, col);
         // `shapes` counts the layers drawn (one layer is one mesh per object kind since Q-146)
         if prev != Some(lm.layer) {
             st.shapes += 1;
@@ -1230,12 +1372,15 @@ pub fn paint_layers(
         }
         st.objects += lm.idx.len() / 3;
     }
+    if let Some(l) = under {
+        coloured(l);
+    }
     if active_bodies {
         bodies.paint(&scene.bodies, true, st);
     }
     if !scene.holes.idx.is_empty() {
         let col = crate::viewcfg::system_or(crate::viewcfg::SysColor::Holes, scene.holes.color);
-        painter.add(Shape::mesh(mesh(view, &scene.holes, col)));
+        add_mesh(painter, view, &scene.holes, col);
     }
 }
 

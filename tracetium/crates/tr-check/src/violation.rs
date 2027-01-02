@@ -43,9 +43,9 @@ pub enum ViolationKind {
     PairWidth,
     /// Copper of the two nets of a differential pair closer than the rule's minimum gap (QUEUE Q-107).
     PairGap,
-    /// Two tracks of a net that meet at a sharper angle than the rule allows (engine only – spec Q-052 §4.6).
+    /// Two tracks of a net that meet at a sharper angle than the rule allows (spec Q-052 §4.6).
     AcuteAngle,
-    /// A track on an SMD pad that is wider than the rule's share of the pad width (engine only – spec Q-052 §4.10).
+    /// A track on an SMD pad that is wider than the rule's share of the pad width (spec Q-052 §4.10).
     SmdNeckDown,
     /// Report option "Report Drilled SMT Pads": a surface-mount pad with a hole (QUEUE Q-074).
     DrilledSmtPad,

@@ -23,12 +23,12 @@ type F = (f64, f64);
 
 /// A rounded centreline corner (f64, unrounded).
 #[derive(Clone, Copy, Debug)]
-struct CentreArc {
-    c: F,
-    r: f64,
-    t1: F,
-    t2: F,
-    ccw: bool,
+pub(crate) struct CentreArc {
+    pub(crate) c: F,
+    pub(crate) r: f64,
+    pub(crate) t1: F,
+    pub(crate) t2: F,
+    pub(crate) ccw: bool,
 }
 
 fn unit(a: Pt, b: Pt) -> Option<F> {
@@ -51,7 +51,7 @@ fn rp(q: F) -> Pt {
 ///
 /// (A split of interior legs in proportion to the corners' needs `tan(θ/2)` was tried in run
 /// 15: it detuned the arc meanders – their length correction expects symmetric corners.)
-fn centre_arcs(
+pub(crate) fn centre_arcs(
     centre: &[Pt],
     radius: f64,
     min_r: f64,
@@ -125,7 +125,7 @@ fn outer_points(c: Pt, r: f64, a: Pt, b: Pt, ccw: bool, tol: f64) -> Vec<Pt> {
 /// The member offset `s` (left positive) from `centre` with the concentric arcs of `arcs`
 /// (mitred joins elsewhere). `None` if a leg of the member turns around (inner side of a short
 /// leg) or an arc radius would fall below `min_r`.
-fn member(
+pub(crate) fn member(
     centre: &[Pt],
     arcs: &[Option<CentreArc>],
     s: f64,
@@ -377,6 +377,53 @@ pub fn round_route(
     }
 }
 
+/// `route` with the coupled members (left, right of the centreline) `sides`, joined to its start points; `None` when that
+/// is not clean or no arc is left.
+pub(crate) fn joined_route(
+    obs: &dyn Obstacles,
+    cp: &dyn ClearanceProvider,
+    st: &PairStyle,
+    route: &PairRoute,
+    sides: (Member, Member),
+    corner: CornerMode,
+) -> Option<PairRoute> {
+    let (sp, sn) = (route.p[0], route.n[0]);
+    let (l, rt) = sides;
+    // positive member on the side nearer its start point (as `members_from_centre`)
+    let ((pc, mut pa), (nc, mut na)) =
+        if sp.dist(l.0[0]) + sn.dist(rt.0[0]) <= sp.dist(rt.0[0]) + sn.dist(l.0[0]) {
+            (l, rt)
+        } else {
+            (rt, l)
+        };
+    let p = with_stub(sp, &pc, corner);
+    let n = with_stub(sn, &nc, corner);
+    if !members_clean(obs, cp, st, &p, &n)
+        || !crate::diffpair::partner_clear(obs, cp, st, sp, sn, &pc, &nc)
+    {
+        return None;
+    }
+    retain_arcs(&p, &mut pa);
+    retain_arcs(&n, &mut na);
+    if pa.is_empty() && na.is_empty() {
+        return None;
+    }
+    let uncoupled = (sp.dist(pc[0]), sn.dist(nc[0]));
+    let lim = st.max_uncoupled as f64;
+    Some(PairRoute {
+        p,
+        n,
+        centre: route.centre.clone(),
+        reached: route.reached,
+        uncoupled,
+        coupled: route.coupled,
+        clean: true,
+        uncoupled_ok: st.max_uncoupled == 0 || (uncoupled.0 <= lim && uncoupled.1 <= lim),
+        arcs_p: pa,
+        arcs_n: na,
+    })
+}
+
 /// [`round_route`] on one (simplified) centreline; `true` if the corner behind the lead-in
 /// (`centre[1]`) got an arc.
 fn round_centre(
@@ -393,7 +440,6 @@ fn round_centre(
     let min_inner = st.width as f64;
     let min_r = d + min_inner;
     let tol = crate::model::arc_tolerance();
-    let (sp, sn) = (route.p[0], route.n[0]);
     for r in [radius, radius / 2, radius / 4] {
         let arcs = centre_arcs(centre, r as f64, min_r, &|_| false, true);
         if arcs.iter().all(Option::is_none) {
@@ -405,50 +451,18 @@ fn round_centre(
         ) else {
             continue;
         };
-        // positive member on the side nearer its start point (as `members_from_centre`)
-        let ((pc, pa), (nc, na)) =
-            if sp.dist(l.0[0]) + sn.dist(rt.0[0]) <= sp.dist(rt.0[0]) + sn.dist(l.0[0]) {
-                (l, rt)
-            } else {
-                (rt, l)
-            };
-        let p = with_stub(sp, &pc, corner);
-        let n = with_stub(sn, &nc, corner);
-        if !members_clean(obs, cp, st, &p, &n)
-            || !crate::diffpair::partner_clear(obs, cp, st, sp, sn, &pc, &nc)
-        {
+        let Some(joined) = joined_route(obs, cp, st, route, (l, rt), corner) else {
             continue;
-        }
-        let mut pa = pa;
-        let mut na = na;
-        retain_arcs(&p, &mut pa);
-        retain_arcs(&n, &mut na);
-        if pa.is_empty() && na.is_empty() {
-            continue;
-        }
+        };
         // the gateway arc: the first member arc starts on the member's first leg
         let gateway = arcs[1].is_some()
-            && [(&p, &pa), (&n, &na)].iter().all(|(m, a)| {
-                a.first()
-                    .is_some_and(|a0| m.iter().take(4).any(|q| *q == a0.start))
-            });
-        let uncoupled = (sp.dist(pc[0]), sn.dist(nc[0]));
-        let lim = st.max_uncoupled as f64;
-        return Some((
-            PairRoute {
-                p,
-                n,
-                centre: route.centre.clone(),
-                reached: route.reached,
-                uncoupled,
-                coupled: route.coupled,
-                clean: true,
-                uncoupled_ok: st.max_uncoupled == 0 || (uncoupled.0 <= lim && uncoupled.1 <= lim),
-                arcs_p: pa,
-                arcs_n: na,
-            },
-            gateway,
-        ));
+            && [(&joined.p, &joined.arcs_p), (&joined.n, &joined.arcs_n)]
+                .iter()
+                .all(|(m, a)| {
+                    a.first()
+                        .is_some_and(|a0| m.iter().take(4).any(|q| *q == a0.start))
+                });
+        return Some((joined, gateway));
     }
     None
 }

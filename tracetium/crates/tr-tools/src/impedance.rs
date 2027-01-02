@@ -176,6 +176,10 @@ impl Error for ImpedanceError {}
 /// permittivity 0.2% for `er < 128` and `0.01 <= w/h <= 100`; that range sets `in_range`. The source gives no limit
 /// for the thickness.
 ///
+/// With thickness, compared with our own field calculation (`tests/it/microstrip_field.rs`) for `0.1 <= w/h <= 10`,
+/// `0.01 <= t/h <= 0.5` and `er` from 1 to 10: the impedance differs by at most 0.6% and the effective permittivity by
+/// 1.6% while the trace is at least as wide as thick; for a trace thicker than wide by up to 5.2% and 9.4%.
+///
 /// # Errors
 ///
 /// Returns an [`ImpedanceError`] for invalid dimensions or a non-representable result.

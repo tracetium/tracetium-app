@@ -1,6 +1,28 @@
 //! ui-scripts on KiCad projects: open, edit, save, autosave, rules and ECO; a module of its own (G22 module split).
 use super::*;
 
+/// The scripts of this module by name.
+pub(super) fn script(name: &str, arg: &str) -> Option<Vec<(String, Step)>> {
+    match name {
+        "kicad_sch" => kicad_sch(arg),
+        "kicad_inst" => kicad_inst(arg),
+        "kicad_turn" => kicad_turn(arg),
+        "kicad_paste" => kicad_paste(arg),
+        "kicad_place" => kicad_place(arg),
+        "kicad_entry" => kicad_entry(arg),
+        "autosave_kicad" => autosave_kicad(arg),
+        "autosave_kicad_recover" => autosave_kicad_recover(arg),
+        "kicad_open" => kicad_open(arg),
+        "kicad_rules" => kicad_rules(arg),
+        "kicad_pcb" => kicad_pcb(arg),
+        "kicad_gfx" => kicad_gfx(arg),
+        "kicad_eco" => kicad_eco(arg),
+        "kicad_glued" => kicad_glued(arg),
+        "kicad_flip" => kicad_flip(arg),
+        _ => None,
+    }
+}
+
 // QUEUE Q-094 phase 2 (native KiCad projects, schematic reading): the two-sheet KiCad project written beside
 // the sample (install_steps.json fixtures) opens by path; Projects shows the project file, both sheets and the
 // format in the status bar; the root sheet draws; a click on R1 / R4 shows the part in Properties; Project ›
@@ -112,6 +134,55 @@ pub(super) fn kicad_sch(arg: &str) -> Option<Vec<(String, Step)>> {
             "Messages: saved as a KiCad file of the same format",
             Step::WaitContains(c("load.kicad_sch (KiCad format 20230121 kept: ")),
         ),
+        k(
+            "sheet: click R4 at its new place",
+            Step::ClickWorld(load.clone(), 3700.0, 6150.0),
+        ),
+        k("Properties › scroll to Add", Step::ScrollTo(c("Add"))),
+        k("settle", Step::Frames(3)),
+        k("Properties › Parameters › Add", Step::Click(c("Add"))),
+        k("settle", Step::Frames(3)),
+        k("Ctrl+S", Step::Key(egui::Key::S, egui::Modifiers::CTRL)),
+        k(
+            "Messages: the new field is written",
+            Step::WaitContains(c("kept: 0 changed, 1 added, 0 removed")),
+        ),
+        k(
+            "sheet: click R4 again (the saved sheet was read again)",
+            Step::ClickWorld(load.clone(), 3700.0, 6150.0),
+        ),
+        k(
+            "the row Parameter1 is in view",
+            Step::ScrollToField(c("Parameter1")),
+        ),
+        k("settle", Step::Frames(3)),
+        k(
+            "Parameters › Name cell of Parameter1",
+            Step::ClickField(c("Parameter1")),
+        ),
+        k("settle (field focused)", Step::Frames(5)),
+        k(
+            "Ctrl+A selects the name",
+            Step::Key(egui::Key::A, egui::Modifiers::COMMAND),
+        ),
+        k("type MPN", Step::Type(c("MPN"))),
+        k("Enter", Step::Key(egui::Key::Enter, egui::Modifiers::NONE)),
+        k("settle", Step::Frames(3)),
+        k("Ctrl+S", Step::Key(egui::Key::S, egui::Modifiers::CTRL)),
+        k(
+            "Messages: the new name is written",
+            Step::WaitContains(c("kept: 1 changed, 0 added, 0 removed")),
+        ),
+        k("Properties › scroll to Add", Step::ScrollTo(c("Add"))),
+        k("settle", Step::Frames(3)),
+        k("Properties › Parameters › Add", Step::Click(c("Add"))),
+        k("settle", Step::Frames(3)),
+        k(
+            "Parameters › Remove MPN's new neighbour",
+            Step::Click(c("Remove Parameter1")),
+        ),
+        k("settle", Step::Frames(3)),
+        k("Ctrl+S", Step::Key(egui::Key::S, egui::Modifiers::CTRL)),
         k("Ctrl+F4", Step::Key(egui::Key::F4, egui::Modifiers::CTRL)),
         k("tab closed", Step::WaitTabGone(load.clone())),
         k("settle", Step::Frames(5)),
@@ -1232,6 +1303,10 @@ pub(super) fn kicad_pcb(arg: &str) -> Option<Vec<(String, Step)>> {
         ),
         k("demo.kicad_pcb tab open", Step::WaitTab(pcb.clone())),
         k(
+            "Messages: the file has no layer stack-up, default values are used",
+            Step::WaitContains(c("no layer stack-up in the file")),
+        ),
+        k(
             "layer bar: the file's own layer names",
             Step::WaitLabel(c("Edge.Cuts"), 1),
         ),
@@ -1242,6 +1317,7 @@ pub(super) fn kicad_pcb(arg: &str) -> Option<Vec<(String, Step)>> {
             "board: click the via at (118, 64) mm",
             Step::ClickWorld(pcb.clone(), vx, vy),
         ),
+        k("pick list › the via", Step::ClickContains(c("Via "))), // Q-397: tracks end in it
         k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
         k(
             "board: click the track from J1 at (106, 57.46) mm",
@@ -1747,6 +1823,7 @@ pub(super) fn kicad_glued(arg: &str) -> Option<Vec<(String, Step)>> {
             "board: click the via at (118, 64) mm",
             Step::ClickWorld(pcb.clone(), vx, vy),
         ),
+        k("pick list › the via", Step::ClickContains(c("Via "))), // Q-397: tracks end in it
         k("Properties shows Via", Step::WaitLabel(c("Via"), 1)),
         k(
             "drag the via 2 mm down (document modified)",

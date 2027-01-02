@@ -165,6 +165,35 @@ fn a_disabled_field_is_taken_after_thirty_frames() {
     );
 }
 
+/// pdnz on Windows: the list still scrolled to the field when the click went out, and it hit what was there before.
+#[test]
+fn a_field_that_still_moves_is_clicked_where_it_stops() {
+    let field = |y: f32| {
+        node(
+            1,
+            Role::TextInput,
+            [100.0, y, 200.0, y + 20.0],
+            false,
+            false,
+        )
+    };
+    let mut st = DriverState::new(vec![("from".into(), Step::ClickField("n1".into()))]);
+    for y in [500.0, 460.0, 380.0, 340.0] {
+        st.nodes = vec![field(y)];
+        st.nodes[0].label = "n1".into();
+        assert!(st.tick().is_empty());
+        assert!(st.log.is_empty() && st.queue.is_empty(), "clicked at {y}");
+    }
+    for _ in 0..STILL_FRAMES {
+        st.tick();
+    }
+    assert!(st.log[0].ok, "{:?}", st.log);
+    assert_eq!(
+        st.queue.iter().find_map(|e| moved_to(e)),
+        Some(egui::pos2(150.0, 350.0))
+    );
+}
+
 fn windowed(steps: Vec<Step>) -> DriverState {
     let mut st = DriverState::new(steps.into_iter().map(|s| (String::new(), s)).collect());
     st.windows = vec![(7, "Messages – Tracetium".into(), vec!["Messages".into()])];
@@ -222,4 +251,30 @@ fn tab_in_window_and_unknown_window() {
     }
     assert!(st.log[0].ok && st.log[1].ok, "{:?}", st.log);
     assert!(st.failed && !st.log[2].ok);
+}
+
+/// A name that two lists answer for would run whichever comes first; a step without a script would fail only in the
+/// install test. The `mcp_*` steps are no ui-scripts of this driver.
+#[test]
+fn every_install_step_has_its_script_in_exactly_one_list() {
+    let steps = include_str!("../../../../tools/install_steps.json");
+    let names: Vec<&str> = steps
+        .split("{\"script\": \"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .filter(|n| !n.starts_with("mcp_"))
+        .collect();
+    assert!(names.len() > 300, "{} steps read", names.len());
+    let lists = move || {
+        for name in names {
+            let mut found = usize::from(listed_here(name, "Demo.PrjPcb").is_some());
+            for lookup in scripts::MODULES {
+                found += usize::from(lookup(name, "Demo.PrjPcb").is_some());
+            }
+            assert_eq!(found, 1, "{name}");
+        }
+    };
+    // unoptimised, the match of ui_driver.rs needs more stack than a test thread has
+    let thread = std::thread::Builder::new().stack_size(256 << 20);
+    thread.spawn(lists).unwrap().join().unwrap();
 }

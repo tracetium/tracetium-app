@@ -39,7 +39,7 @@ pub struct Tile {
 }
 
 fn rect_shapes_rot(r: [Pt; 4]) -> Shapes {
-    vec![vec![r.iter().map(|p| boolean::ip(*p)).collect()]]
+    vec![vec![crate::range::grown_ring(r.to_vec())]]
 }
 
 /// Spokes of one thermal relief: asked for vs actually connected.
@@ -253,7 +253,9 @@ impl TiledPour {
             .iter()
             .map(|sh| BBox::of_points(&sh[0].iter().map(|p| boolean::pt(*p)).collect::<Vec<_>>()))
             .collect();
-        let margin = crate::pour::neck_reach(self.opts.min_width) + 2 * self.opts.tol + 10 * UM;
+        // the zone edges count up to the pour reach (spokes judged from the whole zone) beyond a tile
+        let margin =
+            self.reach + crate::pour::neck_reach(self.opts.min_width) + 2 * self.opts.tol + 10 * UM;
         let (ix0, iy0, nx, ny) = Self::range(zone.bbox, self.tile);
         let old = std::mem::take(&mut self.tiles);
         let old_keep = std::mem::take(&mut self.keep);
@@ -346,6 +348,7 @@ impl TiledPour {
             board,
             self.layer,
             self.net,
+            &self.zone.shapes,
             &subject,
             &hatch,
             qbb,
@@ -768,12 +771,13 @@ impl TiledPour {
             if part.hole || !same_net(o.net, self.net) {
                 continue;
             }
+            let mode = connect_mode(o, self.layer, &self.opts);
             let PadConnect::Thermal {
                 gap,
                 spoke_hw,
                 spokes,
-                angle_deg,
-            } = connect_mode(o, &self.opts)
+                ..
+            } = mode
             else {
                 continue;
             };
@@ -818,16 +822,14 @@ impl TiledPour {
                     }
                 }
             }
+            let lines = crate::spokes::land_spokes(o, self.layer, &part.shape, mode, &self.opts);
             let mut connected = 0u8;
             if !near.is_empty() {
                 // the kept pieces abut along the tile seams: one overlay of
                 // them (non-zero fill = their union) against the region
                 let copper = boolean::intersection(&near, &region);
                 let inner = core_of(&part.shape, DEFAULT_CHORD_TOL);
-                let c0 = crate::pour::spoke_origin(o, &part.shape, &self.opts);
                 let rs = self.opts.relief_shape;
-                let lines =
-                    crate::pour::spoke_lines(&part.shape, c0, angle_deg, spokes, spoke_hw, rs);
                 let gap_r = if rs.sharp_ring { gap + gap / 2 } else { gap };
                 let hw = (spoke_hw + tol) as f64;
                 // the axis fast path needs a convex land (distance to it is
@@ -844,7 +846,7 @@ impl TiledPour {
                 };
                 let far_min = (gap + delta / 2) as f64;
                 for &(c, a) in &lines {
-                    let len = (crate::pour::spoke_reach(&part.shape.bbox(), c, gap_r, spoke_hw)
+                    let len = (crate::spokes::spoke_reach(&part.shape.bbox(), c, gap_r, spoke_hw)
                         + 2 * delta) as f64;
                     let (ux, uy) = (a.cos(), a.sin());
                     let q = |s: f64, t: f64| {
@@ -907,7 +909,12 @@ impl TiledPour {
             }
             out.push(ThermalCheck {
                 id,
-                expected: spokes,
+                // Conductors Auto finds no edge long enough: the land is isolated
+                expected: if spokes == 0 {
+                    0
+                } else {
+                    lines.len().max(1) as u8
+                },
                 connected,
             });
         }

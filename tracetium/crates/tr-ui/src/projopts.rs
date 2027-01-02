@@ -6,7 +6,11 @@
 //!   QUEUE Q-117); per schematic sheet "Component Classes" (one class per sheet, named after its sheet symbol); the user-defined classes: Generate Component Classes (`ClassName`
 //!   parameter of a part) and Generate Net Classes (Parameter Set directive with a net class name).
 //! * **Options** – Diff Pairs: the project's own positive / negative net name suffixes beside the built-in
-//!   `_P` / `_N`.
+//!   `_P` / `_N`; Net Identifier Scope (QUEUE Q-390, `HierarchyMode` of `[Design]`): which names connect the sheets. A
+//!   stored number this version does not know is named as such and stays in the file until a scope is chosen. Allow
+//!   Ports / Sheet Entries to Name Nets (`AllowPortNetNames`, `AllowSheetEntryNetNames`), Power Port Names Take Priority
+//!   (`PowerPortNamesTakePriority`), Higher Level Names Take Priority (`NameNetsHierarchically`), Append Sheet Numbers
+//!   to Local Nets (`AppendSheetNumberToLocalNets`), Allow Single Pin Nets (`NetlistSinglePinNets`).
 //! * **Connection Matrix** (QUEUE Q-171, P-schematic-0339) – the `[ERC Connection Matrix]` report level of every pair
 //!   of pin / port / sheet entry types that Compile uses for "Nets with possible connection problems"; a click
 //!   cycles No Report → Warning → Error → Fatal Error, the mirrored cell changes with it (the stored matrices are
@@ -77,7 +81,7 @@ pub struct Settings {
     pub net_bus: bool,
     /// `NetClassAutoCompEnabled` (QUEUE Q-117).
     pub net_component: bool,
-    /// `NetClassSeparateForBusSections`, `NetClassAutoNamedHarnessEnabled` – kept only.
+    /// `NetClassSeparateForBusSections`, `NetClassAutoNamedHarnessEnabled`.
     pub net_bus_sections: bool,
     pub net_harness: bool,
     /// `CompClassManualEnabled`.
@@ -105,6 +109,54 @@ pub struct Settings {
     pub channel_format: String,
     pub channel_style: Option<String>,
     pub channel_separator: Option<String>,
+    /// Net Identifier Scope as stored in `HierarchyMode` (`0` when the key is not there), QUEUE Q-390.
+    pub identifier_scope: String,
+    /// `AllowPortNetNames`, `AllowSheetEntryNetNames`: what else may name a net ([`tr_conn::Options::port_names`]).
+    pub port_names: bool,
+    pub entry_names: bool,
+    /// `PowerPortNamesTakePriority`.
+    pub power_names_first: bool,
+    /// `NameNetsHierarchically`.
+    pub higher_level_first: bool,
+    /// `AppendSheetNumberToLocalNets`.
+    pub sheet_numbers: bool,
+    /// `NetlistSinglePinNets`: a pin alone on a net without a name has a net on the board, too.
+    pub single_pin_nets: bool,
+}
+
+/// The boxes of the Options tab below the scope.
+pub const PORT_NAMES: &str = "Allow Ports to Name Nets";
+pub const ENTRY_NAMES: &str = "Allow Sheet Entries to Name Nets";
+pub const POWER_FIRST: &str = "Power Port Names Take Priority";
+pub const HIGHER_FIRST: &str = "Higher Level Names Take Priority";
+pub const SHEET_NUMBERS: &str = "Append Sheet Numbers to Local Nets";
+pub const SINGLE_PIN: &str = "Allow Single Pin Nets";
+
+/// Name and description of a net identifier scope in the Options tab (QUEUE Q-390).
+pub fn net_scope_text(s: tr_conn::Scope) -> (&'static str, &'static str) {
+    use tr_conn::Scope;
+    match s {
+        Scope::Automatic => (
+            "Automatic (based on the sheets)",
+            "Hierarchical when a sheet has sheet entries, else Flat when there are ports, else Global",
+        ),
+        Scope::Flat => (
+            "Flat (only ports global)",
+            "Ports of one name connect on all sheets; net labels stay on their sheet",
+        ),
+        Scope::Hierarchical => (
+            "Hierarchical (sheet entry – port)",
+            "A sheet entry connects to the port of that name on its sheet; net labels stay on their sheet",
+        ),
+        Scope::Global => (
+            "Global (net labels and ports global)",
+            "Net labels of one name connect on all sheets, and so do ports",
+        ),
+        Scope::StrictHierarchical => (
+            "Strict Hierarchical (power ports local)",
+            "A sheet entry connects to the port of that name on its sheet; net labels and power ports stay on their sheet",
+        ),
+    }
 }
 
 /// Designator Format presets of the Multi-Channel tab, in the reference's order.
@@ -363,6 +415,15 @@ impl Settings {
             channel_format: tr_conn::Options::from_prjpcb(text).channel_format,
             channel_style: design_key(text, "ChannelRoomNamingStyle"),
             channel_separator: design_key(text, "ChannelRoomLevelSeperator"),
+            identifier_scope: tr_conn::stored_hierarchy_mode(text)
+                .unwrap_or("0")
+                .to_string(),
+            port_names: tr_conn::ports_name_nets(text),
+            entry_names: tr_conn::sheet_entries_name_nets(text),
+            power_names_first: tr_conn::power_ports_first(text),
+            higher_level_first: tr_conn::higher_level_first(text),
+            sheet_numbers: tr_conn::sheet_numbers(text),
+            single_pin_nets: tr_conn::single_pin_nets_allowed(text),
         }
     }
 
@@ -512,6 +573,16 @@ impl Settings {
                 "NetClassAutoCompEnabled",
                 self.net_component,
                 original.net_component,
+            ),
+            (
+                "NetClassSeparateForBusSections",
+                self.net_bus_sections,
+                original.net_bus_sections,
+            ),
+            (
+                "NetClassAutoNamedHarnessEnabled",
+                self.net_harness,
+                original.net_harness,
             ),
             (
                 "NetClassManualEnabled",
@@ -671,6 +742,41 @@ impl Settings {
                 self.channel_format.clone(),
             ));
         }
+        if self.identifier_scope != original.identifier_scope {
+            design.push(("HierarchyMode".to_string(), self.identifier_scope.clone()));
+        }
+        for (now, was, key) in [
+            (self.port_names, original.port_names, "AllowPortNetNames"),
+            (
+                self.entry_names,
+                original.entry_names,
+                "AllowSheetEntryNetNames",
+            ),
+            (
+                self.power_names_first,
+                original.power_names_first,
+                "PowerPortNamesTakePriority",
+            ),
+            (
+                self.higher_level_first,
+                original.higher_level_first,
+                "NameNetsHierarchically",
+            ),
+            (
+                self.sheet_numbers,
+                original.sheet_numbers,
+                "AppendSheetNumberToLocalNets",
+            ),
+            (
+                self.single_pin_nets,
+                original.single_pin_nets,
+                "NetlistSinglePinNets",
+            ),
+        ] {
+            if now != was {
+                design.push((key.to_string(), u8::from(now).to_string()));
+            }
+        }
         if !design.is_empty() {
             t = prj::edit_section(&t, "Design", &|_| false, &design);
         }
@@ -710,6 +816,8 @@ impl Settings {
             Tab::ClassGeneration => {
                 self.net_bus = d.net_bus;
                 self.net_component = d.net_component;
+                self.net_bus_sections = d.net_bus_sections;
+                self.net_harness = d.net_harness;
                 self.comp_manual = d.comp_manual;
                 self.net_manual = d.net_manual;
                 for (r, def) in self.sheets.iter_mut().zip(&d.sheets) {
@@ -739,6 +847,13 @@ impl Settings {
                 self.sync.pin_swap_by_label = d.sync.pin_swap_by_label;
                 self.sync.pin_swap_by_pin = d.sync.pin_swap_by_pin;
                 self.suffixes.clear();
+                self.identifier_scope = d.identifier_scope;
+                self.port_names = d.port_names;
+                self.entry_names = d.entry_names;
+                self.power_names_first = d.power_names_first;
+                self.higher_level_first = d.higher_level_first;
+                self.sheet_numbers = d.sheet_numbers;
+                self.single_pin_nets = d.single_pin_nets;
             }
             // the reference's installation matrix is not documented: the button is off on this tab
             Tab::ConnectionMatrix => {}
@@ -767,6 +882,16 @@ impl Settings {
                 "Generate Net Classes for Components",
                 self.net_component,
                 original.net_component,
+            ),
+            (
+                "Generate Separate Net Classes for Bus Sections",
+                self.net_bus_sections,
+                original.net_bus_sections,
+            ),
+            (
+                "Generate Net Classes for Named Signal Harnesses",
+                self.net_harness,
+                original.net_harness,
             ),
             (
                 "Generate Component Classes",
@@ -862,6 +987,35 @@ impl Settings {
         }
         if self.channel_format != original.channel_format {
             out.push(format!("Designator Format {}", self.channel_format));
+        }
+        if self.identifier_scope != original.identifier_scope {
+            out.push(match tr_conn::Scope::of_stored(&self.identifier_scope) {
+                Some(s) => format!("Net Identifier Scope {}", net_scope_text(s).0),
+                None => format!(
+                    "Net Identifier Scope: stored value {}",
+                    self.identifier_scope
+                ),
+            });
+        }
+        for (now, was, name) in [
+            (self.port_names, original.port_names, PORT_NAMES),
+            (self.entry_names, original.entry_names, ENTRY_NAMES),
+            (
+                self.power_names_first,
+                original.power_names_first,
+                POWER_FIRST,
+            ),
+            (
+                self.higher_level_first,
+                original.higher_level_first,
+                HIGHER_FIRST,
+            ),
+            (self.sheet_numbers, original.sheet_numbers, SHEET_NUMBERS),
+            (self.single_pin_nets, original.single_pin_nets, SINGLE_PIN),
+        ] {
+            if now != was {
+                out.push(format!("{name} {}", if now { "on" } else { "off" }));
+            }
         }
         // Q-171: project parameters
         for (n, v) in &self.parameters {
@@ -1090,6 +1244,10 @@ impl crate::TracetiumApp {
         };
         match prj::rewrite_project_file(&file, |t| Ok(w.now.write(&w.original, t))) {
             Ok(()) => {
+                if let Some(p) = &mut self.project {
+                    // the options decide which nets are one: what was looked up in the compiled sheets is old
+                    p.loads += 1;
+                }
                 // =Name special strings on the sheets resolve to the new parameter values at once
                 if w.now.parameters != w.original.parameters {
                     tr_render::sheet::set_project_parameters(w.now.parameters.clone());
@@ -1222,18 +1380,22 @@ fn class_generation_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog) {
         .on_hover_text("One net class per named bus; its members are the nets of the bus");
     ui.checkbox(&mut w.now.net_component, "Generate Net Classes for Components")
         .on_hover_text("One net class per component, named <Designator>_Nets; its members are the nets on its pins");
-    kept(
-        ui,
-        w.now.net_bus_sections,
-        "Generate Separate Net Classes for Bus Sections",
-        WHY_KEPT,
-    );
-    kept(
-        ui,
-        w.now.net_harness,
+    ui.add_enabled(
+        w.now.net_bus,
+        egui::Checkbox::new(
+            &mut w.now.net_bus_sections,
+            "Generate Separate Net Classes for Bus Sections",
+        ),
+    )
+    .on_hover_text(
+        "Also one net class per bus label that names a part of the bus, like A[0..1] of A[0..3]",
+    )
+    .on_disabled_hover_text("Switch on Generate Net Classes for Buses first");
+    ui.checkbox(
+        &mut w.now.net_harness,
         "Generate Net Classes for Named Signal Harnesses",
-        WHY_KEPT,
-    );
+    )
+    .on_hover_text("One net class per signal harness with a net label, named like the label; its members are the nets at the harness entries. Only in a design of one sheet");
     ui.add_space(6.0);
     ui.strong("Schematic Sheets");
     egui::ScrollArea::vertical()
@@ -1451,7 +1613,55 @@ fn eco_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog) {
     .on_hover_text("Update Schematics stores the designator of a component of a repeated sheet in the project's annotation file (<project>.tr-annotation – our own file; the reference tool's .Annotation format is unknown)");
 }
 
+fn net_scope_row(ui: &mut egui::Ui, s: &mut Settings) {
+    let now = tr_conn::Scope::of_stored(&s.identifier_scope);
+    ui.horizontal(|ui| {
+        ui.strong("Net Identifier Scope");
+        let shown = match now {
+            Some(n) => net_scope_text(n).0.to_string(),
+            None => format!("Not known (stored value {})", s.identifier_scope),
+        };
+        egui::ComboBox::from_id_salt("projopts_net_scope")
+            .selected_text(shown)
+            .width(260.0)
+            .show_ui(ui, |ui| {
+                for n in tr_conn::Scope::ALL {
+                    let (name, what) = net_scope_text(n);
+                    if ui
+                        .selectable_label(now == Some(n), name)
+                        .on_hover_text(what)
+                        .clicked()
+                        && now != Some(n)
+                    {
+                        s.identifier_scope = n.stored().to_string();
+                    }
+                }
+            });
+    });
+    ui.label(match now {
+        Some(tr_conn::Scope::StrictHierarchical) => {
+            format!("{}.", net_scope_text(tr_conn::Scope::StrictHierarchical).1)
+        }
+        Some(n) => format!("{}. Power ports connect on all sheets.", net_scope_text(n).1),
+        None => "The stored value names no scope; the project compiles as Hierarchical. The value stays in the file until you choose a scope.".to_string(),
+    });
+}
+
 fn options_tab(ui: &mut egui::Ui, w: &mut ProjectOptionsDialog, typing: bool) {
+    net_scope_row(ui, &mut w.now);
+    ui.checkbox(&mut w.now.port_names, PORT_NAMES)
+        .on_hover_text("A net without a net label or power port is named after its port. Off: after one of its pins, like NetR1_1. The connections stay the same");
+    ui.checkbox(&mut w.now.entry_names, ENTRY_NAMES)
+        .on_hover_text("In Flat and Global scope a wire between sheet entries that reaches no pin is named after an entry. A net with a pin never is");
+    ui.checkbox(&mut w.now.power_names_first, POWER_FIRST)
+        .on_hover_text("A net with a power port and a net label is named after the power port. Off: after the net label");
+    ui.checkbox(&mut w.now.higher_level_first, HIGHER_FIRST)
+        .on_hover_text("Of several names of one kind the one of the highest sheet names the net. Off: the first in the alphabet, as always in Flat and Global scope");
+    ui.checkbox(&mut w.now.sheet_numbers, SHEET_NUMBERS)
+        .on_hover_text("A net named by a net label gets the sheet parameter SheetNumber, like LOC_2. Not in channels, not for bus elements, not with a power port or with a port on the same sheet");
+    ui.checkbox(&mut w.now.single_pin_nets, SINGLE_PIN)
+        .on_hover_text("Every pin has a net on the board, also one that is not connected, like NetR1_1. Off: a pin alone on its net has one only with a net label, power port, Off Sheet Connector or a port that no sheet entry joins");
+    ui.add_space(6.0);
     ui.strong("Allow Pin-Swapping Using These Methods");
     ui.checkbox(
         &mut w.now.sync.pin_swap_by_label,
@@ -2259,14 +2469,38 @@ mod tests {
     }
 
     #[test]
+    fn types_and_levels_the_program_does_not_know_stay_in_the_file() {
+        let prj = PRJ.to_string()
+            + "[Difference Levels]\r\nType1=0\r\nType16=7\r\nType95=0\r\n[Modification Levels]\r\nType171=3\r\n";
+        let was = Settings::from_text(&prj, &docs());
+        assert_eq!(was.write(&was, &prj), prj);
+        // Different Footprints and Add Components switched off: two new lines, the others as they were
+        let mut now = was.clone();
+        now.sync.levels.diff.insert(15, 0);
+        now.sync.levels.eco.insert(14, 0);
+        let t = now.write(&was, &prj);
+        for l in [
+            "Type1=0",
+            "Type16=7",
+            "Type95=0",
+            "Type171=3",
+            "Type15=0",
+            "Type14=0",
+        ] {
+            assert_eq!(t.lines().filter(|x| *x == l).count(), 1, "{l}: {t}");
+        }
+        assert_eq!(t.lines().count(), prj.lines().count() + 2);
+    }
+
+    #[test]
     fn set_to_installation_defaults_resets_only_its_own_tab_and_writes_on_ok() {
         // the project: user-defined component classes off, one sheet without component classes, a custom pair
         // suffix, one comparison ignored, one change order ignored, pin swapping by labels off
         let prj = PRJ.replace(
             "ClassGenCCAutoEnabled=1",
             "ClassGenCCAutoEnabled=0",
-        ) + "[DiffPairSuffix1]\r\nPositive=_H\r\nNegative=_L\r\n[Difference Levels]\r\nType1=0\r\n\
-             [Modification Levels]\r\nType13=0\r\n";
+        ) + "[DiffPairSuffix1]\r\nPositive=_H\r\nNegative=_L\r\n[Difference Levels]\r\nType2=0\r\n\
+             [Modification Levels]\r\nType14=0\r\n";
         let prj = prj.replace(
             "[Design]\r\nVersion=1.0\r\n",
             "[Design]\r\nVersion=1.0\r\nPinSwapBy_Netlabel=0\r\n",
@@ -2274,8 +2508,8 @@ mod tests {
         let was = Settings::from_text(&prj, &docs());
         assert!(!was.comp_manual && !was.sheets[0].component_classes);
         assert_eq!(was.suffixes.len(), 1);
-        assert_eq!(was.sync.levels.diff_level(1), 0);
-        assert_eq!(was.sync.levels.eco_level(13), 0);
+        assert_eq!(was.sync.levels.diff_level(2), 0);
+        assert_eq!(was.sync.levels.eco_level(14), 0);
         assert!(!was.sync.pin_swap_by_label);
         // Class Generation: only its own options
         let mut now = was.clone();
@@ -2294,15 +2528,15 @@ mod tests {
         // Comparator: every comparison found again, nothing else
         let mut now = was.clone();
         now.set_tab_defaults(Tab::Comparator);
-        assert_eq!(now.sync.levels.diff_level(1), 1);
-        assert_eq!(now.sync.levels.eco_level(13), 0);
+        assert_eq!(now.sync.levels.diff_level(2), 1);
+        assert_eq!(now.sync.levels.eco_level(14), 0);
         assert_eq!(now.comp_manual, was.comp_manual);
         assert_eq!(now.changes(&was).len(), 1, "{:?}", now.changes(&was));
         // ECO Generation: every change order made again
         let mut now = was.clone();
         now.set_tab_defaults(Tab::EcoGeneration);
-        assert_eq!(now.sync.levels.eco_level(13), 1);
-        assert_eq!(now.sync.levels.diff_level(1), 0);
+        assert_eq!(now.sync.levels.eco_level(14), 1);
+        assert_eq!(now.sync.levels.diff_level(2), 0);
         // Options: pin swapping on, no custom suffixes
         let mut now = was.clone();
         now.set_tab_defaults(Tab::Options);

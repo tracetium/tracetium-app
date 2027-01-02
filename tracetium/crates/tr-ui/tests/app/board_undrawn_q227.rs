@@ -1,5 +1,5 @@
 //! QUEUE Q-227 phase 5c (render regression gate, D-112): a board object the 2D view has no look for is never
-//! dropped silently. A pour without copper and a keepout object are shown as the placeholder `unsupported: <what>`;
+//! dropped silently. A pour without copper and a keepout object are shown as a placeholder with a text;
 //! a board gets ONE Messages line when it is loaded – its placeholders, the objects the 2D view does not draw (3D
 //! bodies, until their 2D look is measured) and what the reader of the file left out – and the line jumps to the
 //! first of them. The fixture is the sample board with its stored pour fill region damaged by the very byte patch
@@ -103,7 +103,7 @@ fn opening_a_board_with_a_pour_without_copper_writes_one_line_and_shows_the_plac
         assert_eq!(lb.scene.placeholders.len(), 1);
         let ph = &lb.scene.placeholders[0];
         assert_eq!(ph.id, p.id.0);
-        assert_eq!(ph.label(), "unsupported: polygon pour without copper");
+        assert_eq!(ph.label(), "polygon pour without copper");
         assert_eq!(ph.layer, p.layer);
         (p.id, ph.at, ph.layer)
     };
@@ -233,7 +233,7 @@ fn the_line_names_placeholders_undrawn_objects_and_reader_notes() {
     let m = text(&zoo(3, 1, 1), &["a", "b", "a"]).unwrap();
     assert_eq!(
         m.text,
-        "[Warning] B.PcbDoc: 2 objects are shown as placeholders (polygon pour without copper × 1, keepout × 1); \
+        "[Warning] B.PcbDoc: 2 objects are shown as placeholders (polygon pour without net and copper × 1, keepout × 1); \
          3 objects are not drawn in the 2D view (3D body × 3); file reader: a × 2, b × 1"
     );
     assert!(matches!(m.target, Some(Target::Board { .. })));

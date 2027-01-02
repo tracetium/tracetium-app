@@ -326,6 +326,8 @@ fn timing_panning_a_large_board_in_an_extra_window_beside_a_schematic_stays_with
         cutout_watch: Default::default(),
         ghost: Vec::new(),
         ghost_meshes: Vec::new(),
+        cursor_info: Default::default(),
+        route_sizes: Default::default(),
         ed,
         scene,
         stats: Default::default(),

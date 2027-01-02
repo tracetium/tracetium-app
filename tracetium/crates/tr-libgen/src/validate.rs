@@ -1,8 +1,8 @@
 //! Checked entry points of the land maths: [`try_land`] and [`try_generate`] reject dimensions that cannot describe a
-//! package (zero, negative, NaN / infinite, larger than [`MAX_DIM`], terminals longer than half the span) and results
-//! that are not a usable pad (zero / negative / non-finite size or position) with a [`DimError`] instead of returning
-//! negative or infinite geometry. [`land`] and [`generate`] stay unchecked (the reference oracle tests feed them
-//! exactly what the reference wizard was given).
+//! package (zero, negative, NaN / infinite, larger than [`MAX_DIM`], a smallest value above the largest, terminals
+//! longer than half the span) and results that are not a usable pad (zero / negative / non-finite size or position)
+//! with a [`DimError`] instead of returning negative or infinite geometry. [`land`] and [`generate`] stay unchecked
+//! (the reference oracle tests feed them exactly what the reference wizard was given).
 //! Dual-row and quad pin counts must be in `1..=MAX_PINS`; quad counts must also be divisible by four.
 //! An explicit dual-row position list has exactly one unique entry per pin, each in `1..=2 * pins`.
 //! Dual-row checks report zero pins, excessive pins, an empty list, an out-of-range position,
@@ -35,6 +35,12 @@ pub enum DimError {
     Negative { what: &'static str, value: f64 },
     /// A dimension is larger than [`MAX_DIM`].
     TooLarge { what: &'static str, value: f64 },
+    /// The smallest value of a dimension is above its largest one (only in a [`Range`] made without [`Range::new`]).
+    Reversed {
+        what: &'static str,
+        min: f64,
+        max: f64,
+    },
     /// Two terminals of maximum length `terminal` do not fit into the minimum span `span`.
     TerminalsOverlap { span: f64, terminal: f64 },
     /// A zero pin count or one above [`MAX_PINS`], a quad count not divisible by four, or an empty
@@ -61,6 +67,10 @@ impl fmt::Display for DimError {
             DimError::TooLarge { what, value } => {
                 write!(f, "{what} is larger than {MAX_DIM} mm (is {value} mm)")
             }
+            DimError::Reversed { what, min, max } => write!(
+                f,
+                "{what}: the smallest value {min} mm is above the largest {max} mm"
+            ),
             DimError::TerminalsOverlap { span, terminal } => write!(
                 f,
                 "two terminals of {terminal} mm do not fit into the span of {span} mm"
@@ -106,12 +116,26 @@ fn non_negative(what: &'static str, v: f64) -> Result<(), DimError> {
 
 fn positive_range(what: &'static str, r: Range) -> Result<(), DimError> {
     positive(what, r.min)?;
-    positive(what, r.max)
+    positive(what, r.max)?;
+    in_order(what, r)
+}
+
+/// A reversed range would enter the land maths as a negative tolerance.
+fn in_order(what: &'static str, r: Range) -> Result<(), DimError> {
+    if r.min > r.max {
+        return Err(DimError::Reversed {
+            what,
+            min: r.min,
+            max: r.max,
+        });
+    }
+    Ok(())
 }
 
 fn non_negative_range(what: &'static str, r: Range) -> Result<(), DimError> {
     non_negative(what, r.min)?;
-    non_negative(what, r.max)
+    non_negative(what, r.max)?;
+    in_order(what, r)
 }
 
 fn terminals_fit(span: Range, terminal: Range) -> Result<(), DimError> {

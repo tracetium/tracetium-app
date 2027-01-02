@@ -432,29 +432,74 @@ fn violations_board_lists_every_check_kind_and_the_starved_thermal_flag_acts() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Q-052 phase 4: Acute Angle and SMD Neck-Down have a check engine but no known file keys – their rows say so and
-/// their ticks cannot be changed.
+/// Q-431: Acute Angle and SMD Neck-Down rules made in the rules editor can be ticked for the batch check (Online says
+/// "batch check only") and the run finds what breaks them, also after save and reopen.
 #[test]
-fn engine_only_types_say_why_they_cannot_be_ticked() {
-    let (mut h, _prj) = harness("engine-only");
+fn acute_angle_and_smd_neck_down_rules_can_be_ticked_and_are_checked() {
+    let (mut h, prj) = harness("q431");
+    h.state_mut().open_rules_editor(DOC);
+    h.run_steps(6);
+    let ed = h.state_mut().rules_editor.as_mut().unwrap();
+    ed.new_rule(&RuleType::AcuteAngle).expect("New Rule");
+    let neck = ed.new_rule(&RuleType::SmdNeckDown).expect("New Rule");
+    ed.set_param(neck, "PERCENT", "5.000");
+    click(&mut h, "OK");
+    assert!(h.state().rules_editor.is_none());
     open_window(&mut h);
+    let ticked = |h: &Harness<'static, TracetiumApp>, list: DrcList, ty: &RuleType| {
+        let w = h.state().drc_dialog.as_ref().unwrap();
+        w.options.ticked(list, ty)
+    };
     // ascending by rule name: Acute Angle is the first row
     click(&mut h, "Rule");
-    assert!(
-        h.query_all_by_label(tr_ui::drc_dialog::ENGINE_ONLY_NOTE)
-            .count()
-            >= 1
-    );
-    let before = h.state().drc_dialog.as_ref().unwrap().options.clone();
-    for label in ["Batch Acute Angle", "Online Acute Angle"] {
-        click(&mut h, label);
+    for ty in [RuleType::AcuteAngle, RuleType::SmdNeckDown] {
+        let w = h.state().drc_dialog.as_ref().unwrap();
+        let state = |list| tr_ui::drc_dialog::tick_state(&w.options, list, &ty);
+        assert_eq!(state(DrcList::Batch), Ok(()), "{ty:?}");
+        assert_eq!(state(DrcList::Online), Err("batch check only"), "{ty:?}");
+        // the sample board ticks every type, as a board of the reference tool does
+        assert_eq!(ticked(&h, DrcList::Batch, &ty), Some(true), "{ty:?}");
     }
-    let w = h.state().drc_dialog.as_ref().unwrap();
-    assert_eq!(w.options, before, "a greyed tick does not change");
+    for want in [false, true] {
+        click(&mut h, "Batch Acute Angle");
+        assert_eq!(
+            ticked(&h, DrcList::Batch, &RuleType::AcuteAngle),
+            Some(want)
+        );
+    }
+    let online = ticked(&h, DrcList::Online, &RuleType::AcuteAngle);
+    click(&mut h, "Online Acute Angle");
     assert_eq!(
-        tr_ui::drc_dialog::tick_state(&w.options, DrcList::Batch, &RuleType::SmdNeckDown),
-        Err(tr_ui::drc_dialog::ENGINE_ONLY_NOTE)
+        ticked(&h, DrcList::Online, &RuleType::AcuteAngle),
+        online,
+        "a greyed tick does not change"
     );
+    let m = run_and_wait(&mut h);
+    let rows = |m: &[String], p: &str| m.iter().filter(|l| l.starts_with(p)).count();
+    println!("{m:#?}");
+    let necks = rows(&m, "[SMD Neck-Down] ");
+    assert!(necks >= 1, "{m:#?}");
+    // saved and read back: the board asks for the same check and gets the same rows
+    h.state_mut()
+        .project
+        .as_mut()
+        .unwrap()
+        .save(DOC)
+        .expect("the board saves");
+    let file = prj.parent().unwrap().join(DOC);
+    let (b, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&file).unwrap();
+    let r = tr_check::run_batch(
+        &b,
+        &tr_check::BatchOptions::for_board(&b),
+        &std::sync::atomic::AtomicBool::new(false),
+        &mut |_| {},
+    );
+    let row = |ty| r.summary.iter().find(|s| s.ty == ty).unwrap();
+    assert_eq!(row(RuleType::SmdNeckDown).count, necks);
+    for ty in [RuleType::AcuteAngle, RuleType::SmdNeckDown] {
+        assert_eq!(row(ty.clone()).state, tr_check::TypeState::Checked);
+        assert_eq!(row(ty).rules, 1);
+    }
 }
 
 /// Q-052 phase 6 (spec §8): on the sample board of the nine checks the Design Rule Checker ticks work for the

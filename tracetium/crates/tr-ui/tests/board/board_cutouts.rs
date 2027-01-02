@@ -445,7 +445,7 @@ fn board_cutout_is_a_hole_for_pours_checks_and_outputs() {
         "nothing at the new edge yet"
     );
 
-    // File › Save: KIND=3 on Multi-Layer reads back equal
+    // File › Save: the record on Multi-Layer reads back equal
     let model = board(&h);
     save(&mut h);
     let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&dir.join(DOC)).unwrap();
@@ -460,7 +460,7 @@ fn board_cutout_is_a_hole_for_pours_checks_and_outputs() {
     );
     let raw = std::fs::read(dir.join(DOC)).unwrap();
     let has = |needle: &[u8]| raw.windows(needle.len()).any(|w| w == needle);
-    assert!(has(b"V7_LAYER=MULTILAYER|") && has(b"|KIND=3|"));
+    assert!(has(b"V7_LAYER=MULTILAYER|") && !has(b"|KIND=3|"));
     let (cut, pour) = now(&h);
     let fill1 = fill_of(&board(&h), pour);
 
@@ -522,6 +522,86 @@ fn board_cutout_is_a_hole_for_pours_checks_and_outputs() {
         "copper at the cutout's edge is a board-edge violation"
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Q-224: a board opened with the cut-out as RefEDA stores it (`ISBOARDCUTOUT=TRUE|KIND=0`; the reader knew `KIND=3`
+/// only and took it for a solid keep-out region). The hole is there for the pours, the rule check, the fabrication
+/// outline and the 3D board, and it stays after the board is saved.
+#[test]
+fn a_cutout_stored_by_refeda_is_a_hole_everywhere() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-cutouts-refeda-{}", std::process::id()));
+    let prj = tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let path = dir.join(DOC);
+    let raw = std::fs::read(&path).unwrap();
+    let mut e = tr_model::BoardBuilder::from_board(
+        tr_io_refeda::pcbdoc::read_pcbdoc_bytes(DOC, &raw)
+            .unwrap()
+            .0,
+    );
+    e.add_region(
+        Layer::MultiLayer,
+        tr_model::Shape::new(tr_model::Contour::from_points(CUT.map(|(x, y)| p(x, y))).cw()),
+        RegionKind::BoardCutout,
+        None,
+    );
+    tr_io_refeda::pcbwrite::write_pcbdoc(&e.build(), &raw, &path).unwrap();
+    // our record has RefEDA's form: ISBOARDCUTOUT, no KIND=3
+    let count = |d: &[u8], n: &[u8]| d.windows(n.len()).filter(|w| *w == n).count();
+    let key = b"|ISBOARDCUTOUT=TRUE";
+    let before = count(&raw, key);
+    let raw = std::fs::read(&path).unwrap();
+    assert_eq!(
+        (count(&raw, key) - before, count(&raw, b"|KIND=3|")),
+        (2, 0),
+        "one record in each region stream"
+    );
+
+    let mut app = TracetiumApp::new();
+    app.open_project(&prj).unwrap();
+    app.open_document(DOC);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_step_dt(0.005)
+        .build_ui_state(|ui, app: &mut TracetiumApp| app.ui(ui), app);
+    h.run();
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let pour = place_pour(&mut h, &view);
+    let fill = fill_of(&board(&h), pour);
+    assert!(copper_at(&fill, p(300.0, 400.0)));
+    assert!(!copper_at(&fill, p(475.0, 525.0)), "no copper in the hole");
+    editor(&mut h).edit_with("Add Rule", |b| {
+        b.add_rule(
+            "BoardOutlineClearance",
+            1,
+            tr_model::Scope::All,
+            tr_model::Scope::All,
+            tr_model::RuleKind::BoardOutlineClearance { gap: mm(0.5) },
+        );
+    });
+    h.run();
+    let edge = edge_violations(&mut h);
+    editor(&mut h).edit_with("Track", |b| {
+        b.add_track(
+            Layer::Copper(1),
+            p(420.0, 440.0),
+            p(530.0, 440.0),
+            mil(10.0),
+            None,
+        );
+    });
+    h.run();
+    let b = board(&h);
+    assert_eq!(tr_out::regions::board_profile(&b).cutouts.len(), 1);
+    let (spec, _) = tr_3d::from_model::board_spec(&b, &Default::default());
+    assert_eq!(spec.cutouts.len(), 1, "a hole in the 3D board");
+    assert!(
+        edge_violations(&mut h) > edge,
+        "a track 5 mil from the hole"
+    );
+    save(&mut h);
+    let (back, _) = tr_io_refeda::pcbdoc::read_pcbdoc(&path).unwrap();
+    assert_eq!(back.board_cutouts().count(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A cutout is moved by a drag, reshaped by its handles and re-kinded – each one undo step that holds the repour;
@@ -864,4 +944,39 @@ fn p_y_key_and_tab_while_defining_a_board_cutout() {
     key(&mut h, egui::Key::Tab);
     assert!(!h.state().placement_paused, "Tab resumes");
     assert_eq!(tool_name(&h), Some("Define Board Cutout"));
+}
+
+/// Q-520: a pour keeps its clearance from a named region (no copper), so a new or moved one lists the pour as modified,
+/// or pours it in the same step, like a cutout.
+#[test]
+fn a_moved_named_region_pours_again() {
+    let (mut h, _dir) = harness("named");
+    let view = *h.state().project.as_ref().unwrap().views.get(DOC).unwrap();
+    let pour = place_pour(&mut h, &view);
+    h.state_mut().board_defaults.no_auto_repour = true;
+    h.run();
+    let mut id = None;
+    editor(&mut h).edit_with("Region", |b| {
+        let outline = tr_model::Contour::from_points(CUT.map(|(x, y)| p(x, y))).cw();
+        let shape = tr_model::Shape::new(outline);
+        id = Some(b.add_region(Layer::Copper(0), shape, RegionKind::Named, None));
+    });
+    h.run();
+    assert_eq!(modified(&h), vec![pour]);
+    h.state_mut().repour_modified(DOC);
+    h.run();
+    let old = p(475.0, 525.0);
+    assert!(!copper_at(&fill_of(&board(&h), pour), old));
+    h.state_mut().board_defaults.no_auto_repour = false;
+    h.run();
+    let d0 = depth(&mut h);
+    editor(&mut h).edit_with("Move", |b| {
+        b.translate(id.unwrap(), Point::new(mil(200.0), 0));
+    });
+    h.run();
+    h.run();
+    let fill = fill_of(&board(&h), pour);
+    assert!(copper_at(&fill, old), "copper back where it was");
+    assert!(!copper_at(&fill, p(675.0, 525.0)), "cut where it is now");
+    assert_eq!(depth(&mut h), d0 + 1, "one step");
 }

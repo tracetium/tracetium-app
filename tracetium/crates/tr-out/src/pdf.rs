@@ -1430,7 +1430,7 @@ pub fn fabrication_pages(board: &Board) -> Vec<Page> {
     }
     blocks.push(Block::Line(format!(
         "Thickness {} mm, {} copper layers",
-        mm3(crate::geom::nm(st.thickness())),
+        mm3(crate::geom::nm(st.board_thickness())),
         board.copper_count()
     )));
     let mut rows = Vec::new();
@@ -1475,11 +1475,7 @@ pub fn fabrication_pages(board: &Board) -> Vec<Page> {
                 }
                 .to_string(),
                 mm3(crate::geom::nm(*thickness)),
-                if *dk > 0.0 {
-                    format!("{dk:.2}")
-                } else {
-                    String::new()
-                },
+                tr_model::layer::known_dk(*dk).map_or("-".into(), |dk| format!("{dk:.2}")),
                 material.clone(),
             ],
         });

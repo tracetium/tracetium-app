@@ -1,4 +1,4 @@
-//! Q-187: deterministic geometry checks and literal acceptance regressions.
+//! Deterministic geometry checks and literal acceptance regressions.
 //! Formula source: ../src/lib.rs module docs (IPC-7351B RSS equations and
 //! tables 3-2..3-22, explicitly UNVERIFIED there). These are formula-derived
 //! examples, not independent measurements or a standards-conformance claim.
@@ -10,7 +10,7 @@ use tr_libgen::{
 const SEED: u64 = 0x7351_b187;
 const EPS: f64 = 1e-4;
 
-// N-073 / X1 section 3: only upper endpoints grow in the non-shrinking
+// Only upper endpoints grow in the non-shrinking
 // assertions. land_widening.rs preserves symmetric widening as a non-invariant.
 
 fn finite(a: Land) -> bool {
@@ -296,7 +296,7 @@ fn finite_extreme_inputs_do_not_produce_nonfinite_land_or_pads() {
                     "case={i} axis={axis} profile={profile:?} dims={dims:?} result={checked_land:?}");
                 // These inputs are unambiguously outside the checked API's
                 // documented domain, independently of its implementation.
-                if i == 0 || i == 1 || i == 3 || (i == 5 && axis == 0) {
+                if i <= 3 || (i == 5 && axis == 0) {
                     assert!(matches!(result, Ok(Err(_))),
                         "invalid package accepted: case={i} axis={axis} profile={profile:?} pkg={pkg:?}");
                     assert!(matches!(checked_land, Ok(Err(_))),

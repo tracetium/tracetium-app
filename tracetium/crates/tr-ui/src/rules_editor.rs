@@ -22,6 +22,8 @@ use tr_model::{
 type Record = Vec<(String, String)>;
 
 mod component_clearance;
+mod fields;
+use fields::{commit_field, length_field, length_or_na_field, rule_length};
 
 fn get<'a>(raw: &'a [(String, String)], key: &str) -> Option<&'a str> {
     raw.iter()
@@ -262,7 +264,7 @@ pub struct RulesEditor {
     /// Rule types this version checks that the board's Design Rule Checker options do not tick for Batch.
     pub batch_off: BTreeSet<RuleType>,
     /// Signature of the board's rules the copy was read from (the board can change under the window: undo).
-    base: u64,
+    pub(crate) base: u64,
     generation: u64,
     analysis: Option<(u64, Analysis)>,
     changed_at: f64,
@@ -285,7 +287,7 @@ pub fn fmt_len(c: Coord, mil: bool) -> String {
     format!("{} {unit}", if s == "-0" { "0" } else { s })
 }
 
-fn rules_signature(b: &Board) -> u64 {
+pub(crate) fn rules_signature(b: &Board) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for r in b.rules().iter().filter(|r| !r.is_derived()) {
@@ -411,7 +413,7 @@ impl RulesEditor {
         self.touch();
     }
 
-    fn touch(&mut self) {
+    pub(crate) fn touch(&mut self) {
         self.generation += 1;
     }
 
@@ -735,9 +737,15 @@ impl RulesEditor {
         self.set_param(key, record_key, bool_text(on))
     }
 
-    /// Minimum Clearance of the clearance form (Clearance, Board Outline Clearance).
+    /// Minimum Clearance of the clearance form (Clearance, Board Outline Clearance). In a Clearance rule every pair of
+    /// object kinds takes the value, also the pairs with a value of their own (measured in RefEDA); whether the pairs
+    /// of a Board Outline Clearance do is not measured, they stay (UNVERIFIED).
     pub fn commit_clearance(&mut self, key: u32, gap: Coord) -> bool {
-        self.edit(key, |raw| rf::set_clearance_generic(raw, gap))
+        let all = self.rule(key).is_some_and(|r| r.ty == RuleType::Clearance);
+        self.edit(key, |raw| {
+            let cleared = all && rf::clear_clearance_cells(raw);
+            rf::set_clearance_generic(raw, gap) || cleared
+        })
     }
 
     /// The values the Constraints form of a rule shows and lets the user change, in the form's order: the clearance
@@ -1151,63 +1159,6 @@ fn decorated(
     t
 }
 
-/// A text field that keeps what is typed until it is left; Enter or leaving returns the text when it differs from
-/// `value`. `ok` tells whether the typed text could be taken (else it is drawn red).
-fn commit_field(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    value: &str,
-    width: f32,
-    label: &str,
-    ok: impl Fn(&str) -> bool,
-) -> Option<String> {
-    // a global id: a line that appears above the field (an error text) must not move the keyboard focus away
-    let id = egui::Id::new(("rules_editor_field", salt));
-    let mut buf = ui
-        .data(|d| d.get_temp::<String>(id))
-        .unwrap_or_else(|| value.to_string());
-    let bad = buf != value && !ok(&buf);
-    let mut edit = egui::TextEdit::singleline(&mut buf)
-        .id(id.with("edit"))
-        .desired_width(width);
-    if bad {
-        edit = edit.text_color(ui.visuals().error_fg_color);
-    }
-    let r = ui.add(edit);
-    labeled(&r, egui::WidgetType::TextEdit, &format!("{label} field"));
-    if r.has_focus() || r.changed() || buf != value {
-        ui.data_mut(|d| d.insert_temp(id, buf.clone()));
-    }
-    if r.lost_focus() {
-        ui.data_mut(|d| d.remove::<String>(id));
-        if buf != value && ok(&buf) {
-            return Some(buf);
-        }
-    }
-    None
-}
-
-/// A length in the window's units; `Some` = a new value was entered.
-fn length_field(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    label: &str,
-    value: Coord,
-    mil: bool,
-) -> Option<Coord> {
-    let unit = if mil {
-        tr_model::units::UNITS_PER_MIL
-    } else {
-        tr_model::units::UNITS_PER_MM
-    };
-    let parse = move |s: &str| crate::parse_length(s, unit).filter(|v| *v >= 0);
-    commit_field(ui, (salt, mil), &fmt_len(value, mil), 110.0, label, |s| {
-        parse(s).is_some()
-    })
-    .and_then(|s| parse(&s))
-    .filter(|v| *v != value)
-}
-
 /// A comparison with a boolean operand: almost always missing brackets (`Net = 'A' And Layer = 'B'`).
 fn needs_brackets(e: &tr_model::query::Expr) -> bool {
     use tr_model::query::{BinOp as B, Expr as E};
@@ -1585,10 +1536,15 @@ impl RulesEditor {
                     }
                 }
                 ui.label("Minimum Clearance");
-                if let Some(v) =
-                    length_field(ui, ("rule_gap", key), "Minimum Clearance", generic, mil)
-                {
+                // no single value while pairs differ: "N/A", and a value typed over it is every pair's
+                let one = ty != RuleType::Clearance || cells.is_empty();
+                let shown = one.then_some(generic);
+                let field = "Minimum Clearance";
+                if let Some(v) = length_or_na_field(ui, ("rule_gap", key), field, shown, mil) {
                     self.commit_clearance(key, v);
+                }
+                if !one {
+                    ui.weak("A value typed here is set for every pair of object kinds.");
                 }
                 ui.end_row();
             });
@@ -1747,7 +1703,7 @@ impl RulesEditor {
             );
             labeled(&r, egui::WidgetType::TextEdit, "Clearance for the selected cells");
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let value = crate::parse_length(&self.cell_text, unit).filter(|v| *v >= 0);
+            let value = rule_length(&self.cell_text, unit);
             let set = ui
                 .add_enabled(count > 0 && value.is_some(), egui::Button::new("Set"))
                 .on_hover_text("Enter in the field does the same; a value equal to the minimum clearance removes the pair's own value")
@@ -1771,10 +1727,7 @@ impl RulesEditor {
                 }
             }
         });
-        ui.weak(
-            "Bold = the pair has its own value in the file. The order in which the reference tool stores pairs \
-             other than the ones seen in files is not verified.",
-        );
+        ui.weak("Bold = the pair has its own value in the file.");
         if self.reveal_matrix {
             // Advanced was just chosen: bring the matrix and its value field into view
             ui.scroll_to_cursor(Some(egui::Align::BOTTOM));

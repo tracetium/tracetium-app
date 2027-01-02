@@ -121,7 +121,9 @@ fn a_port_too_wide_for_the_coordinate_range_connects_at_its_location() {
 
 #[test]
 fn a_sheet_entry_outside_the_coordinate_range_is_left_out() {
-    for style in 0..4 {
+    // the whole range, and what a reader holds a too large `DistanceFromTop` at (32 bits of 100 mil)
+    let held = mil(100.0) * i64::from(i32::MAX);
+    for (style, radius) in (0..4).flat_map(|s| [(s, HUGE), (s, held), (s, -held)]) {
         let mut b = two_resistors();
         let mut s = B::obj(SchKind::SheetSymbol, 5000.0, -5000.0);
         s.corner = Some(Point::mil(6000.0, -6000.0));
@@ -130,7 +132,7 @@ fn a_sheet_entry_outside_the_coordinate_range_is_left_out() {
         e.owner = Some(s);
         e.name = "IN".into();
         e.style = style;
-        e.radius = HUGE;
+        e.radius = radius;
         b.add(e);
         assert_said(&compiled(&b.sheet("Main.SchDoc")), "sheet entry IN");
     }
@@ -155,4 +157,56 @@ fn a_wire_across_the_whole_coordinate_range_and_a_huge_bus_range_do_not_overflow
     assert_eq!(nl.net_of("R2", "2").expect("R2-2").name, "OUT");
     let range = format!("D[{}..{}]", i64::MIN, i64::MAX);
     assert_eq!(tr_conn::bus_elements(&range), None);
+}
+
+/// PR 200 r1-3: a named harness (no directive) whose first entry is damaged gives its class of the other entry and says
+/// what was left out.
+#[test]
+fn a_damaged_entry_of_a_named_harness_is_said() {
+    let mut sh = harness_sheet(1);
+    for o in &mut sh.objects {
+        if matches!(o.kind, SchKind::ParameterSet | SchKind::Parameter) {
+            o.deleted = true;
+        }
+    }
+    let mut label = B::obj(SchKind::NetLabel, 1200.0, 300.0);
+    label.id = SchId(sh.objects.len() as u32);
+    label.text = "HNAME".into();
+    sh.objects.push(label);
+    sh.additional[1]
+        .props
+        .set("DistanceFromTop", (-HUGE).to_string());
+    let project = format!("{PRJ}[PrjClassGen]\r\nNetClassAutoNamedHarnessEnabled=1\r\n");
+    let nl = run(&[("Main.SchDoc", &sh)], &project);
+    let class = nl.classes.net_classes.iter().find(|c| c.name == "HNAME");
+    assert_eq!(
+        class.map(|c| c.members.clone()),
+        Some(vec!["E1".to_string()])
+    );
+    assert_said(&nl, "1 harness connector(s) or entries");
+}
+
+/// PR 200 r1-3: a directive with only a ClassName on such a harness says the damaged entry too.
+#[test]
+fn a_damaged_entry_under_a_class_name_directive_is_said() {
+    let mut sh = harness_sheet(1);
+    for o in &mut sh.objects {
+        if o.kind == SchKind::Parameter && o.name.trim().eq_ignore_ascii_case("Rule") {
+            o.deleted = true;
+        }
+    }
+    let set = sh.objects.iter().find(|o| o.kind == SchKind::ParameterSet);
+    let owner = set.expect("the harness has a directive").id;
+    let mut p = B::obj(SchKind::Parameter, 0.0, 0.0);
+    p.id = SchId(sh.objects.len() as u32);
+    p.owner = Some(owner);
+    p.name = "ClassName".into();
+    p.text = "HC".into();
+    sh.objects.push(p);
+    sh.additional[1]
+        .props
+        .set("DistanceFromTop", (-HUGE).to_string());
+    let nl = compiled(&sh);
+    assert!(nl.rules.is_empty());
+    assert_said(&nl, "1 harness connector(s) or entries");
 }

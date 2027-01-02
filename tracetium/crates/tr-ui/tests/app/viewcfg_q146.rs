@@ -343,13 +343,11 @@ fn layers_are_grouped_and_a_pair_shares_one_row() {
         let p = h.state_mut().project.as_mut().unwrap();
         let lb = p.boards.get_mut(DOC).unwrap().as_mut().unwrap();
         for side in [tr_model::layer::Side::Top, tr_model::layer::Side::Bottom] {
-            lb.scene.layers.push(tr_render::board::LayerMesh {
-                layer: tr_model::layer::Layer::Overlay(side),
-                color: egui::Color32::WHITE,
-                kind: Some(ObjClass::Tracks),
-                pos: Vec::new(),
-                idx: Vec::new(),
-            });
+            lb.scene.layers.push(tr_render::board::LayerMesh::empty(
+                tr_model::layer::Layer::Overlay(side),
+                egui::Color32::WHITE,
+                Some(ObjClass::Tracks),
+            ));
         }
     }
     h.run();

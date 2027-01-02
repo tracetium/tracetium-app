@@ -7,6 +7,9 @@ on:
     types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
+concurrency:
+  group: pr-guards-${{ github.event.pull_request.number }}
+  cancel-in-progress: true   # a newer push or text replaces the older check
 jobs:
   guards:
     runs-on: ubuntu-latest

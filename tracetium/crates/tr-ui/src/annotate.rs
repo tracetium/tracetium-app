@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 use tr_edit::annotate::{
-    self as an, AnnotPart, Change, LocationOf, MatchParam, Order, Packages, Scope,
+    self as an, AnnotPart, Change, LocationOf, MatchParam, Order, Packages, PartLock, Scope,
 };
 use tr_model::sch::part_suffix;
 
@@ -646,6 +646,19 @@ enum Choice {
     Accept,
 }
 
+/// What the last button did, on one line that is there from the start: the buttons below it stay where they are when
+/// the first text comes (a second click on the same place must not hit another button).
+fn info_line(ui: &mut egui::Ui, text: Option<&str>) {
+    match text {
+        Some(t) => {
+            ui.add(egui::Label::new(t).truncate()).on_hover_text(t);
+        }
+        None => {
+            ui.label(" ");
+        }
+    }
+}
+
 impl crate::TracetiumApp {
     /// Schematic documents of the open project, in project order.
     pub fn schematic_docs(&self) -> Vec<String> {
@@ -692,6 +705,7 @@ impl crate::TracetiumApp {
         }
         let parts = self.annotate_parts(&docs, settings.location);
         let original = an::current(&parts);
+        self.raise_window("Annotate");
         self.annotate = Some(AnnotateDialog {
             settings,
             docs,
@@ -1338,9 +1352,7 @@ impl crate::TracetiumApp {
                     if let Some(on) = part_lock_all {
                         w.parts.iter_mut().filter(|p| p.parts > 1).for_each(|p| p.part_locked = on);
                     }
-                    if let Some(t) = &w.info {
-                        ui.label(t);
-                    }
+                    info_line(ui, w.info.as_deref());
                     let pending = w.pending(&original_locks);
                     ui.label(format!("{pending} parts will change"));
                     ui.horizontal(|ui| {
@@ -1452,10 +1464,7 @@ impl crate::TracetiumApp {
                     Some((
                         d.text.clone(),
                         c.current_part.max(1),
-                        (
-                            c.props.flag("DesignatorLocked"),
-                            c.props.flag("PartIDLocked"),
-                        ),
+                        (PartLock::Designator.is_on(c), PartLock::Part.is_on(c)),
                     ))
                 });
             r.check = Some(match now {
@@ -1533,13 +1542,19 @@ impl crate::TracetiumApp {
             .open(&mut open)
             .collapsible(false)
             .default_width(760.0)
+            .default_height(480.0)
             .default_pos(egui::pos2(150.0, 110.0))
             .show(ui.ctx(), |ui| {
                 ui.strong("Modifications");
                 let executed = w.executed;
+                // the summary line, the info line and the buttons keep their place below the rows
+                let gap = ui.spacing().item_spacing.y;
+                let line = ui.text_style_height(&egui::TextStyle::Body) + gap;
+                let footer = 2.0 * line + ui.spacing().interact_size.y + 2.0 * gap;
+                let rows = (ui.available_height() - footer).max(120.0);
                 egui::ScrollArea::vertical()
                     .id_salt("annot_eco_rows")
-                    .max_height(380.0)
+                    .max_height(rows)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         egui::Grid::new("annot_eco_grid")
@@ -1599,9 +1614,7 @@ impl crate::TracetiumApp {
                     });
                 let (n, en, _, _) = w.counts();
                 ui.label(format!("{n} changes, {en} enabled"));
-                if let Some(t) = &w.info {
-                    ui.label(t);
-                }
+                info_line(ui, w.info.as_deref());
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(!executed, egui::Button::new("Validate Changes"))
@@ -1634,7 +1647,7 @@ impl crate::TracetiumApp {
     }
 
     /// The lock flags of the dialog's parts as they are in the sheets.
-    fn annotate_original_locks(&self, w: &AnnotateDialog) -> Vec<(bool, bool)> {
+    pub(crate) fn annotate_original_locks(&self, w: &AnnotateDialog) -> Vec<(bool, bool)> {
         let p = self.project.as_ref();
         w.parts
             .iter()
@@ -1642,12 +1655,7 @@ impl crate::TracetiumApp {
                 p.and_then(|p| p.sheets.get(&w.docs[pt.sheet]))
                     .and_then(|r| r.as_ref().ok())
                     .and_then(|ed| ed.sheet.get(pt.component))
-                    .map(|c| {
-                        (
-                            c.props.flag("DesignatorLocked"),
-                            c.props.flag("PartIDLocked"),
-                        )
-                    })
+                    .map(|c| (PartLock::Designator.is_on(c), PartLock::Part.is_on(c)))
                     .unwrap_or((false, false))
             })
             .collect()

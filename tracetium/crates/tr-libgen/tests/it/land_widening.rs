@@ -1,4 +1,4 @@
-//! Q-202 (N-073, spec X1-ext-rows-2026-11-19.md §3): widening a tolerance with a FIXED lower bound (only L max /
+//! Widening a tolerance with a FIXED lower bound (only L max /
 //! W max grows) never shrinks Z or X – raw or rounded, every land kind, density and profile.
 //!
 //! Why it holds: the crate's land maths (IPC-7351B form, `land` in src/lib.rs) is
@@ -8,7 +8,7 @@
 //! enter Z or X at all.
 //!
 //! Documented NON-invariant: a SYMMETRIC widening lowers Lmin by δ but grows the root by less than δ, so Z (and X
-//! for W) can shrink – this follows the cited formula and is not a bug (N-073). `symmetric_widening_may_shrink`
+//! for W) can shrink – this follows the cited formula and is not a bug. `symmetric_widening_may_shrink`
 //! pins the reported vector so the behaviour stays visible.
 
 use tr_libgen::{land, Density, FilletFamily, LandKind, Profile, Range};
@@ -45,7 +45,12 @@ impl Rng {
     }
 }
 
-/// A valid baseline (L > 2·T max, all positive) with its own tolerances.
+/// How much T max can grow while two terminals still fit into the span (L min > 2·T max).
+fn room(l: Range, t: f64) -> f64 {
+    l.min / 2.0 - t
+}
+
+/// A valid baseline (L min > 2·T max, all positive) with its own tolerances.
 fn baseline(r: &mut Rng, kind: LandKind) -> (Range, Range, Range) {
     let (l_lo, l_hi, w_lo, w_hi) = match kind {
         LandKind::GullWing | LandKind::GullWingSmallSot => (1.6, 20.0, 0.15, 0.6),
@@ -56,7 +61,7 @@ fn baseline(r: &mut Rng, kind: LandKind) -> (Range, Range, Range) {
     let l_min = r.mm(l_lo, l_hi);
     let l = Range::new(l_min, l_min + r.mm(0.0, 0.4));
     let t_min = r.mm(0.05, l.min / 3.0);
-    let t = Range::new(t_min, t_min + r.mm(0.0, 0.2));
+    let t = Range::new(t_min, t_min + r.mm(0.0, room(l, t_min).min(0.4) / 2.0));
     let w_min = r.mm(w_lo, w_hi);
     let w = Range::new(w_min, w_min + r.mm(0.0, 0.2));
     (l, t, w)
@@ -81,8 +86,10 @@ fn fixed_lower_bound_widening_never_shrinks_z_or_x() {
             };
             let t_wide = Range {
                 min: t.min,
-                max: t.max + grow.min(t.min),
+                max: t.max + grow.min(room(l, t.max) / 2.0),
             };
+            assert!(t_wide.max > t.max, "T grows: {t:?}");
+            assert!(l.min > 2.0 * t_wide.max, "terminals fit: {l:?} {t_wide:?}");
             for d in Density::ALL {
                 for pitch in PITCHES {
                     for profile in PROFILES {
@@ -133,7 +140,7 @@ fn fixed_lower_bound_widening_never_shrinks_z_or_x() {
     );
 }
 
-/// The reported vector (reviews/Q-187.execution.md, N-073): RefEDA profile, gull wing, nominal density, pitch 0.5,
+/// The reported vector: RefEDA profile, gull wing, nominal density, pitch 0.5,
 /// L = 6, T = 0.5, W = 0.3 nominal.
 ///   Z = 6 + 2·0.35 + √(0 + 0.1² + 0.1²) = 6.7 + 0.141421 = 6.841421 → 6.85 (nearest 0.05)
 ///   L → [5.96, 6.04]: Z = 5.96 + 0.7 + √(0.08² + 0.1² + 0.1²) = 6.66 + 0.162481 = 6.822481 → 6.80

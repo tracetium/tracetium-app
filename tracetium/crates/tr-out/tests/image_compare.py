@@ -337,9 +337,16 @@ def scan_ys(objs):
         if gap <= 500:
             ys.add(y0 + gap * 0.5)
         elif gap <= STEP:
+            ys.add(y0 + min(gap * 0.1, 200))
             ys.add(y0 + gap * 0.5)
             ys.add(y1 - min(gap * 0.1, 200))
+            if gap > 2 * TOL + 100:
+                ys.add(y0 + TOL + 50)
+                ys.add(y1 - TOL - 50)
         else:
+            ys.add(y0 + 200)
+            ys.add(y0 + TOL + 50)
+            ys.add(y1 - TOL - 50)
             ys.add(y1 - 200)
             n = math.ceil(gap / STEP) | 1
             for j in range(n):

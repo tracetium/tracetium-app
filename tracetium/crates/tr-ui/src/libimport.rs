@@ -8,6 +8,7 @@
 //! wizard's new pads.
 use crate::project::OpenProject;
 use std::path::Path;
+use tr_io_refeda::library_name::same_name;
 use tr_model::pcb::{Expansion, PadShape, PadStack};
 use tr_model::units::mm;
 use tr_model::{Layer, Point, Side};
@@ -175,7 +176,6 @@ impl OpenProject {
             ImportError::Failed(format!("Not created – {}: {e}", lib_path.display()))
         })?;
         let clean = |p: &Path| {
-            let _ = std::fs::remove_file(p.with_extension("PcbLib.new.tmp"));
             let _ = std::fs::remove_file(p);
         };
         let mut r = match self.import_into(
@@ -250,7 +250,7 @@ impl OpenProject {
         let taken = match &new {
             Some(_) => false,
             None => match self.load_fplib(&doc) {
-                Ok(l) => l.iter().any(|f| f.name.eq_ignore_ascii_case(&name)),
+                Ok(l) => l.iter().any(|f| same_name(&f.name, &name)),
                 Err(e) => return Err(ImportError::Failed(e.clone())),
             },
         };

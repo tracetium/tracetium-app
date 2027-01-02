@@ -255,6 +255,55 @@ fn width_and_via_picks_cycle_through_the_typed_value() {
     assert_eq!(rs.via, (Some(mil(30.0)), Some(hole.preferred)));
 }
 
+/// Min and Max of an earlier route are those of the net routed now; a typed size stays what was typed.
+#[test]
+fn min_and_max_follow_the_rule_of_the_net_being_routed() {
+    use tr_model::rules::{Range3, RuleKind, Scope};
+    use tr_ui::route::{RouteSession, RulePick};
+    let range = |min: f64, preferred: f64, max: f64| Range3 {
+        min: mil(min),
+        preferred: mil(preferred),
+        max: mil(max),
+    };
+    let mut b = tr_model::BoardBuilder::new(2, 0);
+    let power = b.net("PWR");
+    let mut rule = |name: &str, scope: Scope, kind: RuleKind| {
+        b.add_rule(
+            name,
+            if name.ends_with('P') { 1 } else { 2 },
+            scope,
+            Scope::All,
+            kind,
+        );
+    };
+    let of_power = || Scope::Net("PWR".into());
+    let width = |width: Range3| RuleKind::Width { width };
+    let via = |diameter: Range3, hole: Range3| RuleKind::ViaStyle { diameter, hole };
+    rule("W_P", of_power(), width(range(40.0, 50.0, 60.0)));
+    rule("W", Scope::All, width(range(6.0, 10.0, 20.0)));
+    let vias = (range(50.0, 60.0, 70.0), range(25.0, 30.0, 35.0));
+    rule("V_P", of_power(), via(vias.0, vias.1));
+    let vias = (range(18.0, 24.0, 30.0), range(8.0, 12.0, 15.0));
+    rule("V", Scope::All, via(vias.0, vias.1));
+    let b = b.build();
+    let mut first = RouteSession::new(DOC, &b, 0);
+    while first.next_width(&b, None, 0) != RulePick::Min {}
+    while first.next_via(&b, None) != RulePick::Max {}
+    let mut next = RouteSession::new(DOC, &b, 0);
+    next.take_sizes(first.sizes());
+    let sizes = |rs: &RouteSession, net| {
+        let s = rs.settings(&b, net, 0);
+        (s.width, s.via_diameter, s.via_hole)
+    };
+    assert_eq!(sizes(&next, Some(power)), (mil(40.0), mil(70.0), mil(35.0)));
+    assert_eq!(sizes(&next, None), (mil(6.0), mil(30.0), mil(15.0)));
+    // typed ones are numbers; the hole nobody typed follows the rule
+    next.type_width(mil(13.0));
+    next.type_via(Some(mil(55.0)), None);
+    assert_eq!(sizes(&next, Some(power)), (mil(13.0), mil(55.0), mil(30.0)));
+    assert_eq!(sizes(&next, None), (mil(13.0), mil(55.0), mil(12.0)));
+}
+
 #[test]
 fn pair_width_gap_picks_follow_the_pair_rule() {
     use tr_model::rules::{Range3, RuleKind, Scope};

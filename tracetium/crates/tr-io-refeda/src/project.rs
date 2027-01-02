@@ -128,8 +128,7 @@ pub fn parse_variants(text: &str) -> Vec<ProjectVariant> {
         if line.starts_with('[') {
             let sec = line.trim_matches(|c| c == '[' || c == ']');
             flush(out.last_mut(), &mut pending);
-            in_var =
-                sec.starts_with("ProjectVariant") && sec[14..].chars().all(|c| c.is_ascii_digit());
+            in_var = numbered(sec, "ProjectVariant");
             if in_var {
                 out.push(ProjectVariant::default());
             }
@@ -146,7 +145,7 @@ pub fn parse_variants(text: &str) -> Vec<ProjectVariant> {
             .and_then(|r| r.split_once('='))
             .filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
         {
-            let props = crate::records::parse_props(rest.as_bytes());
+            let props = row_fields(rest);
             if let Some(name) = props.get("ParameterName") {
                 pending.entry(n.to_string()).or_default().0 = Some((
                     name.to_string(),
@@ -166,7 +165,7 @@ pub fn parse_variants(text: &str) -> Vec<ProjectVariant> {
             if !rest.0.chars().all(|c| c.is_ascii_digit()) || rest.0.is_empty() {
                 continue;
             }
-            let props = crate::records::parse_props(rest.1.as_bytes());
+            let props = row_fields(rest.1);
             let des = props.get("Designator").unwrap_or("").to_string();
             match props.get("Kind") {
                 Some("1") => {
@@ -182,6 +181,24 @@ pub fn parse_variants(text: &str) -> Vec<ProjectVariant> {
     }
     flush(out.last_mut(), &mut pending);
     out
+}
+
+/// The `name=value|name=value` fields of a project-file row. The text is decoded already ([`project_text`]), so a
+/// value keeps its characters outside ASCII.
+fn row_fields(row: &str) -> tr_model::sch::Props {
+    if row.contains("%UTF8%") {
+        return crate::records::parse_props(row.as_bytes());
+    }
+    let fields = row.split('|').filter_map(|f| f.split_once('='));
+    tr_model::sch::Props(fields.map(|(k, v)| (k.into(), v.into())).collect())
+}
+
+/// The text of a project file: UTF-8, else Latin-1 – what every change of the file works on.
+pub fn project_text(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) => e.as_bytes().iter().map(|&b| b as char).collect(),
+    }
 }
 
 /// Project text with one more `[DocumentN]` section (`DocumentPath=<doc>`, N = highest number + 1), inserted right after
@@ -253,7 +270,7 @@ pub fn add_document_text(text: &str, doc: &str) -> Result<String, String> {
 }
 
 /// The line ending of a project text: CR LF when the text has one, else LF.
-fn line_end(text: &str) -> &'static str {
+pub(crate) fn line_end(text: &str) -> &'static str {
     if text.contains("\r\n") {
         "\r\n"
     } else {
@@ -353,17 +370,25 @@ fn rewrite_project(
 ) -> Result<(), String> {
     let bytes = std::fs::read(prj).map_err(|e| format!("{}: {e}", prj.display()))?;
     let latin1 = String::from_utf8(bytes.clone()).is_err();
-    let text = String::from_utf8(bytes.clone())
-        .unwrap_or_else(|_| bytes.iter().map(|&b| b as char).collect());
-    let new = end_after_documents(f(&text)?);
+    let new = end_after_documents(f(&project_text(bytes))?);
     let out: Vec<u8> = if latin1 {
+        if let Some(c) = new.chars().find(|c| *c as u32 > 0xFF) {
+            return Err(format!(
+                "the project file is stored in Latin-1, which has no character {c}"
+            ));
+        }
         new.chars().map(|c| c as u32 as u8).collect()
     } else {
         new.into_bytes()
     };
-    let tmp = prj.with_extension("PrjPcb.tmp");
-    std::fs::write(&tmp, out).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, prj).map_err(|e| format!("{}: {e}", prj.display()))
+    replace_project_bytes(prj, &out)
+}
+
+/// Put `bytes` in place of a project file (temp + rename), e.g. to take a change back.
+pub fn replace_project_bytes(prj: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = crate::temp::Temp::beside(prj, "PrjPcb").map_err(|e| e.to_string())?;
+    std::fs::write(tmp.path(), bytes).map_err(|e| format!("{}: {e}", tmp.path().display()))?;
+    tmp.replace(prj).map_err(|e| e.to_string())
 }
 
 /// `(key, value)` lines of section `[name]` (first section of that name, case-insensitive), in file order.
@@ -489,7 +514,7 @@ pub fn edit_section(
 }
 
 /// Is `name` the section name `<base><digits>` (case-insensitive base)?
-fn numbered(name: &str, base: &str) -> bool {
+pub(crate) fn numbered(name: &str, base: &str) -> bool {
     name.len() > base.len()
         && name.is_char_boundary(base.len())
         && name[..base.len()].eq_ignore_ascii_case(base)
@@ -665,6 +690,27 @@ pub fn retarget_prjpcb(bytes: &[u8], old_stem: &str, new_stem: &str) -> Result<V
         .collect()
 }
 
+/// The sheet a project file on disk ends with: the `DocumentPath` of its last section when that is a `[DocumentN]`
+/// one naming a schematic – the sheet the reference tool leaves out (see [`closing_section`]). `None` for every other
+/// file; an error (path and reason) when the file cannot be read.
+pub fn last_sheet_file(prj: &std::path::Path) -> Result<Option<String>, String> {
+    let bytes = std::fs::read(prj).map_err(|e| format!("{}: {e}", prj.display()))?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.as_bytes().iter().map(|&b| b as char).collect());
+    let mut last = None;
+    let mut in_doc = false;
+    for raw in text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.starts_with('[') {
+            in_doc = numbered(line.trim_matches(|c| c == '[' || c == ']'), "Document");
+            last = None;
+        } else if let Some(p) = line.strip_prefix("DocumentPath=").filter(|_| in_doc) {
+            last = Some(p.to_string());
+        }
+    }
+    Ok(last.filter(|p| kind_of(p) == DocKind::Schematic))
+}
+
 /// [`end_after_documents`] for the bytes of a project file in either encoding (what is appended is ASCII).
 pub fn end_after_documents_bytes(mut bytes: Vec<u8>) -> Vec<u8> {
     if let Some(add) = closing_section(&String::from_utf8_lossy(&bytes)) {
@@ -772,6 +818,49 @@ mod parameter_tests {
         let t = "[Document4294967295]\nDocumentPath=A.SchDoc\n[Configuration4294967295]\nName=\n";
         assert!(add_document_text(t, "B.SchDoc").is_err());
         assert_eq!(end_after_documents(t.to_string()), t);
+    }
+
+    /// Q-442 review: files that already have the names of the temporary file keep their content, whatever changes the
+    /// project; nothing of ours is left behind, and a failed write names the path.
+    #[test]
+    fn a_file_with_the_name_of_the_temporary_file_is_kept() {
+        let dir = std::env::temp_dir().join(format!("tr_prj_tmp_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prj = dir.join("P.PrjPcb");
+        std::fs::write(&prj, "[Design]\r\nVersion=1.0\r\n").unwrap();
+        let mine = ["P.PrjPcb.tmp", "P.PrjPcb.2.tmp"];
+        for f in mine {
+            std::fs::write(dir.join(f), f).unwrap();
+        }
+        add_document_file(&prj, "A.SchDoc").unwrap();
+        replace_document_file(&prj, "A.SchDoc", "B.SchDoc").unwrap();
+        rewrite_project_file(&prj, |t| Ok(t.replace("1.0", "2.0"))).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&prj).unwrap(),
+            "[Design]\r\nVersion=2.0\r\n[Document1]\r\nDocumentPath=B.SchDoc\r\n[Configuration1]\r\nName=\r\n"
+        );
+        let names = || {
+            let mut v: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(), ["P.PrjPcb", "P.PrjPcb.2.tmp", "P.PrjPcb.tmp"]);
+        for f in mine {
+            assert_eq!(std::fs::read_to_string(dir.join(f)).unwrap(), f);
+        }
+        // every name taken: refused, the project stays
+        for n in 3..=100 {
+            std::fs::write(dir.join(format!("P.PrjPcb.{n}.tmp")), "x").unwrap();
+        }
+        let before = std::fs::read(&prj).unwrap();
+        let e = add_document_file(&prj, "C.SchDoc").unwrap_err();
+        assert!(e.contains("P.PrjPcb.100.tmp"), "{e}");
+        assert_eq!(std::fs::read(&prj).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

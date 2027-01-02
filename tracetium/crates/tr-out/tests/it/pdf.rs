@@ -213,14 +213,14 @@ fn plane_layer_pixels() {
         }
         m
     };
-    // relief: r_in = 0.15 + 0.508 = 0.658 mm, r_out = 0.912 mm, spokes 0.254 mm wide at 0/90/180/270°
+    // relief: r_in = 0.15 + 0.508 = 0.658 mm, r_out = 0.912 mm, spokes 0.254 mm wide at 45/135/225/315°
     assert!(px(5.0, 5.0) < 64, "plane copper inside the relief ring");
-    assert!(px(5.55, 5.55) > 192, "air gap at 45° (r = 0.78 mm)");
-    assert!(near(5.8, 5.0) < 64, "spoke at 0°");
-    assert!(near(5.0, 4.2) < 64, "spoke at 270°");
+    assert!(px(5.8, 5.0) > 192, "air gap at 0° (r = 0.8 mm)");
+    assert!(near(5.55, 5.55) < 64, "spoke at 45°");
+    assert!(near(5.56, 4.44) < 64, "spoke at 315°");
     assert!(
-        px(5.75, 5.35) > 192,
-        "air gap beside the 0° spoke (r = 0.82 mm)"
+        px(5.28, 5.78) > 192,
+        "air gap beside the 45° spoke (r = 0.83 mm)"
     );
     assert!(px(6.5, 5.0) < 64, "plane outside the relief");
     // anti-pad: r = 0.15 + 0.508 = 0.658 mm

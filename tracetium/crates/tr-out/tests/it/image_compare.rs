@@ -305,6 +305,65 @@ assert ic.compare(disks, disks, "LR")[0] is None
 }
 
 #[test]
+fn missing_triangular_hole_is_rejected() {
+    let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let code = r#"import math, sys
+sys.path.insert(0, sys.argv[1])
+import image_compare as ic
+
+square = [(0, 0), (1000000, 0), (1000000, 1000000), (0, 1000000)]
+extra = [(200000, 200000), (250000, 200000), (250000, 250000), (200000, 250000)]
+a = [("R", [square], True), ("R", [extra], True)]
+
+def check_triangle(tri, label):
+    b = a + [("R", [tri], False)]
+    assert ic.compare(a, b, "R")[0] is not None, f"{label}: solid vs hole accepted"
+    assert ic.compare(b, a, "R")[0] is not None, f"{label}: hole vs solid accepted"
+    assert ic.compare(b, b, "R")[0] is None, f"{label}: identical holed image rejected"
+
+# 1. Reported 10 um right isosceles triangle (inradius 2.93 um > 2 um tolerance).
+x, y, side = 393000, 631000, 10000
+check_triangle([(x, y), (x + side, y), (x, y + side)], "reported")
+
+# 2. All four axis-aligned reflections of the 10 um right isosceles triangle.
+for fx, fy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+    ox, oy = 400000, 635000
+    check_triangle([(ox, oy), (ox + fx * side, oy), (ox, oy + fy * side)], f"flip({fx},{fy})")
+
+# 3. 45-degree rotated 10 um right isosceles triangles (hypotenuse at bottom and at top).
+for deg in (45, 225):
+    rad = math.radians(deg)
+    c, s = math.cos(rad), math.sin(rad)
+    ox, oy = 400000, 635000
+    pts = [
+        (int(round(ox + px * c - py * s)), int(round(oy + px * s + py * c)))
+        for px, py in ((0, 0), (side, 0), (0, side))
+    ]
+    check_triangle(pts, f"rot({deg})")
+
+# 4. Positive control: solid square equals two complementary triangles covering it.
+two_tris = [
+    ("R", [[(0, 0), (1000000, 0), (1000000, 1000000)]], True),
+    ("R", [[(0, 0), (1000000, 1000000), (0, 1000000)]], True),
+    ("R", [extra], True),
+]
+assert ic.compare(a, two_tris, "R")[0] is None
+assert ic.compare(two_tris, a, "R")[0] is None
+"#;
+    let out = Command::new("python3")
+        .args(["-I", "-c", code])
+        .arg(&tests_dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn small_island_and_filled_hole_between_grid_lines_are_rejected() {
     let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let code = r#"import sys

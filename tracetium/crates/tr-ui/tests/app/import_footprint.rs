@@ -175,7 +175,12 @@ fn what_the_library_cannot_take_is_named_never_dropped() {
     let mut app = TracetiumApp::new();
     app.open_project(&prj).unwrap();
     let p = app.project.as_mut().unwrap();
-    let src = fixture("Conn_THT_v10.kicad_mod");
+    // the footprint of the fixture and one more pad, whose hole is beside the middle of its copper
+    let text = std::fs::read_to_string(fixture("Conn_THT_v10.kicad_mod")).unwrap();
+    let beside = "(pad \"3\" thru_hole circle (at 0 5) (size 2 2) (drill 0.8 (offset 0.3 0)) (layers \"*.Cu\" \"*.Mask\"))";
+    let src = base.join("Conn_THT_v10.kicad_mod");
+    let end = "(embedded_fonts no)";
+    std::fs::write(&src, text.replace(end, &format!("{beside}\n\t{end}"))).unwrap();
     let read = tr_io_kicad::libfile::read_footprint_file(&src).unwrap();
     let r = p.import_footprint(&src, "Sample.PcbLib", None).unwrap();
     let in_file = read.board.pads().iter().count();
@@ -186,7 +191,11 @@ fn what_the_library_cannot_take_is_named_never_dropped() {
         .filter(|l| l.ends_with("pad not imported"))
         .count();
     assert_eq!(r.pads + lost_pads, in_file, "{r:?}");
-    assert!(lost_pads >= 1, "the slot pad: {r:?}");
+    assert_eq!(
+        (in_file, lost_pads),
+        (4, 1),
+        "the hole beside the middle: {r:?}"
+    );
     // the 3D model line of the file is said (reader warning)
     assert!(r.warnings.iter().any(|w| w.contains("3D model")), "{r:?}");
     let f = tr_io_refeda::pcblib::read_pcblib(&lib)
@@ -195,5 +204,13 @@ fn what_the_library_cannot_take_is_named_never_dropped() {
         .find(|f| f.name == "Conn_THT_v10")
         .unwrap();
     assert_eq!(f.board.pads().iter().count(), r.pads);
+    // the slot of pad 2 (1 x 1.6 mm, upright) is in the library
+    let slot = f.board.pads().iter().find(|p| p.name == "2").unwrap();
+    let kind = slot.hole.unwrap().kind;
+    assert!(
+        matches!(kind, tr_model::HoleKind::Slot { length, rotation }
+            if (length - tr_model::mm(1.6)).abs() <= 254 && rotation == 90.0),
+        "{kind:?}"
+    );
     let _ = std::fs::remove_dir_all(base);
 }

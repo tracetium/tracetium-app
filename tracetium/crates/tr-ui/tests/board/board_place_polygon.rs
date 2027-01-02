@@ -210,6 +210,19 @@ fn place_polygon_pour_from_the_menu_and_the_keyboard_then_save() {
     assert_eq!(ps2.len(), n0 + 2);
     let second = ps2.last().unwrap().clone();
     assert_eq!(second.net, None);
+    // without a net all its copper is dead copper: the board and Properties say so, and the area is no -0.000
+    let shown = tr_render::board::build_scene(&board(&h)).placeholders;
+    let texts: Vec<String> = shown.iter().map(|x| x.label()).collect();
+    assert_eq!(texts, ["polygon pour without net and copper"]);
+    h.state_mut()
+        .project
+        .as_mut()
+        .unwrap()
+        .board_selection
+        .insert(DOC.into(), vec![second.id.into()]);
+    h.run();
+    h.get_by_label("0.000 mm²");
+    h.get_by_label("A pour without a net has no copper while Remove Dead Copper is on. Choose a net or switch it off.");
     assert_ne!(second.name, new.name, "names stay unique");
     // Undo / Redo
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
@@ -257,8 +270,8 @@ fn a_placed_pour_is_selectable_and_repours() {
     key(&mut h, egui::Key::Escape);
     key(&mut h, egui::Key::Escape);
     let new = polys(&board(&h)).last().unwrap().clone();
-    // a click on a free spot inside the pour selects the polygon (Properties shows it)
-    click(&mut h, view.to_screen(p(600.0, 650.0)));
+    // a click on a free spot inside the pour (right of the string "R1") selects the polygon (Properties shows it)
+    click(&mut h, view.to_screen(p(700.0, 650.0)));
     assert_eq!(selection(&h), vec![tr_model::ObjectId(new.id.0)]);
     let d0 = depth(&mut h);
     h.state_mut().repour_selected(DOC);

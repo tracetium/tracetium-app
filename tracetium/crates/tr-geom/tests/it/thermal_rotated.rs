@@ -150,7 +150,7 @@ fn run(frame: SpokeFrame, seed: u64) {
         let opts = PourOpts {
             tol,
             remove_islands: true,
-            relief_angle: angle,
+            relief_angles: tr_geom::pour::ReliefAngles::all(angle),
             spoke_frame: frame,
             ..PourOpts::default()
         };

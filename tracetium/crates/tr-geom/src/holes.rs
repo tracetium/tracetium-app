@@ -14,6 +14,7 @@
 //!   (1–2 on 2–3) are not hole-to-hole violations, and two single-layer spans
 //!   never interact.
 
+use crate::check::{short_of, HOLE_SLACK};
 use crate::dist::{core_dist, core_of, core_witness, Core};
 use crate::drc::Violation;
 use crate::index::{LayerMask, ObjId, Placement, SpatialIndex};
@@ -279,7 +280,7 @@ fn h2h_pair(rule: &mut HoleRule, x: &Drill, y: &Drill) -> Option<Violation> {
     }
     let req = rule.gap_kinds((x.net, x.via), (y.net, y.via))?;
     let raw = core_dist(&x.core, &y.core) - x.core.r - y.core.r;
-    if raw < req as f64 - 1e-6 {
+    if short_of(raw, req, HOLE_SLACK) {
         let (a, bb) = if x.id < y.id { (x, y) } else { (y, x) };
         Some(Violation {
             layer: x.from.max(y.from),
@@ -349,7 +350,7 @@ fn check_annular_ring_in(b: &Board, drills: &[Drill], only: Option<&[ObjId]>) ->
     let mut out = Vec::new();
     let mut push = |l: u8, id: ObjId, land: &Core, d: &Drill, req: Coord| {
         let ring = crate::dist::annular_ring(land, &d.core);
-        if ring < req as f64 - 1e-6 {
+        if short_of(ring, req, 0) {
             let at = d.shape.bbox();
             let at = Pt::new((at.min.x + at.max.x) / 2, (at.min.y + at.max.y) / 2);
             out.push(Violation {

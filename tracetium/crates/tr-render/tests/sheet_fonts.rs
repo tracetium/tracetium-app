@@ -1,4 +1,4 @@
-//! QUEUE Q-055: sheet text in the document's own font. A font table naming "Times New Roman" / "Arial" /
+//! Sheet text in the document's own font. A font table naming "Times New Roman" / "Arial" /
 //! "Courier New" is drawn with the installed family or – here forced with `TR_SHEET_FONTS=bundled` – the bundled
 //! metric-compatible Tinos / Arimo / Cousine; the face is bound to the egui context one frame after the painter asks
 //! for it; the Smart PDF page embeds the same face and sets the text with its advances, which equal the widths the
@@ -234,7 +234,7 @@ fn smart_pdf_page_embeds_the_drawn_face() {
     assert!(txt.contains("/T1 ") && txt.contains("/T3 "));
 }
 
-/// QUEUE Q-379 (owner, Smart PDF of a sheet with a Czech text frame): č ř ě ů came out as `?` because the embedded face
+/// In the Smart PDF of a sheet with a Czech text frame, č ř ě ů came out as `?` because the embedded face
 /// was a WinAnsi simple font. Now every character the face has is written as its glyph id and the PDF's ToUnicode map
 /// gives the same text back – read here from the written file the way a PDF reader extracts it.
 #[test]

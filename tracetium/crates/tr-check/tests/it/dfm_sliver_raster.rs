@@ -228,7 +228,7 @@ fn copper_slivers_agree_with_a_raster_of_the_same_copper() {
     let edge = limit - 2.0 * tol;
     // pours that keep copper down to well under, around and at the width the check reports (0.2246 mm)
     let necks = [150, 195, 200, 205, 225, LIMIT];
-    let verdicts = par_map(24, |case| {
+    let verdicts = par_map(32, |case| {
         let neck = necks[case % necks.len()];
         let b = board(case as u64, neck);
         let copper = copper(b.polygons().iter().next().unwrap().fill.as_ref().unwrap());
