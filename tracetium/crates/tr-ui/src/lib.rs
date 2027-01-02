@@ -17410,7 +17410,12 @@ impl Viewer<'_> {
                         // paused by Tab (gap 17): Properties edits diameter / hole, clicks place nothing
                         if click && !paused {
                             if let Some(c) = cursor {
-                                let n = net_at(lb.board(), c, None);
+                                let n = tr_render::board_pick::via_net(
+                                    lb.board(),
+                                    c,
+                                    tol,
+                                    Some(layer_any),
+                                );
                                 place::via(
                                     &mut lb.ed,
                                     c,

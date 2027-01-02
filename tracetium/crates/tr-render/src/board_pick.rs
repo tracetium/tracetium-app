@@ -152,6 +152,19 @@ fn bbox_of(points: impl IntoIterator<Item = Point>) -> Rect {
     }
 }
 
+/// Does `p` lie in the fill, or within `tol` of it (the point turned back by the fill's rotation about its centre)?
+fn in_fill(f: &tr_model::Fill, p: Point, tol: Coord) -> bool {
+    let r = Rect::new(f.corner1, f.corner2);
+    let c = r.center();
+    let (s, co) = (-f.rotation).to_radians().sin_cos();
+    let (dx, dy) = ((p.x - c.x) as f64, (p.y - c.y) as f64);
+    let q = Point::new(
+        c.x + (dx * co - dy * s) as i64,
+        c.y + (dx * s + dy * co) as i64,
+    );
+    r.inflate(tol).contains(q)
+}
+
 /// Bounding box of a fill: its two corners turned by the fill's rotation about its centre (as drawn and picked).
 pub fn fill_box(f: &tr_model::Fill) -> Rect {
     let r = Rect::new(f.corner1, f.corner2);
@@ -463,19 +476,11 @@ pub fn pick_board_where(
             return Some(t.id.into());
         }
     }
-    // free fills (UX baseline gap 8): the point turned back by the fill's rotation about its centre lies in the box
+    // free fills (UX baseline gap 8)
     for f in board.fills().iter().filter(|f| {
         f.component.is_none() && !f.flags.polygon_fill && visible(f.layer) && on(ObjClass::Fills)
     }) {
-        let r = tr_model::Rect::new(f.corner1, f.corner2);
-        let c = r.center();
-        let (s, co) = (-f.rotation).to_radians().sin_cos();
-        let (dx, dy) = ((p.x - c.x) as f64, (p.y - c.y) as f64);
-        let q = Point::new(
-            c.x + (dx * co - dy * s) as i64,
-            c.y + (dx * s + dy * co) as i64,
-        );
-        if r.inflate(tol).contains(q) && allow(f.id.into()) {
+        if in_fill(f, p, tol) && allow(f.id.into()) {
             return Some(f.id.into());
         }
     }
@@ -764,6 +769,52 @@ pub fn net_at(
         }
     }
     None
+}
+
+/// Net of a new through via at `p`: that of [`net_at`] exactly at `p` on any layer, else the net of the poured copper,
+/// fill or copper region there – on the layer `current` first, then on the others, when that copper is all on one
+/// net – and where there is no such copper that of [`net_at`] within `tol`.
+pub fn via_net(
+    board: &Board,
+    p: Point,
+    tol: Coord,
+    current: Option<Layer>,
+) -> Option<tr_model::NetId> {
+    if let Some(n) = net_at(board, p, 0, None) {
+        return Some(n);
+    }
+    let within = |s: &tr_model::Shape| {
+        let ring = |c: &tr_model::Contour| in_ring(p, &c.flatten(tr_model::units::mil(0.5)));
+        s.outer.bbox().contains(p) && ring(&s.outer) && !s.holes.iter().any(ring)
+    };
+    let pours = board.polygons().iter().filter_map(|q| {
+        if q.shelved || q.flags.keepout {
+            return None;
+        }
+        let poured = q.fill.as_ref()?.iter().any(within);
+        poured.then_some((q.layer, q.net?))
+    });
+    let regions = (board.regions().iter())
+        .filter(|r| r.kind == tr_model::RegionKind::Copper && !r.flags.keepout)
+        .filter(|r| within(&r.shape))
+        .filter_map(|r| Some((r.layer, r.net?)));
+    let fills = (board.fills().iter())
+        .filter(|f| !f.flags.keepout && in_fill(f, p, 0))
+        .filter_map(|f| Some((f.layer, f.net?)));
+    let nets: Vec<_> = (pours.chain(regions).chain(fills))
+        .filter(|(l, _)| matches!(l, Layer::Copper(_)))
+        .collect();
+    if nets.is_empty() {
+        return net_at(board, p, tol, None);
+    }
+    let here: Vec<_> = nets
+        .iter()
+        .filter(|(l, _)| Some(*l) == current)
+        .copied()
+        .collect();
+    let from = if here.is_empty() { &nets } else { &here };
+    let n = from.first()?.1;
+    from.iter().all(|(_, m)| *m == n).then_some(n)
 }
 
 /// Selection overlay; `delta` shifts the boxes (ghost of a drag in progress).
