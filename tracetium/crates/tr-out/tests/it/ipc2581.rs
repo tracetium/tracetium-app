@@ -2,7 +2,10 @@
 //! (tests/ipc2581_check.py), and optional XSD validation (lxml) when `TR_OUT_IPC2581_XSD` names a local schema.
 //! Skipped when python3 + gerbonara are missing, unless TR_OUT_REQUIRE_GERBONARA=1.
 
-use crate::image_compare::{every_damage_is_noticed, fill_aperture_damage_is_noticed, run_check};
+use crate::image_compare::{
+    every_damage_is_noticed, fill_aperture_damage_is_noticed, intersecting_contour_hole_is_noticed,
+    run_check,
+};
 use std::process::Command;
 
 use tr_out::assembly::{pick_and_place_csv, PnpOptions};
@@ -34,6 +37,7 @@ fn ipc2581_matches_gerber_set() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ipc2581");
     every_damage_is_noticed("ipc2581_check.py", &dir);
     fill_aperture_damage_is_noticed(&dir);
+    intersecting_contour_hole_is_noticed(&dir);
     // every TH pad "remove unused": the document must follow the reduced inner copper
     let flagged = tr_out::synth::with_unused_inner_removed(board);
     assert!((1..5).any(|i| !tr_out::unused::removed_on_layer(&flagged, i).is_empty()));
