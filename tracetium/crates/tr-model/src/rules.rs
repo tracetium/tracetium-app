@@ -624,7 +624,7 @@ where
 
 /// The search of [`resolve_kind`] with the scopes evaluated by `holds` – a caller that knows more about its objects
 /// than [`ObjCtx`] carries (the board: layer names, component classes) gives its own.
-pub(crate) fn resolve_scopes<'r, F, O: Copy>(
+pub fn resolve_scopes<'r, F, O: Copy>(
     rules: impl Iterator<Item = &'r Rule>,
     kind_ok: F,
     a: O,

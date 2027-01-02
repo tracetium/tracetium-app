@@ -2209,12 +2209,17 @@ pub fn keepout_gap_for(
         component: des(comp),
         diff_pair: None,
     };
-    let Some(r) = resolve_pair(
-        b,
+    let Some(r) = tr_model::rules::resolve_scopes(
+        b.rules()
+            .iter()
+            .filter(|r| r.net_scope != tr_model::NetScope::SameNet),
         |k| matches!(k, RuleKind::Clearance { .. }),
-        (&pc, copper_kind),
-        (&kc, Some(kind)),
-    ) else {
+        (&pc, copper_kind, copper_comp),
+        Some((&kc, Some(kind), comp)),
+        |s, (ctx, kind, component)| b.scope_holds_for_component(s, ctx, kind, component),
+    )
+    .0
+    else {
         return b.defaults().clearance;
     };
     let RuleKind::Clearance { gap } = r.kind else {

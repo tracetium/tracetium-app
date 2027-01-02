@@ -1,18 +1,18 @@
 //! What a board knows when a rule scope is evaluated.
 
-use super::Board;
+use super::{Board, ObjDesc};
+use crate::ids::ComponentId;
 use crate::layer::Layer;
-use crate::rules::{Known, ObjCtx, Scope};
+use crate::rules::{resolve_scopes, Known, NetScope, ObjCtx, Rule, RuleKind, Scope};
 
 impl Board {
     /// Does `scope` select the object? Like [`crate::rules::scope_matches_kind`], with what the board knows on top of
     /// the context: its own layer names, the number of copper layers and the footprint of the component. Without them
     /// a query such as `IsTrack And OnLayer('Bottom Layer')` is not evaluated and its rule is passed over.
     pub fn scope_holds(&self, scope: &Scope, o: &ObjCtx, kind: Option<&str>) -> Option<bool> {
-        let Scope::Query(q) = scope else {
+        if !matches!(scope, Scope::Query(_)) {
             return crate::rules::scope_matches_known(scope, o, kind, &Known::default());
-        };
-        let layer_name = o.layer.map(|l| self.stackup.layer_name(l));
+        }
         let mut named = self
             .components
             .iter()
@@ -22,6 +22,34 @@ impl Board {
             .next()
             .map(|c| c.footprint.as_str())
             .filter(|f| named.all(|c| c.footprint == *f));
+        self.scope_holds_with_footprint(scope, o, kind, footprint)
+    }
+
+    /// Evaluate a scope with the exact owning component, including when designators are shared.
+    pub fn scope_holds_for_component(
+        &self,
+        scope: &Scope,
+        o: &ObjCtx,
+        kind: Option<&str>,
+        component: Option<ComponentId>,
+    ) -> Option<bool> {
+        let footprint = component
+            .and_then(|id| self.component(id))
+            .map(|c| c.footprint.as_str());
+        self.scope_holds_with_footprint(scope, o, kind, footprint)
+    }
+
+    fn scope_holds_with_footprint(
+        &self,
+        scope: &Scope,
+        o: &ObjCtx,
+        kind: Option<&str>,
+        footprint: Option<&str>,
+    ) -> Option<bool> {
+        let Scope::Query(q) = scope else {
+            return crate::rules::scope_matches_known(scope, o, kind, &Known::default());
+        };
+        let layer_name = o.layer.map(|l| self.stackup.layer_name(l));
         let names = if q.to_ascii_lowercase().contains("existsonlayer") {
             self.copper_names()
         } else {
@@ -36,6 +64,54 @@ impl Board {
             vias_on_all: self.vias_span_all(),
         };
         crate::rules::scope_matches_known(scope, o, kind, &known)
+    }
+
+    /// First enabled rule for the object descriptions on `layer`, with exact component identities.
+    /// Pair scopes match in either order; same-net rules are skipped when the nets differ.
+    pub fn rule_for_descs<F>(
+        &self,
+        kind_ok: F,
+        a: &ObjDesc,
+        b: Option<&ObjDesc>,
+        layer: Option<Layer>,
+    ) -> Option<&Rule>
+    where
+        F: Fn(&RuleKind) -> bool,
+    {
+        let (an, ac, ad) = self.ctx_names(a.net);
+        let (bn, bc, bd) = self.ctx_names(b.and_then(|b| b.net));
+        let comp = |o: &ObjDesc| {
+            o.component
+                .and_then(|id| self.component(id))
+                .map(|c| c.designator.as_str())
+        };
+        let ca = ObjCtx {
+            net: an,
+            classes: &ac,
+            layer,
+            component: comp(a),
+            diff_pair: ad,
+        };
+        let cb = ObjCtx {
+            net: bn,
+            classes: &bc,
+            layer,
+            component: b.and_then(comp),
+            diff_pair: bd,
+        };
+        let same_net = b.is_some_and(|b| a.net.is_some() && a.net == b.net);
+        resolve_scopes(
+            self.rules
+                .iter()
+                .filter(|r| b.is_none() || same_net || r.net_scope != NetScope::SameNet),
+            kind_ok,
+            (&ca, a),
+            b.map(|b| (&cb, b)),
+            |s, (ctx, desc)| {
+                self.scope_holds_for_component(s, ctx, Some(desc.query_kind()), desc.component)
+            },
+        )
+        .0
     }
 
     /// Names of the copper layers from top to bottom.

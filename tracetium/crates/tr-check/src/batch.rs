@@ -13,8 +13,8 @@ use tr_geom::check::{
     check_all, chord_slack, CheckOpts, Finding, FindingKind, GAP_SLACK, WIDTH_SLACK,
 };
 use tr_model::{
-    Board, Coord, Layer, ObjKind, ObjectId, Point, PolygonId, Rect, RuleKind, RuleType, RuleUse,
-    RULE_TYPES,
+    Board, Coord, Layer, ObjDesc, ObjKind, ObjectId, Point, PolygonId, Rect, RuleKind, RuleType,
+    RuleUse, RULE_TYPES,
 };
 
 #[derive(Debug, Clone)]
@@ -500,6 +500,61 @@ impl Ctx<'_> {
             [a] => self.rules.rule_for(t, *a).rule,
             _ => None,
         });
+        let mut rule = found.map(|r| r.id);
+        let mut rule_name = found.map(|r| r.name.clone()).unwrap_or_default();
+        if matches!(
+            detail,
+            ViolationKind::Clearance | ViolationKind::AnnularRing
+        ) && objects
+            .iter()
+            .any(|o| self.board.kind_of(*o) == Some(ObjKind::Via))
+            && !self.board.vias_span_all()
+        {
+            // These geometry checks skip ExistsOnLayer for every via when a blind/buried via exists.
+            // BoardFacts knows each span, so its rule lookup can name a rule the check passed over.
+            let descs: Vec<_> = objects
+                .iter()
+                .map(|o| ObjDesc::of(self.board, *o))
+                .collect();
+            let applied = descs.first().and_then(|a| {
+                if detail == ViolationKind::AnnularRing {
+                    // The ring check uses the board's kind-aware unary resolver.
+                    let net = self.board.net_name(a.net);
+                    let classes: Vec<&str> = a
+                        .net
+                        .map(|n| self.board.classes_of(n).map(|c| c.name.as_str()).collect())
+                        .unwrap_or_default();
+                    let diff_pair = a
+                        .net
+                        .and_then(|n| self.board.diff_pair_of(n))
+                        .map(|d| d.name.as_str());
+                    let ctx = tr_model::rules::ObjCtx {
+                        net,
+                        classes: &classes,
+                        layer,
+                        component: a
+                            .component
+                            .and_then(|id| self.board.component(id))
+                            .map(|c| c.designator.as_str()),
+                        diff_pair,
+                    };
+                    self.board.rule_for_kind(
+                        |k| matches!(k, RuleKind::MinAnnularRing { .. }),
+                        (&ctx, Some(a.query_kind())),
+                        None,
+                    )
+                } else {
+                    self.board.rule_for_descs(
+                        |k| matches!(k, RuleKind::Clearance { .. }),
+                        a,
+                        descs.get(1),
+                        layer,
+                    )
+                }
+            });
+            rule = applied.map(|r| r.id);
+            rule_name = applied.map(|r| r.name.clone()).unwrap_or_default();
+        }
         // jump target: the objects when the violation is local to them, else the marker (a whole-board object such
         // as a pour must not take the view to its far corner – KB-0058)
         let near = Rect::new(at, at).inflate(tr_model::units::mm(1.0));
@@ -514,8 +569,8 @@ impl Ctx<'_> {
         }
         Violation {
             rule_type: ty,
-            rule: found.map(|r| r.id),
-            rule_name: found.map(|r| r.name.clone()).unwrap_or_default(),
+            rule,
+            rule_name,
             detail,
             layer,
             objects,

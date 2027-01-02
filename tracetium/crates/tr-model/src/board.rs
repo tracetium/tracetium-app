@@ -5,7 +5,7 @@ use crate::ids::*;
 use crate::layer::{Layer, LayerSet, Side, Stackup};
 use crate::pcb::*;
 use crate::rules::{
-    resolve, resolve_scopes, NetScope, ObjCtx, PlaneConnection, Range3, Rule, RuleKind, Scope,
+    resolve, resolve_scopes, ObjCtx, PlaneConnection, Range3, Rule, RuleKind, Scope,
 };
 use crate::shape::{Contour, Shape};
 use crate::store::Store;
@@ -926,56 +926,18 @@ impl Board {
     /// first enabled clearance rule by priority whose scopes match the pair (kind / component queries evaluated),
     /// rules that cannot be evaluated skipped, result raised to either side's `clearance_override`.
     pub fn clearance_for(&self, a: &ObjDesc, b: &ObjDesc, layer: Layer) -> Coord {
-        let comp = |c: Option<ComponentId>| {
-            c.and_then(|c| self.component(c))
-                .map(|c| c.designator.as_str())
+        let gap = match self
+            .rule_for_descs(
+                |k| matches!(k, RuleKind::Clearance { .. }),
+                a,
+                Some(b),
+                Some(layer),
+            )
+            .map(|r| &r.kind)
+        {
+            Some(RuleKind::Clearance { gap }) => *gap,
+            _ => self.defaults.clearance,
         };
-        let (an, ac, ad) = self.ctx_names(a.net);
-        let (bn, bc, bd) = self.ctx_names(b.net);
-        let ca = ObjCtx {
-            net: an,
-            classes: &ac,
-            layer: Some(layer),
-            component: comp(a.component),
-            diff_pair: ad,
-        };
-        let cb = ObjCtx {
-            net: bn,
-            classes: &bc,
-            layer: Some(layer),
-            component: comp(b.component),
-            diff_pair: bd,
-        };
-        let (ka, kb) = (a.query_kind(), b.query_kind());
-        let same_net = a.net.is_some() && a.net == b.net;
-        let mut rules: Vec<&Rule> = self
-            .rules
-            .iter()
-            .filter(|r| r.enabled && matches!(r.kind, RuleKind::Clearance { .. }))
-            .filter(|r| same_net || r.net_scope != NetScope::SameNet)
-            .collect();
-        rules.sort_by_key(|r| (r.priority, r.id));
-        let m = |s: &Scope, c: &ObjCtx, k: &str| self.scope_holds(s, c, Some(k));
-        let mut gap = self.defaults.clearance;
-        for r in rules {
-            let ab = m(&r.scope1, &ca, ka)
-                .zip(m(&r.scope2, &cb, kb))
-                .map(|(x, y)| x && y);
-            let ba = m(&r.scope1, &cb, kb)
-                .zip(m(&r.scope2, &ca, ka))
-                .map(|(x, y)| x && y);
-            let hit = match (ab, ba) {
-                (Some(true), _) | (_, Some(true)) => true,
-                (Some(false), Some(false)) => false,
-                _ => continue, // not evaluable – skipped like the resolver does
-            };
-            if hit {
-                if let RuleKind::Clearance { gap: g } = r.kind {
-                    gap = g;
-                }
-                break;
-            }
-        }
         gap.max(a.clearance_override.unwrap_or(0))
             .max(b.clearance_override.unwrap_or(0))
     }
@@ -1165,9 +1127,24 @@ impl Board {
             .collect();
         rules.sort_by_key(|r| (r.priority, r.id));
         rules.into_iter().find(|r| {
-            let m1 = crate::rules::scope_matches_kind(&r.scope1, &c1, Some(kind));
-            let m2 = crate::rules::scope_matches_kind(&r.scope1, &c2, Some(kind));
-            m1 == Some(true) || m2 == Some(true)
+            // Mask and paste rules use the requested opening side for OnLayer. ExistsOnLayer instead asks
+            // about the copper object itself, including all copper layers of a through pad or via.
+            let object_layers = match &r.scope1 {
+                Scope::Query(q) => crate::query::parse(q).is_ok_and(|e| {
+                    e.names()
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case("existsonlayer"))
+                }),
+                _ => false,
+            };
+            let holds = |ctx: &ObjCtx| {
+                if object_layers {
+                    self.scope_holds(&r.scope1, ctx, Some(kind))
+                } else {
+                    crate::rules::scope_matches_kind(&r.scope1, ctx, Some(kind))
+                }
+            };
+            holds(&c1) == Some(true) || holds(&c2) == Some(true)
         })
     }
 
