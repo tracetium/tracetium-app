@@ -476,3 +476,194 @@ fn new_vias_do_not_inherit_the_entries_of_numbers_past_the_end() {
     // a sound file: nothing to say
     assert!(told(&t, &edited(1), &file).1.is_empty());
 }
+
+#[test]
+fn the_first_arc_does_not_inherit_entries_from_an_absent_stream() {
+    let t = Tmp::new("first_arc_lists");
+    let file = listed(&t);
+    assert!(!streams(&file).contains_key("/Arcs6/Data"));
+    let ids = "/UniqueIDPrimitiveInformation/Data";
+    let guids = "/PrimitiveGuids/Data";
+    let id = "|PRIMITIVEINDEX=0|PRIMITIVEOBJECTID=Arc|UNIQUEID=FOREIGN0";
+    let mut guid = [0x0D01u32.to_le_bytes(), 0u32.to_le_bytes()].concat();
+    guid.extend([0xA5; 16]);
+    let file = with_stream(&file, ids, |d| d.extend(text(id)));
+    let file = with_stream(&file, guids, |d| d.extend_from_slice(&guid));
+    let union = text("|OBJECTID=Arc|PRIMITIVEINDEX=0");
+    let file = with_stream(&file, UNION, |d| d.extend(union));
+    let b = read(&file);
+    let unchanged = told(&t, &b, &file);
+    assert!(unchanged.1.is_empty());
+    for name in [ids, guids, UNION] {
+        assert_eq!(unchanged.0[name], streams(&file)[name]);
+    }
+    let mut e = BoardBuilder::from_board(b);
+    e.add_arc(
+        Layer::Copper(0),
+        Point::mil(1000.0, 1000.0),
+        mil(50.0),
+        0.0,
+        90.0,
+        mil(10.0),
+        None,
+    );
+    let (saved, notes) = told(&t, &e.build(), &file);
+    assert!(!texts(&saved[ids]).iter().any(|r| r == id));
+    let arc_guids: Vec<_> = saved[guids]
+        .chunks_exact(24)
+        .filter(|g| word(g, 0) == 0x0D01 && word(g, 4) == 0)
+        .collect();
+    assert_eq!(arc_guids.len(), 1);
+    assert_ne!(arc_guids[0], guid);
+    assert!(!texts(&saved[UNION])
+        .iter()
+        .any(|r| r.contains("OBJECTID=Arc")));
+    for name in [ids, UNION] {
+        assert_eq!(
+            word(&saved[&name.replace("Data", "Header")], 0),
+            texts(&saved[name]).len()
+        );
+    }
+    assert_eq!(
+        word(&saved["/PrimitiveGuids/Header"], 0),
+        saved[guids].len() / 24
+    );
+    for name in [
+        "UniqueIDPrimitiveInformation",
+        "PrimitiveGuids",
+        "SharedUnion",
+    ] {
+        assert_eq!(
+            notes.iter().filter(|n| n.contains(name)).count(),
+            1,
+            "{notes:?}"
+        );
+    }
+    assert_eq!(notes.len(), 3, "{notes:?}");
+}
+
+fn parameter_groups(n: usize, appurtenance: &str) -> Vec<u8> {
+    let app = if appurtenance.is_empty() {
+        String::new()
+    } else {
+        format!("|APPURTENANCE={appurtenance}")
+    };
+    [n, n + 7]
+        .into_iter()
+        .flat_map(|ix| {
+            [
+                text(&format!(
+                    "|PRIMITIVEID=FOREIGN{ix}|ID=Component#{ix}{app}|VARIANTGUID=|COUNT=1"
+                )),
+                text("|NAME=Value|VALUE=FOREIGN|ISIMPORTED=TRUE"),
+            ]
+            .concat()
+        })
+        .collect()
+}
+
+fn with_parameters(file: Vec<u8>, data: &[u8]) -> Vec<u8> {
+    let name = "/PrimitiveParameters/Data";
+    let groups = texts(data)
+        .iter()
+        .filter(|r| r.contains("|PRIMITIVEID="))
+        .count();
+    let count = u32::try_from(groups).unwrap().to_le_bytes();
+    if streams(&file).contains_key(name) {
+        let file = with_stream(&file, name, |d| *d = data.to_vec());
+        with_stream(&file, "/PrimitiveParameters/Header", |d| {
+            *d = count.to_vec()
+        })
+    } else {
+        with_list(file, name, data, &count)
+    }
+}
+
+#[test]
+fn past_end_component_parameters_keep_their_numbers_after_removal() {
+    let t = Tmp::new("past_end_component_removal");
+    let file = t.sample();
+    let n = read(&file).components().len();
+    let data = parameter_groups(n, "System");
+    let file = with_parameters(file, &data);
+    let b = read(&file);
+    let mut e = BoardBuilder::from_board(b.clone());
+    e.remove(b.components().iter().nth(1).unwrap().id);
+    let (saved, notes) = told(&t, &e.build(), &file);
+    assert_eq!(saved["/PrimitiveParameters/Data"], data);
+    assert_eq!(word(&saved["/PrimitiveParameters/Header"], 0), 2);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn new_components_do_not_inherit_past_end_parameter_groups() {
+    let t = Tmp::new("past_end_component_addition");
+    let file = t.sample();
+    let n = read(&file).components().len();
+    for app in ["", "System", "Footprint"] {
+        let data = parameter_groups(n, app);
+        for params in [None, Some(vec![("Value".into(), "REAL".into())])] {
+            // A copied component must agree with its donor about whether it has an own parameter list.
+            let mut contents = if params.is_some() {
+                streams(&file)["/PrimitiveParameters/Data"].clone()
+            } else {
+                Vec::new()
+            };
+            contents.extend_from_slice(&data);
+            let file = with_parameters(file.clone(), &contents);
+            let b = read(&file);
+            let unchanged = told(&t, &b, &file);
+            assert_eq!(unchanged.0["/PrimitiveParameters/Data"], contents);
+            assert!(unchanged.1.is_empty());
+            let src = b.components().iter().next().unwrap();
+            assert_eq!(src.user_parameters.is_some(), params.is_some());
+            for delete in [0, 1] {
+                for add in [1, 2] {
+                    let mut e = BoardBuilder::from_board(b.clone());
+                    if delete == 1 {
+                        e.remove(b.components().iter().nth(1).unwrap().id);
+                    }
+                    for ix in 0..add {
+                        let mut copy = src.clone();
+                        copy.designator = format!("R{}", 90 + ix);
+                        copy.user_parameters = params.clone();
+                        let mut parts = b.component_parts(src.id);
+                        for tx in &mut parts.texts {
+                            if tx.role == tr_model::TextRole::Designator {
+                                tx.text = copy.designator.clone();
+                            }
+                        }
+                        let id = e.add_component_copy(&copy, &parts);
+                        e.translate(id, Point::mil(50.0 * (ix + 1) as f64, 30.0));
+                    }
+                    let e = e.build();
+                    let (saved, notes) = told(&t, &e, &file);
+                    let records = texts(&saved["/PrimitiveParameters/Data"]);
+                    let collision = add > delete;
+                    let foreign = |ix| {
+                        records
+                            .iter()
+                            .any(|r| r.contains(&format!("PRIMITIVEID=FOREIGN{ix}|")))
+                    };
+                    assert_eq!(foreign(n), !collision, "{app} {delete} {add} {params:?}");
+                    assert!(foreign(n + 7));
+                    if !collision {
+                        let expected = texts(&data).into_iter().take(2).collect::<Vec<_>>();
+                        assert!(records.windows(2).any(|w| w == expected));
+                    }
+                    let expected_far = texts(&data).into_iter().skip(2).collect::<Vec<_>>();
+                    assert!(records.windows(2).any(|w| w == expected_far));
+                    let groups = records
+                        .iter()
+                        .filter(|r| r.contains("|PRIMITIVEID="))
+                        .count();
+                    assert_eq!(word(&saved["/PrimitiveParameters/Header"], 0), groups);
+                    assert_eq!(notes.len(), usize::from(collision), "{notes:?}");
+                    if collision {
+                        assert!(notes[0].contains("PrimitiveParameters"));
+                    }
+                }
+            }
+        }
+    }
+}

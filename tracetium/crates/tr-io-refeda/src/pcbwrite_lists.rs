@@ -45,10 +45,15 @@ impl Records {
             (b"Net", "Nets6/Data", Framing::Text),
             (b"Body", "ComponentBodies6/Data", Framing::Bin),
         ];
-        let count = |(kind, st, framing)| Some((kind, frames(find(streams, st)?, framing).len()));
-        let mut all: Vec<_> = kinds.into_iter().filter_map(count).collect();
-        let dims = find(streams, "Dimensions6/Data");
-        all.extend(dims.map(|d| (&b"Dimension"[..], dimension_frames(d))));
+        let count = |(kind, st, framing)| {
+            (
+                kind,
+                find(streams, st).map_or(0, |d| frames(d, framing).len()),
+            )
+        };
+        let mut all: Vec<_> = kinds.into_iter().map(count).collect();
+        let dims = find(streams, "Dimensions6/Data").map_or(0, |d| dimension_frames(d));
+        all.push((&b"Dimension"[..], dims));
         Records(all)
     }
 
@@ -122,6 +127,7 @@ pub(crate) fn leave_out_taken(
     let others = [
         "PrimitiveGuids",
         "UniqueIDPrimitiveInformation",
+        "PrimitiveParameters",
         "CustomShapes",
         "CustomMaskShapes",
         crate::pcbwrite_remove::CUSTOM_RELIEFS,
@@ -147,6 +153,9 @@ pub(crate) fn leave_out_taken(
             "UniqueIDPrimitiveInformation" => {
                 let kind = |k: &str| kind_of(k, "PRIMITIVEOBJECTID");
                 text_side_stream(&mut work, list, &moved, &kind, None, Some(&mut unread))
+            }
+            "PrimitiveParameters" => {
+                crate::pcbwrite_remove::component_parameters(&mut work, &moved)
             }
             crate::pcbwrite_remove::CUSTOM_RELIEFS => {
                 let kind = |k: &str| kind_of(k, "OBJECTID");
@@ -334,4 +343,33 @@ fn drill_table(streams: &mut Streams, moved: Moved) -> crate::Result<()> {
     out.extend_from_slice(rest);
     *data = out;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_primitive_streams_have_no_record_zero() {
+        let records = Records::of(&[]);
+        for kind in [
+            "Pad",
+            "Via",
+            "Track",
+            "Arc",
+            "Fill",
+            "Text",
+            "Region",
+            "Polygon",
+            "Component",
+            "Net",
+            "Body",
+            "Dimension",
+        ] {
+            assert!(records.past(kind.as_bytes(), 0), "{kind}");
+            assert!(records.past(kind.as_bytes(), usize::MAX), "{kind}");
+        }
+        assert!(!records.past(b"Unknown", 0));
+        assert!(!records.past_guid(0xffff, 0));
+    }
 }

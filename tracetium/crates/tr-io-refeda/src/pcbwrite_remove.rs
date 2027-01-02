@@ -712,6 +712,65 @@ pub(crate) fn text_side_stream(
     Ok(())
 }
 
+/// Renumbers whole component parameter groups, keeping their member records and unknown fields verbatim.
+pub(crate) fn component_parameters(
+    streams: &mut [(String, Vec<u8>)],
+    moved: Moved,
+) -> crate::Result<()> {
+    if let Some(data) = find(streams, "PrimitiveParameters/Data").cloned() {
+        let fr = text_frames(&data, "PrimitiveParameters")?;
+        let mut out = Vec::with_capacity(data.len());
+        let mut groups = 0usize;
+        let mut i = 0usize;
+        while i < fr.len() {
+            let (s, e) = fr[i];
+            let body = &data[s + 4..e];
+            let ps = pairs(body);
+            if value(body, &ps, "PRIMITIVEID").is_none() {
+                out.extend_from_slice(&data[s..e]);
+                i += 1;
+                continue;
+            }
+            let count = value(body, &ps, "COUNT")
+                .and_then(index_of)
+                .unwrap_or(0)
+                .min(fr.len() - i - 1);
+            let id = ps.iter().find(|(k, _, _)| k == "ID");
+            let ix = id
+                .and_then(|(_, vs, ve)| body[*vs..*ve].strip_prefix(b"Component#"))
+                .and_then(index_of);
+            let (Some((_, vs, ve)), Some(ix)) = (id, ix) else {
+                return Err(err(
+                    "the board file's stream PrimitiveParameters has a group that names no component – nothing can be removed from this file yet",
+                ));
+            };
+            match moved("PrimitiveParameters", b"Component", ix)? {
+                None => {}
+                Some(nix) => {
+                    groups += 1;
+                    if nix == ix {
+                        out.extend_from_slice(&data[s..e]);
+                    } else {
+                        out.extend(framed_text(&apply(
+                            body,
+                            vec![(*vs, *ve, format!("Component#{nix}"))],
+                        )));
+                    }
+                    for (rs, re) in &fr[i + 1..i + 1 + count] {
+                        out.extend_from_slice(&data[*rs..*re]);
+                    }
+                }
+            }
+            i += 1 + count;
+        }
+        if let Some(dst) = find_mut(streams, "PrimitiveParameters/Data") {
+            *dst = out;
+        }
+        set_header(streams, "PrimitiveParameters", groups);
+    }
+    Ok(())
+}
+
 /// The pass: drop the records of `rm` from `streams` and shift every index (module doc). Nothing is changed when it
 /// fails. Returns the primitive records it dropped.
 pub(crate) fn remove_from_streams(
@@ -1027,57 +1086,7 @@ fn pass(streams: &mut [(String, Vec<u8>)], rm: &Removal) -> crate::Result<Droppe
         None,
     )?;
     // 7. PrimitiveParameters: groups of the removed components go, the others are renumbered
-    if let Some(data) = find(streams, "PrimitiveParameters/Data").cloned() {
-        let fr = text_frames(&data, "PrimitiveParameters")?;
-        let mut out = Vec::with_capacity(data.len());
-        let mut groups = 0usize;
-        let mut i = 0usize;
-        while i < fr.len() {
-            let (s, e) = fr[i];
-            let body = &data[s + 4..e];
-            let ps = pairs(body);
-            if value(body, &ps, "PRIMITIVEID").is_none() {
-                out.extend_from_slice(&data[s..e]);
-                i += 1;
-                continue;
-            }
-            let count = value(body, &ps, "COUNT")
-                .and_then(index_of)
-                .unwrap_or(0)
-                .min(fr.len() - i - 1);
-            let id = ps.iter().find(|(k, _, _)| k == "ID");
-            let ix = id
-                .and_then(|(_, vs, ve)| body[*vs..*ve].strip_prefix(b"Component#"))
-                .and_then(index_of);
-            let (Some((_, vs, ve)), Some(ix)) = (id, ix) else {
-                return Err(err(
-                    "the board file's stream PrimitiveParameters has a group that names no component – nothing can be removed from this file yet",
-                ));
-            };
-            match shift(&rm.comps, ix) {
-                None => {}
-                Some(nix) => {
-                    groups += 1;
-                    if nix == ix {
-                        out.extend_from_slice(&data[s..e]);
-                    } else {
-                        out.extend(framed_text(&apply(
-                            body,
-                            vec![(*vs, *ve, format!("Component#{nix}"))],
-                        )));
-                    }
-                    for (rs, re) in &fr[i + 1..i + 1 + count] {
-                        out.extend_from_slice(&data[*rs..*re]);
-                    }
-                }
-            }
-            i += 1 + count;
-        }
-        if let Some(dst) = find_mut(streams, "PrimitiveParameters/Data") {
-            *dst = out;
-        }
-        set_header(streams, "PrimitiveParameters", groups);
-    }
+    component_parameters(streams, &moved)?;
     // 8. the unions, the stored violations, the library links and the drill table
     for list in crate::pcbwrite_lists::names(streams) {
         crate::pcbwrite_lists::renumber(streams, &list, &moved, None)?;
