@@ -948,7 +948,10 @@ remove them before you send the folder",
     if !described {
         let own = tr_out::gerber_layers_named(board, names);
         let foreign = first_of(&|n| {
-            is_layer_extension(n) && !own.iter().any(|(_, o)| o.eq_ignore_ascii_case(n))
+            is_layer_extension(n)
+                && !own
+                    .iter()
+                    .any(|(_, o)| is_same_output_entry(dir, &there, n, o))
         });
         if let Some((one, count)) = foreign {
             out.push(format!(
@@ -959,6 +962,36 @@ A reader takes the whole folder for one board – remove them before you send th
         }
     }
     out
+}
+
+/// Does directory entry `existing` in `dir` refer to the same file that writing `expected` overwrites?
+/// Exact spelling matches everywhere; a different spelling matches only when `expected` is not already a separate
+/// entry in `there` and the filesystem resolves both paths to the same existing file.
+fn is_same_output_entry(dir: &Path, there: &[String], existing: &str, expected: &str) -> bool {
+    if existing == expected {
+        return true;
+    }
+    if there.binary_search_by(|s| s.as_str().cmp(expected)).is_ok() {
+        return false;
+    }
+    same_existing_file(&dir.join(existing), &dir.join(expected))
+}
+
+#[cfg(unix)]
+fn same_existing_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+        (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_existing_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
 }
 
 /// Does the file name end like one of the usual layer extensions?

@@ -759,3 +759,85 @@ fn the_viewer_marks_the_places_where_its_files_lie() {
     let moved: Vec<_> = in_files.iter().map(|p| *p + origin).collect();
     assert_eq!(on_board, moved);
 }
+
+/// Separate files that differ from an output name only in ASCII case are not overwritten on a case-sensitive
+/// filesystem, so Messages must warn about them without deleting or modifying them.
+#[test]
+fn a_case_distinct_stale_gerber_file_is_reported_when_separate_on_disk() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-fab-{}-case-stale", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let doc = "Violations.PcbDoc";
+    let mut app = TracetiumApp::new();
+    let prj = dir.join("Violations").join("Violations.PrjPcb");
+    app.open_project(&prj).unwrap();
+    app.open_document(doc);
+    app.fab.gerber_extensions = true;
+
+    let foreign = |m: &String| m.contains("of another board or of an older output");
+    let stale_bytes = b"G04 stale top*\nM02*\n";
+
+    // Generate once to obtain the real output folder and the fresh bytes for Violations.GTL.
+    let initial = app.generate_outputs(doc, OutputKind::Gerber);
+    let folder = initial[0].parent().unwrap().to_path_buf();
+    let current = folder.join("Violations.GTL");
+    let fresh_bytes = std::fs::read(&current).unwrap();
+    assert_ne!(fresh_bytes.as_slice(), stale_bytes);
+    assert!(!app.messages.iter().any(foreign), "{:?}", app.messages);
+
+    // Case A: only the lowercase-base spelling exists before export.
+    std::fs::remove_file(&current).unwrap();
+    let only_stale = folder.join("violations.GTL");
+    std::fs::write(&only_stale, stale_bytes).unwrap();
+    app.generate_outputs(doc, OutputKind::Gerber);
+    let distinct_a = std::fs::read(&only_stale).unwrap() == stale_bytes
+        && std::fs::read(&current).unwrap() == fresh_bytes;
+    #[cfg(target_os = "linux")]
+    assert!(distinct_a, "expected case-distinct files on Linux");
+    if distinct_a {
+        let line = app
+            .messages
+            .iter()
+            .find(|m| foreign(m))
+            .expect("case-distinct stale file before export must be warned");
+        assert!(line.contains(": 1 Gerber files"), "{line}");
+        assert!(line.contains("(violations.GTL, …)"), "{line}");
+        std::fs::remove_file(&only_stale).unwrap();
+        app.generate_outputs(doc, OutputKind::Gerber);
+        assert!(!app.messages.iter().any(foreign), "{:?}", app.messages);
+    } else {
+        assert_eq!(std::fs::read(&only_stale).unwrap(), fresh_bytes);
+        assert!(!app.messages.iter().any(foreign), "{:?}", app.messages);
+    }
+
+    // Case B: stale base-case and extension-case files exist alongside Violations.GTL.
+    for stale in ["violations.GTL", "Violations.gtl"] {
+        let stale_path = folder.join(stale);
+        std::fs::write(&stale_path, stale_bytes).unwrap();
+        let distinct_b = std::fs::read(&current).unwrap() == fresh_bytes
+            && std::fs::read(&stale_path).unwrap() == stale_bytes;
+        #[cfg(target_os = "linux")]
+        assert!(distinct_b, "expected distinct files for {stale} on Linux");
+        app.generate_outputs(doc, OutputKind::Gerber);
+        if distinct_b {
+            assert_eq!(std::fs::read(&stale_path).unwrap(), stale_bytes);
+            assert_eq!(std::fs::read(&current).unwrap(), fresh_bytes);
+            let line = app.messages.iter().find(|m| foreign(m)).unwrap_or_else(|| {
+                panic!(
+                    "stale {stale} alongside Violations.GTL must be warned: {:?}",
+                    app.messages
+                )
+            });
+            assert!(line.contains(": 1 Gerber files"), "{line}");
+            assert!(line.contains(&format!("({stale}, …)")), "{line}");
+            std::fs::remove_file(&stale_path).unwrap();
+            app.generate_outputs(doc, OutputKind::Gerber);
+            assert!(!app.messages.iter().any(foreign), "{:?}", app.messages);
+        } else {
+            assert_eq!(std::fs::read(&stale_path).unwrap(), fresh_bytes);
+            assert!(!app.messages.iter().any(foreign), "{:?}", app.messages);
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
