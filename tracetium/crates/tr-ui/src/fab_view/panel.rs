@@ -98,7 +98,7 @@ measurements and DFM marks go.",
                     r.solo(i);
                     r.current = Some(i);
                 }
-                Some(Do::Function(i, f)) => r.set_function(i, f),
+                Some(Do::Function(i, f)) => out.push(Reply::Function(i, f)),
                 Some(Do::All(on)) => {
                     for (i, l) in r.layers.iter_mut().enumerate() {
                         l.shown = on && super::drawable(&r.set, i);
@@ -392,10 +392,10 @@ fn details(ui: &mut egui::Ui, r: &mut Ready, out: &mut Vec<Reply>) {
         ui.weak("Choose a file in the list to see its details.");
         return;
     };
-    file_details(ui, r, i, mil);
+    file_details(ui, r, i, mil, out);
 }
 
-fn file_details(ui: &mut egui::Ui, r: &mut Ready, i: usize, mil: bool) {
+fn file_details(ui: &mut egui::Ui, r: &mut Ready, i: usize, mil: bool, out: &mut Vec<Reply>) {
     let f = &r.set.files[i];
     ui.strong(&f.name);
     let mut set = None;
@@ -443,7 +443,7 @@ fn file_details(ui: &mut egui::Ui, r: &mut Ready, i: usize, mil: bool) {
     }
     tables(ui, r, i, mil);
     if let Some(f) = set {
-        r.set_function(i, f);
+        out.push(Reply::Function(i, f));
     }
 }
 

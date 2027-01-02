@@ -6619,9 +6619,19 @@ impl TracetiumApp {
         }
     }
 
+    /// Generate one output and show its summary and diagnostic notes in Messages.
     pub fn generate_outputs(&mut self, doc: &str, kind: OutputKind) -> Vec<std::path::PathBuf> {
+        self.generate_outputs_with_notes(doc, kind).0
+    }
+
+    /// Keep generator notes separate so an output job can retain them across its successive outputs.
+    fn generate_outputs_with_notes(
+        &mut self,
+        doc: &str,
+        kind: OutputKind,
+    ) -> (Vec<std::path::PathBuf>, Vec<String>) {
         let Some(p) = self.project.as_mut() else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let prj_name = p
             .file
@@ -6657,7 +6667,7 @@ impl TracetiumApp {
             Ok(lb) => lb,
             Err(e) => {
                 self.messages = vec![format!("[Error] {e}")];
-                return Vec::new();
+                return (Vec::new(), Vec::new());
             }
         };
         let board = lb.board();
@@ -6924,7 +6934,7 @@ impl TracetiumApp {
                     }
                     Err(e) => {
                         self.messages = vec![format!("[Error] STEP export: {e:?}")];
-                        return Vec::new();
+                        return (Vec::new(), Vec::new());
                     }
                 }
             }
@@ -7005,7 +7015,7 @@ impl TracetiumApp {
         let mut written = Vec::new();
         if let Err(e) = std::fs::create_dir_all(&dir) {
             self.messages = vec![format!("[Error] {}: {e}", dir.display())];
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         for f in &files {
             let path = dir.join(&f.name);
@@ -7030,10 +7040,10 @@ impl TracetiumApp {
                 t0.elapsed().as_millis()
             ),
         );
-        msgs.extend(extra_msgs);
+        msgs.extend(extra_msgs.iter().cloned());
         msgs.extend(output_origin::warnings(&written));
         self.messages = msgs;
-        written
+        (written, extra_msgs)
     }
 
     /// Has board `doc` an origin of its own, away from the absolute one?
@@ -7144,8 +7154,14 @@ impl TracetiumApp {
                         } else {
                             None
                         };
-                        written.extend(self.generate_outputs(b, k));
-                        notes.extend(order::paste_notes_of(&self.messages, &o.name));
+                        let (files, output_notes) = self.generate_outputs_with_notes(b, k);
+                        written.extend(files);
+                        notes.extend(order::paste_notes_of(&output_notes, &o.name));
+                        notes.extend(
+                            output_notes
+                                .into_iter()
+                                .filter(|m| m.starts_with("[Warning]")),
+                        );
                         self.outjob_pnp = None;
                         self.outjob_naming = None;
                         self.outjob_gerber_x2 = false;

@@ -184,6 +184,8 @@ pub enum Reply {
     Dfm,
     Close,
     Reload,
+    /// Assign or reset a layer function and invalidate checks of the former assignment.
+    Function(usize, Option<FabFunction>),
 }
 
 /// The Open Fabrication Files window.
@@ -416,7 +418,7 @@ impl Ready {
     }
 
     /// Take file `i` for `function` (`None` = for what the file, the job file or its name says).
-    pub fn set_function(&mut self, i: usize, function: Option<FabFunction>) {
+    fn set_function(&mut self, i: usize, function: Option<FabFunction>) {
         // the marks belong to the layers as they were
         self.dfm = None;
         let set = Arc::make_mut(&mut self.set);
@@ -1066,6 +1068,18 @@ impl TracetiumApp {
         self.message_targets.forget_fabrication(key);
     }
 
+    /// Change a file's layer function, discarding this tab's DFM result, running check and Messages targets.
+    pub fn fab_set_function(&mut self, key: &str, i: usize, function: Option<FabFunction>) {
+        let Some(r) = self.fab.views.get_mut(key).and_then(FabView::ready_mut) else {
+            return;
+        };
+        if i >= r.set.files.len() {
+            return;
+        }
+        r.set_function(i, function);
+        self.forget_fab_files(key);
+    }
+
     fn show_fab(&mut self, key: &str) {
         let tab = Tab::FabView(key.to_string());
         if !self.activate_tab(&tab) {
@@ -1185,6 +1199,7 @@ impl TracetiumApp {
             Reply::Message(m) => self.messages.push(m),
             Reply::Dfm => self.open_dfm_dialog_for_files(key),
             Reply::Close => self.close_fab(key),
+            Reply::Function(i, f) => self.fab_set_function(key, i, f),
             Reply::Reload => {
                 let Some(d) = self.fab.views.get(key) else {
                     return;

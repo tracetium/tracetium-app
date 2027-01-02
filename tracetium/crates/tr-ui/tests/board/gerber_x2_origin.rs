@@ -397,6 +397,41 @@ fn the_name_and_attribute_choices_of_the_menu_do_not_reach_an_output_job() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn an_output_job_warns_about_other_gerber_names_even_at_the_same_origin() {
+    let dir = std::env::temp_dir().join(format!("tr-ui-x2-same-origin-{}", std::process::id()));
+    tr_io_refeda::sample::write_sample_project(&dir).unwrap();
+    let job = std::fs::read_to_string(dir.join("Demo.OutJob")).unwrap();
+    let bare = job.replace(
+        "OutputEnabled1_OutputMedium1=1",
+        "OutputEnabled1_OutputMedium1=0",
+    );
+    let mut app = moved_board(&dir, &[("Bare", bare)]);
+    app.project
+        .as_mut()
+        .unwrap()
+        .board_editor(DOC)
+        .unwrap()
+        .edit_with("Test", |b| {
+            b.origin(Point::ORIGIN);
+        });
+    app.fab.gerber_extensions = true;
+    let menu = app.generate_outputs(DOC, tr_ui::OutputKind::Gerber);
+    let old = menu.iter().find(|f| f.ends_with("Demo.GTL")).unwrap();
+    let before = std::fs::read(old).unwrap();
+    let files = app.generate_outjob("Bare.OutJob");
+    assert!(files.iter().any(|f| f.ends_with("copper_l1.gbr")));
+    assert_eq!(std::fs::read(old).unwrap(), before, "the older file stays");
+    assert!(!app.messages.iter().any(|m| m.contains("another origin")));
+    assert!(
+        app.messages.iter().any(|m| m.starts_with("[Warning]")
+            && m.contains("Gerber files with the other file names are still there")
+            && m.contains("Demo.G")),
+        "{:?}",
+        app.messages
+    );
+}
+
 /// DFM Check over the folder of the menu's Gerber files marks the same places of the board whatever its origin is, also
 /// when the origin moved after the files were written; the rows of Messages count from the origin of the files. Files
 /// with different origins are said.

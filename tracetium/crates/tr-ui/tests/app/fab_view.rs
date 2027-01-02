@@ -365,8 +365,7 @@ fn a_changed_function_counts_everywhere_and_can_be_reset() {
     let i = file(&h, &k, "copper_l1.gbr");
     let colour = ready(&h, &k).layers[i].colour;
     let change = |h: &mut H, f| {
-        let d = h.state_mut().fab.views.get_mut(&k).unwrap();
-        d.ready_mut().unwrap().set_function(i, f);
+        h.state_mut().fab_set_function(&k, i, f);
         h.run_steps(2);
     };
     change(&mut h, Some(FabFunction::Silk(Side::Top)));
@@ -380,6 +379,108 @@ fn a_changed_function_counts_everywhere_and_can_be_reset() {
     let r = ready(&h, &k);
     assert_eq!(r.set.what(i), "copper L1");
     assert_eq!(r.layers[i].colour, colour);
+}
+
+#[test]
+fn changing_a_layer_function_in_the_panel_forgets_the_old_dfm_jumps() {
+    let dir = folder("function-dfm-jumps");
+    let mut b = BoardBuilder::from_board(board());
+    b.add_track(
+        Layer::Copper(0),
+        mm(2.0, 27.0),
+        mm(6.0, 27.0),
+        units::mm(0.01),
+        None,
+    );
+    for f in tr_out::fabrication_set(&b.build(), &GerberOptions::default()) {
+        std::fs::write(dir.join(f.name), f.bytes).unwrap();
+    }
+    let mut h = harness(TracetiumApp::new());
+    let k = h.state_mut().open_fabrication(&dir).unwrap();
+    assert!(h.state_mut().fab_wait(&k));
+    h.run_steps(3);
+    h.state_mut().dfm_start_view(&k, "aisler-2l").unwrap();
+    assert!(h.state_mut().dfm_wait());
+    let row = h
+        .state()
+        .messages
+        .iter()
+        .position(|m| m.starts_with("[Error]"))
+        .unwrap();
+    assert!(h.state().message_target(row).is_some());
+    h.get_by_label("copper_l1.gbr").click();
+    h.run_steps(3);
+    h.get_by_role(egui::accesskit::Role::ComboBox).click();
+    h.run_steps(3);
+    h.get_by_label("Legend top").click();
+    h.run_steps(3);
+    let i = file(&h, &k, "copper_l1.gbr");
+    assert_eq!(
+        ready(&h, &k).set.files[i].function,
+        FabFunction::Silk(Side::Top)
+    );
+    assert!(ready(&h, &k).dfm.is_none());
+    assert!(h.state().message_target(row).is_none());
+    assert!(!h.state_mut().message_jump(row));
+}
+
+#[test]
+fn changing_layer_functions_discards_an_in_flight_dfm_result() {
+    let (mut h, k) = opened("function-dfm-worker");
+    h.state_mut().dfm_start_view(&k, "aisler-2l").unwrap();
+    let copper: Vec<_> = ready(&h, &k)
+        .set
+        .files
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| matches!(f.function, FabFunction::Copper(_)).then_some(i))
+        .collect();
+    assert_eq!(copper.len(), 2);
+    for i in copper {
+        h.state_mut()
+            .fab_set_function(&k, i, Some(FabFunction::Other));
+    }
+    assert!(
+        !h.state_mut().dfm_wait(),
+        "the former assignment was cancelled"
+    );
+    assert!(ready(&h, &k).dfm.is_none());
+    h.state_mut().dfm_start_view(&k, "aisler-2l").unwrap();
+    assert!(h.state_mut().dfm_wait());
+    assert!(ready(&h, &k).dfm.is_none());
+    assert!(h
+        .state()
+        .messages
+        .iter()
+        .any(|m| m.starts_with("[Error]") && m.contains("no copper layer among the files")));
+}
+
+#[test]
+fn changing_a_layer_function_keeps_checks_and_jumps_of_other_tabs() {
+    let (mut h, k) = opened("function-dfm-kept");
+    let other = h
+        .state_mut()
+        .open_fabrication(&folder("function-dfm-other"))
+        .unwrap();
+    assert!(h.state_mut().fab_wait(&other));
+    let i = file(&h, &k, "copper_l1.gbr");
+    for function in [Some(FabFunction::Other), None] {
+        h.state_mut().dfm_start_view(&other, "aisler-2l").unwrap();
+        h.state_mut().fab_set_function(&k, i, function);
+        assert!(h.state_mut().dfm_wait(), "another tab's check stays");
+        assert!(ready(&h, &other).dfm.is_some());
+        let row = h.state().messages.len();
+        let text = "[Error] a finding of the other tab".to_string();
+        let place = Target::Fabrication {
+            key: other.clone(),
+            at: mm(2.0, 2.0),
+            bbox: Rect::new(mm(1.0, 1.0), mm(3.0, 3.0)),
+        };
+        h.state_mut().messages.push(text.clone());
+        h.state_mut().message_targets.insert(row, text, place);
+        h.state_mut().fab_set_function(&k, i, function);
+        assert!(h.state_mut().message_jump(row), "another tab's jump stays");
+    }
 }
 
 #[test]
@@ -511,10 +612,8 @@ fn looking_at_the_files_writes_nothing() {
     let before = state();
     click(&mut h, &k, mm(10.0, 12.0));
     let i = file(&h, &k, "copper_l1.gbr");
-    let r = h.state_mut().fab.views.get_mut(&k).unwrap();
-    r.ready_mut()
-        .unwrap()
-        .set_function(i, Some(FabFunction::Copper(1)));
+    h.state_mut()
+        .fab_set_function(&k, i, Some(FabFunction::Copper(1)));
     h.state_mut().dfm_start_view(&k, "jlcpcb-2l").unwrap();
     assert!(h.state_mut().dfm_wait());
     h.run_steps(2);
@@ -604,11 +703,10 @@ fn the_dfm_check_of_the_open_files_finds_what_the_check_of_the_folder_finds() {
     h.state_mut().dfm_start_view(&k, id).unwrap();
     assert!(h.state_mut().dfm_wait());
     let i = file(&h, &k, "copper_l1.gbr");
-    let r = h.state_mut().fab.views.get_mut(&k).unwrap();
-    let r = r.ready_mut().unwrap();
-    assert!(r.dfm.is_some());
-    r.set_function(i, Some(FabFunction::Copper(1)));
-    assert!(r.dfm.is_none());
+    assert!(ready(&h, &k).dfm.is_some());
+    h.state_mut()
+        .fab_set_function(&k, i, Some(FabFunction::Copper(1)));
+    assert!(ready(&h, &k).dfm.is_none());
 }
 
 #[test]
