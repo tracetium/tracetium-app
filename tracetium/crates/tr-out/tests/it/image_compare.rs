@@ -131,6 +131,179 @@ print(m.group(1), m.group(2), m.group(3), m.group(4))
     run_check("ipc2581_check.py", dir).expect("the undamaged set passes again");
 }
 
+/// Replace `copper_l3.gbr` (and the matching IPC-2581 layer) with a solid square plus a redundant square,
+/// then verify `ipc2581_check.py` accepts the matching solid Gerber and rejects a missing 20 um diamond hole
+/// whether written as four overlapping dark contours or as an explicit clear contour.
+pub fn intersecting_contour_hole_is_noticed(dir: &Path) {
+    let xml_path = dir.join("ipc2581.xml");
+    let gbr_path = dir.join("copper_l3.gbr");
+    let orig_xml = std::fs::read(&xml_path).unwrap();
+    let orig_gbr = std::fs::read(&gbr_path).unwrap();
+
+    let code = r#"from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+
+d = Path(sys.argv[1])
+NS = "http://webstds.ipc.org/2581"
+T = lambda tag: f"{{{NS}}}{tag}"
+ET.register_namespace("", NS)
+
+square = [(0, 0), (1000000, 0), (1000000, 1000000), (0, 1000000)]
+extra = [(200000, 200000), (250000, 200000), (250000, 250000), (200000, 250000)]
+pieces = [
+    [(0, 0), (1000000, 0), (1000000, 14000), (14000, 1000000), (0, 1000000)],
+    [(1000000, 34000), (1000000, 1000000), (34000, 1000000)],
+    [(752000, 1000000), (0, 1000000), (0, 248000)],
+    [(0, 0), (1000000, 0), (1000000, 1000000), (772000, 1000000), (0, 228000)],
+]
+cx, cy, r = 393000, 631000, 10000
+diamond = [(cx - r, cy), (cx, cy - r), (cx + r, cy), (cx, cy + r)]
+
+tree = ET.parse(d / "ipc2581.xml")
+cad = tree.getroot().find(T("Ecad")).find(T("CadData"))
+copper = [l.get("name") for l in cad.findall(T("Layer")) if l.get("layerFunction") in ("SIGNAL", "PLANE")]
+step = cad.find(T("Step"))
+lf = next(l for l in step.findall(T("LayerFeature")) if l.get("layerRef") == copper[2])
+lf.clear()
+lf.set("layerRef", copper[2])
+for ring in (square, extra):
+    st = ET.SubElement(lf, T("Set"), {"polarity": "POSITIVE"})
+    features = ET.SubElement(st, T("Features"))
+    contour = ET.SubElement(features, T("Contour"))
+    poly = ET.SubElement(contour, T("Polygon"))
+    for i, (x, y) in enumerate(ring + ring[:1]):
+        ET.SubElement(poly, T("PolyBegin" if i == 0 else "PolyStepSegment"), {"x": f"{x / 1e6:.6f}", "y": f"{y / 1e6:.6f}"})
+tree.write(d / "ipc2581.xml", encoding="utf-8", xml_declaration=True)
+
+def gerber(objs):
+    lines = ["%FSLAX66Y66*%", "%MOMM*%", "%ADD10C,0.1*%", "D10*", "G01*"]
+    for ring, dark in objs:
+        lines += ["%LPD*%" if dark else "%LPC*%", "G36*"]
+        lines.append(f"X{ring[0][0]}Y{ring[0][1]}D02*")
+        for x, y in ring[1:] + ring[:1]:
+            lines.append(f"X{x}Y{y}D01*")
+        lines.append("G37*")
+    return "\n".join(lines + ["M02*", ""])
+
+solid = [(square, True), (extra, True)]
+(d / "solid.gbr").write_text(gerber(solid))
+(d / "intersection-hole.gbr").write_text(gerber([(p, True) for p in pieces + [extra]]))
+(d / "explicit-hole.gbr").write_text(gerber(solid + [(diamond, False)]))
+"#;
+    let out = Command::new("python3")
+        .args(["-I", "-c", code])
+        .arg(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let solid_gbr = std::fs::read(dir.join("solid.gbr")).unwrap();
+    let inter_gbr = std::fs::read(dir.join("intersection-hole.gbr")).unwrap();
+    let explicit_gbr = std::fs::read(dir.join("explicit-hole.gbr")).unwrap();
+    let _ = std::fs::remove_file(dir.join("solid.gbr"));
+    let _ = std::fs::remove_file(dir.join("intersection-hole.gbr"));
+    let _ = std::fs::remove_file(dir.join("explicit-hole.gbr"));
+
+    let mut result = Ok(());
+    std::fs::write(&gbr_path, &solid_gbr).unwrap();
+    if let Err(said) = run_check("ipc2581_check.py", dir) {
+        result = Err(format!("solid intersecting-contour fixture failed: {said}"));
+    }
+    for (what, bytes) in [
+        (
+            "missing 20 um diamond hole between dark contours",
+            &inter_gbr,
+        ),
+        ("explicit clear 20 um diamond hole", &explicit_gbr),
+    ] {
+        if result.is_err() {
+            break;
+        }
+        std::fs::write(&gbr_path, bytes).unwrap();
+        match run_check("ipc2581_check.py", dir) {
+            Ok(out) => result = Err(format!("{what} was accepted: {out}")),
+            Err(said) if !said.contains("vs copper_l3.gbr") => {
+                result = Err(format!("{what}: {said}"));
+            }
+            Err(_) => {}
+        }
+    }
+
+    std::fs::write(&xml_path, orig_xml).unwrap();
+    std::fs::write(&gbr_path, orig_gbr).unwrap();
+    result.unwrap();
+    run_check("ipc2581_check.py", dir).expect("the undamaged set passes again");
+}
+
+#[test]
+fn missing_hole_between_intersecting_contours_is_rejected() {
+    let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let code = r#"import math, sys
+sys.path.insert(0, sys.argv[1])
+import image_compare as ic
+
+square = [(0, 0), (1000000, 0), (1000000, 1000000), (0, 1000000)]
+extra = [(200000, 200000), (250000, 200000), (250000, 250000), (200000, 250000)]
+a = [("R", [square], True), ("R", [extra], True)]
+
+def diamond_pieces(cx, cy, r):
+    s1, s2 = cx + cy - r, cx + cy + r
+    d1, d2 = cy - cx + r, cy - cx - r
+    return [
+        [(0, 0), (1000000, 0), (1000000, s1 - 1000000), (s1 - 1000000, 1000000), (0, 1000000)],
+        [(1000000, s2 - 1000000), (1000000, 1000000), (s2 - 1000000, 1000000)],
+        [(1000000 - d1, 1000000), (0, 1000000), (0, d1)],
+        [(0, 0), (1000000, 0), (1000000, 1000000), (1000000 - d2, 1000000), (0, d2)],
+    ]
+
+cx, cy, r = 393000, 631000, 10000
+diamond = [(cx - r, cy), (cx, cy - r), (cx + r, cy), (cx, cy + r)]
+b = [("R", [p], True) for p in diamond_pieces(cx, cy, r) + [extra]]
+c = a + [("R", [diamond], False)]
+
+# 1. 20 um diamond hole formed by four overlapping dark contours (both directions).
+assert ic.compare(a, b, "R")[0] is not None
+assert ic.compare(b, a, "R")[0] is not None
+# 2. Same 20 um diamond hole as an explicit clear contour (both directions).
+assert ic.compare(a, c, "R")[0] is not None
+assert ic.compare(c, a, "R")[0] is not None
+# 3. Smaller 10 um diamond hole (inradius 3.54 um > 2 um tolerance) formed by overlapping contours.
+small = [("R", [p], True) for p in diamond_pieces(cx, cy, 5000) + [extra]]
+assert ic.compare(a, small, "R")[0] is not None
+# 4. Overlapping four-region cover with 1 um overlap across center (no hole) is accepted.
+covered = [("R", [p], True) for p in diamond_pieces(cx, cy, -1000) + [extra]]
+assert ic.compare(a, covered, "R")[0] is None
+# 5. Curved gap formed by three circular endcaps of round-capped lines vs patched region.
+rad_cap = 500000
+disks = []
+for ang in (0, 120, 240):
+    rad = math.radians(ang)
+    lx = int(round(500000 + 520000 * math.cos(rad)))
+    ly = int(round(500000 + 520000 * math.sin(rad)))
+    disks.append(("L", lx, ly, lx, ly, 2 * rad_cap, True))
+patch = [("R", [[(480000, 480000), (520000, 480000), (520000, 520000), (480000, 520000)]], True)]
+assert ic.compare(disks + patch, disks, "LR")[0] is not None
+assert ic.compare(disks, disks, "LR")[0] is None
+"#;
+    let out = Command::new("python3")
+        .args(["-I", "-c", code])
+        .arg(&tests_dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 #[test]
 fn small_island_and_filled_hole_between_grid_lines_are_rejected() {
     let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");

@@ -6,9 +6,9 @@ IPC-2581 keeps the fill and the pour as contours and the circle as two arcs; ODB
 Counts of objects therefore say nothing about such objects. `compare` works in two steps:
 1. every object that has the same form on both sides must be there with the same numbers (nm), width and polarity;
 2. what is left must be of a kind that has two forms, and must cover the same area.
-The area is compared on scan lines across every geometry event slab, contour/line center, and STEP subdivisions: the
-painted stretches are calculated from the geometry (no pixels), dark and clear objects in drawing order. A stretch may
-differ by TOL, the chords of rounded text strokes.
+The area is compared on scan lines across every geometry event slab (vertices, boundary intersections, contour/line
+centers, and STEP subdivisions): the painted stretches are calculated from the geometry (no pixels), dark and clear
+objects in drawing order. A stretch may differ by TOL, the chords of rounded text strokes.
 
 Objects, in drawing order (numbers in nm):
   ("F", x, y, dark)                                 flash (the size is checked by the caller)
@@ -198,19 +198,106 @@ class Image:
         return s
 
 
+def _seg_circle_ys(seg, circ, out):
+    """Append y-coordinates where a non-horizontal segment intersects a circle strictly between its endpoints."""
+    by1, by2, bxmin, bxmax, bx1, bx2 = seg
+    _, _, cxmin, cxmax, cx, cy, r = circ
+    if bxmax < cxmin or cxmax < bxmin:
+        return
+    dx, dy = bx2 - bx1, by2 - by1
+    fx, fy = bx1 - cx, by1 - cy
+    a_coef = dx * dx + dy * dy
+    b_coef = 2.0 * (fx * dx + fy * dy)
+    c_coef = fx * fx + fy * fy - r * r
+    disc = b_coef * b_coef - 4.0 * a_coef * c_coef
+    if disc >= 0.0:
+        sq = math.sqrt(disc)
+        inv = 0.5 / a_coef
+        for t in ((-b_coef - sq) * inv, (-b_coef + sq) * inv):
+            if 0.0 < t < 1.0:
+                out.append(by1 + t * dy)
+
+
+def _boundary_intersections_ys(segs, circles):
+    """Return y-coordinates of interior intersections among non-horizontal boundary segments and circles."""
+    out = []
+    items = [(s[0], 0, s) for s in segs]
+    items.extend((cy - r, 1, (cy - r, cy + r, cx - r, cx + r, cx, cy, r)) for cx, cy, r in circles)
+    items.sort(key=lambda it: it[0])
+    active_s, active_c = [], []
+    for y_lo, kind, item in items:
+        if active_s:
+            active_s = [a for a in active_s if a[1] > y_lo]
+        if active_c:
+            active_c = [c for c in active_c if c[1] > y_lo]
+        if kind == 0:
+            by1, by2, bxmin, bxmax, bx1, bx2 = item
+            bdx, bdy = bx2 - bx1, by2 - by1
+            for ay1, ay2, axmin, axmax, ax1, ax2 in active_s:
+                if axmax < bxmin or bxmax < axmin:
+                    continue
+                adx, ady = ax2 - ax1, ay2 - ay1
+                denom = adx * bdy - ady * bdx
+                if denom == 0:
+                    continue
+                dx, dy = bx1 - ax1, by1 - ay1
+                t = (dx * bdy - dy * bdx) / denom
+                if 0.0 < t < 1.0:
+                    u = (dx * ady - dy * adx) / denom
+                    if 0.0 < u < 1.0:
+                        out.append(ay1 + t * ady)
+            for c in active_c:
+                _seg_circle_ys(item, c, out)
+            active_s.append(item)
+        else:
+            _, _, cxmin, cxmax, cx2, cy2, r2 = item
+            for _, _, axmin, axmax, cx1, cy1, r1 in active_c:
+                if axmax < cxmin or cxmax < axmin:
+                    continue
+                dx, dy = cx2 - cx1, cy2 - cy1
+                d2 = dx * dx + dy * dy
+                if d2 == 0:
+                    continue
+                d = math.sqrt(d2)
+                if d > r1 + r2 or d < abs(r1 - r2):
+                    continue
+                aa = (r1 * r1 - r2 * r2 + d2) / (2.0 * d)
+                h2 = r1 * r1 - aa * aa
+                ym = cy1 + aa * dy / d
+                if h2 > 0.0:
+                    hy = math.sqrt(h2) * dx / d
+                    out.append(ym + hy)
+                    out.append(ym - hy)
+                else:
+                    out.append(ym)
+            for s in active_s:
+                _seg_circle_ys(s, item, out)
+            active_c.append(item)
+    return out
+
+
 def scan_ys(objs):
-    """Scan-line coordinates covering every active geometry slab, contour/line center, and STEP subdivisions."""
+    """Scan-line coordinates covering vertices, boundary intersections, contour/line centers, and STEP subdivisions."""
     events = set()
     delta = {}
     ys = set()
+    seg_set = set()
+    circles = set()
     for o in objs:
         if o[0] == "R":
             olo, ohi = math.inf, -math.inf
             for c in o[1]:
                 if not c: continue
-                cys = [p[1] for p in c]
-                events.update(cys)
-                clo, chi = min(cys), max(cys)
+                n = len(c)
+                clo, chi = math.inf, -math.inf
+                for j in range(n):
+                    x1, y1 = c[j]
+                    x2, y2 = c[(j + 1) % n]
+                    events.add(y1)
+                    if y1 < clo: clo = y1
+                    if y1 > chi: chi = y1
+                    if y1 != y2:
+                        seg_set.add((y1, y2, x1, x2) if y1 < y2 else (y2, y1, x2, x1))
                 if chi > clo:
                     ys.add((clo + chi) / 2)
                     if clo < olo: olo = clo
@@ -219,24 +306,41 @@ def scan_ys(objs):
                 delta[olo] = delta.get(olo, 0) + 1
                 delta[ohi] = delta.get(ohi, 0) - 1
         else:
-            r = o[5] / 2
-            y1, y2 = o[2], o[4]
+            x1, y1, x2, y2, w = o[1:6]
+            r = w / 2
             lo, hi = min(y1, y2) - r, max(y1, y2) + r
             events.update((lo, y1 - r, y1, y1 + r, y2 - r, y2, y2 + r, hi))
+            if r > 0:
+                circles.add((x1, y1, r))
+                circles.add((x2, y2, r))
+            n = math.hypot(x2 - x1, y2 - y1)
+            if n and r > 0:
+                ux, uy = -(y2 - y1) / n * r, (x2 - x1) / n * r
+                for (ax, ay), (bx, by) in (((x1 + ux, y1 + uy), (x2 + ux, y2 + uy)),
+                                           ((x1 - ux, y1 - uy), (x2 - ux, y2 - uy))):
+                    events.add(ay)
+                    events.add(by)
+                    if ay != by:
+                        seg_set.add((ay, by, ax, bx) if ay < by else (by, ay, bx, ax))
             if hi > lo:
                 ys.add((lo + hi) / 2)
                 delta[lo] = delta.get(lo, 0) + 1
                 delta[hi] = delta.get(hi, 0) - 1
+    segs = [(y1, y2, x1 if x1 < x2 else x2, x2 if x1 < x2 else x1, x1, x2) for y1, y2, x1, x2 in seg_set]
+    events.update(_boundary_intersections_ys(segs, circles))
     ev = sorted(events)
     active = 0
     for y0, y1 in zip(ev, ev[1:]):
         active += delta.get(y0, 0)
         gap = y1 - y0
         if active <= 0 or gap <= 1e-3: continue
-        if gap <= STEP:
-            ys.add(y0 + gap * 0.37)
+        if gap <= 500:
             ys.add(y0 + gap * 0.5)
+        elif gap <= STEP:
+            ys.add(y0 + gap * 0.5)
+            ys.add(y1 - min(gap * 0.1, 200))
         else:
+            ys.add(y1 - 200)
             n = math.ceil(gap / STEP) | 1
             for j in range(n):
                 ys.add(y0 + gap * (j + 0.5) / n)
