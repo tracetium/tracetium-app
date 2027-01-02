@@ -223,7 +223,7 @@ fn a_repeated_sheet_gives_one_class_per_placement() {
     top.symbol("CH_B", "Child.SchDoc", "SYM2");
     let top = top.sheet("Top.SchDoc");
     let child = two_resistors().sheet("Child.SchDoc");
-    // Automatic scope takes sheets without a port or a sheet entry for a flat design (measured, Q-418)
+    // Automatic scope takes sheets without a port or a sheet entry for a flat design (measured, Q-390)
     let prj = PRJ.replacen("[Design]\r\n", "[Design]\r\nHierarchyMode=2\r\n", 1);
     let nl = run(&[("Top.SchDoc", &top), ("Child.SchDoc", &child)], &prj);
     let cc = &nl.classes.component_classes;
