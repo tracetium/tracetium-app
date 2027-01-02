@@ -996,20 +996,12 @@ impl Board {
     /// reference tool accepts both spellings; which one its own rules use is UNVERIFIED). The caller decides whether
     /// the pad has an opening on that side at all (an SMD pad on top has none on the bottom).
     pub fn mask_expansion_on(&self, pad: &Pad, side: Side) -> Option<Coord> {
-        let comp = pad
-            .component
-            .and_then(|c| self.component(c))
-            .map(|c| c.designator.as_str());
-        self.side_expansion(pad.solder_mask, pad.net, comp, side, true)
+        self.side_expansion(pad, pad.solder_mask, side, true)
     }
     /// Paste opening growth of a pad on one side (since 0.6.0), see [`Board::mask_expansion_on`]; layer scopes are
     /// evaluated with the side's paste layer or outer copper layer. Default 0.
     pub fn paste_expansion_on(&self, pad: &Pad, side: Side) -> Option<Coord> {
-        let comp = pad
-            .component
-            .and_then(|c| self.component(c))
-            .map(|c| c.designator.as_str());
-        self.side_expansion(pad.paste_mask, pad.net, comp, side, false)
+        self.side_expansion(pad, pad.paste_mask, side, false)
     }
     /// Solder-mask opening growth of a via on one side (since 0.6.0, LOUT request 19): `None` when the via is tented
     /// on that side (`tented_top` / `tented_bottom`) or its expansion is `Expansion::None`; `Manual(v)` → v; else the
@@ -1022,17 +1014,28 @@ impl Board {
         if tented {
             return None;
         }
-        self.side_expansion_kind(via.solder_mask, via.net, None, side, true, "Via")
+        self.side_expansion_kind(
+            via.solder_mask,
+            via.net,
+            None,
+            side,
+            true,
+            ("Via", Layer::MultiLayer),
+        )
     }
-    fn side_expansion(
-        &self,
-        e: Expansion,
-        net: Option<NetId>,
-        comp: Option<&str>,
-        side: Side,
-        mask: bool,
-    ) -> Option<Coord> {
-        self.side_expansion_kind(e, net, comp, side, mask, "Pad")
+    fn pad_scope_kind(pad: &Pad) -> (&'static str, Layer) {
+        match &pad.stack {
+            PadStack::Smd { layer, .. } => ("SMDPad", *layer),
+            PadStack::Through { .. } => ("Pad", Layer::MultiLayer),
+        }
+    }
+
+    fn side_expansion(&self, pad: &Pad, e: Expansion, side: Side, mask: bool) -> Option<Coord> {
+        let comp = pad
+            .component
+            .and_then(|id| self.component(id))
+            .map(|c| c.designator.as_str());
+        self.side_expansion_kind(e, pad.net, comp, side, mask, Self::pad_scope_kind(pad))
     }
     fn side_expansion_kind(
         &self,
@@ -1041,7 +1044,7 @@ impl Board {
         comp: Option<&str>,
         side: Side,
         mask: bool,
-        kind: &str,
+        kind: (&str, Layer),
     ) -> Option<Coord> {
         match e {
             Expansion::Manual(v) => return Some(v),
@@ -1063,7 +1066,7 @@ impl Board {
     /// copper layer – the same choice [`Board::via_mask_expansion_on`] makes for a via whose expansion is
     /// `FromRules`. Readers use it to take the rule's tenting (RefEDA: via tenting comes from this rule, R20261104T2109).
     pub fn via_mask_rule_on(&self, via: &Via, side: Side) -> Option<&Rule> {
-        self.side_rule_kind(via.net, None, side, true, "Via")
+        self.side_rule_kind(via.net, None, side, true, ("Via", Layer::MultiLayer))
     }
 
     /// Tenting (top, bottom) a via gets from the SolderMaskExpansion rule that applies to it on each side
@@ -1084,7 +1087,7 @@ impl Board {
             .component
             .and_then(|c| self.component(c))
             .map(|c| c.designator.as_str());
-        self.side_rule_kind(pad.net, comp, side, true, "Pad")
+        self.side_rule_kind(pad.net, comp, side, true, Self::pad_scope_kind(pad))
     }
 
     fn side_rule_kind(
@@ -1093,7 +1096,7 @@ impl Board {
         comp: Option<&str>,
         side: Side,
         mask: bool,
-        kind: &str,
+        (kind, object_layer): (&str, Layer),
     ) -> Option<&Rule> {
         let (n, c, d) = self.ctx_names(net);
         let outer = match side {
@@ -1139,7 +1142,11 @@ impl Board {
             };
             let holds = |ctx: &ObjCtx| {
                 if object_layers {
-                    self.scope_holds(&r.scope1, ctx, Some(kind))
+                    let object = ObjCtx {
+                        layer: Some(object_layer),
+                        ..*ctx
+                    };
+                    self.scope_holds(&r.scope1, &object, Some(kind))
                 } else {
                     crate::rules::scope_matches_kind(&r.scope1, ctx, Some(kind))
                 }

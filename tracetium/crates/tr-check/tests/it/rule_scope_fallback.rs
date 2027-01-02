@@ -408,3 +408,89 @@ fn a_quoted_layer_function_name_does_not_change_mask_scope_semantics() {
         Some(50 * UM)
     );
 }
+
+#[test]
+fn mask_layer_existence_uses_the_surface_mount_pads_own_copper_layer() {
+    let mut b = Board::builder(4, 1600 * UM);
+    let top = b.add_smd_pad(
+        None,
+        "1",
+        p(10000, 10000),
+        Layer::Copper(0),
+        PadShape::round(800 * UM),
+        None,
+    );
+    let bottom = b.add_smd_pad(
+        None,
+        "2",
+        p(30000, 10000),
+        Layer::Copper(3),
+        PadShape::round(800 * UM),
+        None,
+    );
+    let through = b.add_th_pad(
+        None,
+        "3",
+        p(50000, 10000),
+        PadShape::round(800 * UM),
+        tr_model::Hole::round(400 * UM, true),
+        None,
+    );
+    let bottom_rule = b.add_rule(
+        "Bottom copper",
+        1,
+        Scope::Query("ExistsOnLayer('Bottom Layer')".into()),
+        Scope::All,
+        RuleKind::SolderMaskExpansion {
+            expansion: 300 * UM,
+        },
+    );
+    let default_rule = b.add_rule(
+        "Mask default",
+        2,
+        Scope::All,
+        Scope::All,
+        RuleKind::SolderMaskExpansion { expansion: 50 * UM },
+    );
+    b.add_rule(
+        "Bottom paste",
+        1,
+        Scope::Query("ExistsOnLayer('Bottom Layer')".into()),
+        Scope::All,
+        RuleKind::PasteMaskExpansion { expansion: 20 * UM },
+    );
+    let board = b.build();
+    assert_eq!(
+        board.mask_expansion_on(board.pad(top).expect("top pad"), Side::Top),
+        Some(50 * UM)
+    );
+    assert_eq!(
+        board.mask_expansion_on(board.pad(bottom).expect("bottom pad"), Side::Bottom),
+        Some(300 * UM)
+    );
+    let top = board.pad(top).expect("top pad");
+    let bottom = board.pad(bottom).expect("bottom pad");
+    let through = board.pad(through).expect("through pad");
+    assert_eq!(board.paste_expansion_on(top, Side::Top), Some(0));
+    assert_eq!(
+        board.paste_expansion_on(bottom, Side::Bottom),
+        Some(20 * UM)
+    );
+    assert_eq!(board.mask_expansion_on(through, Side::Top), Some(300 * UM));
+    assert_eq!(
+        board.mask_expansion_on(through, Side::Bottom),
+        Some(300 * UM)
+    );
+    assert_eq!(
+        board.pad_mask_rule_on(top, Side::Top).map(|r| r.id),
+        Some(default_rule)
+    );
+    assert_eq!(
+        board.pad_mask_rule_on(bottom, Side::Bottom).map(|r| r.id),
+        Some(bottom_rule)
+    );
+    assert_eq!(
+        board.pad_mask_rule_on(through, Side::Top).map(|r| r.id),
+        Some(bottom_rule)
+    );
+}
