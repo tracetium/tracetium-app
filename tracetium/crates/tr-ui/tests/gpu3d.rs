@@ -1,13 +1,16 @@
-//! GPU path of the board 3D view (gpu3d.rs) on a headless wgpu device: depth order, sample board coverage, and the
-//! corpus frame-time budget (local only, `TR_VIEW3D_BOARD=<PcbDoc>`). Every test is skipped (with a note) when the
-//! machine has no wgpu adapter at all, or when `TR_SKIP_GPU_TESTS` is set: the Windows build runs these tests in their
-//! own step with a 5 min limit (QUEUE Q-002) and skips them in the main `cargo test --workspace` step, so a hanging GPU
-//! driver is reported by its own step instead of blocking the whole test step.
+//! GPU path of the board 3D view (gpu3d.rs) on a headless wgpu device: depth order, sample board coverage, the
+//! picture of a two-board assembly (`gpu3d/assembly.rs`), and the corpus frame-time budget (local only,
+//! `TR_VIEW3D_BOARD=<PcbDoc>`). Every test is skipped (with a note) when the machine has no wgpu adapter at all, or
+//! when `TR_SKIP_GPU_TESTS` is set: the Windows build runs these tests in their own step with a 5 min limit (QUEUE
+//! Q-002) and skips them in the main `cargo test --workspace` step, so a hanging GPU driver is reported by its own step
+//! instead of blocking the whole test step.
 //!
 //! The tests run ONE AT A TIME (`serial()`): each one creates and releases its own wgpu device, and on the Windows
 //! build machine (Vulkan, integrated GPU) the step hung twice right after all pixel checks had passed, with three
 //! tests releasing their devices within the same 70 ms (CI desktop runs 42826755444 and 43312342741). The guard is
 //! taken first in every test, so it is released last – after the device of that test is gone.
+#[path = "gpu3d/assembly.rs"]
+mod assembly;
 #[path = "gpu3d/board2d.rs"]
 mod board2d;
 
