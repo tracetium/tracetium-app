@@ -278,3 +278,114 @@ fn a_corner_moved_inside_the_box_of_an_outline_is_a_change() {
     let c = compare(&b, &region(square(2, &[dip])));
     assert_eq!((c.same, c.outdated.len()), (2, 0), "{c:?}");
 }
+
+/// The footprint of [`lib`] with more objects of its own.
+fn lib_drawn(extra: impl Fn(&mut BoardBuilder, ComponentId)) -> Lib {
+    let mut b = BoardBuilder::new(2, mm(1.6));
+    let c = led(&mut b, "", 3.0, 1.5);
+    extra(&mut b, c);
+    Lib(Footprint::from_board(&b.build(), c).unwrap())
+}
+
+/// A square fill of 1 mm on the top overlay, turned by `turn`°.
+fn fill(turn: f64) -> Lib {
+    lib_drawn(move |b, c| {
+        let (a, z) = (
+            Point::new(mm(-0.5), mm(-2.5)),
+            Point::new(mm(0.5), mm(-1.5)),
+        );
+        let f = b.add_fill(Layer::Overlay(Side::Top), a, z, turn, None);
+        b.fill_mut(f).unwrap().component = Some(c);
+    })
+}
+
+#[test]
+fn a_turned_fill_with_the_same_box_is_a_change() {
+    // a square turned by 30° and by 60° has the same box
+    told_apart(
+        "fill turn",
+        &fill(30.0),
+        &fill(60.0),
+        FootprintPart::Drawing,
+    );
+    told_apart("fill turn", &fill(0.0), &fill(20.0), FootprintPart::Drawing);
+    // a quarter turn of a square is the same square
+    let b = board_of(&fill(10.0));
+    let c = compare(&b, &fill(100.0));
+    assert_eq!((c.same, c.outdated.len()), (2, 0), "{c:?}");
+}
+
+/// A body of the part: a STEP model turned by `turn` about Z, or (`turn` = `None`) an extruded `outline`.
+fn body(layer: Layer, side: Side, turn: Option<f64>, outline: &Shape) -> Lib {
+    let outline = outline.outer.clone();
+    lib_drawn(move |b, c| {
+        let model = match turn {
+            Some(_) => tr_model::BodyModel::Step {
+                model_id: "M1".into(),
+            },
+            None => tr_model::BodyModel::Extruded,
+        };
+        let rotation = [0.0, 0.0, turn.unwrap_or(0.0)];
+        let x = b.add_body(Some(c), layer, side, model, Point::ORIGIN, rotation, 0);
+        let x = b.body_mut(x).unwrap();
+        x.outline = outline.clone();
+        x.overall = mm(1.0);
+    })
+}
+
+#[test]
+fn a_body_on_another_layer_side_outline_or_turn_is_a_change() {
+    use FootprintPart::Model;
+    let at = |x, y| Vertex::line(Point::new(mm(x), mm(y)));
+    let plain = square(0, &[at(0.5, 0.5)]);
+    let notch = square(0, &[at(0.5, 0.5), at(0.0, 0.2)]);
+    let (m1, m2) = (Layer::Mechanical(1), Layer::Mechanical(2));
+    let top = Side::Top;
+    let step = |l, s, turn| body(l, s, Some(turn), &plain);
+    told_apart(
+        "outline",
+        &body(m1, top, None, &plain),
+        &body(m1, top, None, &notch),
+        Model,
+    );
+    told_apart("layer", &step(m1, top, 0.0), &step(m2, top, 0.0), Model);
+    told_apart(
+        "side",
+        &step(m1, top, 0.0),
+        &step(m1, Side::Bottom, 0.0),
+        Model,
+    );
+    told_apart("turn", &step(m1, top, 0.0), &step(m1, top, 0.05), Model);
+    // turns closer than a hundredth of a degree are the same, also across a rounding step and a whole turn
+    for (a, b) in [
+        (0.004, 0.006),
+        (359.996, 0.0),
+        (90.0, 90.004),
+        (-0.003, 0.003),
+    ] {
+        let board = board_of(&step(m1, top, a));
+        let c = compare(&board, &step(m1, top, b));
+        assert_eq!((c.same, c.outdated.len()), (2, 0), "{a} {b}: {c:?}");
+    }
+}
+
+/// A via of the part, 0.6 mm wide, `wide` mm on the copper layer `layer`.
+fn via(layer: u8, wide: f64) -> Lib {
+    lib_drawn(move |b, c| {
+        let v = b.add_via(Point::new(0, mm(-2.0)), mm(0.6), mm(0.3), None);
+        let v = b.via_mut(v).unwrap();
+        v.component = Some(c);
+        v.per_layer = [(layer, mm(wide))].into();
+    })
+}
+
+#[test]
+fn a_via_land_on_another_layer_is_a_change() {
+    use FootprintPart::Vias;
+    told_apart("layer", &via(0, 0.8), &via(1, 0.8), Vias);
+    told_apart("size", &via(0, 0.8), &via(0, 0.9), Vias);
+    // a land of the via's own size on one layer is the plain via
+    let b = board_of(&via(0, 0.6));
+    let c = compare(&b, &via(1, 0.6));
+    assert_eq!((c.same, c.outdated.len()), (2, 0), "{c:?}");
+}

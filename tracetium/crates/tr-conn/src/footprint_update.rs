@@ -195,6 +195,37 @@ fn items(b: &Board) -> HashMap<ComponentId, Vec<Item>> {
         };
         put(r.component, region);
     }
+    for f in b.fills().iter() {
+        // the turned corners: a turn keeps the box of a square
+        let fill = Item {
+            part: FootprintPart::Drawing,
+            key: format!("fill {:?}", f.layer),
+            at: Vec::new(),
+            outlines: vec![corners(&f.contour())],
+        };
+        put(f.component, fill);
+    }
+    for x in b.bodies().iter() {
+        let mut item = Item {
+            part: FootprintPart::Model,
+            key: format!("{:?} {:?}", x.layer, x.side),
+            at: vec![x.position.x, x.position.y, x.dz, x.standoff, x.overall],
+            outlines: Vec::new(),
+        };
+        match &x.model {
+            BodyModel::Step { model_id } => {
+                item.key += &format!(" {model_id}");
+                // as directions: 0.004° and 0.006° are the same turn, 359.996° and 0° too
+                item.at
+                    .extend(x.rotation.iter().flat_map(|r| direction(*r)));
+            }
+            BodyModel::Extruded => {
+                item.key += " extruded";
+                item.outlines.push(corners(&x.outline));
+            }
+        }
+        put(x.component, item);
+    }
     let mut add = |c, part, key: String, at: Vec<Coord>| {
         let outlines = Vec::new();
         put(
@@ -212,8 +243,10 @@ fn items(b: &Board) -> HashMap<ComponentId, Vec<Item>> {
             "{}-{} {:?} {} {}",
             v.from, v.to, v.solder_mask, v.tented_top, v.tented_bottom
         );
-        let mut at = vec![v.position.x, v.position.y, v.diameter, v.hole];
-        at.extend(v.per_layer.values());
+        // the land on every spanned layer, so that a size on another layer is a change
+        let mut at = vec![v.position.x, v.position.y, v.hole];
+        let span = v.from.min(v.to)..=v.from.max(v.to);
+        at.extend(span.filter_map(|k| v.diameter_on(k)));
         add(v.component, FootprintPart::Vias, key, at);
     }
     for t in b.tracks().iter() {
@@ -227,31 +260,11 @@ fn items(b: &Board) -> HashMap<ComponentId, Vec<Item>> {
         let key = format!("arc {:?}", a.layer);
         add(a.component, FootprintPart::Drawing, key, at);
     }
-    for f in b.fills().iter() {
-        let key = format!("fill {:?}", f.layer);
-        let at = lengths(f.contour().bbox());
-        add(f.component, FootprintPart::Drawing, key, at);
-    }
     for t in b.texts().iter().filter(|t| t.role == TextRole::Free) {
         let key = format!("text {:?} {}", t.layer, t.text);
         let mut at = vec![t.position.x, t.position.y, t.height, t.stroke_width];
         at.extend(direction(t.rotation));
         add(t.component, FootprintPart::Drawing, key, at);
-    }
-    for x in b.bodies().iter() {
-        let key = match &x.model {
-            // whole hundredths of a degree
-            BodyModel::Step { model_id } => {
-                let turns = x.rotation.map(|r| (r * 100.0).round().rem_euclid(36_000.0));
-                format!("{model_id} {turns:?}")
-            }
-            BodyModel::Extruded => "extruded".into(),
-        };
-        let mut at = vec![x.position.x, x.position.y, x.dz, x.standoff, x.overall];
-        if x.model == BodyModel::Extruded {
-            at.extend(lengths(x.outline.bbox()));
-        }
-        add(x.component, FootprintPart::Model, key, at);
     }
     out
 }
