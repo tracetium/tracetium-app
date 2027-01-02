@@ -771,15 +771,16 @@ pub fn net_at(
     None
 }
 
-/// Net of a new through via at `p`: that of [`net_at`] on any layer, else the net of the poured copper, fill or copper
-/// region there – on the layer `current` first, then on the others when they agree on one net.
+/// Net of a new through via at `p`: that of [`net_at`] exactly at `p` on any layer, else the net of the poured copper,
+/// fill or copper region there – on the layer `current` first, then on the others when they agree on one net – and
+/// where there is no such copper that of [`net_at`] within `tol`.
 pub fn via_net(
     board: &Board,
     p: Point,
     tol: Coord,
     current: Option<Layer>,
 ) -> Option<tr_model::NetId> {
-    if let Some(n) = net_at(board, p, tol, None) {
+    if let Some(n) = net_at(board, p, 0, None) {
         return Some(n);
     }
     let within = |s: &tr_model::Shape| {
@@ -799,6 +800,9 @@ pub fn via_net(
     let nets: Vec<_> = (pours.chain(regions).chain(fills))
         .filter(|(l, _)| matches!(l, Layer::Copper(_)))
         .collect();
+    if nets.is_empty() {
+        return net_at(board, p, tol, None);
+    }
     let here = nets.iter().find(|(l, _)| Some(*l) == current);
     here.or(nets.first().filter(|a| nets.iter().all(|b| a.1 == b.1)))
         .map(|(_, n)| *n)

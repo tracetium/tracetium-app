@@ -66,3 +66,35 @@ fn a_via_takes_the_net_of_the_poured_copper() {
     assert_eq!(net(45.0, 5.0, Some(top)), None, "a pour without copper");
     assert_eq!(net(65.0, 2.0, Some(top)), Some(vcc), "a fill");
 }
+
+/// tracetium-app#443-r1-1: a click in poured copper near a track of another net takes the copper's net, not the
+/// track's one reached only through the pick tolerance.
+#[test]
+fn the_pick_tolerance_does_not_beat_the_copper_under_the_via() {
+    let top = Layer::Copper(0);
+    let mut b = Board::builder(2, mm(1.6));
+    let (gnd, sig) = (b.net("GND"), b.net("SIG"));
+    let id = b.add_polygon(
+        "P",
+        top,
+        square(0.0, 0.0, 20.0),
+        Some(gnd),
+        PourSettings::default(),
+    );
+    b.polygon_mut(id).unwrap().fill = Some(vec![Shape::new(square(0.0, 0.0, 20.0))]);
+    b.add_track(
+        top,
+        Point::mm(2.0, 30.0),
+        Point::mm(6.0, 30.0),
+        mm(0.3),
+        Some(sig),
+    );
+    let b = b.build();
+    let at = Point::mm(4.0, 19.5);
+    assert_eq!(via_net(&b, at, mm(11.0), Some(top)), Some(gnd));
+    assert_eq!(
+        via_net(&b, Point::mm(4.0, 29.0), mm(1.0), Some(top)),
+        Some(sig),
+        "outside the copper the tolerance still picks the track"
+    );
+}
