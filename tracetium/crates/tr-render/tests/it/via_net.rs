@@ -98,3 +98,50 @@ fn the_pick_tolerance_does_not_beat_the_copper_under_the_via() {
         "outside the copper the tolerance still picks the track"
     );
 }
+
+/// tracetium-app#443-r1-2: keep-out fills / regions and shelved pours carry no copper a via could join.
+#[test]
+fn keepouts_and_shelved_pours_give_no_net() {
+    let top = Layer::Copper(0);
+    let mut b = Board::builder(2, mm(1.6));
+    let gnd = b.net("GND");
+    let id = b.add_polygon(
+        "P",
+        top,
+        square(0.0, 0.0, 10.0),
+        Some(gnd),
+        PourSettings::default(),
+    );
+    b.polygon_mut(id).unwrap().fill = Some(vec![Shape::new(square(0.0, 0.0, 10.0))]);
+    b.polygon_mut(id).unwrap().shelved = true;
+    let q = b.add_polygon(
+        "Q",
+        top,
+        square(40.0, 0.0, 10.0),
+        Some(gnd),
+        PourSettings::default(),
+    );
+    b.polygon_mut(q).unwrap().fill = Some(vec![Shape::new(square(40.0, 0.0, 10.0))]);
+    b.polygon_mut(q).unwrap().flags.keepout = true;
+    let r = b.add_region(
+        top,
+        Shape::new(square(20.0, 0.0, 10.0)),
+        tr_model::RegionKind::Copper,
+        Some(gnd),
+    );
+    b.region_mut(r).unwrap().flags.keepout = true;
+    let f = b.add_fill(
+        top,
+        Point::mm(60.0, 0.0),
+        Point::mm(70.0, 10.0),
+        0.0,
+        Some(gnd),
+    );
+    b.fill_mut(f).unwrap().flags.keepout = true;
+    let b = b.build();
+    let net = |x| via_net(&b, Point::mm(x, 5.0), 0, Some(top));
+    assert_eq!(net(5.0), None, "a shelved pour");
+    assert_eq!(net(25.0), None, "a keep-out region");
+    assert_eq!(net(45.0), None, "a keep-out pour");
+    assert_eq!(net(65.0), None, "a keep-out fill");
+}

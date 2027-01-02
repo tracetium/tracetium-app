@@ -788,14 +788,18 @@ pub fn via_net(
         s.outer.bbox().contains(p) && ring(&s.outer) && !s.holes.iter().any(ring)
     };
     let pours = board.polygons().iter().filter_map(|q| {
+        if q.shelved || q.flags.keepout {
+            return None;
+        }
         let poured = q.fill.as_ref()?.iter().any(within);
         poured.then_some((q.layer, q.net?))
     });
     let regions = (board.regions().iter())
-        .filter(|r| r.kind == tr_model::RegionKind::Copper && within(&r.shape))
+        .filter(|r| r.kind == tr_model::RegionKind::Copper && !r.flags.keepout)
+        .filter(|r| within(&r.shape))
         .filter_map(|r| Some((r.layer, r.net?)));
     let fills = (board.fills().iter())
-        .filter(|f| in_fill(f, p, 0))
+        .filter(|f| !f.flags.keepout && in_fill(f, p, 0))
         .filter_map(|f| Some((f.layer, f.net?)));
     let nets: Vec<_> = (pours.chain(regions).chain(fills))
         .filter(|(l, _)| matches!(l, Layer::Copper(_)))
